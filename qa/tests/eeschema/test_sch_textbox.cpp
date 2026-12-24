@@ -206,6 +206,7 @@ BOOST_AUTO_TEST_CASE( DragCenterHandleMovesBox )
 }
 
 
+/**
  * Verify that only the margin on the side the text is aligned to counts towards the minimum height, and that
  * the text still fits into a box of that height.
  * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25568
