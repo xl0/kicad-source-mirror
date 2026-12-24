@@ -24,6 +24,7 @@
 
 #include <board.h>
 #include <board_commit.h>
+#include <random>
 #include <board_design_settings.h>
 #include <footprint.h>
 #include <netinfo.h>
@@ -362,6 +363,105 @@ BOOST_FIXTURE_TEST_CASE( DryRunReportsWhatTheUpdateDoes, COPPER_NETS_FIXTURE )
 
     BOOST_CHECK( !done.empty() );
     BOOST_CHECK_EQUAL_COLLECTIONS( announced.begin(), announced.end(), done.begin(), done.end() );
+}
+
+
+// Updates exchange nets for others.  Undo and redo bring them back before the others go, as
+// PCB_BASE_EDIT_FRAME::PutDataInPreviousState() does: a net must not get a code that is taken.
+BOOST_AUTO_TEST_CASE( NetsThatComeBackAreFoundByCode )
+{
+    struct UPDATE
+    {
+        std::vector<NETINFO_ITEM*> before;
+        std::vector<NETINFO_ITEM*> after;
+    };
+
+    std::mt19937 random( 1 );
+
+    for( int run = 0; run < 200; run++ )
+    {
+        BOARD                                      board;
+        std::vector<std::unique_ptr<NETINFO_ITEM>> all;
+        std::vector<NETINFO_ITEM*>                 nets;
+        std::vector<UPDATE>                        updates;
+        size_t                                     done = 0;
+
+        auto newNet =
+                [&]()
+                {
+                    wxString name = wxString::Format( wxS( "/N%d" ), (int) all.size() );
+                    return all.emplace_back( std::make_unique<NETINFO_ITEM>( &board, name ) ).get();
+                };
+
+        auto exchange =
+                [&]( const std::vector<NETINFO_ITEM*>& aGoing, const std::vector<NETINFO_ITEM*>& aComing )
+                {
+                    for( NETINFO_ITEM* net : aComing )
+                        board.Add( net, ADD_MODE::BULK_APPEND );
+
+                    for( NETINFO_ITEM* net : aGoing )
+                        board.Remove( net, REMOVE_MODE::BULK );
+                };
+
+        for( unsigned ii = 0; ii < 3 + random() % 20; ii++ )
+        {
+            nets.push_back( newNet() );
+            board.Add( nets.back() );
+        }
+
+        bool found = true;
+
+        for( int step = 0; step < 12 && found; step++ )
+        {
+            const int what = random() % 3;
+
+            if( what == 1 && done > 0 )
+            {
+                done--;
+                exchange( updates[done].after, updates[done].before );
+            }
+            else if( what == 2 && done < updates.size() )
+            {
+                exchange( updates[done].before, updates[done].after );
+                done++;
+            }
+            else
+            {
+                updates.resize( done );
+                UPDATE& update = updates.emplace_back();
+                done++;
+
+                for( NETINFO_ITEM* net : board.GetNetInfo() )
+                {
+                    net->SetIsCurrent( net->GetNetCode() <= 0 || random() % 3 );
+
+                    if( !net->IsCurrent() )
+                        update.before.push_back( net );
+                }
+
+                for( size_t ii = 0; ii < update.before.size(); ii++ )
+                {
+                    update.after.push_back( newNet() );
+                    board.Add( update.after.back() );
+                }
+
+                board.RemoveUnusedNets( nullptr );
+            }
+
+            BOOST_CHECK_EQUAL( board.GetNetInfo().NetsByName().size(), nets.size() + 1 );
+
+            for( const auto& [name, net] : board.GetNetInfo().NetsByName() )
+                found &= board.FindNet( net->GetNetCode() ) == net;
+        }
+
+        BOOST_CHECK_MESSAGE( found, "a net has a code that is not its own, in run " << run );
+
+        for( std::unique_ptr<NETINFO_ITEM>& net : all )
+        {
+            if( board.FindNet( net->GetNetname() ) == net.get() )
+                net.release();      // The board's
+        }
+    }
 }
 
 
