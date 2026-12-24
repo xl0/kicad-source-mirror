@@ -184,6 +184,57 @@ ALTIUM_NET_SCOPE ParseAltiumNetIdentifierScope( const wxString& aPrjPcbPath )
 }
 
 
+wxString ParseAltiumChannelSuffixFormat( const wxString& aPrjPcbPath )
+{
+    wxFileConfig config( wxEmptyString, wxEmptyString, wxEmptyString, absoluteProjectPath( aPrjPcbPath ),
+                         wxCONFIG_USE_NO_ESCAPE_CHARACTERS );
+
+    // The format's keywords look like environment variables
+    config.SetExpandEnvVars( false );
+
+    wxString format = config.Read( wxS( "Design/ChannelDesignatorFormatString" ), wxEmptyString );
+    wxString suffix;
+
+    if( !format.StartsWith( wxS( "$Component" ), &suffix ) || suffix.Contains( wxS( "$Component" ) ) )
+        return wxS( "_$RoomName" );
+
+    return suffix;
+}
+
+
+std::map<wxString, wxString> ParseAltiumAnnotatedChannelSuffixes( const wxString& aPrjPcbPath )
+{
+    std::map<wxString, wxString> suffixes;
+    wxFileName                   annotation( absoluteProjectPath( aPrjPcbPath ) );
+
+    annotation.SetExt( wxS( "Annotation" ) );
+
+    wxFileConfig config( wxEmptyString, wxEmptyString, wxEmptyString, annotation.GetFullPath(),
+                         wxCONFIG_USE_NO_ESCAPE_CHARACTERS );
+
+    config.SetPath( wxS( "/DesignatorManager" ) );
+
+    wxString logical;
+
+    for( int ii = 0; config.Read( wxString::Format( wxS( "LogicalDesignator%d" ), ii ), &logical ); ++ii )
+    {
+        wxString channel = config.Read( wxString::Format( wxS( "ChannelName%d" ), ii ), wxEmptyString );
+        wxString physical = config.Read( wxString::Format( wxS( "PhysicalDesignator%d" ), ii ), wxEmptyString );
+        wxString suffix;
+
+        // Stays empty if the component was renamed altogether
+        physical.StartsWith( logical, &suffix );
+
+        wxString& channelSuffix = suffixes.emplace( channel, suffix ).first->second;
+
+        if( channelSuffix != suffix )
+            channelSuffix.clear();
+    }
+
+    return suffixes;
+}
+
+
 void ApplyAltiumProjectParametersToProject( PROJECT* aProject,
                                             const std::map<wxString, wxString>& aParameters )
 {
