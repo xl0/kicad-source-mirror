@@ -193,7 +193,7 @@ protected:
         {
             wxString datasheetUri = m_grid->GetCellValue( row, col );
             GetAssociatedDocument( m_dlg, datasheetUri, &m_dlg->Prj(), PROJECT_SCH::SchSearchS( &m_dlg->Prj() ),
-                                   { m_files } );
+                                   m_dataModel->GetEmbeddedFilesStack( row, m_files ) );
         }
         else if( aEvent.GetId() == MYID_SET_VARIANT_SYMBOL
                  || aEvent.GetId() == MYID_CLEAR_VARIANT_SYMBOL )
@@ -397,7 +397,14 @@ DIALOG_SYMBOL_FIELDS_TABLE::~DIALOG_SYMBOL_FIELDS_TABLE()
 
 wxGridCellEditor* DIALOG_SYMBOL_FIELDS_TABLE::createDatasheetEditor()
 {
-    return new GRID_CELL_URL_EDITOR( this, PROJECT_SCH::SchSearchS( &Prj() ), { &m_parent->Schematic() } );
+    return new GRID_CELL_URL_EDITOR(
+            this, PROJECT_SCH::SchSearchS( &Prj() ),
+            [this]( int aRow ) -> GRID_CELL_URL_EDITOR_CONTEXT
+            {
+                SCHEMATIC* schematic = &m_parent->Schematic();
+
+                return { m_dataModel->GetEmbeddedFilesStack( aRow, schematic ), { schematic } };
+            } );
 }
 
 

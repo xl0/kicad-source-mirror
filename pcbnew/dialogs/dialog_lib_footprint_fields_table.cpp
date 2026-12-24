@@ -113,7 +113,8 @@ protected:
         if( aEvent.GetId() == MYID_SHOW_DATASHEET )
         {
             wxString datasheetUri = m_grid->GetCellValue( row, col );
-            GetAssociatedDocument( m_dlg, datasheetUri, &m_dlg->Prj(), nullptr, { } );
+            GetAssociatedDocument( m_dlg, datasheetUri, &m_dlg->Prj(), nullptr,
+                                   getDatasheetContext( m_dataModel->GetRowReferences( row ) ).m_filesStack );
         }
         else if( aEvent.GetId() >= GRIDTRICKS_FIRST_SHOWHIDE )
         {

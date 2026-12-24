@@ -34,6 +34,7 @@
 
 class EDA_BASE_FRAME;
 class EDA_ITEM;
+class EMBEDDED_FILES;
 class PROPERTY_BASE;
 class BITMAP_BUTTON;
 class wxPropertyGridEvent;
@@ -62,6 +63,9 @@ public:
     virtual void UpdateData() = 0;
 
     virtual void AfterCommit() {}
+
+    /// @return the files which embedded links of the shown item can refer to, most-global first
+    virtual std::vector<EMBEDDED_FILES*> GetEmbeddedFilesStack() { return {}; }
 
     wxPropertyGrid* GetPropertyGrid()
     {

@@ -25,6 +25,7 @@
 #include <functional>
 
 
+class EMBEDDED_FILES;
 class SCH_SYMBOL;
 
 
@@ -84,6 +85,9 @@ public:
     bool DeleteRows( size_t aPosition = 0, size_t aNumRows = 1 ) override;
 
     const SCH_REFERENCE_LIST& GetReferenceList() const { return m_symbolsList; }
+
+    /// @return aSchematicFiles and the files of the row's symbols, most-global first
+    std::vector<EMBEDDED_FILES*> GetEmbeddedFilesStack( int aRow, EMBEDDED_FILES* aSchematicFiles ) const;
 
     /// Called after every completed RebuildRows(), whichever page or control asked for it
     void SetRowsRebuiltCallback( std::function<void()> aCallback ) { m_rowsRebuilt = std::move( aCallback ); }
