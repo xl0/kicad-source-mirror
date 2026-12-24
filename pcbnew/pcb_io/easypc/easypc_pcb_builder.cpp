@@ -279,6 +279,7 @@ void PCB_BUILDER::buildRules()
 
     // BOARD::SetProject keeps importer settings and net classes only when they are flagged as loaded
     m_board.m_LegacyDesignSettingsLoaded = true;
+    m_board.m_LegacyCopperEdgeClearanceLoaded = true;
     m_board.m_LegacyNetclassesLoaded = true;
 
     // Easy-PC has no board-wide clearance floor; every pair gets its own rule

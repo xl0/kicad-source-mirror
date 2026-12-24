@@ -32,6 +32,7 @@
 #include <pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 
 #include <board.h>
+#include <board_design_settings.h>
 #include <footprint.h>
 #include <pad.h>
 #include <pcb_track.h>
@@ -180,6 +181,11 @@ BOOST_AUTO_TEST_CASE( BottomLayersListedBeforeBottomCopper )
     BOOST_CHECK_EQUAL( countOnLayer( B_SilkS ), 1 );
     BOOST_CHECK_EQUAL( countOnLayer( F_Mask ), 1 );
     BOOST_CHECK_EQUAL( countOnLayer( B_Mask ), 1 );
+
+    // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26104
+    // The board editor infers the edge clearance from the outline width unless it is flagged as loaded
+    BOOST_CHECK_EQUAL( board->GetDesignSettings().m_CopperEdgeClearance, pcbIUScale.mmToIU( 0.254 ) );
+    BOOST_CHECK( board->m_LegacyCopperEdgeClearanceLoaded );
 }
 
 

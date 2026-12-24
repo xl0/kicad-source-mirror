@@ -772,6 +772,9 @@ void CADSTAR_PCB_ARCHIVE_LOADER::loadDesignRules()
     applyRule( "C_B", &bds.m_CopperEdgeClearance );
     applyRule( "H_H", &bds.m_HoleToHoleMin );
 
+    // Without this flag the board editor infers the edge clearance from the outline width
+    m_board->m_LegacyCopperEdgeClearanceLoaded = spacingCodes.contains( "C_B" );
+
     bds.m_TrackMinWidth = getKiCadLength( m_Assignments.m_Technology.m_MinRouteWidth, 0.2 );
     bds.m_ViasMinSize = bds.m_TrackMinWidth; // Not specified, assumed same as track width
     bds.m_ViasMinAnnularWidth = bds.m_TrackMinWidth / 2; // Not specified, assumed half track width
