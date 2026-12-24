@@ -925,9 +925,15 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
         i++;
     }
 
-    // Resolve pin lengths from pin-decal geometry. The SHORT/LONG name heuristic covers only
-    // standard decals; custom names need their length measured from the graphics.
-    std::map<std::string, double> pinDecalLengths;
+    // Resolve pin lengths and directions from pin-decal geometry. The SHORT/LONG/VRT name heuristic
+    // covers only standard decals; custom ones need to be measured from the graphics.
+    struct PIN_DECAL_LINE
+    {
+        double length;
+        POINT  direction;
+    };
+
+    std::map<std::string, PIN_DECAL_LINE> pinDecalLines;
 
     for( const auto& sym : m_symbolDefs )
     {
@@ -946,7 +952,7 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
             const auto& last = graphic.points.back().coord;
             double dx = last.x - first.x;
             double dy = last.y - first.y;
-            pinDecalLengths[sym.name] = std::sqrt( dx * dx + dy * dy );
+            pinDecalLines[sym.name] = { std::sqrt( dx * dx + dy * dy ), { first.x + last.x, first.y + last.y } };
             break;
         }
     }
@@ -961,10 +967,15 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
             if( pin.pin_decal_name.empty() )
                 continue;
 
-            auto it = pinDecalLengths.find( pin.pin_decal_name );
+            auto it = pinDecalLines.find( pin.pin_decal_name );
 
-            if( it != pinDecalLengths.end() )
-                pin.length = it->second;
+            if( it == pinDecalLines.end() )
+                continue;
+
+            pin.length = it->second.length;
+
+            if( it->second.direction.x != 0.0 || it->second.direction.y != 0.0 )
+                pin.direction = it->second.direction;
         }
     }
 
@@ -1277,6 +1288,10 @@ size_t PADS_SCH_PARSER::parseSymbolDef( const std::vector<std::string>& aLines, 
                 pin.length = 100.0;
             else if( pin.pin_decal_name.find( "LONG" ) != std::string::npos )
                 pin.length = 300.0;
+
+            // Vertical pin decals (PINVRTS) are drawn downwards
+            if( pin.pin_decal_name.find( "VRT" ) != std::string::npos )
+                pin.direction = { 0.0, -1.0 };
         }
 
         idx++;

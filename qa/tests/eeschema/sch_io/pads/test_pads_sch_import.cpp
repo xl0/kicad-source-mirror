@@ -4270,4 +4270,96 @@ BOOST_AUTO_TEST_CASE( Issue25259_DecalsDifferBetweenSheets )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26191
+// Pins follow the drawing of their pin decal, power symbols the placement of their off-page decal,
+// and labels use the A3 page height.
+BOOST_AUTO_TEST_CASE( Issue26191_PinPowerAndLabelGeometry )
+{
+    SCH_IO_PADS plugin;
+    wxString    path = wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir() )
+                       + wxS( "/plugins/pads/issue26191_schematic.txt" );
+
+    SCH_SHEET* root = plugin.LoadSchematicFile( path, &m_schematic );
+    BOOST_REQUIRE( root );
+
+    SCH_SCREEN* screen = root->GetScreen();
+    BOOST_REQUIRE( screen );
+
+    const int pageHeight = screen->GetPageSettings().GetHeightIU( schIUScale.IU_PER_MILS );
+
+    auto fromPads = [&]( int aX, int aY )
+    {
+        return VECTOR2I( schIUScale.MilsToIU( aX ), pageHeight - schIUScale.MilsToIU( aY ) );
+    };
+
+    // PADS position of the pin to the direction of the body from it, in screen coordinates
+    const std::vector<std::pair<VECTOR2I, VECTOR2I>> powerSymbols = {
+        { fromPads( 3100, 5600 ), { 0, -1 } }, // no rotation, body above the pin
+        { fromPads( 3100, 4500 ), { 0, 1 } },  // mirrored in X and Y
+        { fromPads( 4200, 5100 ), { -1, 0 } }, // rotated by 90 degrees
+        { fromPads( 3500, 5200 ), { 0, -1 } }  // no rotation, at the end of a horizontal wire
+    };
+
+    size_t powerCount = 0;
+    size_t pinCount = 0;
+
+    for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+    {
+        SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+        VECTOR2I    pos = symbol->GetPosition();
+
+        if( symbol->IsPower() )
+        {
+            auto expected = std::ranges::find( powerSymbols, pos, &std::pair<VECTOR2I, VECTOR2I>::first );
+            BOOST_REQUIRE( expected != powerSymbols.end() );
+
+            VECTOR2I body = symbol->GetBodyBoundingBox().GetCenter() - pos;
+
+            BOOST_TEST_CONTEXT( "power symbol at " << pos << ", body at " << body )
+            {
+                BOOST_CHECK_GT( body.x * expected->second.x + body.y * expected->second.y,
+                                schIUScale.MilsToIU( 30 ) );
+            }
+
+            powerCount++;
+            continue;
+        }
+
+        const LIB_SYMBOL* libSymbol = symbol->GetLibSymbolRef().get();
+        BOOST_REQUIRE( libSymbol );
+        BOX2I shapes;
+
+        for( const SCH_ITEM& drawItem : libSymbol->GetDrawItems() )
+        {
+            if( drawItem.Type() == SCH_SHAPE_T )
+                shapes.Merge( drawItem.GetBoundingBox() );
+        }
+
+        for( const SCH_PIN* pin : libSymbol->GetGraphicalPins( 0, 0 ) )
+        {
+            BOOST_TEST_CONTEXT( libSymbol->GetName() << " pin " << pin->GetNumber() )
+            {
+                BOOST_CHECK( !shapes.Contains( pin->GetPosition() ) );
+                BOOST_CHECK( shapes.Contains( pin->GetPinRoot() ) );
+            }
+
+            pinCount++;
+        }
+    }
+
+    BOOST_CHECK_EQUAL( powerCount, powerSymbols.size() );
+    BOOST_CHECK_EQUAL( pinCount, 4 );
+
+    size_t labelCount = 0;
+
+    for( SCH_ITEM* item : screen->Items().OfType( SCH_GLOBAL_LABEL_T ) )
+    {
+        BOOST_CHECK_EQUAL( item->GetPosition(), fromPads( 5700, 5100 ) );
+        labelCount++;
+    }
+
+    BOOST_CHECK_EQUAL( labelCount, 1 );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
