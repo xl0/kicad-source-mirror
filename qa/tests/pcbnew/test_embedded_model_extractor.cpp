@@ -377,4 +377,54 @@ BOOST_AUTO_TEST_CASE( ExtractionAvoidsOtherLinks )
 }
 
 
+// Deleting a model row or changing a field in the footprint properties dropped a file that something else links
+// Regression test for a finding related to https://gitlab.com/kicad/code/kicad/-/issues/25220
+BOOST_AUTO_TEST_CASE( FileLinkedElsewhereStays )
+{
+    FOOTPRINT*              u1 = footprint( wxS( "U1" ) );
+    const wxString          link = m_link.at( wxS( "U1" ) );
+    std::vector<FP_3DMODEL> models = u1->Models();
+    std::vector<PCB_FIELD>  fields;
+
+    auto isLinked =
+            [&]( const wxString& aLink )
+            {
+                return EMBEDDED_MODEL_EXTRACTOR::IsLinked( name( aLink ), *u1, models, fields, nullptr );
+            };
+
+    for( const PCB_FIELD* field : u1->GetFields() )
+        fields.push_back( *field );
+
+    // One of two rows deleted, then the other one too although the footprint still has the model
+    BOOST_REQUIRE_EQUAL( models.size(), 1u );
+    BOOST_CHECK( isLinked( link ) );
+    models.clear();
+    BOOST_CHECK( !isLinked( link ) );
+
+    // A field only the dialog has so far
+    fields.back().SetText( link );
+    BOOST_CHECK( isLinked( link ) );
+    fields.back().SetText( wxEmptyString );
+    BOOST_CHECK( !isLinked( link ) );
+
+    // The base value of a field, which the dialog does not show while a variant is active
+    u1->GetField( FIELD_T::DATASHEET )->SetText( link );
+    BOOST_CHECK( isLinked( link ) );
+    u1->GetField( FIELD_T::DATASHEET )->SetText( wxEmptyString );
+    BOOST_CHECK( !isLinked( link ) );
+
+    // A variant
+    u1->AddVariant( wxS( "V" ) )->SetFieldValue( wxS( "Datasheet" ), link );
+    BOOST_CHECK( isLinked( link ) );
+    u1->DeleteVariant( wxS( "V" ) );
+    BOOST_CHECK( !isLinked( link ) );
+
+    // The STEP file a remaining VRML model is exported with
+    models.emplace_back();
+    models.back().m_Filename = PREFIX + wxS( "part.wrl" );
+    BOOST_CHECK( isLinked( PREFIX + wxS( "part.step" ) ) );
+    BOOST_CHECK( !isLinked( PREFIX + wxS( "other.step" ) ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

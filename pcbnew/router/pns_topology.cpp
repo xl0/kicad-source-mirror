@@ -22,7 +22,6 @@
 #include <wx/log.h>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <stack>
 
@@ -1064,7 +1063,8 @@ bool TOPOLOGY::AssembleDiffPair( ITEM* aStart, DIFF_PAIR& aPair )
     NET_HANDLE   coupledNet = m_world->GetRuleResolver()->DpCoupledNet( refNet );
     LINKED_ITEM* startItem = dynamic_cast<LINKED_ITEM*>( aStart );
 
-    if( !coupledNet || !startItem )
+    // A via is a LINKED_ITEM too, but there is no line to assemble from it
+    if( !coupledNet || !startItem || !startItem->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T ) )
         return false;
 
     LINE lp = m_world->AssembleLine( startItem, nullptr, false, false, false );
@@ -1207,47 +1207,6 @@ bool TOPOLOGY::AssembleDiffPair( ITEM* aStart, DIFF_PAIR& aPair )
     return true;
 }
 
-namespace
-{
-
-using CLUSTER_ORDER_KEY = std::array<int64_t, 8>;
-
-
-CLUSTER_ORDER_KEY clusterOrderKey( const ITEM* aItem, int aLayer, RULE_RESOLVER* aResolver )
-{
-    const SHAPE* shape = aItem->Shape( aLayer );
-    const BOX2I  bbox = shape ? shape->BBox() : BOX2I();
-
-    return { aItem->Kind(), aItem->Layers().Start(), aItem->Layers().End(), aResolver->NetCode( aItem->Net() ),
-             bbox.GetX(), bbox.GetY(), bbox.GetWidth(), bbox.GetHeight() };
-}
-
-
-// Parentless items that tie here too are identical copies, so their order cannot change the result
-bool clusterOrderTieLess( const ITEM* aA, const ITEM* aB )
-{
-    const int count = aA->AnchorCount();
-
-    if( count != aB->AnchorCount() )
-        return count < aB->AnchorCount();
-
-    for( int i = 0; i < count; i++ )
-    {
-        const VECTOR2I anchorA = aA->Anchor( i );
-        const VECTOR2I anchorB = aB->Anchor( i );
-
-        if( anchorA != anchorB )
-            return anchorA < anchorB;
-    }
-
-    const KIID& idA = aA->Parent() ? aA->Parent()->m_Uuid : niluuid;
-    const KIID& idB = aB->Parent() ? aB->Parent()->m_Uuid : niluuid;
-
-    return idA < idB;
-}
-
-} // namespace
-
 
 const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, double aAreaExpansionLimit,
                                                   NET_HANDLE aExcludedNet, int aOverrideClearance,
@@ -1279,7 +1238,7 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
     std::unordered_set<ITEM*> processed;
 
     RULE_RESOLVER* resolver = m_world->GetRuleResolver();
-    std::vector<std::pair<CLUSTER_ORDER_KEY, const OBSTACLE*>> sortedObstacles;
+    std::vector<std::pair<ITEM_ORDER_KEY, const OBSTACLE*>> sortedObstacles;
 
     // Members that only collide through an exempt pair join but never expand, so a same-net run
     // cannot pull in its whole neighbourhood
@@ -1310,16 +1269,13 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
             if( aAreaExpansionLimit <= 0.0 && processed.count( obs.m_item ) && !leaves.count( obs.m_item ) )
                 continue;
 
-            sortedObstacles.emplace_back( clusterOrderKey( obs.m_item, aLayer, resolver ), &obs );
+            sortedObstacles.emplace_back( ITEM_ORDER_KEY( obs.m_item, aLayer, resolver ), &obs );
         }
 
         std::sort( sortedObstacles.begin(), sortedObstacles.end(),
                    []( const auto& aA, const auto& aB )
                    {
-                       if( aA.first != aB.first )
-                           return aA.first < aB.first;
-
-                       return clusterOrderTieLess( aA.second->m_item, aB.second->m_item );
+                       return aA.first < aB.first;
                    } );
 
         for( const auto& [key, obsPtr] : sortedObstacles )

@@ -77,6 +77,7 @@ set( QA_EESCHEMA_SRCS
     sch_io/cadstar/test_issue26030_net_label_split.cpp
     sch_io/cadstar/test_issue26031_wire_over_pin.cpp
     sch_io/cadstar/test_issue26084_junction_stub.cpp
+    sch_io/cadstar/test_issue26087_no_part_definition.cpp
     sch_io/test_sch_io_cancel.cpp
     sch_io/kicad_sexpr/test_sch_io_kicad_sexpr_leak_cache.cpp
 
@@ -203,6 +204,7 @@ set( QA_EESCHEMA_SRCS
     test_issue24403_directive_label_i18n.cpp
     test_issue24606_derived_symbol_fields.cpp
     test_issue25606_derived_symbol_footprint.cpp
+    test_issue25705_paste_power_refs.cpp
     test_issue25900_delete_base_symbol.cpp
     test_issue25915_borrowed_project.cpp
     test_foreign_variants.cpp
@@ -221,6 +223,7 @@ set( QA_EESCHEMA_SRCS
     test_junction_place.cpp
     test_issue18346_junction_fixup.cpp
     test_issue25583_equidistant_pins.cpp
+    test_issue26265_field_url_text_vars.cpp
     test_bus_alias_whitespace.cpp
     test_bus_entry_concurrency.cpp
     test_bus_net_name_determinism.cpp

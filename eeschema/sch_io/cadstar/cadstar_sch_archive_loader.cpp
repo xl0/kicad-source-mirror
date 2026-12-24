@@ -666,8 +666,72 @@ void CADSTAR_SCH_ARCHIVE_LOADER::loadHierarchicalSheetPins()
 }
 
 
+void CADSTAR_SCH_ARCHIVE_LOADER::inferMissingPartDefinitions()
+{
+    std::set<wxString> partsWithoutGates;
+
+    for( const auto& [partID, part] : m_Parts.m_PartDefinitions )
+    {
+        if( part.m_Definition.m_GateSymbols.empty() )
+            partsWithoutGates.insert( partID );
+    }
+
+    for( const auto& [symID, sym] : m_Schematic.m_Symbols )
+    {
+        if( !sym.m_IsComponent || !partsWithoutGates.contains( sym.m_PartRef.m_RefID ) )
+            continue;
+
+        if( !sym.m_VariantID.empty() && sym.m_VariantParentSymbolID != sym.m_ID )
+            continue; // Only master Variants get loaded
+
+        auto symdefIt = m_Library.m_SymbolDefinitions.find( sym.m_SymdefID );
+
+        if( symdefIt == m_Library.m_SymbolDefinitions.end() )
+            continue;
+
+        PART&                  part = m_Parts.m_PartDefinitions.at( sym.m_PartRef.m_RefID );
+        PART::DEFINITION&      definition = part.m_Definition;
+        PART::DEFINITION::GATE gate;
+
+        gate.m_ID = sym.m_GateID.IsEmpty() ? wxString( wxT( "A" ) ) : sym.m_GateID;
+        gate.m_Name = symdefIt->second.m_ReferenceName;
+        gate.m_Alternate = symdefIt->second.m_Alternate;
+        gate.m_PinCount = (long) symdefIt->second.m_Terminals.size();
+
+        // The first symbol placed for a gate defines it
+        if( !definition.m_GateSymbols.insert( { gate.m_ID, gate } ).second )
+            continue;
+
+        auto addPin =
+                [&]( long aTerminalID, const wxString& aPinName )
+                {
+                    if( !getPartDefinitionPin( part, gate.m_ID, aTerminalID ).m_TerminalGate.IsEmpty() )
+                        return;
+
+                    PART::DEFINITION::PIN pin;
+
+                    pin.m_Name = aPinName;
+                    pin.m_TerminalGate = gate.m_ID;
+                    pin.m_TerminalPin = aTerminalID;
+
+                    long key = definition.m_Pins.empty() ? 1 : definition.m_Pins.rbegin()->first + 1;
+                    definition.m_Pins.insert( { key, pin } );
+                };
+
+        // Names take precedence over numbers, as in loadSchematicSymbol()
+        for( const auto& [terminalID, pinName] : sym.m_PinNames )
+            addPin( pinName.m_TerminalID, pinName.m_NameOrLabel );
+
+        for( const auto& [terminalID, pinNum] : sym.m_PinNumbers )
+            addPin( pinNum.m_TerminalID, wxString::Format( "%ld", pinNum.m_PinNum ) );
+    }
+}
+
+
 void CADSTAR_SCH_ARCHIVE_LOADER::loadPartsLibrary()
 {
+    inferMissingPartDefinitions();
+
     for( std::pair<wxString, PART> partPair : m_Parts.m_PartDefinitions )
     {
         wxString partID = partPair.first;
@@ -676,7 +740,13 @@ void CADSTAR_SCH_ARCHIVE_LOADER::loadPartsLibrary()
         wxString                    escapedPartName = EscapeString( part.m_Name, CTX_LIBID );
         std::unique_ptr<LIB_SYMBOL> kiSym = std::make_unique<LIB_SYMBOL>( escapedPartName );
 
-        kiSym->SetUnitCount( (int) part.m_Definition.m_GateSymbols.size(), true );
+        // Units are numbered by gate letter, and inferred definitions can have gaps in the letters
+        int unitCount = std::max( 1, (int) part.m_Definition.m_GateSymbols.size() );
+
+        for( const auto& [gateID, gate] : part.m_Definition.m_GateSymbols )
+            unitCount = std::max( unitCount, getKiCadUnitNumberFromGate( gateID ) );
+
+        kiSym->SetUnitCount( unitCount, true );
         bool ok = true;
 
         for( std::pair<wxString, PART::DEFINITION::GATE> gatePair : part.m_Definition.m_GateSymbols )

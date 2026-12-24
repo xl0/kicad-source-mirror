@@ -303,6 +303,15 @@ public:
                           const wxString& aVariantName ) const;
 
     /**
+     * Resolve one text variable, as ResolveText() does, but leave any variables in its value alone.
+     *
+     * @param aToken is the variable without the ${}; replaced with its value.
+     * @return true if the variable is known.
+     */
+    bool ResolveSingleTextVar( wxString* aToken, const SCH_SHEET_PATH* aPath, int aDepth,
+                               const wxString& aVariantName ) const;
+
+    /**
      * Append autocomplete tokens for this item's custom properties.
      *
      * Property names are referenced as ${PROPERTY.<name>}; spaces are encoded as underscores.

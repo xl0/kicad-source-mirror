@@ -1215,7 +1215,7 @@ EDA_ANGLE PADSTACK::DefaultThermalSpokeAngleForShape( PCB_LAYER_ID aLayer ) cons
 }
 
 
-EDA_ANGLE PADSTACK::ThermalSpokeAngle( PCB_LAYER_ID aLayer ) const
+const EDA_ANGLE PADSTACK::ThermalSpokeAngle( PCB_LAYER_ID aLayer ) const
 {
     if( CopperLayer( aLayer ).thermal_spoke_angle.has_value() )
         return CopperLayer( aLayer ).thermal_spoke_angle.value().GetAngle();

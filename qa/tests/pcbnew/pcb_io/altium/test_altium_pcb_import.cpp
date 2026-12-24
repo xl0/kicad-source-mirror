@@ -45,6 +45,7 @@
 #include <core/utf8.h>
 #include <eda_text.h>
 #include <embedded_files.h>
+#include <io/altium/altium_project_variants.h>
 #include <ki_exception.h>
 #include <netinfo.h>
 #include <netclass.h>
@@ -128,6 +129,41 @@ static std::unique_ptr<char[]> makeComponentBodyRecord( const std::string& aProp
 }
 
 
+/**
+ * Build the smallest Pads6 record that parses: an unnamed, unplated, simple pad of size 0 without
+ * a hole. Tests set the fields they need on the parsed pad.
+ */
+static APAD6 makePad()
+{
+    const uint32_t       geometrySize = 110;
+    std::vector<uint8_t> record = { static_cast<uint8_t>( ALTIUM_RECORD::PAD ) };
+
+    auto appendSubrecord =
+            [&]( uint32_t aSize )
+            {
+                const uint8_t* size = reinterpret_cast<const uint8_t*>( &aSize );
+
+                record.insert( record.end(), size, size + sizeof( aSize ) );
+                record.insert( record.end(), aSize, 0 );
+            };
+
+    appendSubrecord( 1 ); // name
+    appendSubrecord( 0 );
+    appendSubrecord( 0 );
+    appendSubrecord( 0 );
+    appendSubrecord( geometrySize );
+    record[record.size() - geometrySize] = static_cast<uint8_t>( ALTIUM_LAYER::MULTI_LAYER );
+    appendSubrecord( 0 ); // size and shape
+
+    std::unique_ptr<char[]> content = std::make_unique<char[]>( record.size() );
+    std::memcpy( content.get(), record.data(), record.size() );
+
+    ALTIUM_BINARY_PARSER reader( content, record.size() );
+
+    return APAD6( reader );
+}
+
+
 struct ALTIUM_PCB_IMPORT_FIXTURE
 {
     ALTIUM_PCB_IMPORT_FIXTURE() = default;
@@ -148,6 +184,13 @@ struct ALTIUM_PCB_IMPORT_FIXTURE
     {
         aImporter.m_altiumToKicadNetcodes = { NETINFO_LIST::UNCONNECTED };
         aImporter.ConvertArcs6ToBoardItemOnLayer( aArc, aLayer );
+    }
+
+    static PAD* convertPad( ALTIUM_PCB& aImporter, FOOTPRINT& aFootprint, const APAD6& aPad )
+    {
+        aImporter.m_altiumToKicadNetcodes = { NETINFO_LIST::UNCONNECTED };
+        aImporter.ConvertPads6ToFootprintItem( &aFootprint, aPad );
+        return aFootprint.Pads().back();
     }
 
     static std::vector<const ZONE*> collectRuleAreas( const BOARD& aBoard )
@@ -1480,6 +1523,79 @@ BOOST_AUTO_TEST_CASE( SlotDrillDimensionsSurviveUnsupportedRotation )
 
 
 /**
+ * A hole without a land has a pad size of 0 in Altium. It has to become a pad of the size of its
+ * hole, as KiCad does not accept pads without a size, with the same solder mask opening.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26203
+ */
+BOOST_AUTO_TEST_CASE( HoleWithoutLandGetsTheSizeOfItsHole )
+{
+    BOARD                 board;
+    FOOTPRINT             footprint( &board );
+    LAYER_MAPPING_HANDLER layerMappingHandler;
+    ALTIUM_PCB            importer( &board, nullptr, layerMappingHandler );
+
+    const int hole = pcbIUScale.mmToIU( 1.5 );
+    const int slot = pcbIUScale.mmToIU( 3 );
+
+    // The values of the issue: a mask opening of 1.6 mm around a hole of 1.5 mm
+    APAD6 elem = makePad();
+    elem.holesize = hole;
+    elem.topshape = ALTIUM_PAD_SHAPE::CIRCLE;
+    elem.soldermaskexpansionmode = ALTIUM_MODE::MANUAL;
+    elem.soldermaskexpansionmanual = pcbIUScale.mmToIU( 0.8 );
+
+    PAD* pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK( pad->GetAttribute() == PAD_ATTRIB::NPTH );
+    BOOST_CHECK( pad->GetShape( PADSTACK::ALL_LAYERS ) == PAD_SHAPE::CIRCLE );
+    BOOST_CHECK_EQUAL( pad->GetSize( PADSTACK::ALL_LAYERS ), VECTOR2I( hole, hole ) );
+    BOOST_CHECK_EQUAL( pad->GetDrillSize(), VECTOR2I( hole, hole ) );
+    BOOST_CHECK_EQUAL( pad->GetLocalSolderMaskMargin().value_or( -1 ), pcbIUScale.mmToIU( 0.05 ) );
+
+    // An opening smaller than the hole ends at the hole
+    elem.soldermaskexpansionmanual = pcbIUScale.mmToIU( 0.1 );
+    pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK_EQUAL( pad->GetLocalSolderMaskMargin().value_or( -1 ), 0 );
+
+    // The corners of a rectangle would be copper outside the hole
+    elem.topshape = ALTIUM_PAD_SHAPE::RECT;
+    pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK( pad->GetShape( PADSTACK::ALL_LAYERS ) == PAD_SHAPE::CIRCLE );
+    BOOST_CHECK( pad->IsNPTHWithNoCopper() );
+
+    // Slot
+    elem.sizeAndShape = std::make_unique<APAD6_SIZE_AND_SHAPE>();
+    elem.sizeAndShape->holeshape = ALTIUM_PAD_HOLE_SHAPE::SLOT;
+    elem.sizeAndShape->slotsize = slot;
+    elem.sizeAndShape->slotrotation = 90.0;
+    pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK( pad->GetShape( PADSTACK::ALL_LAYERS ) == PAD_SHAPE::OVAL );
+    BOOST_CHECK_EQUAL( pad->GetSize( PADSTACK::ALL_LAYERS ), VECTOR2I( hole, slot ) );
+    BOOST_CHECK_EQUAL( pad->GetDrillSize(), VECTOR2I( hole, slot ) );
+    BOOST_CHECK( pad->IsNPTHWithNoCopper() );
+
+    // Only the inner layers lack a land: the outer ones and the mask stay as they are
+    const VECTOR2I land( pcbIUScale.mmToIU( 2.5 ), pcbIUScale.mmToIU( 2.5 ) );
+
+    elem.sizeAndShape.reset();
+    elem.plated = true;
+    elem.padmode = ALTIUM_PAD_MODE::TOP_MIDDLE_BOTTOM;
+    elem.topshape = elem.midshape = elem.botshape = ALTIUM_PAD_SHAPE::CIRCLE;
+    elem.topsize = elem.botsize = land;
+    pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK_EQUAL( pad->GetSize( F_Cu ), land );
+    BOOST_CHECK_EQUAL( pad->GetSize( PADSTACK::INNER_LAYERS ), VECTOR2I( hole, hole ) );
+    BOOST_CHECK_EQUAL( pad->GetSize( B_Cu ), land );
+    BOOST_CHECK_EQUAL( pad->GetLocalSolderMaskMargin().value_or( -1 ), pcbIUScale.mmToIU( 0.1 ) );
+}
+
+
+/**
  * Verify that the dielectric loss tangent is imported from the modern Altium physical stackup
  * (LAYER_V8_/V9_STACK_LAYER keys). The legacy LAYER<n> records used to build the stackup do not
  * carry the loss tangent, so it must be backfilled from the modern keys.
@@ -2340,6 +2456,34 @@ BOOST_AUTO_TEST_CASE( BodyTwoDRotationFollowsBoardSide )
             BOOST_CHECK_SMALL( footprint->Models().front().m_Rotation.z, 1e-9 );
         }
     }
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26132
+// Footprint paths are built from the Altium unique ids that the schematic importer uses for its uuids
+// (Issue26132_SymbolPathsFollowAltiumIds in the schematic importer's tests)
+BOOST_AUTO_TEST_CASE( Issue26132_FootprintPathsFollowSchematic )
+{
+    auto check = [&]( const std::string& aFile, const wxString& aRef, const std::vector<wxString>& aUniqueIds )
+    {
+        std::unique_ptr<BOARD> board =
+                m_altiumPlugin.LoadBoard( KI_TEST::GetPcbnewTestDataDir() + "plugins/altium/" + aFile, nullptr );
+        BOOST_REQUIRE( board );
+
+        FOOTPRINT* footprint = board->FindFootprintByReference( aRef );
+        BOOST_REQUIRE( footprint );
+
+        KIID_PATH expected;
+
+        for( const wxString& uniqueId : aUniqueIds )
+            expected.push_back( AltiumUniqueIdToKiid( uniqueId ) );
+
+        BOOST_CHECK_EQUAL( footprint->GetPath().AsString(), expected.AsString() );
+    };
+
+    // on a top-level sheet, and below a sheet symbol
+    check( "eDP_adapter_dvt1_source/eDP_adapter_dvt1.PcbDoc", wxT( "C13P" ), { wxT( "RKDRJMCU" ) } );
+    check( "wrs_low_jitter/mini_backplane.PcbDoc", wxT( "C73_SFP_DP0" ), { wxT( "PYBCEMXU" ), wxT( "BHYKMQUE" ) } );
 }
 
 

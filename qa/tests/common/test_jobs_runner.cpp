@@ -24,9 +24,11 @@
 #include <common.h>
 #include <gestfich.h>
 #include <jobs/job_special_execute.h>
+#include <jobs_runner.h>
 #include <paths.h>
 #include <project.h>
 #include <settings/settings_manager.h>
+#include <title_block.h>
 
 #include <wx/process.h>
 #include <wx/txtstrm.h>
@@ -362,6 +364,30 @@ BOOST_AUTO_TEST_CASE( ExecuteBuiltinVariables )
                                      base + sep + wxS( "renamed.kicad_pcb" ) ) );
         pcb = ExpandExecuteCommand( wxS( "${KICAD_PROJECT_PCB}" ), &prj );
         BOOST_CHECK( wxFileName( pcb ).SameAs( wxFileName( base + sep + wxS( "renamed.kicad_pcb" ) ) ) );
+
+        // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26108
+        // Title block variables expand once there is a title block, a project variable still wins
+        TITLE_BLOCK titleBlock;
+        titleBlock.SetRevision( wxS( "1.00" ) );
+        titleBlock.SetComment( 0, wxS( "block" ) );
+
+        cmd = wxS( "${REVISION}|$(REVISION)|${COMMENT1}|${COMPANY}|" );
+        BOOST_CHECK_EQUAL( ExpandExecuteCommand( cmd, &prj ), cmd );
+        BOOST_CHECK_EQUAL( ExpandExecuteCommand( cmd, &prj, &titleBlock ), wxS( "1.00|1.00|block||" ) );
+
+        // The title block is only asked for where it is used
+        JOB_SPECIAL_EXECUTE job;
+        job.m_command = wxS( "echo ${PROJECTNAME}" );
+        BOOST_CHECK( !JOBS_RUNNER::GetTitleBlockFace( job, &prj ) );
+
+        job.m_command = cmd;
+        BOOST_CHECK( JOBS_RUNNER::GetTitleBlockFace( job, &prj ) == KIWAY::FACE_SCH );
+
+        prj.GetTextVars()[wxS( "REVISION" )] = wxS( "project" );
+        BOOST_CHECK_EQUAL( ExpandExecuteCommand( wxS( "${REVISION}" ), &prj, &titleBlock ), wxS( "project" ) );
+
+        job.m_command = wxS( "echo ${REVISION}" );
+        BOOST_CHECK( !JOBS_RUNNER::GetTitleBlockFace( job, &prj ) );
 
         mgr.UnloadProject( &prj, false );
     }

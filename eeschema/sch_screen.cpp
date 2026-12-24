@@ -685,6 +685,80 @@ SPIN_STYLE SCH_SCREEN::GetLabelOrientationForPoint( const VECTOR2I&       aPosit
 }
 
 
+SPIN_STYLE SCH_SCREEN::GetConvertedLabelOrientation( const SCH_LABEL_BASE& aLabel, KICAD_T aNewType ) const
+{
+    auto hangsOffWire =
+            []( KICAD_T aType )
+            {
+                return aType == SCH_GLOBAL_LABEL_T || aType == SCH_HIER_LABEL_T;
+            };
+
+    SPIN_STYLE spin = aLabel.GetSpinStyle();
+    bool       toHanging = aLabel.Type() == SCH_LABEL_T && hangsOffWire( aNewType );
+    bool       toLocal = hangsOffWire( aLabel.Type() ) && aNewType == SCH_LABEL_T;
+
+    if( !toHanging && !toLocal )
+        return spin;
+
+    VECTOR2I textDir;
+
+    switch( spin )
+    {
+    case SPIN_STYLE::LEFT:   textDir = VECTOR2I( -1, 0 ); break;
+    case SPIN_STYLE::UP:     textDir = VECTOR2I( 0, -1 ); break;
+    case SPIN_STYLE::RIGHT:  textDir = VECTOR2I( 1, 0 );  break;
+    case SPIN_STYLE::BOTTOM: textDir = VECTOR2I( 0, 1 );  break;
+    }
+
+    // How far a straight run of wires or buses, possibly split by junctions, extends from the label
+    auto wireLength =
+            [&]( const VECTOR2I& aDir )
+            {
+                VECTOR2I end = aLabel.GetPosition();
+                bool     extended = true;
+
+                while( extended )
+                {
+                    extended = false;
+
+                    for( SCH_ITEM* item : Items().Overlapping( SCH_LINE_T, end ) )
+                    {
+                        SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+                        if( !line->IsWire() && !line->IsBus() )
+                            continue;
+
+                        VECTOR2I a = line->GetStartPoint() - end;
+                        VECTOR2I b = line->GetEndPoint() - end;
+
+                        if( a.Dot( aDir ) > b.Dot( aDir ) )
+                            std::swap( a, b );
+
+                        if( a.Cross( aDir ) == 0 && b.Cross( aDir ) == 0 && a.Dot( aDir ) <= 0 && b.Dot( aDir ) > 0 )
+                        {
+                            end += b;
+                            extended = true;
+                            break;
+                        }
+                    }
+                }
+
+                return ( end - aLabel.GetPosition() ).EuclideanNorm();
+            };
+
+    double alongText = wireLength( textDir );
+    double behindText = wireLength( -textDir );
+    bool   reverse;
+
+    if( toHanging )
+        reverse = alongText > 0 && behindText == 0;
+    else
+        reverse = alongText == 0 && behindText >= aLabel.GetTextBox( nullptr ).GetWidth();
+
+    return reverse ? spin.MirrorX().MirrorY() : spin;
+}
+
+
 bool SCH_SCREEN::IsTerminalPoint( const VECTOR2I& aPosition, int aLayer ) const
 {
     wxCHECK_MSG( aLayer == LAYER_NOTES || aLayer == LAYER_BUS || aLayer == LAYER_WIRE, false,

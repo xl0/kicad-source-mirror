@@ -17,6 +17,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <advanced_config.h>
+#include <common.h>
 #include <font/font.h>
 #include <embedded_files.h>
 #include <kiway.h>
@@ -41,6 +43,7 @@
 #include "widgets/grid_text_helpers.h"
 #include <wx/settings.h>
 #include <string_utils.h>
+#include <text_eval/text_eval_wrapper.h>
 #include <widgets/grid_combobox.h>
 #include <pgm_base.h>
 #include <project_sch.h>
@@ -161,6 +164,62 @@ std::vector<SCH_FIELD> GetSheetFieldsForEditing( const SCH_SHEET& aSheet )
                       } );
 
     return fields;
+}
+
+
+wxString ResolveFieldUrl( const std::vector<SCH_FIELD>& aFields, const SCH_FIELD& aField, const wxString& aUrl,
+                          int aDepth )
+{
+    std::function<bool( wxString* )> resolver =
+            [&]( wxString* token ) -> bool
+            {
+                // Same name matching as in the ResolveTextVar() of the parents
+                const EDA_ITEM* parent = aField.GetParent();
+                const bool      caseSensitive = !parent || !parent->IsType( { SCH_SYMBOL_T, LIB_SYMBOL_T } );
+
+                for( const SCH_FIELD& field : aFields )
+                {
+                    // The shown reference also depends on the unit and sheet; leave it to the parent
+                    if( field.GetId() == FIELD_T::REFERENCE )
+                        continue;
+
+                    wxString name = field.IsMandatory() ? field.GetUntranslatedName().Upper() : field.GetName();
+
+                    if( token->IsSameAs( name, caseSensitive ) )
+                    {
+                        if( aDepth >= ADVANCED_CFG::GetCfg().m_ResolveTextRecursionDepth )
+                            return false;
+
+                        *token = ResolveFieldUrl( aFields, field, UnescapeString( field.GetText() ), aDepth + 1 );
+                        return true;
+                    }
+                }
+
+                SCHEMATIC* schematic = aField.Schematic();
+                wxString   value = *token;
+
+                if( !aField.ResolveSingleTextVar( &value, schematic ? &schematic->CurrentSheet() : nullptr, aDepth,
+                                                  schematic ? schematic->GetCurrentVariant() : wxString() ) )
+                {
+                    return false;
+                }
+
+                // The value may refer to the edited fields, and its backslashes are path separators, too
+                FinalizeTextVarExpansion( value, INTERNAL );
+
+                if( aDepth < ADVANCED_CFG::GetCfg().m_ResolveTextRecursionDepth )
+                    value = ResolveFieldUrl( aFields, aField, value, aDepth + 1 );
+
+                *token = value;
+                return true;
+            };
+
+    wxString url = ExpandTextVars( aUrl, &resolver, FOR_URI );
+
+    if( url.Contains( wxT( "@{" ) ) )
+        url = EXPRESSION_EVALUATOR().Evaluate( url );
+
+    return url;
 }
 
 
@@ -312,7 +371,25 @@ void FIELDS_GRID_TABLE::initGrid( WX_GRID* aGrid )
 
     m_urlAttr = new wxGridCellAttr;
     SEARCH_STACK* prjSearchStack = PROJECT_SCH::SchSearchS( &m_frame->Prj() );
-    GRID_CELL_URL_EDITOR* urlEditor = new GRID_CELL_URL_EDITOR( m_dialog, prjSearchStack, m_filesStack );
+    GRID_CELL_URL_EDITOR* urlEditor = new GRID_CELL_URL_EDITOR(
+            m_dialog, prjSearchStack,
+            [this, filesStack = m_filesStack]( int aRow )
+            {
+                std::vector<EMBEDDED_FILES*> embedTargets;
+
+                if( !filesStack.empty() )
+                    embedTargets.push_back( filesStack.back() );
+
+                GRID_CELL_URL_EDITOR_CONTEXT context = MakeGridCellUrlEditorContext( embedTargets, filesStack );
+
+                context.m_urlResolver =
+                        [this, aRow]( const wxString& aUrl )
+                        {
+                            return ResolveUrl( aRow, aUrl );
+                        };
+
+                return context;
+            } );
     urlEditor->SetValidator( m_urlValidator );
     m_urlAttr->SetEditor( urlEditor );
 
@@ -1302,7 +1379,9 @@ void FIELDS_GRID_TRICKS::doPopupSelection( wxCommandEvent& event )
     }
     else if (event.GetId() == MYID_SHOW_DATASHEET )
     {
-        wxString datasheet_uri = m_grid->GetCellValue( getFieldRow( FIELD_T::DATASHEET ), FDC_VALUE );
+        int      row = getFieldRow( FIELD_T::DATASHEET );
+        wxString datasheet_uri = static_cast<FIELDS_GRID_TABLE*>( m_grid->GetTable() )
+                                         ->ResolveUrl( row, m_grid->GetCellValue( row, FDC_VALUE ) );
 
         GetAssociatedDocument( m_dlg, datasheet_uri, &m_dlg->Prj(), PROJECT_SCH::SchSearchS( &m_dlg->Prj() ),
                                m_filesStack );

@@ -3226,16 +3226,16 @@ bool SCH_SYMBOL::ResolveTextVar( const SCH_SHEET_PATH* aPath, wxString* token, c
     {
         wxString fieldName = field.IsMandatory() ? field.GetUntranslatedName() : field.GetName();
 
-        wxString textToken = field.GetText();
-        textToken.Replace( " ", wxEmptyString );
-        wxString tokenString = "${" + fieldName + "}";
-
-        // If the field data is just a reference to the field, don't resolve
-        if( textToken.IsSameAs( tokenString, false ) )
-            return true;
-
         if( token->IsSameAs( fieldName, false ) )
         {
+            wxString textToken = field.GetText();
+            textToken.Replace( " ", wxEmptyString );
+            wxString tokenString = "${" + fieldName + "}";
+
+            // If the field data is just a reference to the field, don't resolve
+            if( textToken.IsSameAs( tokenString, false ) )
+                return true;
+
             if( field.GetId() == FIELD_T::REFERENCE )
                 *token = GetRef( aPath, true );
             else

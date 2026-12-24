@@ -2617,6 +2617,7 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
     wxString   msg;
     std::unordered_set<wxString> sheetPaths;
     std::unordered_set<FOOTPRINT*> usedFootprints;
+    std::unordered_set<FOOTPRINT*> droppedVariantFootprints;
 
     m_errorCount = 0;
     m_warningCount = 0;
@@ -2812,6 +2813,20 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
         else if( !matchingFootprints.empty() )
             baseFootprint = matchingFootprints.front();
 
+        // With the symbol's own footprint on the board, the others which variants have put there (marked
+        // DNP, or still with variant data) and which nothing in the schematic selects now are left over.
+        if( hasBaseFpid && baseFootprint )
+        {
+            for( FOOTPRINT* footprint : matchingFootprints )
+            {
+                if( ( footprint->IsDNP() || !footprint->GetVariants().empty() )
+                    && !isExpectedFpid( footprint->GetFPID() ) )
+                {
+                    droppedVariantFootprints.insert( footprint );
+                }
+            }
+        }
+
         if( !baseFootprint && m_replaceFootprints && !matchingFootprints.empty() )
         {
             FOOTPRINT* replaceCandidate = nullptr;
@@ -2949,7 +2964,7 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
                 }
                 else
                 {
-                    matched = true;
+                    matched = !m_deleteUnusedFootprints || !droppedVariantFootprints.count( footprint );
                 }
             }
         }

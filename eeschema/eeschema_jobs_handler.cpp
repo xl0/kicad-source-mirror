@@ -3524,6 +3524,19 @@ int EESCHEMA_JOBS_HANDLER::RunMerge( KICAD_DIFF::DOC_KIND aKind, const wxString&
 }
 
 
+std::optional<TITLE_BLOCK> EESCHEMA_JOBS_HANDLER::GetProjectTitleBlock( REPORTER* aReporter )
+{
+    SCOPED_SET_RESET<REPORTER*> reporterGuard( m_reporter, aReporter ? aReporter : m_reporter );
+
+    SCHEMATIC* sch = getSchematic( wxEmptyString );
+
+    if( !sch )
+        return std::nullopt;
+
+    return sch->RootScreen()->GetTitleBlock();
+}
+
+
 int EESCHEMA_JOBS_HANDLER::runSchMerge( const wxString& aAncestor, const wxString& aOurs,
                                         const wxString& aTheirs, const wxString& aOutput,
                                         bool aInteractive )

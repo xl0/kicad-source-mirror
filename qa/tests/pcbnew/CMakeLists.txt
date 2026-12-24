@@ -34,6 +34,7 @@ set( QA_PCBNEW_SRCS
     test_bbox_3d.cpp
     test_creepage_groove_order.cpp
     test_3d_viewer_layer_presets.cpp
+    test_align_distribute_tool.cpp
     test_array_pad_name_provider.cpp
     test_barcode_load_save.cpp
     test_extruded_body_load_save.cpp
@@ -193,6 +194,7 @@ set( QA_PCBNEW_SRCS
     test_pns_end_on_other_layer.cpp
     test_pns_via_on_via.cpp
     test_pns_diff_pair_gap.cpp
+    test_pns_diff_pair_finish.cpp
     test_pns_rule_sizes.cpp
     test_variant.cpp
     test_text_variable_resolution.cpp
@@ -287,6 +289,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_hole_to_hole_npth_slot_issue24541.cpp
     drc/test_drc_npth_slot_clearance_issue24799.cpp
     drc/test_drc_issue24264.cpp
+    drc/test_drc_exclusion_severity.cpp
     drc/test_drc_issue23868.cpp
     drc/test_drc_issue24211.cpp
     drc/test_drc_physical_clearance.cpp

@@ -26,6 +26,7 @@
 #include <project.h>
 #include <env_vars.h>
 #include <common.h>
+#include <core/kicad_algo.h>
 #include <widgets/ui_common.h>
 #include <wx/regex.h>
 
@@ -67,6 +68,9 @@ DIALOG_EXECUTECOMMAND_JOB_SETTINGS::DIALOG_EXECUTECOMMAND_JOB_SETTINGS( wxWindow
                             tokens->Add( OUTPUT_TMP_PATH_VAR_NAME );
 
                             for( const auto& [name, text] : GetExecuteBuiltinVariableHelp() )
+                                tokens->Add( name );
+
+                            for( const wxString& name : GetTitleBlockVariableNames() )
                                 tokens->Add( name );
 
                             if( m_project )
@@ -238,6 +242,9 @@ void DIALOG_EXECUTECOMMAND_JOB_SETTINGS::populateEnvironReadOnlyTable()
     for( const auto& [name, text] : GetExecuteBuiltinVariableHelp() )
         unique.insert( name );
 
+    const std::vector<wxString>& titleBlockNames = GetTitleBlockVariableNames();
+    unique.insert( titleBlockNames.begin(), titleBlockNames.end() );
+
     for( const wxString& evName : unique )
     {
         int row = m_path_subs_grid->GetNumberRows();
@@ -246,21 +253,19 @@ void DIALOG_EXECUTECOMMAND_JOB_SETTINGS::populateEnvironReadOnlyTable()
         m_path_subs_grid->SetCellValue( row, 0, wxT( "${" ) + evName + wxT( "}" ) );
         m_path_subs_grid->SetCellEditor( row, 0, new GRID_CELL_READONLY_TEXT_EDITOR() );
 
-        wxString evValue;
+        // resolve the same way the job runner will
+        wxString token = wxT( "${" ) + evName + wxT( "}" );
+        wxString evValue = ExpandExecuteCommand( token, m_project );
 
-        if( evName.IsSameAs( OUTPUT_TMP_PATH_VAR_NAME ) )
+        if( evName.IsSameAs( OUTPUT_TMP_PATH_VAR_NAME )
+            || ( evValue == token && alg::contains( titleBlockNames, evName ) ) )
         {
             evValue = _( "<value set at runtime>" );
             m_path_subs_grid->SetCellFont( row, 1, m_path_subs_grid->GetCellFont( row, 1 ).Italic() );
         }
-        else
+        else if( evValue == token )
         {
-            // resolve the same way the job runner will
-            wxString token = wxT( "${" ) + evName + wxT( "}" );
-            evValue = ExpandExecuteCommand( token, m_project );
-
-            if( evValue == token )
-                evValue = wxEmptyString;
+            evValue = wxEmptyString;
         }
 
         m_path_subs_grid->SetCellValue( row, 1, evValue );
