@@ -2959,7 +2959,7 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
             SCH_LINE* line = static_cast<SCH_LINE*>( test );
 
             // Align to grid takes a corner to the grid together with its label
-            if( m_inMoveTool && LineEndStaysInDrag( m_frame->GetScreen(), line, aPoint, aSelectedItem ) )
+            if( ( m_inMoveTool || m_screen ) && LineEndStaysInDrag( screen(), line, aPoint, aSelectedItem ) )
             {
                 if( !newWire )
                 {
