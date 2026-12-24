@@ -34,6 +34,7 @@
 #include <settings/settings_manager.h>
 
 #include <sch_junction.h>
+#include <sch_label.h>
 #include <sch_line.h>
 #include <sch_pin.h>
 #include <sch_screen.h>
@@ -204,6 +205,55 @@ BOOST_AUTO_TEST_CASE( DragKeepsNets )
             BOOST_CHECK_GT( dragged, 0 );
         }
     }
+}
+
+
+BOOST_AUTO_TEST_CASE( LabelIsDraggedOffCorner )
+{
+    Load( wxS( "issue12505" ) );
+
+    // Off the sheet, where nothing else is
+    const int      mm = schIUScale.mmToIU( 1.27 );
+    const VECTOR2I left( 1000 * mm, 1000 * mm );
+    const VECTOR2I corner = left + VECTOR2I( 8 * mm, 0 );
+    const VECTOR2I below = corner + VECTOR2I( 0, 8 * mm );
+    const VECTOR2I offset( 4 * mm, -4 * mm );
+
+    commands::CreateItems create;
+    SCH_LINE              first( left, LAYER_WIRE );
+    SCH_LINE              second( corner, LAYER_WIRE );
+    SCH_LABEL             label( corner, wxS( "CORNER" ) );
+    first.SetEndPoint( corner );
+    second.SetEndPoint( below );
+    first.Serialize( *create.add_items() );
+    second.Serialize( *create.add_items() );
+    label.Serialize( *create.add_items() );
+
+    BOOST_REQUIRE( Send<commands::CreateItemsResponse>( create ) );
+
+    HANDLER_RESULT<sch::MoveItemsResponse> response = Move( &label, offset );
+    BOOST_REQUIRE( response );
+    BOOST_CHECK_EQUAL( response->status(), sch::MS_OK );
+    BOOST_CHECK_EQUAL( response->net_changes_size(), 0 );
+    BOOST_CHECK_EQUAL( JunctionsAt( corner ), 1 );
+
+    m_schematic->RebuildConnectivity();
+
+    SCH_SHEET_PATH root = m_schematic->Hierarchy()[0];
+    SCH_ITEM*      movedLabel = m_schematic->ResolveItem( label.m_Uuid, nullptr, true );
+    SCH_LINE*      firstWire = dynamic_cast<SCH_LINE*>( m_schematic->ResolveItem( first.m_Uuid, nullptr, true ) );
+    SCH_LINE*      secondWire = dynamic_cast<SCH_LINE*>( m_schematic->ResolveItem( second.m_Uuid, nullptr, true ) );
+
+    BOOST_REQUIRE( movedLabel && firstWire && secondWire );
+    BOOST_CHECK( movedLabel->GetPosition() == corner + offset );
+    BOOST_CHECK( firstWire->GetStartPoint() == left && firstWire->GetEndPoint() == corner );
+    BOOST_CHECK( secondWire->GetStartPoint() == corner && secondWire->GetEndPoint() == below );
+
+    const wxString net = movedLabel->GetConnectionName( &root ).value_or( wxS( "" ) );
+    BOOST_CHECK( net.EndsWith( wxS( "CORNER" ) ) );
+
+    for( SCH_LINE* wire : { firstWire, secondWire } )
+        BOOST_CHECK_EQUAL( wire->GetConnectionName( &root ).value_or( wxS( "" ) ), net );
 }
 
 
