@@ -40,10 +40,10 @@ void CREEPAGE_ENGINE::populateBoardEdgeGraph( CREEPAGE_GRAPH& aGraph, SHAPE_POLY
 {
     aGraph.m_minGrooveWidth = m_minGrooveWidth;
 
-    // Subtract NPTH holes from the outline so paths through slot interiors are rejected (#24286)
-    bool hasOutline = m_board.GetBoardPolygonOutlines( aOutline, false, nullptr, false, true );
+    std::set<const BOARD_ITEM*> openEdges;
+    bool                        hasOutline = BuildCreepageBoardOutline( m_board, aOutline, openEdges );
 
-    BuildCreepageBoardEdges( m_board, aGraph.m_boardEdge, aGraph.m_ownedBoardEdges, nullptr );
+    BuildCreepageBoardEdges( m_board, aGraph.m_boardEdge, aGraph.m_ownedBoardEdges, &openEdges );
     aGraph.m_boardOutline = hasOutline ? &aOutline : nullptr;
 
     aGraph.TransformEdgeToCreepShapes();

@@ -62,6 +62,16 @@ extern bool SegmentIntersectsBoard( const VECTOR2I& aP1, const VECTOR2I& aP2,
 
 
 /**
+ * Build the board outline used to validate creepage paths, with NPTH holes subtracted.
+ *
+ * Edge.Cuts shapes which form no closed contour are left out and returned in aOpenEdges.
+ *
+ * @return false if there is no usable outline.
+ */
+bool BuildCreepageBoardOutline( BOARD& aBoard, SHAPE_POLY_SET& aOutline, std::set<const BOARD_ITEM*>& aOpenEdges );
+
+
+/**
  * Collect the board-edge items used by the creepage graph.
  *
  * Gathers Edge.Cuts drawings (flattening Bezier curves to owned segments) and NPTH pad holes
