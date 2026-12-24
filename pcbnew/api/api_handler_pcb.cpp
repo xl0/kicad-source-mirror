@@ -869,6 +869,9 @@ HANDLER_RESULT<BoardEnabledLayersResponse> API_HANDLER_PCB::handleSetBoardEnable
     board->SetEnabledLayers( enabled );
     board->SetVisibleLayers( board->GetVisibleLayers() | changedLayers );
 
+    if( BOARD_DESIGN_SETTINGS& settings = board->GetDesignSettings(); settings.m_HasStackup )
+        settings.GetStackupDescriptor().SynchronizeWithBoard( &settings );
+
     LSEQ removedLayers;
 
     for( PCB_LAYER_ID layer_id : previousEnabled )
@@ -941,10 +944,14 @@ API_HANDLER_PCB::handleUpdateBoardStackup( const HANDLER_CONTEXT<UpdateBoardStac
         return tl::unexpected( error );
     }
 
-    // Silk, mask and paste layers the message leaves out keep their entries: dropped, the layers would be
-    // disabled and everything on them deleted. Above the first copper layer or below the last, as now.
+    // The entries as the client was sent them
+    BOARD_STACKUP current = board()->GetStackupOrDefault();
+    current.SynchronizeWithBoard( &board()->GetDesignSettings() );
+
+    // Silk, mask and paste layers the message leaves out keep their entries, each at its place: dropped, the
+    // layers would be disabled and everything on them deleted.
+    std::set<PCB_LAYER_ID> sent;
     {
-        std::set<PCB_LAYER_ID> sent;
 
         for( const BOARD_STACKUP_ITEM* item : newStackup.GetList() )
         {
@@ -952,32 +959,33 @@ API_HANDLER_PCB::handleUpdateBoardStackup( const HANDLER_CONTEXT<UpdateBoardStac
                 sent.insert( item->GetBrdLayerId() );
         }
 
-        std::vector<BOARD_STACKUP_ITEM*> top, given, bottom;
-        bool                             aboveCopper = true;
+        std::vector<BOARD_STACKUP_ITEM*> list;
 
-        for( const BOARD_STACKUP_ITEM* item : board()->GetDesignSettings().GetStackupDescriptor().GetList() )
+        for( const BOARD_STACKUP_ITEM* item : newStackup.GetList() )
+            list.push_back( new BOARD_STACKUP_ITEM( *item ) );
+
+        // From the bottom up, so that the layer below is there already. Copper is always sent.
+        PCB_LAYER_ID below = UNDEFINED_LAYER;
+
+        for( const BOARD_STACKUP_ITEM* item : current.GetList() | std::views::reverse )
         {
-            if( item->GetType() == BS_ITEM_TYPE_COPPER )
-                aboveCopper = false;
-            else if( ( item->GetType() == BS_ITEM_TYPE_SILKSCREEN || item->GetType() == BS_ITEM_TYPE_SOLDERMASK
-                       || item->GetType() == BS_ITEM_TYPE_SOLDERPASTE )
-                     && !sent.contains( item->GetBrdLayerId() ) )
-                ( aboveCopper ? top : bottom ).push_back( new BOARD_STACKUP_ITEM( *item ) );
-        }
+            const bool kept = item->GetType() == BS_ITEM_TYPE_SILKSCREEN || item->GetType() == BS_ITEM_TYPE_SOLDERMASK
+                              || item->GetType() == BS_ITEM_TYPE_SOLDERPASTE;
 
-        if( !top.empty() || !bottom.empty() )
-        {
-            for( const BOARD_STACKUP_ITEM* item : newStackup.GetList() )
-                given.push_back( new BOARD_STACKUP_ITEM( *item ) );
-
-            newStackup.RemoveAll();
-
-            for( std::vector<BOARD_STACKUP_ITEM*>* part : { &top, &given, &bottom } )
+            if( kept && !sent.contains( item->GetBrdLayerId() ) )
             {
-                for( BOARD_STACKUP_ITEM* item : *part )
-                    newStackup.Add( item );
+                auto it = std::ranges::find( list, below, &BOARD_STACKUP_ITEM::GetBrdLayerId );
+                list.insert( below == UNDEFINED_LAYER ? list.end() : it, new BOARD_STACKUP_ITEM( *item ) );
             }
+
+            if( kept || item->GetBrdLayerId() == B_Cu || item->GetBrdLayerId() == F_Cu )
+                below = item->GetBrdLayerId();
         }
+
+        newStackup.RemoveAll();
+
+        for( BOARD_STACKUP_ITEM* item : list )
+            newStackup.Add( item );
     }
 
     // Replace physical layers with the ones from the newStackup while keeping layers like Edge.Cuts.
@@ -1009,7 +1017,7 @@ API_HANDLER_PCB::handleUpdateBoardStackup( const HANDLER_CONTEXT<UpdateBoardStac
 
     for( const BOARD_STACKUP_ITEM* item : newStackup.GetList() )
     {
-        if( !item->IsEnabled() || item->GetType() == BS_ITEM_TYPE_DIELECTRIC )
+        if( !item->IsEnabled() || !sent.contains( item->GetBrdLayerId() ) )
             continue;
 
         // SetLayerName() restores the default name when called with an empty name
@@ -1032,15 +1040,44 @@ API_HANDLER_PCB::handleUpdateBoardStackup( const HANDLER_CONTEXT<UpdateBoardStac
         }
     }
 
+    if( !aCtx.Request.delete_items() )
+    {
+        for( PCB_LAYER_ID layer : LSET( board()->GetEnabledLayers() & ~enabled ) )
+        {
+            if( board()->HasItemsOnLayer( layer ) )
+            {
+                ApiResponseStatus error;
+                error.set_status( ApiStatusCode::AS_BAD_REQUEST );
+                error.set_error_message( fmt::format( "the stackup has no layer {}, which has items on it; set "
+                                                      "delete_items to delete them",
+                                                      board()->GetLayerName( layer ).ToStdString() ) );
+                return tl::unexpected( error );
+            }
+        }
+    }
+
     newStackup.RemoveDisabledLayers();
     const int thickness = newStackup.BuildBoardThicknessFromStackup();
 
     // The board's thickness follows its layers, as Board Setup sets it, but only when they change: a
     // stackup sent back as read leaves the board as it was
     STRING_FORMATTER before, after;
-    board()->GetDesignSettings().GetStackupDescriptor().FormatBoardStackup( &before, board() );
+    current.FormatBoardStackup( &before, board() );
     newStackup.FormatBoardStackup( &after, board() );
     const bool layersChanged = before.GetString() != after.GetString();
+
+    BoardStackupResponse response;
+
+    if( !layersChanged && enabled == board()->GetEnabledLayers()
+        && std::ranges::all_of( layerNames,
+                                [&]( const auto& aName )
+                                {
+                                    return board()->GetLayerName( aName.first ) == aName.second;
+                                } ) )
+    {
+        board::PackBoardStackup( *board(), *response.mutable_stackup() );
+        return response;
+    }
 
     // Validation must finish before changing layers, which may delete board items.
     if( enabled != board()->GetEnabledLayers() )
@@ -1058,7 +1095,7 @@ API_HANDLER_PCB::handleUpdateBoardStackup( const HANDLER_CONTEXT<UpdateBoardStac
 
     for( const BOARD_STACKUP_ITEM* item : newStackup.GetList() )
     {
-        if( item->GetType() != BS_ITEM_TYPE_DIELECTRIC )
+        if( sent.contains( item->GetBrdLayerId() ) )
             board()->SetLayerName( item->GetBrdLayerId(), item->GetLayerName() );
     }
 
@@ -1074,7 +1111,6 @@ API_HANDLER_PCB::handleUpdateBoardStackup( const HANDLER_CONTEXT<UpdateBoardStac
     board()->BumpDrillModelGeneration();
     onModified();
 
-    BoardStackupResponse response;
     board::PackBoardStackup( *board(), *response.mutable_stackup() );
     return response;
 }

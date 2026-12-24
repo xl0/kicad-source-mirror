@@ -229,7 +229,10 @@ LSET UnpackLayerSet( const google::protobuf::RepeatedField<int>& aProtoLayerSet 
 
 void PackBoardStackup( const BOARD& aBoard, BoardStackup& aOut )
 {
-    aBoard.GetStackupOrDefault().Serialize( aOut );
+    // A stored stackup may lack layers the board has got since
+    BOARD_STACKUP stackup = aBoard.GetStackupOrDefault();
+    stackup.SynchronizeWithBoard( &aBoard.GetDesignSettings() );
+    stackup.Serialize( aOut );
 
     for( BoardStackupLayer& layer : *aOut.mutable_layers() )
     {
