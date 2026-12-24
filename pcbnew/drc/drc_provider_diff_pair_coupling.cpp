@@ -545,7 +545,12 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
                         default:
                             break;
                         }
+                    }
 
+                    // Only once the key is complete: under one without the rule for uncoupled length, gaps that this rule
+                    // allows would be errors
+                    if( key.gapConstraint || key.uncoupledConstraint )
+                    {
                         if( refNet->GetNetCode() == key.netN )
                             dpRuleMatches[key].itemsN.insert( citem );
                         else
