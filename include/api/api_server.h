@@ -84,6 +84,12 @@ public:
         m_readyToReply.store( aReady, std::memory_order_release );
     }
 
+    /**
+     * Handle queued requests now, for long main-thread operations (API tasks) that would
+     * otherwise leave them in the wx pending queue until they finish.  Main thread only.
+     */
+    void ServeQueuedRequests();
+
     void SetSocketPath( const wxString& aSocketPath )
     {
         m_socketPathOverride = aSocketPath;
