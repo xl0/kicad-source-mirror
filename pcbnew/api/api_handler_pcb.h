@@ -146,7 +146,13 @@ private:
 
     HANDLER_RESULT<RouteConnectionResponse> handleRouteConnection( const HANDLER_CONTEXT<RouteConnection>& aCtx );
 
+    HANDLER_RESULT<RouteDiffPairResponse> handleRouteDiffPair( const HANDLER_CONTEXT<RouteDiffPair>& aCtx );
+
     HANDLER_RESULT<ShortenTracksResponse> handleShortenTracks( const HANDLER_CONTEXT<ShortenTracks>& aCtx );
+
+    HANDLER_RESULT<NetLengthsResponse> handleGetNetLengths( const HANDLER_CONTEXT<GetNetLengths>& aCtx );
+
+    HANDLER_RESULT<MatchLengthsResponse> handleMatchLengths( const HANDLER_CONTEXT<MatchLengths>& aCtx );
 
     /// The open commits of all other clients
     std::vector<const BOARD_COMMIT*> commitsOfOthers( const std::string& aClientName ) const;
