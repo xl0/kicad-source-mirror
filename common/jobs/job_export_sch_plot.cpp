@@ -104,6 +104,9 @@ JOB_EXPORT_SCH_PLOT::JOB_EXPORT_SCH_PLOT( bool aOutputIsDirectory ) :
 
     m_params.emplace_back( new JOB_PARAM_LIST<wxString>( "variant_names", &m_variantNames,
                                                          m_variantNames ) );
+
+    // The default variant has no name. GetVarOverrides() replaces this for any other
+    m_varOverrides[wxS( "VARIANT" )] = wxEmptyString;
 }
 
 
@@ -111,8 +114,9 @@ void JOB_EXPORT_SCH_PLOT::FromJson( const nlohmann::json& aJson )
 {
     JOB::FromJson( aJson );
 
-    if( aJson.contains( "variant_name" ) )
-        m_varOverrides[wxString( "VARIANT" )] = aJson.at( "variant_name" ).get<wxString>();
+    // Jobsets from before variants may use a project variable of that name
+    if( !aJson.contains( "variant_name" ) )
+        m_varOverrides.erase( wxS( "VARIANT" ) );
 }
 
 
