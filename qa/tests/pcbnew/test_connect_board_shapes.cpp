@@ -20,6 +20,7 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <boost/test/unit_test.hpp>
 
+#include <base_units.h>
 #include <pcb_shape.h>
 #include <fix_board_shape.h>
 
@@ -125,6 +126,57 @@ BOOST_AUTO_TEST_CASE( WeldCapBoundary )
         BOOST_CHECK_EQUAL( a.GetEnd().x, 1000000 );
         BOOST_CHECK_EQUAL( b.GetStart().x, 1011000 );
     }
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/19437
+// The free end of an open path is near one of the path's own corners, which must stay joined.
+BOOST_AUTO_TEST_CASE( FreeEndDoesNotBreakJoinedCorner )
+{
+    // The walk starts from the lowest address: here a segment of the corner that the free end is near to
+    const std::vector<std::pair<VECTOR2I, VECTOR2I>> lines = { { { 4630649, 5007961 }, { 528629, 5808853 } },
+                                                               { { 528629, 5808853 }, { 4762973, 5465614 } },
+                                                               { { 4762973, 5465614 }, { 5424589, 4779134 } },
+                                                               { { 396306, 5236704 }, { 4630649, 5007961 } } };
+
+    std::vector<PCB_SHAPE>  segments( lines.size(), PCB_SHAPE( nullptr, SHAPE_T::SEGMENT ) );
+    std::vector<PCB_SHAPE*> shapes;
+
+    for( size_t i = 0; i < lines.size(); ++i )
+    {
+        segments[i].SetStart( lines[i].first );
+        segments[i].SetEnd( lines[i].second );
+        shapes.push_back( &segments[i] );
+    }
+
+    ConnectBoardShapes( shapes, pcbIUScale.mmToIU( 1 ) );
+
+    for( size_t i = 0; i < lines.size(); ++i )
+    {
+        BOOST_CHECK_EQUAL( segments[i].GetStart(), lines[i].first );
+        BOOST_CHECK_EQUAL( segments[i].GetEnd(), lines[i].second );
+    }
+}
+
+
+// A gap closes even if the segment behind it is so short that the next segment is near the gap too.
+BOOST_AUTO_TEST_CASE( GapBeforeShortSegmentCloses )
+{
+    std::vector<PCB_SHAPE> segments( 3, PCB_SHAPE( nullptr, SHAPE_T::SEGMENT ) );
+
+    segments[0].SetStart( VECTOR2I( 0, 0 ) );
+    segments[0].SetEnd( VECTOR2I( 1000000, 0 ) );
+    segments[1].SetStart( VECTOR2I( 1300000, 300000 ) );
+    segments[1].SetEnd( VECTOR2I( 1300000, 400000 ) );
+    segments[2].SetStart( VECTOR2I( 1300000, 400000 ) );
+    segments[2].SetEnd( VECTOR2I( 0, 1000000 ) );
+
+    std::vector<PCB_SHAPE*> shapes{ &segments[0], &segments[1], &segments[2] };
+    ConnectBoardShapes( shapes, pcbIUScale.mmToIU( 1 ) );
+
+    BOOST_CHECK_EQUAL( segments[0].GetEnd(), VECTOR2I( 1300000, 0 ) );
+    BOOST_CHECK_EQUAL( segments[1].GetStart(), VECTOR2I( 1300000, 0 ) );
+    BOOST_CHECK_EQUAL( segments[2].GetStart(), VECTOR2I( 1300000, 400000 ) );
 }
 
 
