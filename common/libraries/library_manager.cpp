@@ -790,6 +790,9 @@ void LIBRARY_MANAGER::LoadProjectTables( std::initializer_list<LIBRARY_TABLE_TYP
 
 void LIBRARY_MANAGER::ProjectChanged()
 {
+    // A preload thread may start a load at any time, which must not begin until the adapters below are done
+    std::unique_lock globalTablesLock = LockGlobalTables();
+
     // Abort any running async library loads before reloading project tables.
     // Background workers hold raw LIBRARY_TABLE_ROW pointers that become dangling
     // when loadTables() destroys and replaces the table objects.
@@ -1966,11 +1969,15 @@ void LIBRARY_MANAGER_ADAPTER::abortLoad( bool aCancelPlugins )
         // Joins and resets on every exit, so a throwing cancel cannot leave m_abort set or a plugin cancelled
         ~ABORT_SCOPE()
         {
-            adapter.BlockUntilLoaded();
+            // Held from the wait to the reset, else a load started in between would lose its futures while it runs
+            std::lock_guard lock( adapter.m_loadMutex );
+
+            for( const std::future<void>& future : adapter.m_futures )
+                future.wait();
+
             adapter.resumeLoadingPlugins( cancelled );
             wxLogTrace( traceLibraries, "Aborted" );
 
-            std::lock_guard lock( adapter.m_loadMutex );
             adapter.m_abort.store( false );
             adapter.m_cancelling.store( false );
             adapter.m_futures.clear();
