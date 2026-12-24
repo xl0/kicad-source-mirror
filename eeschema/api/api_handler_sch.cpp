@@ -759,7 +759,7 @@ API_HANDLER_SCH::handleRevertDocument( const HANDLER_CONTEXT<RevertDocument>& aC
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( "could not revert: there is no saved file on disk to revert to" );
+        e.set_error_message( "could not revert: the saved schematic is missing or a sheet of it cannot be read" );
         return tl::unexpected( e );
     }
 
