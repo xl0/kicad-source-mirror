@@ -175,4 +175,48 @@ BOOST_AUTO_TEST_CASE( RetainedSnapKeepsTargetOfReplacedWire )
 }
 
 
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22458
+ *
+ * A line grabbed far from its ends must be dragged by the place where it was grabbed, not by an end that may
+ * be out of view.
+ */
+BOOST_AUTO_TEST_CASE( DragOriginIsWhereLineIsGrabbed )
+{
+    SCH_SELECTION selection;
+    selection.Add( wire );
+
+    // On the 50 mil grid, away from the vertical wire by less than half a grid step
+    const VECTOR2I nearMiddle = mm( 259.08, 138.43 );
+
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( nearMiddle + mm( 0.4, 0.4 ), GRID_WIRES, selection ), nearMiddle );
+
+    // Near an end that end is still preferred
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( mm( 259.08, 157.48 ) - VECTOR2I( 0, view.ToWorld( 40 ) ), GRID_WIRES,
+                                               selection ),
+                       mm( 259.08, 157.48 ) );
+
+    wire->SetStartPoint( mm( 50.8, 101.6 ) );
+    wire->SetEndPoint( mm( 228.6, 101.6 ) );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( mm( 127.3, 101.9 ), GRID_WIRES, selection ), mm( 127, 101.6 ) );
+
+    // The origin of a sloped line has to be on the grid, or the drag would take the line off the grid
+    wire->SetEndPoint( mm( 228.6, 152.4 ) );
+    const VECTOR2I onSlope = wire->GetSeg().NearestPoint( mm( 127.3, 123.4 ) );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( onSlope, GRID_WIRES, selection ),
+                       helper->Align( onSlope, GRID_WIRES ) );
+
+    // The grid of wires counts, not the current one
+    GRID_SETTINGS& grid = settings.m_Window.grid;
+    grid.grids = { GRID{ wxEmptyString, wxS( "100 mil" ), wxS( "100 mil" ) } };
+    grid.overrides_enabled = true;
+    grid.override_wires = true;
+    grid.override_wires_idx = 0;
+
+    wire->SetEndPoint( mm( 228.6, 101.6 ) );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( mm( 128.27, 101.6 ) - VECTOR2I( 1000, 0 ), GRID_WIRES, selection ),
+                       mm( 127, 101.6 ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
