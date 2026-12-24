@@ -301,14 +301,16 @@ bool SEG::intersects( const SEG& aSeg, bool aIgnoreEndpoints, bool aLines, VECTO
     const VECTOR2L dir1 = VECTOR2L( B ) - A;           // direction vector e
     const VECTOR2L dir2 = VECTOR2L( aSeg.B ) - aSeg.A; // direction vector f
     const VECTOR2L offset = VECTOR2L( aSeg.A ) - A;    // offset vector ac
-    const ecoord determinant = dir2.Cross( dir1 );
+
+    // Cross products of segments longer than about 3 m do not fit into 64 bits
+    const KI_INT128 determinant = CrossWide( dir2, dir1 );
 
     // Handle parallel/collinear case
     if( determinant == 0 )
     {
         // Check if lines are collinear (not just parallel) using cross product
         // Lines are collinear if offset vector is also parallel to direction vector
-        const ecoord collinear_test = dir1.Cross( offset );
+        const KI_INT128 collinear_test = CrossWide( dir1, offset );
 
         if( collinear_test != 0 )
             return false;  // Parallel but not collinear
@@ -347,8 +349,8 @@ bool SEG::intersects( const SEG& aSeg, bool aIgnoreEndpoints, bool aLines, VECTO
 
     // param2_num = f × ac (parameter for second segment: s = p/d)
     // param1_num = e × ac (parameter for first segment: t = q/d)
-    const ecoord param2_num = dir2.Cross( offset );
-    const ecoord param1_num = dir1.Cross( offset );
+    const KI_INT128 param2_num = CrossWide( dir2, offset );
+    const KI_INT128 param1_num = CrossWide( dir1, offset );
 
     // For segments (not infinite lines), check if intersection is within both segments
     if( !aLines )
@@ -382,21 +384,31 @@ bool SEG::intersects( const SEG& aSeg, bool aIgnoreEndpoints, bool aLines, VECTO
     if( aPt )
     {
         // Use parametric equation: intersection = aSeg.A + (q/d) * f
-        const VECTOR2L scaled_dir2( rescale( param1_num, dir2.x, determinant ),
-                                   rescale( param1_num, dir2.y, determinant ) );
-        const VECTOR2L result = VECTOR2L( aSeg.A ) + scaled_dir2;
+        auto scaled = [&]( ecoord aDir ) -> KI_INT128
+        {
+            const KI_INT128 numerator = param1_num * aDir;
+            const KI_INT128 half = determinant / 2;
+
+            // round to nearest
+            if( ( numerator < 0 ) != ( determinant < 0 ) )
+                return ( numerator - half ) / determinant;
+            else
+                return ( numerator + half ) / determinant;
+        };
+
+        const KI_INT128 x = scaled( dir2.x ) + aSeg.A.x;
+        const KI_INT128 y = scaled( dir2.y ) + aSeg.A.y;
 
         // Verify result fits in coordinate type range
         constexpr ecoord max_coord = std::numeric_limits<VECTOR2I::coord_type>::max();
         constexpr ecoord min_coord = std::numeric_limits<VECTOR2I::coord_type>::min();
 
-        if( result.x > max_coord || result.x < min_coord ||
-            result.y > max_coord || result.y < min_coord )
+        if( x > max_coord || x < min_coord || y > max_coord || y < min_coord )
         {
             return false;  // Intersection exists but coordinates overflow
         }
 
-        *aPt = VECTOR2I( static_cast<int>( result.x ), static_cast<int>( result.y ) );
+        *aPt = VECTOR2I( static_cast<int>( x ), static_cast<int>( y ) );
     }
 
     return true;
@@ -578,13 +590,13 @@ bool SEG::Collide( const SEG& aSeg, int aClearance, int* aActual ) const
     if( min_dist_sq < clearance_sq )
     {
         if( aActual )
-            *aActual = static_cast<int>( isqrt( min_dist_sq ) );
+            *aActual = KiROUND<ecoord, int>( isqrt( min_dist_sq ), true );
 
         return true;
     }
 
     if( aActual )
-        *aActual = static_cast<int>( isqrt( min_dist_sq ) );
+        *aActual = KiROUND<ecoord, int>( isqrt( min_dist_sq ), true );
 
     return false;
 }
@@ -678,13 +690,14 @@ VECTOR2I SEG::LineProject( const VECTOR2I& aP ) const
 
 int SEG::Distance( const SEG& aSeg ) const
 {
-    return int( isqrt( SquaredDistance( aSeg ) ) );
+    return KiROUND<ecoord, int>( isqrt( SquaredDistance( aSeg ) ), true );
 }
 
 
 int SEG::Distance( const VECTOR2I& aP ) const
 {
-    return int( isqrt( SquaredDistance( aP ) ) );
+    // Clamp quietly: points can be further apart than an int can hold
+    return KiROUND<ecoord, int>( isqrt( SquaredDistance( aP ) ), true );
 }
 
 
@@ -706,7 +719,7 @@ SEG::ecoord SEG::SquaredDistance( const VECTOR2I& aP ) const
                           : aP.x >= std::max( A.x, B.x ) ? ( A.x >= B.x ? apX : ecoord( aP.x ) - B.x )
                                                          : 0;
 
-        return dx * dx + apY * apY;
+        return VECTOR2L( dx, apY ).SquaredEuclideanNorm();
     }
 
     if( abX == 0 )
@@ -715,24 +728,25 @@ SEG::ecoord SEG::SquaredDistance( const VECTOR2I& aP ) const
                           : aP.y >= std::max( A.y, B.y ) ? ( A.y >= B.y ? apY : ecoord( aP.y ) - B.y )
                                                          : 0;
 
-        return apX * apX + dy * dy;
+        return VECTOR2L( apX, dy ).SquaredEuclideanNorm();
     }
 
-    // Projection of AP onto AB.
-    const ecoord e = apX * abX + apY * abY;
+    // Projection of AP onto AB.  64 bits overflow beyond about 3 m.  Rounding is harmless here: it moves
+    // the projection of aP by far less than 1 nm.
+    const double e = double( apX ) * double( abX ) + double( apY ) * double( abY );
 
     if( e <= 0 )
-        return apX * apX + apY * apY;
+        return VECTOR2L( apX, apY ).SquaredEuclideanNorm();
 
     // Squared length of AB.
-    const ecoord f = abX * abX + abY * abY;
+    const double f = double( abX ) * double( abX ) + double( abY ) * double( abY );
 
     if( e >= f )
     {
         const ecoord bpX = ecoord( aP.x ) - B.x;
         const ecoord bpY = ecoord( aP.y ) - B.y;
 
-        return bpX * bpX + bpY * bpY;
+        return VECTOR2L( bpX, bpY ).SquaredEuclideanNorm();
     }
 
     // Lagrange identity keeps the small result free of cancellation
@@ -744,12 +758,9 @@ SEG::ecoord SEG::SquaredDistance( const VECTOR2I& aP ) const
     const double cross = ToDouble( crossWide );
 
     // Squared length of the perpendicular from aP to the line through AB.
-    const double g = cross * cross / double( f );
+    const double g = cross * cross / f;
 
-    if( !( g >= 0 ) || g > static_cast<double>( std::numeric_limits<ecoord>::max() ) )
-        return 0;
-
-    return KiROUND<double, ecoord>( g );
+    return KiROUND<double, ecoord>( g, true );
 }
 
 

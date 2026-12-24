@@ -821,6 +821,33 @@ BOOST_AUTO_TEST_CASE( SquaredDistanceLongSegmentRandom )
     }
 }
 
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25815
+BOOST_AUTO_TEST_CASE( HugeSegments )
+{
+    const SEG diagonal( { -2000000000, -2000000000 }, { 2000000000, 2000000000 } );
+
+    // Beside the segment and beyond its end
+    BOOST_CHECK_EQUAL( diagonal.SquaredDistance( VECTOR2I( 1000, -1000 ) ), 2000000 );
+    BOOST_CHECK_EQUAL( diagonal.SquaredDistance( VECTOR2I( 2000001000, 2000001000 ) ), 2000000 );
+
+    // Too far apart for an int
+    const SEG left( { -2000000000, -2000000000 }, { -2000000000, 2000000000 } );
+    const SEG right( { 2000000000, 0 }, { 2000000000, 1000 } );
+    int       actual = 0;
+
+    BOOST_CHECK_EQUAL( left.Distance( right.A ), std::numeric_limits<int>::max() );
+    BOOST_CHECK( !left.Collide( right, 1000, &actual ) );
+    BOOST_CHECK_EQUAL( actual, std::numeric_limits<int>::max() );
+
+    // 98 mm apart
+    const SEG apart( { 1800000000, -1500000000 }, { -1500000000, 1300000000 } );
+    BOOST_CHECK( !apart.Intersects( SEG( { 1900000000, -1500000000 }, { 1300000000, 2000000000 } ) ) );
+
+    const SEG horizontal( { -2000000000, 0 }, { 2000000000, 0 } );
+    const SEG vertical( { 0, -2000000000 }, { 0, 2000000000 } );
+    BOOST_CHECK( horizontal.Intersect( vertical ) == VECTOR2I( 0, 0 ) );
+}
+
 BOOST_AUTO_TEST_CASE( LineDistanceSided )
 {
     SEG seg( { 0, 0 }, { 10, 0 } );
