@@ -24,6 +24,7 @@
 #include <functional>
 using namespace std::placeholders;
 
+#include <footprint.h>
 #include <gal/graphics_abstraction_layer.h>
 #include <geometry/geometry_utils.h>
 #include <pcb_painter.h>
@@ -397,7 +398,7 @@ void TOOL_BASE::updateStartItem( const TOOL_EVENT& aEvent, bool aIgnorePads )
 }
 
 
-void TOOL_BASE::updateEndItem( const TOOL_EVENT& aEvent )
+void TOOL_BASE::updateEndItem( const TOOL_EVENT& aEvent, GRID_HELPER_GRIDS aGrid )
 {
     int  layer;
     GAL* gal = m_toolMgr->GetView()->GetGAL();
@@ -423,7 +424,7 @@ void TOOL_BASE::updateEndItem( const TOOL_EVENT& aEvent )
     if( m_router->Settings().Mode() != RM_MarkObstacles &&
         ( m_router->GetCurrentNets().empty() || m_router->GetCurrentNets().front() == nullptr ) )
     {
-        m_endSnapPoint = snapToItem( nullptr, mousePos );
+        m_endSnapPoint = snapToItem( nullptr, mousePos, aGrid );
         controls()->ForceCursorPosition( true, m_endSnapPoint );
         m_endItem = nullptr;
 
@@ -451,13 +452,12 @@ void TOOL_BASE::updateEndItem( const TOOL_EVENT& aEvent )
     if( m_gridHelper->GetSnap() && checkSnap( endItem ) )
     {
         m_endItem = endItem;
-        m_endSnapPoint = snapToItem( endItem, mousePos );
+        m_endSnapPoint = snapToItem( endItem, mousePos, aGrid );
     }
     else
     {
         m_endItem = nullptr;
-        m_endSnapPoint = m_gridHelper->Align( mousePos, m_router->IsPlacingVia() ? GRID_VIAS
-                                                                                 : GRID_WIRES );
+        m_endSnapPoint = m_gridHelper->Align( mousePos, m_router->IsPlacingVia() ? GRID_VIAS : aGrid );
     }
 
     controls()->ForceCursorPosition( true, m_endSnapPoint );
@@ -483,11 +483,11 @@ PNS_KICAD_IFACE* TOOL_BASE::GetInterface() const
 }
 
 
-const VECTOR2I TOOL_BASE::snapToItem( ITEM* aItem, const VECTOR2I& aP )
+const VECTOR2I TOOL_BASE::snapToItem( ITEM* aItem, const VECTOR2I& aP, GRID_HELPER_GRIDS aGrid )
 {
     if( !aItem || !m_iface->IsItemVisible( aItem ) )
     {
-        return m_gridHelper->Align( aP, m_router->IsPlacingVia() ? GRID_VIAS : GRID_WIRES );
+        return m_gridHelper->Align( aP, m_router->IsPlacingVia() ? GRID_VIAS : aGrid );
     }
 
     switch( aItem->Kind() )
@@ -564,7 +564,29 @@ const VECTOR2I TOOL_BASE::snapToItem( ITEM* aItem, const VECTOR2I& aP )
         break;
     }
 
-    return m_gridHelper->Align( aP, m_router->IsPlacingVia() ? GRID_VIAS : GRID_WIRES );
+    return m_gridHelper->Align( aP, m_router->IsPlacingVia() ? GRID_VIAS : aGrid );
+}
+
+
+VECTOR2I TOOL_BASE::footprintDragStart( const std::set<FOOTPRINT*>& aFootprints, const VECTOR2I& aP,
+                                        GRID_HELPER_GRIDS aGrid ) const
+{
+    VECTOR2I    closest;
+    SEG::ecoord closestDistSq = std::numeric_limits<SEG::ecoord>::max();
+
+    for( const FOOTPRINT* footprint : aFootprints )
+    {
+        const VECTOR2I    pos = footprint->GetPosition();
+        const SEG::ecoord distSq = ( pos - aP ).SquaredEuclideanNorm();
+
+        if( distSq < closestDistSq )
+        {
+            closest = pos;
+            closestDistSq = distSq;
+        }
+    }
+
+    return m_gridHelper->Align( aP, aGrid ) + closest - m_gridHelper->Align( closest, aGrid );
 }
 
 }
