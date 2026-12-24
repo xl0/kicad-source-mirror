@@ -101,11 +101,9 @@ HANDLER_RESULT<BeginCommitResponse> API_HANDLER_EDITOR::handleBeginCommit(
     response.mutable_id()->set_value( id.AsStdString() );
 
     m_activeClients.insert( aCtx.ClientName );
-    m_endedCommits.erase( aCtx.ClientName );
+    m_endedCommits.erase( { aCtx.ClientName, connection() } );
     m_commitUsed[aCtx.ClientName] = std::chrono::steady_clock::now();
-
-    if( apiServer() )
-        m_commitConnections[aCtx.ClientName] = apiServer()->CurrentConnection();
+    m_commitConnections[aCtx.ClientName] = connection();
 
     return response;
 }
@@ -126,15 +124,22 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
-    if( !m_commits.count( aCtx.ClientName ) )
+    if( std::optional<std::string> reason = refusal( aCtx.ClientName ) )
     {
-        auto ended = m_endedCommits.extract( aCtx.ClientName );
+        m_endedCommits.erase( { aCtx.ClientName, connection() } );
 
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( ended ? ended.mapped()
-                                   : fmt::format( "the client {} does not has a commit in progress",
-                                                  aCtx.ClientName ) );
+        e.set_error_message( *reason );
+        return tl::unexpected( e );
+    }
+
+    if( !m_commits.count( aCtx.ClientName ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( fmt::format( "the client {} does not has a commit in progress",
+                                          aCtx.ClientName ) );
         return tl::unexpected( e );
     }
 
@@ -225,6 +230,12 @@ bool API_HANDLER_EDITOR::onConnectionClosed( std::uint32_t aConnection )
         it = m_commitConnections.erase( it );
     }
 
+    std::erase_if( m_endedCommits,
+                   [&]( const auto& aEnded )
+                   {
+                       return aEnded.first.second == aConnection;
+                   } );
+
     return true;
 }
 
@@ -265,8 +276,8 @@ bool API_HANDLER_EDITOR::ReadyForUndo()
 
         m_activeClients.erase( client );
         onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
-        m_endedCommits[client] = "the commit was dropped, as it was not used for a while and the person wanted to undo or "
-                                 "redo something: nothing of it is in the document";
+        noteEnded( client, "the commit was dropped, as it was not used for a while and the person wanted to undo or redo "
+                           "something: nothing of it is in the document" );
     }
 
     return true;
@@ -294,8 +305,8 @@ bool API_HANDLER_EDITOR::ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool
     {
         m_activeClients.erase( client );
         onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
-        m_endedCommits[client] = fmt::format( "the commit was dropped, as the person has begun to edit {}: nothing of it "
-                                              "is in the document", item );
+        noteEnded( client, fmt::format( "the commit was dropped, as the person has begun to edit {}: nothing of it is in "
+                                        "the document", item ) );
 
         if( aDropped )
             *aDropped = true;
@@ -334,7 +345,7 @@ std::string API_HANDLER_EDITOR::describe( const EDA_ITEM* aItem ) const
 void API_HANDLER_EDITOR::ForgetCommits()
 {
     for( const std::string& client : m_activeClients )
-        m_endedCommits[client] = "the commit has ended with the document it was about";
+        noteEnded( client, "the commit has ended with the document it was about" );
 
     m_commits.clear();
     m_activeClients.clear();
@@ -389,10 +400,37 @@ void API_HANDLER_EDITOR::onEditSavedEarly()
 }
 
 
+std::uint32_t API_HANDLER_EDITOR::connection() const
+{
+    return apiServer() ? apiServer()->CurrentConnection() : 0;
+}
+
+
+void API_HANDLER_EDITOR::noteEnded( const std::string& aClientName, const std::string& aReason )
+{
+    m_endedCommits[{ aClientName, m_commitConnections[aClientName] }] = aReason;
+}
+
+
+std::optional<std::string> API_HANDLER_EDITOR::refusal( const std::string& aClientName ) const
+{
+    if( auto ended = m_endedCommits.find( { aClientName, connection() } ); ended != m_endedCommits.end() )
+        return ended->second;
+
+    if( m_activeClients.contains( aClientName ) && m_commitConnections.at( aClientName ) != connection() )
+    {
+        return fmt::format( "the open commit of the client {} was begun over another connection, and only that one can edit "
+                            "in it or end it: nothing was changed", aClientName );
+    }
+
+    return std::nullopt;
+}
+
+
 COMMIT* API_HANDLER_EDITOR::getCurrentCommit( const std::string& aClientName )
 {
-    if( auto ended = m_endedCommits.find( aClientName ); ended != m_endedCommits.end() )
-        throw std::runtime_error( ended->second );
+    if( std::optional<std::string> reason = refusal( aClientName ) )
+        throw std::runtime_error( *reason );
 
     m_commitUsed[aClientName] = std::chrono::steady_clock::now();
 
