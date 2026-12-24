@@ -432,6 +432,10 @@ std::vector<BUS_BUS_CONFLICT> ENGINE::BusBusConflicts() const
                 continue;
             }
 
+            // Vectors bind by position, so they share members whatever their names are
+            if( claim.schema->shape == BUS_SCHEMA::SHAPE::VECTOR )
+                continue;
+
             if( std::ranges::any_of( claim.schema->leaves,
                                      [&]( const BUS_SCHEMA::LEAF& leaf )
                                      {
