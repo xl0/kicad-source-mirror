@@ -56,7 +56,7 @@ public:
     // -----<PUBLIC PCB_IO API>--------------------------------------------------
     const IO_BASE::IO_FILE_DESC GetBoardFileDesc() const override
     {
-        return IO_BASE::IO_FILE_DESC( _HKI( "Altium Designer PCB files" ), { "PcbDoc" } );
+        return IO_BASE::IO_FILE_DESC( _HKI( "Altium Designer PCB files" ), { "PcbDoc", "pcb" } );
     }
 
     const IO_BASE::IO_FILE_DESC GetLibraryDesc() const override
