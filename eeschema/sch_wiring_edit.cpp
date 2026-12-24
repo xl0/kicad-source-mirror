@@ -220,16 +220,11 @@ void SCH_WIRING_EDIT::TrimWires( const std::vector<SCH_ITEM*>& aItems )
 }
 
 
-void SCH_COMMIT::ApplyStaged()
+void SCH_COMMIT::PutOnScreens()
 {
     SCH_EDIT_FRAME*     frame = static_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
     SCH_SELECTION_TOOL* selTool = m_toolMgr->GetTool<SCH_SELECTION_TOOL>();
     SCHEMATIC*          changedHierarchy = nullptr;
-
-    if( !m_unfinished )
-        return;
-
-    std::set<SCH_SCREEN*> screens;
 
     for( COMMIT_LINE& entry : m_entries )
     {
@@ -239,8 +234,6 @@ void SCH_COMMIT::ApplyStaged()
         // SCH_ITEM::Duplicate() stages groups without one
         if( !screen )
             continue;
-
-        screens.insert( screen );
 
         if( ( entry.m_type & CHT_TYPE ) != CHT_REMOVE )
             updateOnScreen( item, screen );
@@ -267,6 +260,16 @@ void SCH_COMMIT::ApplyStaged()
                 frame->RemoveFromScreen( item, screen );
             else
                 screen->Remove( item );
+
+            // The group keeps its list, which Revert() goes by
+            if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item ) )
+            {
+                for( EDA_ITEM* member : group->GetItems() )
+                {
+                    if( member->GetParentGroup() == group )
+                        member->SetParentGroup( nullptr );
+                }
+            }
         }
         else
         {
@@ -278,6 +281,23 @@ void SCH_COMMIT::ApplyStaged()
 
     if( changedHierarchy )
         sheetsChanged( changedHierarchy );
+}
+
+
+void SCH_COMMIT::ApplyStaged()
+{
+    if( !m_unfinished )
+        return;
+
+    PutOnScreens();
+
+    std::set<SCH_SCREEN*> screens;
+
+    for( const COMMIT_LINE& entry : m_entries )
+    {
+        if( entry.m_screen )
+            screens.insert( static_cast<SCH_SCREEN*>( entry.m_screen ) );
+    }
 
     SCH_COMMIT finish( m_toolMgr );
     finish.finishEdit( m_entries, unmovedItems() );
@@ -492,6 +512,20 @@ void SCH_COMMIT::Absorb( SCH_COMMIT& aOther )
     }
 
     aOther.clear();
+    stageRemovedGroups();
+
+    for( const COMMIT_LINE& entry : m_entries )
+    {
+        if( ( entry.m_type & CHT_TYPE ) != CHT_REMOVE )
+            continue;
+
+        if( EDA_GROUP* group = entry.m_item->GetParentGroup();
+            group && ( GetStatus( group->AsEdaItem(), entry.m_screen ) & CHT_TYPE ) != CHT_REMOVE )
+        {
+            group->RemoveItem( entry.m_item );
+        }
+    }
+
     m_unfinished = unfinished;
 }
 

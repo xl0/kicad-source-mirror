@@ -235,8 +235,8 @@ void API_HANDLER_BOARD::DropCommits()
     {
         m_activeClients.erase( client );
         onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
-        m_endedCommits[client] = "the commit was dropped, as the person has gone to another document: nothing of it is in "
-                                 "the one it was about";
+        noteEnded( client, "the commit was dropped, as the person has gone to another document: nothing of it is in the one "
+                           "it was about" );
     }
 }
 
@@ -294,20 +294,20 @@ void API_HANDLER_BOARD::EndCommitsWith( const std::vector<const EDA_ITEM*>& aIte
 
         if( !stayed )
         {
-            m_endedCommits[client] = fmt::format( "the commit was dropped, as somebody else has edited {}: nothing of it "
-                                                  "is in the document", item );
+            noteEnded( client, fmt::format( "the commit was dropped, as somebody else has edited {}: nothing of it is in "
+                                            "the document", item ) );
         }
         else if( m_frame )
         {
-            m_endedCommits[client] = fmt::format( "the commit has ended, as somebody else has edited {}: what was applied "
-                                                  "until then stayed as undo step {}, '{}'; the rest was dropped",
-                                                  item, id, message.utf8_string() );
+            noteEnded( client, fmt::format( "the commit has ended, as somebody else has edited {}: what was applied until "
+                                            "then stayed as undo step {}, '{}'; the rest was dropped",
+                                            item, id, message.utf8_string() ) );
         }
         else
         {
             onModified();
-            m_endedCommits[client] = fmt::format( "the commit has ended, as somebody else has edited {}: what was applied "
-                                                  "until then stayed in the document; the rest was dropped", item );
+            noteEnded( client, fmt::format( "the commit has ended, as somebody else has edited {}: what was applied until "
+                                            "then stayed in the document; the rest was dropped", item ) );
         }
     }
 
