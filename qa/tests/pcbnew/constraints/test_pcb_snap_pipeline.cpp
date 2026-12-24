@@ -884,4 +884,41 @@ BOOST_FIXTURE_TEST_CASE( AngleBranchRetentionEndsWithItsOrigin, PCB_SNAP_FIXTURE
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/16639
+// A pin 1 mark on the silkscreen made a second drag origin next to the origin of the footprint.
+BOOST_FIXTURE_TEST_CASE( FootprintDragOriginIgnoresPin1Mark, PCB_SNAP_FIXTURE )
+{
+    const VECTOR2I origin( pcbIUScale.mmToIU( 5.9344 ), pcbIUScale.mmToIU( 6.3229 ) );
+    const VECTOR2I pad( pcbIUScale.mmToIU( 1.483898 ), pcbIUScale.mmToIU( 1.1 ) );
+    const VECTOR2I mouse = origin - VECTOR2I( pcbIUScale.mmToIU( 0.3 ), pcbIUScale.mmToIU( 0.1 ) );
+
+    auto addMark = [&]( FOOTPRINT* aFootprint )
+    {
+        PCB_SHAPE* mark = new PCB_SHAPE( aFootprint, SHAPE_T::CIRCLE );
+        mark->SetLayer( F_SilkS );
+        mark->SetCenter( origin - VECTOR2I( pcbIUScale.mmToIU( 2.15 ), pcbIUScale.mmToIU( 1.75 ) ) );
+        mark->SetRadius( pcbIUScale.mmToIU( 0.15 ) );
+        aFootprint->Add( mark );
+    };
+
+    auto dragOrigin = [&]( FOOTPRINT* aFootprint )
+    {
+        std::vector<BOARD_ITEM*> dragged = { aFootprint };
+        return helper->BestDragOrigin( mouse, dragged );
+    };
+
+    gal.SetGridSize( { pcbIUScale.mmToIU( 0.01 ), pcbIUScale.mmToIU( 0.01 ) } );
+
+    FOOTPRINT* centered = AddFootprintPads( { origin, origin - pad, origin + pad } )[0]->GetParentFootprint();
+    addMark( centered );
+    BOOST_CHECK_EQUAL( dragOrigin( centered ), origin );
+
+    // Nothing but silkscreen: its center is used
+    FOOTPRINT* logo = AddFootprintPads( { origin + pad * 4 } )[0]->GetParentFootprint();
+    logo->Pads().front()->SetLayerSet( LSET( { F_SilkS } ) );
+    addMark( logo );
+    BOOST_CHECK_EQUAL( dragOrigin( logo ), logo->GetBoundingBox( false ).Centre() );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
