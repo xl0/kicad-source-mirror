@@ -654,7 +654,6 @@ SCH_SYMBOL::SCH_SYMBOL( const SCH_SYMBOL& aSymbol ) :
     m_unit = aSymbol.m_unit;
     m_bodyStyle = aSymbol.m_bodyStyle;
     m_lib_id = aSymbol.m_lib_id;
-    m_doNetlist = aSymbol.m_doNetlist;
     m_DNP = aSymbol.m_DNP;
 
     const_cast<KIID&>( m_Uuid ) = aSymbol.m_Uuid;
@@ -858,7 +857,6 @@ void SCH_SYMBOL::Init( const VECTOR2I& pos )
     addField( FIELD_T::DESCRIPTION, LAYER_FIELDS );
 
     m_prefix = wxString( wxT( "U" ) );
-    m_doNetlist = true;
     m_passthroughMode = PASSTHROUGH_MODE::DEFAULT;
     m_signalName.clear();
 }
@@ -1794,7 +1792,6 @@ void SCH_SYMBOL::SetRef( const SCH_SHEET_PATH* sheet, const wxString& ref )
 {
     KIID_PATH path = sheet->Path();
     const wxString previousPrefix = m_prefix;
-    const bool wasDoNetlist = m_doNetlist;
     bool changed = false;
 
     if( auto it = m_instancePathIndex.find( path ); it != m_instancePathIndex.end() )
@@ -1825,10 +1822,7 @@ void SCH_SYMBOL::SetRef( const SCH_SHEET_PATH* sheet, const wxString& ref )
     if( m_prefix.IsEmpty() )
         m_prefix = wxT( "U" );
 
-    // Power symbols have references starting with # and are not included in netlists
-    m_doNetlist = !ref.StartsWith( wxT( "#" ) );
-
-    if( changed || m_prefix != previousPrefix || m_doNetlist != wasDoNetlist )
+    if( changed || m_prefix != previousPrefix )
         invalidateConnectivity();
 }
 
@@ -3046,7 +3040,6 @@ void SCH_SYMBOL::swapData( SCH_ITEM* aItem )
     BumpRefGeneration();
     std::swap( m_instancePathIndex, symbol->m_instancePathIndex );
     std::swap( m_schLibSymbolName, symbol->m_schLibSymbolName );
-    std::swap( m_doNetlist, symbol->m_doNetlist );
     std::swap( m_passthroughMode, symbol->m_passthroughMode );
     std::swap( m_signalName, symbol->m_signalName );
 
@@ -4566,7 +4559,7 @@ bool SCH_SYMBOL::operator==( const SCH_SYMBOL& aSymbol ) const
             return false;
     }
 
-    if( m_doNetlist != aSymbol.m_doNetlist )
+    if( DoNetList() != aSymbol.DoNetList() )
         return false;
 
     if( m_passthroughMode != aSymbol.m_passthroughMode )
@@ -4633,7 +4626,6 @@ SCH_SYMBOL& SCH_SYMBOL::operator=( const SCH_SYMBOL& aSymbol )
         m_instances = aSymbol.m_instances;
         m_instancePathIndex = aSymbol.m_instancePathIndex;
         BumpRefGeneration();
-        m_doNetlist = aSymbol.m_doNetlist;
         m_passthroughMode = aSymbol.m_passthroughMode;
         m_signalName = aSymbol.m_signalName;
         m_pinMapOverride = aSymbol.m_pinMapOverride;
@@ -4718,7 +4710,8 @@ bool SCH_SYMBOL::doIsConnected( const VECTOR2I& aPosition ) const
 
 bool SCH_SYMBOL::DoNetList() const
 {
-    return m_doNetlist;
+    // Power symbols have references starting with # and are not included in netlists
+    return !m_prefix.StartsWith( wxT( "#" ) );
 }
 
 
