@@ -20,7 +20,6 @@
 #ifndef KICAD_API_ROUTER_H
 #define KICAD_API_ROUTER_H
 
-#include <chrono>
 #include <deque>
 #include <limits>
 #include <map>
@@ -305,9 +304,9 @@ private:
     wxString remarksOn( const std::vector<BOARD_ITEM*>& aMoved ) const;
 
     /**
-     * Pin what touches its net without a joint of the router's: a via or the end of a track in the middle of another
-     * track, a track that ends beside the center of a via.  Shoved, they would come apart, as the router doesn't know that
-     * they are connected.
+     * Pin what is connected to its net but by copper that touches, without a joint of the router's: a via or the end of
+     * a track in the middle of another track, a track that ends beside the center of a via or grazes a pad.  Shoved,
+     * they would come apart, as the router doesn't know that they are connected.
      */
     void lockLooseContacts();
 
@@ -457,7 +456,7 @@ private:
     /// Of one width without arcs, with vias of one size, so that it comes back the same if it is laid anew
     static bool isPlain( const std::vector<PNS::ITEM*>& aConnection );
 
-    /// All tracks and vias from one junction, pad or plane to the next
+    /// All tracks and vias from one junction, pad or plane to the next; none if a part of them is to stay
     std::vector<PNS::ITEM*> connectionOf( PNS::ITEM* aItem );
 
     TAKEN takeUp( const std::vector<PNS::ITEM*>& aItems );
@@ -506,7 +505,6 @@ private:
     PLANE_CHECK                              m_planes;
     int                                      m_followed = 0;       ///< how often the router was led along a path
     bool                                     m_wasLate = false;
-    std::optional<std::chrono::steady_clock::time_point> m_deadline;       ///< when to give up
     bool                                     m_outdated = false;   ///< fills near what was laid are old
 
     NETINFO_ITEM*                      m_net = nullptr;
