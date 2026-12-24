@@ -692,6 +692,7 @@ void PCAD_FOOTPRINT::Flip()
             if( m_FootprintItems[i]->m_ObjType == wxT( 'L' ) || // lines
                 m_FootprintItems[i]->m_ObjType == wxT( 'A' ) || // arcs
                 m_FootprintItems[i]->m_ObjType == wxT( 'Z' ) || // polygons
+                m_FootprintItems[i]->m_ObjType == wxT( 'T' ) || // texts
                 m_FootprintItems[i]->m_ObjType == wxT( 'P' ) || // pads
                 m_FootprintItems[i]->m_ObjType == wxT( 'V' ) )  // vias
             {
