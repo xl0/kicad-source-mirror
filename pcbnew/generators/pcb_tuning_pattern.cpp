@@ -686,8 +686,12 @@ void PCB_TUNING_PATTERN::ApplyToolSettings( const PNS::MEANDER_SETTINGS& aToolSe
     const auto origTargetSkew = m_settings.m_targetSkew;
     const auto origTargetSkewDelay = m_settings.m_targetSkewDelay;
     const bool origIsTimeDomain = m_settings.m_isTimeDomain;
+    const PNS::MEANDER_SIDE origInitialSide = m_settings.m_initialSide;
 
     m_settings = aToolSettings;
+
+    // The side follows the cursor, it is not a tool setting
+    m_settings.m_initialSide = origInitialSide;
 
     if( !aToolSettings.m_overrideCustomRules )
     {
@@ -2925,6 +2929,8 @@ int DRAWING_TOOL::PlaceTuningPattern( const TOOL_EVENT& aEvent )
     LENGTH_TUNING_MODE           mode = fromPNSMode( routerMode );
     PNS::MEANDER_SETTINGS        meanderSettings = PCB_TUNING_PATTERN::DefaultSettings( bds, mode );
 
+    meanderSettings.m_fitMinAmplitude = mode == DIFF_PAIR_SKEW;
+
     KIGFX::VIEW_CONTROLS*    controls = getViewControls();
     PCB_SELECTION_TOOL*      selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
     GENERAL_COLLECTORS_GUIDE guide = m_frame->GetCollectorsGuide();
@@ -3248,6 +3254,10 @@ int DRAWING_TOOL::PlaceTuningPattern( const TOOL_EVENT& aEvent )
             if( dlg.ShowModal() == wxID_OK )
             {
                 meanderSettings = dlgSettings;
+
+                // Keep an amplitude which the user has entered
+                if( meanderSettings.m_minAmplitude != priorSettings.m_minAmplitude )
+                    meanderSettings.m_fitMinAmplitude = false;
 
                 // The dialog echoes a rule's value into the targets unless the user overrode the rule
                 const bool manualTargets = !ruleDriven || meanderSettings.m_overrideCustomRules;
