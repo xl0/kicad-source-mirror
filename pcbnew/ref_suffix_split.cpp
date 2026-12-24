@@ -163,5 +163,35 @@ std::map<KIID, FOOTPRINT_REF_SPLIT> SplitRefSuffixes( const FOOTPRINTS&         
         }
     }
 
+    struct SYMBOL_FOOTPRINTS
+    {
+        KIID             Representative;
+        std::set<LIB_ID> FPIDs;
+    };
+
+    std::map<std::pair<KIID_PATH, wxString>, SYMBOL_FOOTPRINTS> symbols;
+
+    // Variants place one footprint per FPID for a symbol; a second one with the same FPID is a duplicate
+    for( const FOOTPRINT* footprint : aFootprints )
+    {
+        FOOTPRINT_REF_SPLIT& split = splits[footprint->m_Uuid];
+
+        if( split.Shared || footprint->GetPath().empty() )
+            continue;
+
+        auto [it, added] = symbols.try_emplace( { footprint->GetPath(), footprint->GetReference() } );
+        SYMBOL_FOOTPRINTS& symbol = it->second;
+
+        if( added )
+            symbol.Representative = footprint->m_Uuid;
+
+        if( symbol.FPIDs.insert( footprint->GetFPID() ).second && !added )
+        {
+            split.Representative = symbol.Representative;
+            split.Shared = true;
+            splits[symbol.Representative].Shared = true;
+        }
+    }
+
     return splits;
 }
