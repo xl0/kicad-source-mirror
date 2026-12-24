@@ -90,8 +90,33 @@ static int64_t routedLength( const CN_ITEM* aItem )
 }
 
 
+// Distance between the centrelines of two touching items, 0 where they are joined properly
+static int centrelineGap( const BOARD_CONNECTED_ITEM* aItem, const BOARD_CONNECTED_ITEM* aOther )
+{
+    // Graphics have no centreline, and are costed separately
+    if( aItem->Type() == PCB_SHAPE_T || aOther->Type() == PCB_SHAPE_T )
+        return 0;
+
+    // Arcs are joined at their ends, so the chord will do
+    auto centreline =
+            []( const BOARD_CONNECTED_ITEM* aConnected ) -> SEG
+            {
+                if( const PCB_TRACK* track = dynamic_cast<const PCB_TRACK*>( aConnected ) )
+                    return SEG( track->GetStart(), track->GetEnd() );
+
+                return SEG( aConnected->GetPosition(), aConnected->GetPosition() );
+            };
+
+    return centreline( aItem ).Distance( centreline( aOther ) );
+}
+
+
 static PATH_STATUS shortestPathBetweenNodes( CN_ITEM* u, CN_ITEM* v, std::vector<CN_ITEM*>& outPath )
 {
+    // Track width bridges short tracks. A gap must cost more than the tracks that fill it, or they are missing
+    // from the measured length, but no more than going on into a track that leads away from a pad or via.
+    constexpr int GAP_COST = 2;
+
     // Copper graphics count first because length DRC cannot measure them
     using COST = std::pair<int, int64_t>;
 
@@ -118,7 +143,7 @@ static PATH_STATUS shortestPathBetweenNodes( CN_ITEM* u, CN_ITEM* v, std::vector
 
     open.emplace( COST(), u );
 
-    // Overlapping copper makes loops, so keep the shortest route and break ties in a stable order
+    // Overlapping copper makes loops, so keep the cheapest route and break ties in a stable order
     while( !open.empty() )
     {
         auto [cost, item] = open.top();
@@ -143,7 +168,8 @@ static PATH_STATUS shortestPathBetweenNodes( CN_ITEM* u, CN_ITEM* v, std::vector
                 continue;
 
             COST nextCost = { cost.first + ( next->Parent()->Type() == PCB_SHAPE_T ),
-                              cost.second + routedLength( next ) };
+                              cost.second + routedLength( next )
+                                      + GAP_COST * centrelineGap( item->Parent(), next->Parent() ) };
             auto it = reached.find( next );
 
             if( it == reached.end() || nextCost < it->second.cost
