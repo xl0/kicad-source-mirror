@@ -337,3 +337,113 @@ BOOST_AUTO_TEST_CASE( TeardropsIgnoreReferenceImageOnCopperLayer )
 
     BOOST_CHECK_GT( teardrops, 0 );
 }
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25481
+ *
+ * A track that bends just outside the pad edge got a teardrop too short to be seen.  A flare past
+ * the bend must not vanish next to another net, nor enclose a hole with the track.
+ */
+BOOST_AUTO_TEST_CASE( TeardropOnTrackBendingAtPadEdge )
+{
+    struct CASE
+    {
+        PAD_SHAPE shape;
+        double    padSize;
+        double    trackWidth;
+        double    bendDistance; // from the pad edge
+        double    bendAngle;
+        double    widthRatio;
+        bool      curved;
+        bool      neighbor;     // another net's track on the inside of the bend
+        double    minArea;      // of the copper the teardrop adds
+    };
+
+    const std::vector<CASE> cases = {
+        { PAD_SHAPE::CIRCLE, 1.35, 0.128, 0.001, 45, 1.0, true, false, 0.05 },
+        { PAD_SHAPE::RECTANGLE, 1.35, 0.128, 0.02, 45, 1.0, false, false, 0.05 },
+        { PAD_SHAPE::RECTANGLE, 1.35, 0.128, 0.3, 58, 0.3, false, false, 0.01 },
+        { PAD_SHAPE::CIRCLE, 8, 0.2, 0.45, 45, 1.0, false, true, 0.1 }
+    };
+
+    const int maxError = pcbIUScale.mmToIU( 0.001 );
+
+    for( const CASE& c : cases )
+    {
+        BOARD         board;
+        NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "N1" ), 1 );
+        NETINFO_ITEM* otherNet = new NETINFO_ITEM( &board, wxT( "N2" ), 2 );
+        board.Add( net );
+        board.Add( otherNet );
+
+        FOOTPRINT* footprint = new FOOTPRINT( &board );
+        board.Add( footprint );
+
+        PAD* pad = new PAD( footprint );
+        footprint->Add( pad );
+        pad->SetAttribute( PAD_ATTRIB::SMD );
+        pad->SetLayerSet( LSET( { F_Cu } ) );
+        pad->SetShape( F_Cu, c.shape );
+        pad->SetSize( F_Cu, VECTOR2I( pcbIUScale.mmToIU( c.padSize ), pcbIUScale.mmToIU( c.padSize ) ) );
+        pad->SetNet( net );
+        pad->GetTeardropParams().m_Enabled = true;
+        pad->GetTeardropParams().m_AllowUseTwoTracks = true;
+        pad->GetTeardropParams().m_BestWidthRatio = c.widthRatio;
+        pad->GetTeardropParams().m_CurvedEdges = c.curved;
+
+        auto addTrack =
+                [&]( const VECTOR2D& aStart, const VECTOR2D& aEnd, double aWidth, NETINFO_ITEM* aNet )
+                {
+                    PCB_TRACK* track = new PCB_TRACK( &board );
+                    track->SetStart( KiROUND( aStart * pcbIUScale.IU_PER_MM ) );
+                    track->SetEnd( KiROUND( aEnd * pcbIUScale.IU_PER_MM ) );
+                    track->SetWidth( pcbIUScale.mmToIU( aWidth ) );
+                    track->SetLayer( F_Cu );
+                    track->SetNet( aNet );
+                    board.Add( track );
+                    return track;
+                };
+
+        EDA_ANGLE angle( c.bendAngle, DEGREES_T );
+        VECTOR2D  bend( c.padSize / 2 + c.bendDistance, 0 );
+
+        SHAPE_POLY_SET padAndTracks;
+        pad->TransformShapeToPolygon( padAndTracks, F_Cu, 0, maxError, ERROR_OUTSIDE );
+
+        for( PCB_TRACK* track : { addTrack( { 0, 0 }, bend, c.trackWidth, net ),
+                                  addTrack( bend, bend + VECTOR2D( angle.Cos(), angle.Sin() ) * 4,
+                                            c.trackWidth, net ) } )
+        {
+            track->TransformShapeToPolygon( padAndTracks, F_Cu, 0, maxError, ERROR_OUTSIDE );
+        }
+
+        // Clear of the pad and the track, but not of a flare that cuts the corner
+        if( c.neighbor )
+            addTrack( { 4.34, 0.56 }, { 7.34, 3.56 }, 0.15, otherNet );
+
+        board.BuildConnectivity();
+
+        TOOL_MANAGER toolMgr;
+        toolMgr.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+        BOARD_COMMIT     commit( &toolMgr, false, false );
+        TEARDROP_MANAGER teardropMgr( &board, &toolMgr );
+
+        teardropMgr.UpdateTeardrops( commit, nullptr, nullptr, true );
+        commit.Push( wxT( "Add teardrops" ), SKIP_UNDO | SKIP_SET_DIRTY );
+
+        BOOST_TEST_CONTEXT( "pad size " << c.padSize << ", bend " << c.bendDistance << " mm from the pad" )
+        {
+            BOOST_REQUIRE_EQUAL( board.Zones().size(), 1 );
+
+            SHAPE_POLY_SET added = *board.Zones().front()->Outline();
+            added.BooleanSubtract( padAndTracks );
+            BOOST_CHECK_GT( added.Area() / ( pcbIUScale.IU_PER_MM * pcbIUScale.IU_PER_MM ), c.minArea );
+
+            SHAPE_POLY_SET allCopper = *board.Zones().front()->Outline();
+            allCopper.BooleanAdd( padAndTracks );
+            BOOST_CHECK( !allCopper.HasHoles() );
+        }
+    }
+}

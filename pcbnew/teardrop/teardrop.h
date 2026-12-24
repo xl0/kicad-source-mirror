@@ -234,11 +234,13 @@ private:
      * Compute all teardrop points of the polygon shape
      * @return true if the polygonal shape was calculated, false if not buildable
      * use m_lengthRatio and m_heightRatio
+     * @param aFlarePastBend is true to flare past a track bend close to the pad/via instead of
+     * only up to it; not buildable if there is no such bend
      */
     bool computeTeardropPolygon( const TEARDROP_PARAMETERS& aParams,
                                  std::vector<VECTOR2I>& aCorners, PCB_TRACK* aTrack,
                                  PCB_TRACK* aSourceTrack, BOARD_ITEM* aOther,
-                                 const VECTOR2I& aOtherPos ) const;
+                                 const VECTOR2I& aOtherPos, bool aFlarePastBend = false ) const;
     /**
      * Compute the 2 points on pad/via of the teardrop shape
      *
