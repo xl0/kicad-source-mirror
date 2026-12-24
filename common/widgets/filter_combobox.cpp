@@ -515,7 +515,7 @@ void FILTER_COMBOPOPUP::doStartingKey( wxKeyEvent& aEvent )
         const long pos = m_filterCtrl->GetLastPosition();
         m_filterCtrl->Remove( pos - 1, pos );
     }
-    else
+    else if( aEvent.GetKeyCode() != WXK_DELETE )     // has a character code, but no glyph
     {
         bool isPrintable;
         int  ch = aEvent.GetUnicodeKey();
@@ -603,6 +603,13 @@ void FILTER_COMBOBOX::SetDisplayStyleCallback( const std::function<int( const wx
 {
     if( m_filterPopup )
         m_filterPopup->SetDisplayStyleCallback( aCallback );
+}
+
+
+void FILTER_COMBOBOX::SetCanFocus( bool aCanFocus )
+{
+    // An editable combobox has a text control, which takes the focus for it
+    wxComboCtrl::SetCanFocus( aCanFocus || HasFlag( wxCB_READONLY ) );
 }
 
 
