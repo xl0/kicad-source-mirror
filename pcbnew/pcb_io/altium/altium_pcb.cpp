@@ -2689,11 +2689,12 @@ void ALTIUM_PCB::ParseComponents6Data( const ALTIUM_PCB_COMPOUND_FILE& aAltiumPc
 
         footprint->SetReference( reference );
 
-        KIID id = AltiumUniqueIdToKiid( elem.sourceUniqueID );
-        KIID pathid( elem.sourceHierachicalPath );
+        // The unique ids of the sheet symbols down to the component, then its own. The schematic
+        // importer derives the uuids of its sheets and symbols from the same ids.
         KIID_PATH path;
-        path.push_back( pathid );
-        path.push_back( id );
+
+        for( const wxString& uniqueId : wxSplit( elem.sourceUniqueID, '\\', '\0' ) )
+            path.push_back( AltiumUniqueIdToKiid( uniqueId ) );
 
         footprint->SetPath( path );
         footprint->SetSheetname( elem.sourceHierachicalPath );

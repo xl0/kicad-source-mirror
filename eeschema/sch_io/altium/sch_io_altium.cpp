@@ -591,6 +591,7 @@ SCH_SHEET* SCH_IO_ALTIUM::LoadSchematicFile( const wxString& aFileName, SCHEMATI
     m_sheetSpecialStrings.clear();
     m_unsetSheetParams.clear();
     m_sheets.clear();
+    m_usedKiids.clear();
     m_powerPortNames.clear();
     m_hasSheetEntriesOrPorts = false;
     m_sheetPath = SCH_SHEET_PATH();
@@ -619,6 +620,9 @@ SCH_SHEET* SCH_IO_ALTIUM::LoadSchematicFile( const wxString& aFileName, SCHEMATI
             wxFileName saved( screen->GetFileName() );
             saved.SetExt( FILEEXT::KiCadSchematicFileExtension );
             m_sheetFiles.insert( saved.GetFullPath().Lower() );
+
+            for( SCH_ITEM* item : screen->Items() )
+                m_usedKiids.insert( item->m_Uuid );
         }
     }
     else
@@ -2662,6 +2666,18 @@ const ASCH_STORAGE_FILE* SCH_IO_ALTIUM::GetFileFromStorage( const wxString& aFil
 }
 
 
+void SCH_IO_ALTIUM::setUuidFromAltium( SCH_ITEM* aItem, const wxString& aUniqueId )
+{
+    if( aUniqueId.empty() )
+        return;
+
+    KIID id = AltiumUniqueIdToKiid( aUniqueId );
+
+    if( m_usedKiids.insert( id ).second )
+        const_cast<KIID&>( aItem->m_Uuid ) = id;
+}
+
+
 void SCH_IO_ALTIUM::ParseComponent( int aIndex, const std::map<wxString, wxString>& aProperties )
 {
     SCH_SHEET* currentSheet = m_sheetPath.Last();
@@ -2739,6 +2755,7 @@ void SCH_IO_ALTIUM::ParseComponent( int aIndex, const std::map<wxString, wxStrin
 
     // each component has its own symbol for now
     SCH_SYMBOL* symbol = new SCH_SYMBOL();
+    setUuidFromAltium( symbol, elem.uniqueid );
 
     symbol->SetPosition( elem.location + m_sheetOffset );
 
@@ -4859,6 +4876,7 @@ void SCH_IO_ALTIUM::ParseSheetSymbol( int aIndex, const std::map<wxString, wxStr
     ASCH_SHEET_SYMBOL elem( aProperties );
 
     SCH_SHEET* sheet = new SCH_SHEET( getCurrentSheet(), elem.location + m_sheetOffset, elem.size );
+    setUuidFromAltium( sheet, elem.uniqueid );
 
     sheet->SetBorderColor( GetColorFromInt( elem.color ) );
 
