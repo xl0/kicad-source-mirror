@@ -1,0 +1,4 @@
+.subckt PMOS_SUB 20 10 30 params: vt={-3.6*{1+{0.5}}}
+.ends
+
+.model D_NESTED D(BV={150*{0.00075*TEMP+0.98125}} M=0.48)
