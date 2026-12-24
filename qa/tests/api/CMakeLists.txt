@@ -24,6 +24,8 @@ set( QA_API_SRCS
     test_api_e2e.cpp
     test_api_handler_pcb.cpp
     test_api_collision.cpp
+    test_api_length.cpp
+    test_api_pair.cpp
     test_api_pcb_annotation.cpp
     test_api_routing_rules.cpp
     test_api_routing.cpp

@@ -56,6 +56,7 @@ public:
     struct SPEC
     {
         PNS::NET_HANDLE    net = nullptr;
+        PNS::NET_HANDLE    partner = nullptr;    ///< the other net of a differential pair laid as one wide track
         std::map<int, int> widths;               ///< track width by layer, for each layer that may be used
         bool               vias = true;
         int                viaDiameter = 0;
@@ -122,6 +123,40 @@ public:
 
     /// Make the surroundings of a place where the router got stuck expensive for further searches.
     void Avoid( const VECTOR2I& aPos, int aLayer, int aRadius );
+
+    // The map by itself, for other searches
+
+    VECTOR2I Origin() const { return m_origin; }
+    int      Step() const { return m_step; }
+    int      Columns() const { return m_nx; }
+    int      Rows() const { return m_ny; }
+    int      NodeAt( const VECTOR2I& aPos ) const { return nodeAt( aPos ); }
+
+    /// Whether a track fits at a node without anything being pushed aside
+    bool IsOpen( int aNode, int aLayer ) const
+    {
+        for( const LAYER& layer : m_layers )
+        {
+            if( layer.id == aLayer )
+                return layer.track.cells[aNode] == FREE;
+        }
+
+        return false;
+    }
+
+    bool IsViaOpen( int aNode ) const { return m_via.cells[aNode] == FREE; }
+
+    /// What Avoid() adds to the cost of a way through a node, as a multiple of its length
+    float ExtraCost( int aNode, int aLayer ) const
+    {
+        for( const LAYER& layer : m_layers )
+        {
+            if( layer.id == aLayer )
+                return layer.extra[aNode];
+        }
+
+        return 0;
+    }
 
 private:
     enum CELL : uint8_t

@@ -112,6 +112,14 @@ public:
 
     void Commit() override {}
 
+    /// Drop what the router has committed, to start over with a fresh world.
+    void Forget()
+    {
+        m_removed.clear();
+        m_added.clear();
+        m_updated.clear();
+    }
+
     /// Put what the router has committed into aCommit.
     void Stage( BOARD_COMMIT& aCommit, API_ROUTER::RESULT& aResult )
     {
@@ -186,9 +194,7 @@ public:
         for( BOARD_ITEM* item : discarded )
             aCommit.RemoveOrDiscard( item );
 
-        m_removed.clear();
-        m_added.clear();
-        m_updated.clear();
+        Forget();
     }
 
     /// To put items in an order that is the same each time
@@ -286,6 +292,8 @@ protected:
             case PCB_TRACE_T:
             case PCB_ARC_T:
             case PCB_VIA_T:       aTracks.push_back( static_cast<PCB_TRACK*>( item ) );    break;
+            case PCB_GROUP_T:
+            case PCB_GENERATOR_T: break;    // their members are staged themselves
             default:              aDrawings.push_back( static_cast<BOARD_ITEM*>( item ) ); break;
             }
         }

@@ -53,6 +53,30 @@ def route(board, start, end=None, *, net=None, start_layer=None, layers=(), widt
     return board.client.send(command, pb.RouteConnectionResponse)
 
 
+def route_pair(board, start, end, *, net=None, layers=(), waypoints=(), vias=True, max_seconds=None, ignore_zones=False):
+    """Lay a differential pair; pb.RouteDiffPairResponse says how it went, with lengths, skew and what is not coupled.
+
+    start, end: an item or its id (a pad, via or loose track of either net), a tuple of two, one of each net, or a Vector2,
+    where it goes on from the loose ends there or ends in the open. waypoints: as with route().
+    ignore_zones: don't fill the zones on trial; the caller fills and checks them at the end."""
+    command = pb.RouteDiffPair(no_vias=not vias, layers=layers, ignore_zones=ignore_zones)
+    command.header.document.CopyFrom(board.document)
+    for target, out in ((start, command.start), (end, command.end)):
+        if isinstance(target, Vector2):
+            out.position.CopyFrom(target.proto)
+            continue
+        for item, field in zip(target if isinstance(target, tuple) else (target,), (out.item, out.partner)):
+            field.CopyFrom(item if isinstance(item, KIID) else item.id)
+    if net:
+        command.net.name = net
+    if max_seconds:
+        command.max_seconds = max_seconds
+    for point in waypoints:
+        position, layer = point if isinstance(point, tuple) else (point, 0)
+        command.waypoints.add(position=position.proto, layer=layer)
+    return board.client.send(command, pb.RouteDiffPairResponse)
+
+
 def drag(board, items, offset, mode=SHOVE, max_seconds=None):
     """Move footprints, tracks and vias by a Vector2, their tracks following: pb.DragItemsResponse"""
     command = pb.DragItems(offset=offset.proto, mode=mode)
@@ -73,6 +97,37 @@ def shorten(board, nets=(), layers=(), mode=SHOVE, max_seconds=None):
     for net in nets:
         command.nets.add(name=net)
     return board.client.send(command, pb.ShortenTracksResponse)
+
+
+def lengths(board, nets):
+    """How long nets are, as the design rules measure it: {name: pb.NetLength}, in nm"""
+    command = pb.GetNetLengths(board=board.document)
+    for net in nets:
+        command.nets.add(name=net)
+    return {length.net.name: length for length in board.client.send(command, pb.NetLengthsResponse).lengths}
+
+
+def match_lengths(board, paths, target=None, tolerance=None, layers=(), max_amplitude=None, min_amplitude=None,
+                  spacing=None, single_sided=False, max_seconds=None):
+    """Draw out the shorter paths with meanders until all are as long as the longest or the target: pb.MatchLengthsResponse,
+    `matched` if all are within the tolerance, by default the skew that the rules allow.
+
+    paths: a net's name each, or the names of nets in a row. Lengths in nm; the last ones are the form of the meanders."""
+    command = pb.MatchLengths(layers=layers)
+    command.header.document.CopyFrom(board.document)
+    command.settings.single_sided = single_sided
+    for path in paths:
+        added = command.paths.add()
+        for net in [path] if isinstance(path, str) else path:
+            added.nets.add(name=net)
+    for field, value in ((command.target, target), (command.tolerance, tolerance),
+                         (command.settings.max_amplitude, max_amplitude), (command.settings.min_amplitude, min_amplitude),
+                         (command.settings.min_spacing, spacing)):
+        if value is not None:
+            field.value_nm = value
+    if max_seconds:
+        command.max_seconds = max_seconds
+    return board.client.send(command, pb.MatchLengthsResponse)
 
 
 def items_of(anys):
