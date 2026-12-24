@@ -19,6 +19,7 @@
 
 #include <boost/test/unit_test.hpp>
 #include <import_export.h>
+#include <reporter.h>
 #include <qa_utils/api_test_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
@@ -27,6 +28,7 @@
 
 #include <eeschema_test_utils.h>
 
+#include <lib_symbol.h>
 #include <sch_bitmap.h>
 #include <sch_bus_entry.h>
 #include <sch_group.h>
@@ -504,6 +506,52 @@ BOOST_AUTO_TEST_CASE( SheetVariantManagement )
     BOOST_CHECK_EQUAL( sheet->GetDNP( &parentPath, variantName ), baseDNP );
     BOOST_CHECK( m_schematic->GetVariantNames().count( variantName ) );
 }
+
+// A definition sent and taken back must equal the entry its sheet caches: when it does not, updating one of
+// several symbols that share the entry adds a second one to the file
+BOOST_AUTO_TEST_CASE( SymbolDefinitionRoundTrip )
+{
+    // Named body styles; De Morgan
+    for( const wxString& file : { wxS( "api_kitchen_sink.kicad_sch" ), wxS( "variants/pic_sockets.kicad_sch" ) } )
+    {
+        LoadSchematic( wxFileName( KI_TEST::GetEeschemaTestDataDir() + file ) );
+
+        SCH_SCREEN*    screen = m_schematic->RootScreen();
+        SCH_SHEET_PATH path = m_schematic->CurrentSheet();
+
+        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+            auto        cached = screen->GetLibSymbols().find( symbol->GetSchSymbolLibraryName() );
+
+            if( cached == screen->GetLibSymbols().end() )
+                continue;
+
+            // A sub-sheet's file opened alone has no instance here
+            if( SCH_SYMBOL_INSTANCE instance; !symbol->GetInstance( instance, path.Path() ) )
+                symbol->AddHierarchicalReference( path.Path(), wxS( "X1" ), 1 );
+
+            BOOST_TEST_CONTEXT( file << " " << symbol->GetRef( &path ) )
+            {
+                kiapi::schematic::types::SchematicSymbolInstance message;
+                BOOST_REQUIRE( PackSymbol( &message, symbol, path ) );
+
+                SCH_SYMBOL output;
+                output.SetParent( screen );
+                BOOST_REQUIRE( UnpackSymbol( &output, message ) );
+
+                const LIB_SYMBOL&  back = *output.GetLibSymbolRef();
+                WX_STRING_REPORTER reporter;
+
+                cached->second->Compare( back, ~SCH_ITEM::COMPARE_FLAGS::UUID, &reporter );
+
+                BOOST_CHECK_EQUAL( reporter.GetMessages(), wxString() );
+                BOOST_CHECK( *cached->second == back );
+            }
+        }
+    }
+}
+
 
 BOOST_AUTO_TEST_CASE( FocusItemsResolution )
 {
