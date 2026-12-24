@@ -89,6 +89,15 @@ void PCAD_TEXT::Parse( XNODE* aNode, int aLayer, const wxString& aDefaultUnits,
 }
 
 
+void PCAD_TEXT::Flip()
+{
+    PCAD_PCB_COMPONENT::Flip();
+
+    m_Name.mirror = !m_Name.mirror;
+    m_KiCadLayer = m_board->FlipLayer( m_KiCadLayer );
+}
+
+
 void PCAD_TEXT::AddToBoard( FOOTPRINT* aFootprint )
 {
     m_Name.textPositionX = m_PositionX;
