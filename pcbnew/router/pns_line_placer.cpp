@@ -1581,7 +1581,7 @@ bool LINE_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinis
         {
             auto newVia = Clone( pl.Via() );
             newVia->ResetUid();
-            m_lastNode->Add( std::move( newVia ) );
+            m_lastNode->Add( std::move( newVia ), false );
             m_shove->AddLockedSpringbackNode( m_lastNode );
         }
 
@@ -1668,7 +1668,7 @@ bool LINE_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinis
     {
         auto newVia = Clone( pl.Via() );
         newVia->ResetUid();
-        m_lastNode->Add( std::move( newVia ) );
+        m_lastNode->Add( std::move( newVia ), false );
     }
 
 
