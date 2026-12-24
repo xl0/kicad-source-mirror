@@ -41,6 +41,13 @@ class PROJECT;
  */
 KICOMMON_API wxString FindBundledPython( const std::vector<wxString>& aToolDirs );
 
+/// cmd.exe reads a backslash as a path separator, a POSIX shell as an escape.
+#ifdef __WXMSW__
+constexpr bool EXEC_SHELL_HAS_BACKSLASH_ESCAPES = false;
+#else
+constexpr bool EXEC_SHELL_HAS_BACKSLASH_ESCAPES = true;
+#endif
+
 /**
  * Return the variables an Execute Command job can use beyond the environment and project variables.
  *
@@ -62,9 +69,13 @@ KICOMMON_API std::map<wxString, wxString> GetExecuteBuiltinVariableHelp();
  *
  * A variable the user already defined, as an environment variable or a project text variable, wins
  * over the built-in of the same name so a portable jobset can still be overridden on one machine.
+ *
+ * @param aAllowEscapes true if a backslash keeps the variable after it from being expanded, false if
+ *                      it is only a path separator. The default suits the shell that runs the command.
  */
 KICOMMON_API wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject,
-                                            const TITLE_BLOCK* aTitleBlock = nullptr );
+                                            const TITLE_BLOCK* aTitleBlock = nullptr,
+                                            bool aAllowEscapes = EXEC_SHELL_HAS_BACKSLASH_ESCAPES );
 
 class KICOMMON_API JOB_SPECIAL_EXECUTE : public JOB
 {
