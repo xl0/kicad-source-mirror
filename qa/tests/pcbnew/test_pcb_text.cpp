@@ -20,6 +20,7 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <board.h>
 #include <board_design_settings.h>
+#include <font/font.h>
 #include <pcb_text.h>
 
 #include <chrono>
@@ -51,40 +52,51 @@ BOOST_AUTO_TEST_CASE( ShapeMatchesRenderedExtents )
 
     m_text.SetText( wxT( "Wgj_~{RST}\n(xy -50.8 1)" ) );
 
-    for( bool knockout : { false, true } )
+    // Outline font glyphs have no pen width, but the overbar is a stroke with one
+    KIFONT::FONT* outlineFont = KIFONT::FONT::GetFont( wxT( "DejaVu Sans" ) );
+
+    BOOST_REQUIRE( outlineFont->IsOutline() );
+
+    for( KIFONT::FONT* font : { static_cast<KIFONT::FONT*>( nullptr ), outlineFont } )
     {
-        for( bool mirrored : { false, true } )
+        m_text.SetFont( font );
+
+        for( bool knockout : { false, true } )
         {
-            for( double degrees : { 0.0, 30.0, 90.0 } )
+            for( bool mirrored : { false, true } )
             {
-                for( ERROR_LOC errorLoc : { ERROR_INSIDE, ERROR_OUTSIDE } )
+                for( double degrees : { 0.0, 30.0, 90.0 } )
                 {
-                    m_text.SetIsKnockout( knockout );
-                    m_text.SetMirrored( mirrored );
-                    m_text.SetTextAngle( EDA_ANGLE( degrees, DEGREES_T ) );
-
-                    BOOST_TEST_CONTEXT( "knockout " << knockout << " mirrored " << mirrored << " angle " << degrees
-                                                    << " outside " << ( errorLoc == ERROR_OUTSIDE ) )
+                    for( ERROR_LOC errorLoc : { ERROR_INSIDE, ERROR_OUTSIDE } )
                     {
-                        SHAPE_POLY_SET rendered;
-                        SHAPE_POLY_SET shape;
+                        m_text.SetIsKnockout( knockout );
+                        m_text.SetMirrored( mirrored );
+                        m_text.SetTextAngle( EDA_ANGLE( degrees, DEGREES_T ) );
 
-                        m_text.TransformTextToPolySet( rendered, 0, maxError, errorLoc );
-                        m_text.TransformShapeToPolygon( shape, F_Cu, clearance, maxError, errorLoc );
+                        BOOST_TEST_CONTEXT( "font " << ( font ? font->GetName() : wxString( "stroke" ) ) << " knockout "
+                                                     << knockout << " mirrored " << mirrored << " angle " << degrees
+                                                     << " outside " << ( errorLoc == ERROR_OUTSIDE ) )
+                        {
+                            SHAPE_POLY_SET rendered;
+                            SHAPE_POLY_SET shape;
 
-                        BOOST_REQUIRE_EQUAL( shape.OutlineCount(), 1 );
-                        BOOST_REQUIRE_EQUAL( shape.Outline( 0 ).PointCount(), 4 );
+                            m_text.TransformTextToPolySet( rendered, 0, maxError, errorLoc );
+                            m_text.TransformShapeToPolygon( shape, F_Cu, clearance, maxError, errorLoc );
 
-                        rendered.Rotate( -m_text.GetDrawRotation(), m_text.GetDrawPos() );
-                        shape.Rotate( -m_text.GetDrawRotation(), m_text.GetDrawPos() );
+                            BOOST_REQUIRE_EQUAL( shape.OutlineCount(), 1 );
+                            BOOST_REQUIRE_EQUAL( shape.Outline( 0 ).PointCount(), 4 );
 
-                        BOX2I expected = rendered.BBox( clearance );
-                        BOX2I actual = shape.BBox();
+                            rendered.Rotate( -m_text.GetDrawRotation(), m_text.GetDrawPos() );
+                            shape.Rotate( -m_text.GetDrawRotation(), m_text.GetDrawPos() );
 
-                        BOOST_CHECK_LE( std::abs( actual.GetLeft() - expected.GetLeft() ), maxError );
-                        BOOST_CHECK_LE( std::abs( actual.GetRight() - expected.GetRight() ), maxError );
-                        BOOST_CHECK_LE( std::abs( actual.GetTop() - expected.GetTop() ), maxError );
-                        BOOST_CHECK_LE( std::abs( actual.GetBottom() - expected.GetBottom() ), maxError );
+                            BOX2I expected = rendered.BBox( clearance );
+                            BOX2I actual = shape.BBox();
+
+                            BOOST_CHECK_LE( std::abs( actual.GetLeft() - expected.GetLeft() ), maxError );
+                            BOOST_CHECK_LE( std::abs( actual.GetRight() - expected.GetRight() ), maxError );
+                            BOOST_CHECK_LE( std::abs( actual.GetTop() - expected.GetTop() ), maxError );
+                            BOOST_CHECK_LE( std::abs( actual.GetBottom() - expected.GetBottom() ), maxError );
+                        }
                     }
                 }
             }

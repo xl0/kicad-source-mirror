@@ -897,11 +897,11 @@ void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aL
                                         ERROR_LOC aErrorLoc, bool aIgnoreLineWidth ) const
 {
     // Only the extents are needed here.  Building and merging the polygons of all the strokes takes
-    // seconds for a long text, so collect just the points and account for the pen width separately.
+    // seconds for a long text, so collect just the points.  Only strokes have a pen width: the text of an
+    // outline font is made of triangles, but its overbars and underlines are strokes.
     KIGFX::GAL_DISPLAY_OPTIONS empty_opts;
     KIFONT::FONT*              font = GetDrawFont( nullptr );
     int                        penWidth = GetEffectiveTextPenWidth();
-    int                        strokeRadius = 0;
     TEXT_ATTRIBUTES            attrs = GetAttributes();
     wxString                   shownText = GetShownText( FOR_CANVAS );
     BOX2I                      extents;
@@ -911,10 +911,10 @@ void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aL
     attrs.m_Size = GetTextSize();
 
     auto addPoint =
-            [&]( VECTOR2I aPoint )
+            [&]( VECTOR2I aPoint, int aRadius )
             {
                 RotatePoint( aPoint, GetDrawPos(), -GetDrawRotation() );
-                extents.Merge( aPoint );
+                extents.Merge( BOX2I( aPoint, VECTOR2I( 0, 0 ) ).GetInflated( aRadius ) );
                 hasShapes = true;
             };
 
@@ -923,16 +923,15 @@ void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aL
             // Stroke callback
             [&]( const VECTOR2I& aPt1, const VECTOR2I& aPt2 )
             {
-                strokeRadius = penWidth / 2;
-                addPoint( aPt1 );
-                addPoint( aPt2 );
+                addPoint( aPt1, penWidth / 2 );
+                addPoint( aPt2, penWidth / 2 );
             },
             // Triangulation callback
             [&]( const VECTOR2I& aPt1, const VECTOR2I& aPt2, const VECTOR2I& aPt3 )
             {
-                addPoint( aPt1 );
-                addPoint( aPt2 );
-                addPoint( aPt3 );
+                addPoint( aPt1, 0 );
+                addPoint( aPt2, 0 );
+                addPoint( aPt3, 0 );
             } );
 
     if( auto* cache = GetRenderCache( font, shownText ) )
@@ -942,8 +941,6 @@ void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aL
 
     if( hasShapes )
     {
-        aClearance += strokeRadius;
-
         if( IsKnockout() )
             aClearance += GetKnockoutTextMargin( attrs.m_Size, penWidth );
         else if( aErrorLoc == ERROR_OUTSIDE )
