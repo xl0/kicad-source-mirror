@@ -177,6 +177,14 @@ int COMMON_TOOLS::CursorControl( const TOOL_EVENT& aEvent )
         else if( type == ACTIONS::CURSOR_RIGHT_CLICK )
             button = BUT_RIGHT;
 
+        // The selection tools only accept a click after the button press that starts their long-click timer
+        if( action == TA_MOUSE_CLICK )
+        {
+            TOOL_EVENT downEvt( TC_MOUSE, TA_MOUSE_DOWN, static_cast<int>( button | modifiers ) );
+            downEvt.SetMousePosition( getViewControls()->GetMousePosition() );
+            m_toolMgr->ProcessEvent( downEvt );
+        }
+
         TOOL_EVENT evt( TC_MOUSE, action, static_cast<int>( button | modifiers ) );
         evt.SetParameter( type );
         evt.SetMousePosition( getViewControls()->GetMousePosition() );

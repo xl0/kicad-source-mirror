@@ -165,7 +165,7 @@ class CN_CONNECTIVITY_ALGO
 public:
     enum CLUSTER_SEARCH_MODE
     {
-        CSM_PROPAGATE,
+        CSM_PROPAGATE,              ///< Crosses nets; leaves out pads of footprints not placed yet
         CSM_CONNECTIVITY_CHECK,
         CSM_RATSNEST
     };

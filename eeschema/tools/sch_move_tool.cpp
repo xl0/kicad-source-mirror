@@ -1001,7 +1001,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
                     JUNCTION_HELPERS::PreviewJunctions( m_frame->GetScreen(), previewItems );
 
             if( netCollisionMonitor )
-                netCollisionMonitor->Update( previewJunctions, selection );
+                netCollisionMonitor->Update( previewJunctions, selection, previewItems );
 
             for( SCH_JUNCTION* jct : previewJunctions )
                 m_view->AddToPreview( jct, true );
@@ -2815,6 +2815,20 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
                 break;
 
             SCH_LINE* line = static_cast<SCH_LINE*>( test );
+
+            // Drag labels off corners, and bus entries off buses, the same way as off the middle of a line.
+            // Align to grid is no drag: there the corner goes to the grid together with the label.
+            if( m_inMoveTool && LineEndStaysInDrag( m_frame->GetScreen(), line, aPoint, aSelectedItem ) )
+            {
+                if( !newWire )
+                {
+                    newWire = makeNewWire( aCommit, line, aSelectedItem, aPoint, aPoint );
+                    newWire->SetFlags( SELECTED_BY_DRAG | STARTPOINT );
+                    aList.push_back( newWire );
+                }
+
+                break;
+            }
 
             // A line that is itself a member of a selected group is already moving with that
             // group; do not add it as a drag attachment or it will move twice.

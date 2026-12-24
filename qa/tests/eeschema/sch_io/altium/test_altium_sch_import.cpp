@@ -44,6 +44,7 @@
 #include <sch_symbol.h>
 #include <settings/settings_manager.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -78,6 +79,13 @@ struct ALTIUM_SCH_IMPORT_FIXTURE
     {
         return wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir()
                                    + "/plugins/altium/issue24861/" )
+               + aName;
+    }
+
+    wxString issue24895DataFile( const wxString& aName ) const
+    {
+        return wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir()
+                                   + "/plugins/altium/issue24895/" )
                + aName;
     }
 
@@ -297,6 +305,87 @@ BOOST_AUTO_TEST_CASE( Issue24861_RepeatedSchematicChannels )
 
             if( !symbol->GetRef( &sheetPath ).StartsWith( wxT( "#" ) ) )
                 BOOST_CHECK( !symbol->GetBaseRef( &sheetPath ).Contains( wxT( "_CH" ) ) );
+        }
+    }
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24895
+// The parts of a repeated channel are named by the project's channel designator format, unless its
+// annotation file names them otherwise
+BOOST_AUTO_TEST_CASE( Issue24895_ChannelDesignatorFormat )
+{
+    struct CASE
+    {
+        wxString              project;
+        std::vector<wxString> sheets;
+        std::set<wxString>    resistors;
+    };
+
+    const std::vector<wxString> channels = { issue24861DataFile( wxT( "Repeated_Schematic.SchDoc" ) ),
+                                             issue24861DataFile( wxT( "Channel.SchDoc" ) ) };
+    const std::vector<wxString> banks = { issue24895DataFile( wxT( "Banks.SchDoc" ) ) };
+    const std::vector<wxString> nested = { issue24895DataFile( wxT( "Nested.SchDoc" ) ) };
+
+    const std::vector<CASE> cases = {
+        { wxT( "ChannelAlpha" ), channels, { wxT( "R1A" ), wxT( "R1B" ), wxT( "R1C" ) } },
+        { wxT( "ChannelIndex" ), channels, { wxT( "R1_1" ), wxT( "R1_2" ), wxT( "R1_3" ) } },
+        { wxT( "ChannelPrefix" ), channels, { wxT( "R1_CH1A" ), wxT( "R1_CH2B" ), wxT( "R1_CH3C" ) } },
+        { wxT( "Annotated" ), channels, { wxT( "R1_X1" ), wxT( "R1_X2" ), wxT( "R1_X3" ) } },
+        // The channels of one file are counted across the whole project
+        { wxT( "ChannelAlpha" ), banks, { wxT( "R1A" ), wxT( "R1B" ), wxT( "R1C" ), wxT( "R1D" ) } },
+        { wxT( "ChannelAlpha" ), nested, { wxT( "R1AA" ), wxT( "R1AB" ), wxT( "R1BA" ), wxT( "R1BB" ) } },
+    };
+
+    for( const CASE& test : cases )
+    {
+        BOOST_TEST_CONTEXT( test.project << " " << test.sheets.front() )
+        {
+            SCH_IO_ALTIUM plugin;
+            SCHEMATIC     schematic( nullptr );
+
+            plugin.SetReporter( &NULL_REPORTER::GetInstance() );
+            schematic.SetProject( &m_settingsManager.Prj() );
+            schematic.Reset();
+
+            std::map<std::string, UTF8> properties;
+            properties.emplace( "project_file", UTF8( issue24895DataFile( test.project + wxT( ".PrjPcb" ) ) ) );
+
+            for( size_t ii = 0; ii < test.sheets.size(); ++ii )
+                properties.emplace( "sch" + std::to_string( ii ), UTF8( test.sheets[ii] ) );
+
+            BOOST_REQUIRE( plugin.LoadSchematicFile( wxEmptyString, &schematic, nullptr, &properties ) );
+
+            std::map<wxString, wxString> resistors;
+            std::set<wxString>           references;
+
+            for( const SCH_SHEET_PATH& sheetPath : schematic.Hierarchy() )
+            {
+                for( SCH_ITEM* item : sheetPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+                {
+                    wxString ref = static_cast<SCH_SYMBOL*>( item )->GetRef( &sheetPath );
+
+                    if( ref.StartsWith( wxT( "R" ) ) )
+                    {
+                        resistors[sheetPath.PathHumanReadable()] = ref;
+                        references.insert( ref );
+                    }
+                }
+            }
+
+            BOOST_CHECK_EQUAL_COLLECTIONS( references.begin(), references.end(), test.resistors.begin(),
+                                           test.resistors.end() );
+
+            // In the order of the sheets' names, which is their order on the sheet too
+            std::vector<wxString> bySheet;
+
+            for( const auto& [path, ref] : resistors )
+                bySheet.push_back( ref );
+
+            BOOST_CHECK( std::is_sorted( bySheet.begin(), bySheet.end() ) );
+            BOOST_CHECK( schematic.Settings().m_AnnotateReusedSheetSuffixes );
+
+            schematic.Reset();
         }
     }
 }

@@ -732,7 +732,18 @@ SCH_SHEET* SCH_IO_ALTIUM::LoadSchematicFile( const wxString& aFileName, SCHEMATI
     }
 
     if( !aAppendToMe )
-        NormalizeRepeatedSheetInstances();
+    {
+        wxString                     designatorFormat = wxT( "$Component_$RoomName" );
+        std::map<wxString, wxString> annotatedSuffixes;
+
+        if( aProperties && aProperties->count( "project_file" ) )
+        {
+            designatorFormat = ParseAltiumChannelDesignatorFormat( aProperties->at( "project_file" ) );
+            annotatedSuffixes = ParseAltiumAnnotatedChannelSuffixes( aProperties->at( "project_file" ) );
+        }
+
+        NormalizeRepeatedSheetInstances( designatorFormat, annotatedSuffixes );
+    }
 
     if( m_reporter )
     {
@@ -1371,14 +1382,18 @@ wxFileName SCH_IO_ALTIUM::ResolveSheetFileName( const wxString& aParentPath,
 }
 
 
-void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
+void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances( const wxString& aDesignatorFormat,
+                                                     const std::map<wxString, wxString>& aAnnotatedSuffixes )
 {
     wxCHECK( m_schematic, /* void */ );
 
     m_schematic->RefreshHierarchy();
 
     SCH_SHEET_LIST sheetList = m_schematic->Hierarchy();
-    std::map<wxString, std::vector<SCH_SHEET_PATH>> pathsByFile;
+
+    // In the order of the hierarchy, as Altium counts the channels of a file through all sheets
+    std::vector<std::vector<SCH_SHEET_PATH>> channelGroups;
+    std::map<wxString, size_t>               groupByFile;
 
     for( const SCH_SHEET_PATH& sheetPath : sheetList )
     {
@@ -1393,15 +1408,29 @@ void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
         SCH_SHEET_PATH parentPath = sheetPath;
         parentPath.pop_back();
 
-        pathsByFile[parentPath.Path().AsString() + wxT( "|" ) + sheetFileName]
-                .push_back( sheetPath );
+        wxString groupKey = parentPath.Path().AsString() + wxT( "|" ) + sheetFileName;
+        auto [group, isNew] = groupByFile.emplace( groupKey, channelGroups.size() );
+
+        if( isNew )
+            channelGroups.emplace_back();
+
+        channelGroups[group->second].push_back( sheetPath );
+    }
+
+    // A suffix cannot express a format which puts something before or into the component's designator
+    wxString suffixFormat;
+
+    if( !aDesignatorFormat.StartsWith( wxT( "$Component" ), &suffixFormat )
+        || suffixFormat.Contains( wxT( "$Component" ) ) )
+    {
+        suffixFormat = wxT( "_$RoomName" );
     }
 
     // Channels of one file share a screen, where each suffix must be unique
     std::map<wxString, std::set<wxString>> suffixesByFile;
-    bool                                   suffixed = false;
+    std::set<const SCH_SHEET*>             suffixedSheets;
 
-    for( auto& [groupKey, sheetPaths] : pathsByFile )
+    for( std::vector<SCH_SHEET_PATH>& sheetPaths : channelGroups )
     {
         if( sheetPaths.size() < 2 )
             continue;
@@ -1444,26 +1473,41 @@ void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
 
             sheetPath.SetPageNumber( wxString::Format( wxT( "%ld" ), basePage + (long) ii ) );
 
-            // Altium names a channel's parts after its sheet, as R1_CH2, so the channels share one base
-            wxString channel = wxT( "_" ) + sheet->GetName();
+            // A sheet within a repeated sheet comes up once for each of its parents
+            if( suffixedSheets.insert( sheet ).second )
+            {
+                std::set<wxString>& used = suffixesByFile[sheet->GetFileName().Lower()];
+                const int           index = static_cast<int>( used.size() ) + 1;
+                wxString            channel = suffixFormat;
 
-            for( const wxString reserved : { wxT( " " ), wxT( "?" ), wxT( "," ) } )
-                channel.Replace( reserved, wxT( "_" ) );
+                if( auto it = aAnnotatedSuffixes.find( sheet->GetName() ); it != aAnnotatedSuffixes.end() )
+                {
+                    channel = it->second;
+                }
+                else
+                {
+                    channel.Replace( wxT( "$ChannelIndex" ), wxString::Format( wxT( "%d" ), index ) );
+                    channel.Replace( wxT( "$ChannelAlpha" ), LIB_SYMBOL::LetterSubReference( index, 'A' ) );
+                    channel.Replace( wxT( "$ChannelPrefix" ), sheet->GetName() );
+                    channel.Replace( wxT( "$RoomName" ), sheet->GetName() );
+                }
 
-            std::set<wxString>& used = suffixesByFile[sheet->GetFileName().Lower()];
-            wxString            suffix = channel;
+                for( const wxString reserved : { wxT( " " ), wxT( "?" ), wxT( "," ) } )
+                    channel.Replace( reserved, wxT( "_" ) );
 
-            for( int n = 2; !used.insert( suffix ).second; ++n )
-                suffix = wxString::Format( wxT( "%s_%d" ), channel, n );
+                wxString suffix = channel;
 
-            SCH_FIELD* suffixField = sheet->GetField( FIELD_T::SHEET_REF_SUFFIX );
+                for( int n = 2; !used.insert( suffix ).second; ++n )
+                    suffix = wxString::Format( wxT( "%s_%d" ), channel, n );
 
-            if( !suffixField )
-                suffixField = sheet->AddField( SCH_FIELD( sheet, FIELD_T::SHEET_REF_SUFFIX ) );
+                SCH_FIELD* suffixField = sheet->GetField( FIELD_T::SHEET_REF_SUFFIX );
 
-            suffixField->SetText( suffix );
-            suffixField->SetVisible( false );
-            suffixed = true;
+                if( !suffixField )
+                    suffixField = sheet->AddField( SCH_FIELD( sheet, FIELD_T::SHEET_REF_SUFFIX ) );
+
+                suffixField->SetText( suffix );
+                suffixField->SetVisible( false );
+            }
 
             for( SCH_ITEM* item : sheetPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
             {
@@ -1485,7 +1529,7 @@ void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
     m_schematic->RefreshHierarchy();
 
     // Suffix annotation stops at any other reused sheet whose instances share a suffix
-    if( suffixed )
+    if( !suffixedSheets.empty() )
     {
         // The collision scan reads suffixes through the suffix numbering gate, so turn it on first
         m_schematic->Settings().m_AnnotateReusedSheetSuffixes = true;

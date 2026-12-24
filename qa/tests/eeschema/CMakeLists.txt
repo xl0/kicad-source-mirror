@@ -153,10 +153,12 @@ set( QA_EESCHEMA_SRCS
     test_issue21401_paste_pin_numbers.cpp
     test_issue21798_bus_sheet_copy.cpp
     test_issue21821_sheet_copy_refs.cpp
+    test_issue22237_drag_label_off_corner.cpp
     test_issue22286_pin_alternate.cpp
     test_issue22335_sim_exponent.cpp
     test_issue22620_group_annotation.cpp
     test_issue24335_group_move_ancestor.cpp
+    test_issue25030_drag_net_warning.cpp
     test_sch_item_swap_group.cpp
     test_issue22651_sheet_annotation.cpp
     test_issue22864_align_sheet_pins.cpp
@@ -200,6 +202,7 @@ set( QA_EESCHEMA_SRCS
     test_issue24220_hierarchical_bus_netclass.cpp
     test_issue17494_lib_symbol_mismatch.cpp
     test_issue24297_http_migrate.cpp
+    test_issue25334_database_alternate_units.cpp
     test_issue24477_http_network_loss.cpp
     test_issue23023_http_fields.cpp
     test_http_lib_connection.cpp
@@ -246,6 +249,7 @@ set( QA_EESCHEMA_SRCS
     test_ee_snap_pipeline.cpp
     test_sch_view_layer_order.cpp
     test_issue26093_draw_order.cpp
+    test_issue18064_plot_symbol_fills.cpp
     test_netlist_exporter_kicad.cpp
     test_issue24330_netlist_pin_truncation.cpp
     test_ee_item.cpp

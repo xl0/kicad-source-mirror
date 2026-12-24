@@ -4304,7 +4304,8 @@ int EDIT_TOOL::copyToClipboard( const TOOL_EVENT& aEvent )
         }
         else
         {
-            refPoint = grid.BestDragOrigin( getViewControls()->GetCursorPosition(), items );
+            // Not the grid-snapped cursor: it can be closer to another anchor than the mouse is
+            refPoint = grid.BestDragOrigin( getViewControls()->GetCursorPosition( false ), items );
         }
 
         selection.SetReferencePoint( refPoint );

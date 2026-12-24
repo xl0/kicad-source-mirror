@@ -482,6 +482,10 @@ void DIALOG_PAD_PROPERTIES::OnEditLayerChanged( wxCommandEvent& aEvent )
     onPadShapeSelection( false );
     OnOffsetCheckbox( cmd_event );
 
+    // Loading the controls already normalizes the stored shape, so only now it compares equal if not edited
+    if( m_editLayer == In1_Cu && !m_loadedIn1Shape )
+        m_loadedIn1Shape = m_previewPad->Padstack().CopperLayer( In1_Cu ).shape;
+
     redraw();
 }
 
@@ -1840,6 +1844,17 @@ bool DIALOG_PAD_PROPERTIES::TransferDataFromWindow()
     // stores its position in the footprint's frame rather than in board coordinates.
     if( !transferDataToPad( m_previewPad ) )
         return false;
+
+    // In1.Cu is the only inner layer shown for a footprint with expanding inner layers, but a footprint
+    // opened from a board defines the others as well
+    const FOOTPRINT* parentFp = m_currentPad->GetParentFootprint();
+
+    if( m_isFpEditor && parentFp && parentFp->GetStackupMode() == FOOTPRINT_STACKUP::EXPAND_INNER_LAYERS
+        && m_previewPad->Padstack().Mode() == PADSTACK::MODE::CUSTOM && m_loadedIn1Shape
+        && !( m_previewPad->Padstack().CopperLayer( In1_Cu ).shape == *m_loadedIn1Shape ) )
+    {
+        PAD_UTILS::CopyIn1ShapeToInnerLayers( m_previewPad->Padstack() );
+    }
 
     PAD_TOOL* padTool = m_parent->GetToolManager()->GetTool<PAD_TOOL>();
     padTool->SetLastPadNumber( m_previewPad->GetNumber() );

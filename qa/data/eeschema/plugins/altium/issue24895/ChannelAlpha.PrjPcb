@@ -1,0 +1,5 @@
+[Design]
+Version=1.0
+ChannelRoomNamingStyle=0
+ChannelDesignatorFormatString=$Component$ChannelAlpha
+ChannelRoomLevelSeperator=_

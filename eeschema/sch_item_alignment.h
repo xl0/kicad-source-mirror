@@ -27,6 +27,7 @@
 
 class EDA_ITEM;
 class SCH_ITEM;
+class SCH_LINE;
 class SCH_SCREEN;
 class EE_GRID_HELPER;
 
@@ -74,6 +75,20 @@ struct SCH_ALIGNMENT_CALLBACKS
  * @param aDelta The movement delta
  */
 void MoveSchematicItem( EDA_ITEM* aItem, const VECTOR2I& aDelta );
+
+
+/**
+ * Whether the end of a line stays in place when a label or bus entry connected to it there is dragged.
+ *
+ * It does so at a corner, i.e. if another line, a pin, a junction or a bus entry holds it there.  A free end
+ * follows the dragged item, and so do lines which are dragged themselves or end on something else that is dragged.
+ * Only buses stay when a bus entry is dragged, its wires always follow.
+ *
+ * @param aLine The line, with one end at \a aPoint
+ * @param aDraggedItem The item being dragged; the answer is always false if it is no label or bus entry
+ */
+bool LineEndStaysInDrag( const SCH_SCREEN* aScreen, const SCH_LINE* aLine, const VECTOR2I& aPoint,
+                         const SCH_ITEM* aDraggedItem );
 
 
 /**

@@ -24,6 +24,7 @@
 #include <sch_sheet.h>
 #include <sch_sheet_pin.h>
 #include <sch_screen.h>
+#include <sch_symbol.h>
 #include <tools/ee_grid_helper.h>
 
 #include <map>
@@ -59,6 +60,98 @@ void MoveSchematicItem( EDA_ITEM* aItem, const VECTOR2I& aDelta )
         static_cast<SCH_ITEM*>( aItem )->Move( aDelta );
         break;
     }
+}
+
+
+bool LineEndStaysInDrag( const SCH_SCREEN* aScreen, const SCH_LINE* aLine, const VECTOR2I& aPoint,
+                         const SCH_ITEM* aDraggedItem )
+{
+    if( !aDraggedItem->IsType( { SCH_LABEL_LOCATE_ANY_T, SCH_BUS_WIRE_ENTRY_T, SCH_BUS_BUS_ENTRY_T } )
+        || !aLine->IsEndPoint( aPoint ) )
+    {
+        return false;
+    }
+
+    // Wires follow a bus entry, with their corner.  In particular when the entry is dragged along with its bus.
+    if( !aLine->IsBus() && !aDraggedItem->IsType( { SCH_LABEL_LOCATE_ANY_T } ) )
+        return false;
+
+    auto isDragged =
+            []( const SCH_ITEM* aItem )
+            {
+                return aItem->IsSelected() || aItem->HasFlag( SELECTED_BY_DRAG )
+                       || aItem->HasSelectedAncestorGroup();
+            };
+
+    if( isDragged( aLine ) )
+        return false;
+
+    bool held = false;
+
+    for( SCH_ITEM* item : aScreen->Items().Overlapping( aPoint, 1 ) )
+    {
+        if( item == aLine || item == aDraggedItem )
+            continue;
+
+        switch( item->Type() )
+        {
+        case SCH_LINE_T:
+        {
+            SCH_LINE* other = static_cast<SCH_LINE*>( item );
+
+            if( other->GetLayer() != aLine->GetLayer() || !other->IsEndPoint( aPoint ) )
+                break;
+
+            // Added for another item that is dragged off the same corner
+            if( other->IsNew() && other->IsNull() )
+                break;
+
+            if( isDragged( other ) )
+                return false;
+
+            held = true;
+            break;
+        }
+
+        case SCH_SHEET_T:
+            for( SCH_SHEET_PIN* pin : static_cast<SCH_SHEET*>( item )->GetPins() )
+            {
+                if( !pin->IsConnected( aPoint ) )
+                    continue;
+
+                if( isDragged( pin ) || isDragged( item ) )
+                    return false;
+
+                held = true;
+            }
+
+            break;
+
+        case SCH_SYMBOL_T:
+        case SCH_JUNCTION_T:
+            if( aLine->CanConnect( item ) && item->IsConnected( aPoint ) )
+            {
+                if( isDragged( item ) )
+                    return false;
+
+                held = true;
+            }
+
+            break;
+
+        case SCH_BUS_WIRE_ENTRY_T:
+        case SCH_BUS_BUS_ENTRY_T:
+            if( aLine->CanConnect( item ) && item->IsConnected( aPoint ) && !isDragged( item ) )
+                held = true;
+
+            break;
+
+        default:
+            break;
+        }
+    }
+
+    return held;
 }
 
 

@@ -76,6 +76,7 @@ SCINTILLA_TRICKS::SCINTILLA_TRICKS( wxStyledTextCtrl* aScintilla, const wxString
     // Handle autocomplete
     m_te->Bind( wxEVT_STC_CHARADDED, &SCINTILLA_TRICKS::onChar, this );
     m_te->Bind( wxEVT_STC_AUTOCOMP_CHAR_DELETED, &SCINTILLA_TRICKS::onChar, this );
+    m_te->Bind( wxEVT_STC_AUTOCOMP_COMPLETED, &SCINTILLA_TRICKS::onAutocompleted, this );
 
     // Dispatch command-keys in Scintilla control.
     m_te->Bind( wxEVT_CHAR_HOOK, &SCINTILLA_TRICKS::onCharHook, this );
@@ -199,6 +200,51 @@ void SCINTILLA_TRICKS::onChar( wxStyledTextEvent& aEvent )
 }
 
 
+void SCINTILLA_TRICKS::onAutocompleted( wxStyledTextEvent& aEvent )
+{
+    // Completed by typing the closing brace, which Scintilla is about to insert
+    if( aEvent.GetListCompletionMethod() == wxSTC_AC_FILLUP )
+        return;
+
+    int start = aEvent.GetPosition();
+    int finish = m_te->GetCurrentPos();
+    int refStart = start;
+
+    // Check for cross-reference
+    if( start > 1 && m_te->GetCharAt( start - 1 ) == ':' )
+        refStart = m_te->WordStartPosition( start - 1, true );
+
+    if( refStart >= 2 && m_te->GetTextRange( refStart - 2, refStart ) == wxS( "${" ) )
+    {
+        // Close the text variable, unless it was already closed.  A closing brace further on can also
+        // belong to a brace opened before the variable, as in ~{${VAR}, so count from the line's start.
+        int  depth = 0;
+        bool closed = false;
+
+        for( int pos = m_te->PositionFromLine( m_te->LineFromPosition( start ) );
+             pos < m_te->GetTextLength() && !closed; ++pos )
+        {
+            int c = m_te->GetCharAt( pos );
+
+            if( c == '{' )
+                depth++;
+            else if( c == '}' && depth > 0 )
+                closed = --depth == 0 && pos >= finish;
+        }
+
+        if( !closed )
+            m_te->AddText( wxS( "}" ) );
+    }
+
+    // Select the last substitution token (if any) in the autocompleted text
+    int selStart = m_te->FindText( finish, start, "<" );
+    int selEnd = m_te->FindText( finish, start, ">" );
+
+    if( selStart > start && selEnd <= finish && selEnd > selStart )
+        m_te->SetSelection( selStart, selEnd + 1 );
+}
+
+
 void SCINTILLA_TRICKS::onModified( wxStyledTextEvent& aEvent )
 {
     if( m_singleLine )
@@ -279,22 +325,7 @@ void SCINTILLA_TRICKS::onCharHook( wxKeyEvent& aEvent )
         }
         else if( aEvent.GetKeyCode() == WXK_RETURN || aEvent.GetKeyCode() == WXK_NUMPAD_ENTER )
         {
-            int start = m_te->AutoCompPosStart();
-
             m_te->AutoCompComplete();
-
-            int finish = m_te->GetCurrentPos();
-
-            if( finish > start )
-            {
-                // Select the last substitution token (if any) in the autocompleted text
-
-                int selStart = m_te->FindText( finish, start, "<" );
-                int selEnd = m_te->FindText( finish, start, ">" );
-
-                if( selStart > start && selEnd <= finish && selEnd > selStart )
-                    m_te->SetSelection( selStart, selEnd + 1 );
-            }
         }
         else
         {

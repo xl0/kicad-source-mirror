@@ -184,6 +184,54 @@ ALTIUM_NET_SCOPE ParseAltiumNetIdentifierScope( const wxString& aPrjPcbPath )
 }
 
 
+wxString ParseAltiumChannelDesignatorFormat( const wxString& aPrjPcbPath )
+{
+    wxFileConfig config( wxEmptyString, wxEmptyString, wxEmptyString, absoluteProjectPath( aPrjPcbPath ),
+                         wxCONFIG_USE_NO_ESCAPE_CHARACTERS );
+
+    // The format's keywords look like environment variables
+    config.SetExpandEnvVars( false );
+
+    return config.Read( wxS( "Design/ChannelDesignatorFormatString" ), wxS( "$Component_$RoomName" ) );
+}
+
+
+std::map<wxString, wxString> ParseAltiumAnnotatedChannelSuffixes( const wxString& aPrjPcbPath )
+{
+    std::map<wxString, wxString> suffixes;
+    std::set<wxString>           mixed;
+    wxFileName                   annotation( absoluteProjectPath( aPrjPcbPath ) );
+
+    annotation.SetExt( wxS( "Annotation" ) );
+
+    wxFileConfig config( wxEmptyString, wxEmptyString, wxEmptyString, annotation.GetFullPath(),
+                         wxCONFIG_USE_NO_ESCAPE_CHARACTERS );
+
+    config.SetExpandEnvVars( false );
+    config.SetPath( wxS( "/DesignatorManager" ) );
+
+    wxString logical;
+
+    for( int ii = 0; config.Read( wxString::Format( wxS( "LogicalDesignator%d" ), ii ), &logical ); ++ii )
+    {
+        wxString channel = config.Read( wxString::Format( wxS( "ChannelName%d" ), ii ), wxEmptyString );
+        wxString physical = config.Read( wxString::Format( wxS( "PhysicalDesignator%d" ), ii ), wxEmptyString );
+        wxString suffix;
+
+        if( !physical.StartsWith( logical, &suffix ) || suffix.IsEmpty()
+            || suffixes.emplace( channel, suffix ).first->second != suffix )
+        {
+            mixed.insert( channel );
+        }
+    }
+
+    for( const wxString& channel : mixed )
+        suffixes.erase( channel );
+
+    return suffixes;
+}
+
+
 void ApplyAltiumProjectParametersToProject( PROJECT* aProject,
                                             const std::map<wxString, wxString>& aParameters )
 {
