@@ -29,6 +29,7 @@
 #include <sch_sheet_path.h>
 #include <sch_symbol.h>
 #include <stroke_params.h>
+#include <trigo.h>
 
 #include <advanced_config.h>
 #include <io/pads/pads_common.h>
@@ -718,35 +719,22 @@ SCH_PIN* PADS_SCH_SYMBOL_BUILDER::createPin( const SYMBOL_PIN& aPin, LIB_SYMBOL*
     int length = toKiCadUnits( aPin.length );
     pin->SetLength( length );
 
-    // Determine pin orientation from the T-line angle and side fields.
-    // The angle indicates pin text rotation (0=horizontal, 90=vertical) while
-    // the side field indicates which edge of the symbol body the pin is on.
-    // Pin decal names containing "VRT" indicate perpendicular pins.
-    PIN_ORIENTATION orientation = PIN_ORIENTATION::PIN_RIGHT;
-    bool            isVerticalDecal = ( aPin.pin_decal_name.find( "VRT" ) != std::string::npos );
-    int             angle = static_cast<int>( aPin.rotation ) % 360;
+    // The pin runs the way its decal is drawn, rotated by the T-line angle and then mirrored by its side
+    VECTOR2D direction( aPin.direction.x, aPin.direction.y );
+    RotatePoint( direction, EDA_ANGLE( -aPin.rotation, DEGREES_T ) );
 
-    if( isVerticalDecal )
-    {
-        orientation = ( aPin.side == 2 ) ? PIN_ORIENTATION::PIN_UP : PIN_ORIENTATION::PIN_DOWN;
-    }
-    else if( angle >= 45 && angle < 135 )
-    {
-        // Sides 0,1 (horizontal edges) point up; sides 2,3 (vertical edges) point down
-        orientation = ( aPin.side >= 2 ) ? PIN_ORIENTATION::PIN_DOWN : PIN_ORIENTATION::PIN_UP;
-    }
-    else if( angle >= 225 && angle < 315 )
-    {
-        orientation = ( aPin.side >= 2 ) ? PIN_ORIENTATION::PIN_UP : PIN_ORIENTATION::PIN_DOWN;
-    }
-    else if( angle >= 135 && angle < 225 )
-    {
-        orientation = ( aPin.side & 1 ) ? PIN_ORIENTATION::PIN_RIGHT : PIN_ORIENTATION::PIN_LEFT;
-    }
+    if( aPin.side & 1 )
+        direction.x = -direction.x;
+
+    if( aPin.side & 2 )
+        direction.y = -direction.y;
+
+    PIN_ORIENTATION orientation;
+
+    if( std::abs( direction.x ) >= std::abs( direction.y ) )
+        orientation = direction.x < 0 ? PIN_ORIENTATION::PIN_LEFT : PIN_ORIENTATION::PIN_RIGHT;
     else
-    {
-        orientation = ( aPin.side & 1 ) ? PIN_ORIENTATION::PIN_LEFT : PIN_ORIENTATION::PIN_RIGHT;
-    }
+        orientation = direction.y < 0 ? PIN_ORIENTATION::PIN_DOWN : PIN_ORIENTATION::PIN_UP;
 
     pin->SetOrientation( orientation );
 
@@ -835,7 +823,7 @@ static void addPowerPin( LIB_SYMBOL* aSymbol, const std::string& aKiCadName, PIN
 
 LIB_SYMBOL* PADS_SCH_SYMBOL_BUILDER::BuildKiCadPowerSymbol( const std::string& aKiCadName )
 {
-    // Convert mm coordinates from KiCad power symbol library to internal units
+    // Convert mm coordinates to internal units. Y points down, unlike in the KiCad symbol library files.
     auto mm = [&]( double v )
     {
         return schIUScale.mmToIU( v );
@@ -858,14 +846,14 @@ LIB_SYMBOL* PADS_SCH_SYMBOL_BUILDER::BuildKiCadPowerSymbol( const std::string& a
     {
     case POWER_STYLE::GROUND_BARS:
     {
-        const std::array<std::tuple<double, double, double>, 3> bars{ std::tuple{ -1.27, 1.27, -1.27 },
-                                                                      std::tuple{ -0.762, 0.762, -1.778 },
-                                                                      std::tuple{ -0.254, 0.254, -2.286 } };
+        const std::array<std::tuple<double, double, double>, 3> bars{ std::tuple{ -1.27, 1.27, 1.27 },
+                                                                      std::tuple{ -0.762, 0.762, 1.778 },
+                                                                      std::tuple{ -0.254, 0.254, 2.286 } };
 
         for( const auto& [x1, x2, y] : bars )
             addPolyline( sym, { VECTOR2I( mm( x1 ), mm( y ) ), VECTOR2I( mm( x2 ), mm( y ) ) } );
 
-        addPolyline( sym, { VECTOR2I( 0, 0 ), VECTOR2I( 0, mm( -1.27 ) ) } );
+        addPolyline( sym, { VECTOR2I( 0, 0 ), VECTOR2I( 0, mm( 1.27 ) ) } );
         addPowerPin( sym, aKiCadName, PIN_ORIENTATION::PIN_DOWN );
         break;
     }
@@ -875,47 +863,47 @@ LIB_SYMBOL* PADS_SCH_SYMBOL_BUILDER::BuildKiCadPowerSymbol( const std::string& a
         // Placed with 180 degree rotation for positive supplies (+V1) so the bar points up on
         // the schematic. Negative supplies (-V1) use it unrotated.
         SCH_SHAPE* bar = new SCH_SHAPE( SHAPE_T::RECTANGLE, LAYER_DEVICE );
-        bar->SetStart( VECTOR2I( mm( -1.27 ), mm( -1.524 ) ) );
-        bar->SetEnd( VECTOR2I( mm( 1.27 ), mm( -2.032 ) ) );
+        bar->SetStart( VECTOR2I( mm( -1.27 ), mm( 1.524 ) ) );
+        bar->SetEnd( VECTOR2I( mm( 1.27 ), mm( 2.032 ) ) );
         bar->SetStroke( STROKE_PARAMS( mm( 0.254 ), LINE_STYLE::SOLID ) );
         bar->SetFillMode( FILL_T::FILLED_SHAPE );
         sym->AddDrawItem( bar );
 
-        addPolyline( sym, { VECTOR2I( mm( 0 ), mm( 0 ) ), VECTOR2I( mm( 0 ), mm( -1.524 ) ) } );
+        addPolyline( sym, { VECTOR2I( mm( 0 ), mm( 0 ) ), VECTOR2I( mm( 0 ), mm( 1.524 ) ) } );
         addPowerPin( sym, aKiCadName, PIN_ORIENTATION::PIN_DOWN );
         break;
     }
 
     case POWER_STYLE::FILLED_ARROW:
     {
-        SCH_SHAPE* tri = addPolyline( sym, { VECTOR2I( mm( 0.762 ), mm( 1.27 ) ),
-                                             VECTOR2I( mm( -0.762 ), mm( 1.27 ) ),
-                                             VECTOR2I( mm( 0 ), mm( 2.54 ) ),
-                                             VECTOR2I( mm( 0.762 ), mm( 1.27 ) ) } );
+        SCH_SHAPE* tri = addPolyline( sym, { VECTOR2I( mm( 0.762 ), mm( -1.27 ) ),
+                                             VECTOR2I( mm( -0.762 ), mm( -1.27 ) ),
+                                             VECTOR2I( mm( 0 ), mm( -2.54 ) ),
+                                             VECTOR2I( mm( 0.762 ), mm( -1.27 ) ) } );
         tri->SetFillMode( FILL_T::FILLED_SHAPE );
 
-        addPolyline( sym, { VECTOR2I( mm( 0 ), mm( 0 ) ), VECTOR2I( mm( 0 ), mm( 1.27 ) ) } );
+        addPolyline( sym, { VECTOR2I( mm( 0 ), mm( 0 ) ), VECTOR2I( mm( 0 ), mm( -1.27 ) ) } );
         addPowerPin( sym, aKiCadName, PIN_ORIENTATION::PIN_UP );
         break;
     }
 
     case POWER_STYLE::OPEN_ARROW:
-        addPolyline( sym, { VECTOR2I( mm( -0.762 ), mm( -1.27 ) ), VECTOR2I( mm( 0 ), mm( -2.54 ) ) } );
-        addPolyline( sym, { VECTOR2I( mm( 0 ), mm( -2.54 ) ), VECTOR2I( mm( 0.762 ), mm( -1.27 ) ) } );
-        addPolyline( sym, { VECTOR2I( mm( 0 ), mm( 0 ) ), VECTOR2I( mm( 0 ), mm( -2.54 ) ) } );
+        addPolyline( sym, { VECTOR2I( mm( -0.762 ), mm( 1.27 ) ), VECTOR2I( mm( 0 ), mm( 2.54 ) ) } );
+        addPolyline( sym, { VECTOR2I( mm( 0 ), mm( 2.54 ) ), VECTOR2I( mm( 0.762 ), mm( 1.27 ) ) } );
+        addPolyline( sym, { VECTOR2I( mm( 0 ), mm( 0 ) ), VECTOR2I( mm( 0 ), mm( 2.54 ) ) } );
         addPowerPin( sym, aKiCadName, PIN_ORIENTATION::PIN_DOWN );
         break;
 
     case POWER_STYLE::OPEN_CIRCLE:
     {
         SCH_SHAPE* circle = new SCH_SHAPE( SHAPE_T::CIRCLE, LAYER_DEVICE );
-        circle->SetCenter( VECTOR2I( 0, mm( 2.032 ) ) );
-        circle->SetEnd( VECTOR2I( mm( 0.635 ), mm( 2.032 ) ) );
+        circle->SetCenter( VECTOR2I( 0, mm( -2.032 ) ) );
+        circle->SetEnd( VECTOR2I( mm( 0.635 ), mm( -2.032 ) ) );
         circle->SetStroke( STROKE_PARAMS( 0, LINE_STYLE::SOLID ) );
         circle->SetFillMode( FILL_T::NO_FILL );
         sym->AddDrawItem( circle );
 
-        addPolyline( sym, { VECTOR2I( 0, 0 ), VECTOR2I( 0, mm( 1.397 ) ) } );
+        addPolyline( sym, { VECTOR2I( 0, 0 ), VECTOR2I( 0, mm( -1.397 ) ) } );
         addPowerPin( sym, aKiCadName, PIN_ORIENTATION::PIN_UP );
         break;
     }
