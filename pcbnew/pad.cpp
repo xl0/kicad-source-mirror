@@ -386,6 +386,17 @@ PAD& PAD::operator=( const PAD &aOther )
     SetSubRatsnest( aOther.GetSubRatsnest() );
     m_effectiveBoundingRadius = aOther.m_effectiveBoundingRadius;
 
+    std::map<PCB_LAYER_ID, ZONE_LAYER_OVERRIDE> overrides;
+
+    // Never hold both mutexes: two pads being assigned to each other would deadlock
+    {
+        std::unique_lock<std::mutex> otherLock( aOther.m_dataMutex );
+        overrides = aOther.m_zoneLayerOverrides;
+    }
+
+    std::unique_lock<std::mutex> cacheLock( m_dataMutex );
+    m_zoneLayerOverrides = std::move( overrides );
+
     return *this;
 }
 
