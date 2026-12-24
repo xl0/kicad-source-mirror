@@ -213,6 +213,12 @@ public:
     VECTOR2I GetPosition() const override;
     VECTOR2I GetLibraryPosition() const { return m_libPos; }
 
+    void SetLibraryPosition( const VECTOR2I& aPos )
+    {
+        m_libPos = aPos;
+        SetDirty();
+    }
+
     /**
      * @return the shape of the anchor pad shape, for custom shaped pads.
      */

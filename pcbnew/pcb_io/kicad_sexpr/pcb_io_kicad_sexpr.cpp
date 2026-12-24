@@ -2085,7 +2085,7 @@ void PCB_IO_KICAD_SEXPR::format( const PAD* aPad ) const
                   shapeName( F_Cu ) );
 
     m_out->Print( "(at %s %s)",
-                  formatInternalUnits( aPad->GetFPRelativePosition() ).c_str(),
+                  formatInternalUnits( aPad->GetLibraryPosition() ).c_str(),
                   aPad->GetOrientation().IsZero() ? ""
                                                   : EDA_UNIT_UTILS::FormatAngle( aPad->GetOrientation() ).c_str() );
 
