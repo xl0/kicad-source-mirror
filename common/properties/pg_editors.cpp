@@ -577,6 +577,9 @@ bool PG_FPID_EDITOR::OnEvent( wxPropertyGrid* aGrid, wxPGProperty* aProperty, wx
         if( !m_frame )
             return true;
 
+        // Returning true makes the grid commit the value given to ValueChangeInEvent() or, without
+        // one, the text of the edit control.  So only do that when a footprint was chosen.
+        bool     changed = false;
         wxString fpid = aProperty->GetValue().GetString();
 
         if( KIWAY_PLAYER* frame = m_frame->Kiway().Player( FRAME_FOOTPRINT_CHOOSER, true, m_frame ) )
@@ -591,12 +594,15 @@ bool PG_FPID_EDITOR::OnEvent( wxPropertyGrid* aGrid, wxPGProperty* aProperty, wx
             }
 
             if( frame->ShowModal( &fpid, m_frame ) )
-                aGrid->ChangePropertyValue( aProperty, fpid );
+            {
+                aGrid->ValueChangeInEvent( fpid );
+                changed = true;
+            }
 
             frame->Destroy();
         }
 
-        return true;
+        return changed;
     }
 
     return wxPGTextCtrlEditor::OnEvent( aGrid, aProperty, aCtrl, aEvent );
@@ -651,6 +657,7 @@ bool PG_URL_EDITOR::OnEvent( wxPropertyGrid* aGrid, wxPGProperty* aProperty, wxW
         if( !m_frame )
             return true;
 
+        bool     changed = false;   // See PG_FPID_EDITOR::OnEvent()
         wxString filename = aProperty->GetValue().GetString();
 
         if( filename.IsEmpty() || filename == wxS( "~" ) )
@@ -663,9 +670,9 @@ bool PG_URL_EDITOR::OnEvent( wxPropertyGrid* aGrid, wxPGProperty* aProperty, wxW
 
             if( openFileDialog.ShowModal() == wxID_OK )
             {
-                filename = openFileDialog.GetPath();
-                aGrid->ChangePropertyValue( aProperty, wxString::Format( wxS( "file://%s" ),
-                                                                         filename ) );
+                filename = wxString::Format( wxS( "file://%s" ), openFileDialog.GetPath() );
+                aGrid->ValueChangeInEvent( filename );
+                changed = true;
             }
         }
         else
@@ -676,9 +683,8 @@ bool PG_URL_EDITOR::OnEvent( wxPropertyGrid* aGrid, wxPGProperty* aProperty, wxW
         // Update the button icon to reflect presence/absence of URL
         if( wxObject* src = aEvent.GetEventObject() )
         {
-            wxString newUrl = aProperty->GetValueAsString();
-            bool     hasUrl = !( newUrl.IsEmpty() || newUrl == wxS( "~" ) );
-            auto     bmp    = KiBitmap( hasUrl ? BITMAPS::www : BITMAPS::small_folder );
+            bool hasUrl = !( filename.IsEmpty() || filename == wxS( "~" ) );
+            auto bmp    = KiBitmap( hasUrl ? BITMAPS::www : BITMAPS::small_folder );
 
             if( wxWindow* win = wxDynamicCast( src, wxWindow ) )
             {
@@ -703,7 +709,8 @@ bool PG_URL_EDITOR::OnEvent( wxPropertyGrid* aGrid, wxPGProperty* aProperty, wxW
                 }
             }
         }
-        return true;
+
+        return changed;
     }
 
     return wxPGTextCtrlEditor::OnEvent( aGrid, aProperty, aCtrl, aEvent );
