@@ -1739,6 +1739,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
         std::unique_ptr<EDA_ITEM>    item = std::move( unpackedItems[ii].item );
         const KICAD_T                type = unpackedItems[ii].type;
         ItemStatus                   status;
+        bool                         sharesScreen = false;
 
         kiapi::schematic::types::SchematicSymbolInstance& symbolProto = unpackedItems[ii].symbolProto;
         kiapi::schematic::types::SheetSymbol&             sheetProto = unpackedItems[ii].sheetProto;
@@ -1946,28 +1947,30 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
 
                 // Every sheet of one file shares its screen, or one overwrites the other.  Those this commit
                 // adds are not in the hierarchy yet.
-                const wxFileName file = sheetFile( targetPath );
-                SCH_SCREEN*      staged = nullptr;
+                const wxFileName         file = sheetFile( targetPath );
+                std::vector<SCH_SCREEN*> screens;
+                SCH_SCREENS              loadedScreens( schematic()->Root() );
+
+                for( SCH_SCREEN* screen = loadedScreens.GetFirst(); screen; screen = loadedScreens.GetNext() )
+                    screens.push_back( screen );
 
                 for( const auto& [stagedItem, changeType] : commit->StagedItems() )
                 {
-                    if( stagedItem->Type() != SCH_SHEET_T || ( changeType & CHT_TYPE ) != CHT_ADD )
-                        continue;
-
-                    SCH_SCREEN* screen = static_cast<SCH_SHEET*>( stagedItem )->GetScreen();
-
-                    if( screen && !screen->GetFileName().IsEmpty() && file.SameAs( screen->GetFileName() ) )
-                        staged = screen;
+                    if( stagedItem->Type() == SCH_SHEET_T && ( changeType & CHT_TYPE ) == CHT_ADD )
+                        screens.push_back( static_cast<SCH_SHEET*>( stagedItem )->GetScreen() );
                 }
 
-                if( staged )
-                {
-                    sheet->SetScreen( staged );
-                    clearAnnotation = true;
+                auto shared = std::ranges::find_if( screens,
+                                                    [&]( const SCH_SCREEN* aScreen )
+                                                    {
+                                                        return aScreen && !aScreen->GetFileName().IsEmpty()
+                                                               && file.SameAs( aScreen->GetFileName() );
+                                                    } );
 
-                    SCH_SHEET_LIST sheetHierarchy( sheet );
-                    sheetHierarchy.AddNewSymbolInstances( targetPath, ProjectNameForInstances( *schematic() ) );
-                    sheetHierarchy.AddNewSheetInstances( targetPath, hierarchy.GetLastVirtualPageNumber() );
+                if( shared != screens.end() )
+                {
+                    sheet->SetScreen( *shared );
+                    sharesScreen = true;
                 }
                 // Without the frame: with it, this asks the person at the screen, and the client waits
                 else if( !::ChangeSheetFile( *schematic(), targetPath, sheet, sheet->GetFileName(), &clearAnnotation,
@@ -2219,6 +2222,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                     continue;
                 }
 
+                AddOtherPlacements( symbol, targetPath, *schematic() );
                 AutoplaceCreatedItem( *commit, symbol, targetScreen );
 
                 if( PackSymbol( &packed, symbol, targetPath, schematic() ) )
@@ -2236,6 +2240,34 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 {
                     aItemHandler( status, anyItem );
                     continue;
+                }
+
+                if( sharesScreen )
+                {
+                    // The symbols and sheets below get an instance here, not annotated yet.  They still have one if
+                    // the client puts back a sheet that was deleted, and then keep their references.
+                    SCH_SHEET_LIST                                      sheetHierarchy( sheet );
+                    std::vector<std::pair<SCH_SYMBOL*, SCH_SHEET_PATH>> added;
+
+                    for( const SCH_SHEET_PATH& below : sheetHierarchy )
+                    {
+                        SCH_SHEET_PATH newPath = SCH_SHEET_PATH( targetPath ) + below;
+
+                        for( SCH_ITEM* symbolItem : newPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+                        {
+                            SCH_SYMBOL*         symbol = static_cast<SCH_SYMBOL*>( symbolItem );
+                            SCH_SYMBOL_INSTANCE existing;
+
+                            if( !symbol->GetInstance( existing, newPath.Path() ) )
+                                added.emplace_back( symbol, newPath );
+                        }
+                    }
+
+                    sheetHierarchy.AddNewSymbolInstances( targetPath, ProjectNameForInstances( *schematic() ) );
+                    sheetHierarchy.AddNewSheetInstances( targetPath, hierarchy.GetLastVirtualPageNumber() );
+
+                    for( const auto& [symbol, newPath] : added )
+                        symbol->ClearAnnotation( &newPath, false );
                 }
 
                 AutoplaceCreatedItem( *commit, sheet, targetScreen );
@@ -4189,19 +4221,15 @@ HANDLER_RESULT<PlaceFromLibraryResponse> API_HANDLER_SCH::handlePlaceSymbolFromL
         {
             existingRefs.SortByReferenceOnly();
 
-            // Suffix mode numbers every instance of the sheet file together, so they share one base
-            std::vector<SCH_SHEET_PATH> paths = { targetPath };
-
-            if( schematic()->Settings().m_AnnotateReusedSheetSuffixes )
-            {
-                SCH_SHEET_LIST screenPaths = hierarchy.FindAllSheetsForScreen( targetPath.LastScreen() );
-                screenPaths.SortByPageNumbers();
-                paths.assign( screenPaths.begin(), screenPaths.end() );
-            }
+            // Every instance of the sheet file gets its number, as when placed by hand
+            SCH_SHEET_LIST paths = hierarchy.FindAllSheetsForScreen( targetPath.LastScreen() );
+            paths.SortByPageNumbers();
 
             AnnotateNewSymbol( symbol.get(), paths, existingRefs, schematic()->Settings(), &hierarchy );
         }
     }
+
+    AddOtherPlacements( symbol.get(), targetPath, *schematic() );
 
     SCH_COMMIT* commit = static_cast<SCH_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
     SCH_SYMBOL* placed = symbol.release();

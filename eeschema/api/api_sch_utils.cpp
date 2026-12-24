@@ -24,6 +24,7 @@
 
 #include <sch_pin.h>
 #include <lib_symbol.h>
+#include <refdes_utils.h>
 #include <schematic.h>
 #include <sch_symbol.h>
 #include <sch_bitmap.h>
@@ -487,6 +488,31 @@ bool ApplySymbolInstance( kiapi::common::commands::ItemStatus* aStatus, SCH_SYMB
         return false;
 
     return true;
+}
+
+
+void AddOtherPlacements( SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH& aPath, const SCHEMATIC& aSchematic )
+{
+    SCH_SYMBOL_INSTANCE placement;
+
+    if( !aSymbol->GetInstance( placement, aPath.Path() ) )
+        return;
+
+    placement.m_Variants.clear();
+
+    if( !placement.m_Reference.IsEmpty() && !aSchematic.Settings().m_AnnotateReusedSheetSuffixes )
+        placement.m_Reference = UTIL::GetRefDesUnannotated( placement.m_Reference );
+
+    for( const SCH_SHEET_PATH& path : aSchematic.Hierarchy().FindAllSheetsForScreen( aPath.LastScreen() ) )
+    {
+        SCH_SYMBOL_INSTANCE existing;
+
+        if( !aSymbol->GetInstance( existing, path.Path() ) )
+        {
+            placement.m_Path = path.Path();
+            aSymbol->AddHierarchicalReference( placement );
+        }
+    }
 }
 
 

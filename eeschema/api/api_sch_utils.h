@@ -72,6 +72,12 @@ bool ApplySymbolInstance( kiapi::common::commands::ItemStatus* aStatus, SCH_SYMB
                           const kiapi::schematic::types::SchematicSymbolInstance& aInput,
                           const SCH_SHEET_PATH& aPath, SCHEMATIC* aSchematic );
 
+/**
+ * Give a new symbol, which has its reference at @a aPath, an instance on the other paths of a sheet that is used more
+ * than once: with the same unit, and not annotated unless the paths share their references but for a suffix.
+ */
+void AddOtherPlacements( SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH& aPath, const SCHEMATIC& aSchematic );
+
 /// Pack/unpack a pin-to-pad map instance override to/from its protobuf form (issue #2282).
 void PackPinMapOverride( kiapi::schematic::types::PinMapInstanceOverride* aOutput,
                          const PIN_MAP_INSTANCE_OVERRIDE&                 aOverride );
