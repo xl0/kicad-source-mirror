@@ -1384,7 +1384,8 @@ struct BLK_0x1C_PADSTACK
         uint8_t m_Flags;
         // First drill character, or 0x00. Normally repeats the low byte of m_DrillChars.
         uint8_t m_DrillChar;
-        uint8_t m_D;
+        // 0x02 for "optional", see HasFixedInternalLayers(). 0x01 is the only other value seen.
+        uint8_t m_InternalLayers;
 
         // Probably some kind of type:
         // 0x0000 for through-hole
@@ -1443,7 +1444,7 @@ struct BLK_0x1C_PADSTACK
         uint8_t m_Flags;
         uint8_t m_D;
 
-        uint32_t m_unknown3; // 1?
+        uint32_t m_Options;  // 0x100: see HasFixedInternalLayers(). Seen: 0x001, 0x005, 0x101
         uint32_t m_Unknown4; // 0?
 
         uint16_t m_ArrayNX;
@@ -1639,6 +1640,20 @@ struct BLK_0x1C_PADSTACK
         {
             uint32_t operator()( const HEADER_v16x& h ) const { return h.m_LayerCount; }
             uint32_t operator()( const HEADER_v17x& h ) const { return h.m_LayerCount; }
+        };
+        return std::visit( Visitor{}, m_Header );
+    }
+
+    /**
+     * Whether the pads on the internal layers are always there, even if unused. This is FIXFLAG in
+     * Allegro's extracted reports.
+     */
+    bool HasFixedInternalLayers() const
+    {
+        struct Visitor
+        {
+            bool operator()( const HEADER_v16x& h ) const { return h.m_InternalLayers != 0x02; }
+            bool operator()( const HEADER_v17x& h ) const { return ( h.m_Options & 0x100 ) != 0; }
         };
         return std::visit( Visitor{}, m_Header );
     }
