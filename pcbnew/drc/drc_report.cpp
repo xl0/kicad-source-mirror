@@ -83,10 +83,7 @@ bool DRC_REPORT::WriteTextReport( const wxString& aFullFileName )
     for( int i = 0; i < count; ++i )
     {
         const std::shared_ptr<RC_ITEM>& item = m_markersProvider->GetItem( i );
-        SEVERITY                        severity = item->GetParent()->GetSeverity();
-
-        if( severity == RPT_SEVERITY_EXCLUSION )
-            severity = bds.GetSeverity( item->GetErrorCode() );
+        SEVERITY                        severity = item->GetParent()->GetUnexcludedSeverity();
 
         fprintf( fp, "%s", TO_UTF8( item->ShowReport( &unitsProvider, severity, itemResolver ) ) );
     }
@@ -191,10 +188,7 @@ bool DRC_REPORT::WriteJsonReport( const wxString& aFullFileName )
     for( int i = 0; i < m_markersProvider->GetCount(); ++i )
     {
         const std::shared_ptr<RC_ITEM>& item = m_markersProvider->GetItem( i );
-        SEVERITY                        severity = item->GetParent()->GetSeverity();
-
-        if( severity == RPT_SEVERITY_EXCLUSION )
-            severity = bds.GetSeverity( item->GetErrorCode() );
+        SEVERITY                        severity = item->GetParent()->GetUnexcludedSeverity();
 
         RC_JSON::VIOLATION violation;
         item->GetJsonViolation( violation, &unitsProvider, severity, itemResolver );
