@@ -153,6 +153,7 @@ set( QA_EESCHEMA_SRCS
     test_issue21401_paste_pin_numbers.cpp
     test_issue21798_bus_sheet_copy.cpp
     test_issue21821_sheet_copy_refs.cpp
+    test_issue22237_drag_label_off_corner.cpp
     test_issue22286_pin_alternate.cpp
     test_issue22335_sim_exponent.cpp
     test_issue22620_group_annotation.cpp
