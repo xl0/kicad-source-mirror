@@ -20,6 +20,7 @@
 
 #include <api/api_handler.h>
 #include <wx/wx.h>
+#include <fmt/format.h>
 
 using kiapi::common::ApiRequest, kiapi::common::ApiResponse, kiapi::common::ApiResponseStatus;
 
@@ -55,12 +56,24 @@ API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
             return tl::unexpected( *refused );
 
         REQUEST_HANDLER& handler = it->second.Handler;
-        API_RESULT       result = handler( aMsg );
 
-        if( !result )
+        // An exception must end the request with an error, not the program
+        try
+        {
+            API_RESULT result = handler( aMsg );
+
+            if( !result )
+                onRequestFailed( aMsg.header().client_name() );
+
+            return result;
+        }
+        catch( const std::exception& ex )
+        {
             onRequestFailed( aMsg.header().client_name() );
-
-        return result;
+            status.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
+            status.set_error_message( fmt::format( "{} failed: {}", typeName, ex.what() ) );
+            return tl::unexpected( status );
+        }
     }
 
     status.set_status( ApiStatusCode::AS_UNHANDLED );
