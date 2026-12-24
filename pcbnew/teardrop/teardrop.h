@@ -228,7 +228,7 @@ private:
                                     std::vector<VECTOR2I>& aPoly, int aTdWidth,
                                     int aTrackHalfWidth, std::vector<VECTOR2I>& aPts,
                                     const VECTOR2I& aIntersection, BOARD_ITEM* aOther,
-                                    const VECTOR2I& aOtherPos, PCB_LAYER_ID aLayer ) const;
+                                    PCB_LAYER_ID aLayer ) const;
 
     /**
      * Compute all teardrop points of the polygon shape
