@@ -1403,6 +1403,12 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
                                           GRID_HELPER_GRIDS&              aSnapLayer )
 {
     EE_GRID_HELPER grid( m_toolMgr );
+    SCH_ITEM*      topLeftItem = static_cast<SCH_ITEM*>( aSelection.GetTopLeftItem() );
+
+    // The reference point is still the position of the top left item.  For a group or a graphic item that can
+    // be off the grid, and turning a group around it would take its connections off the grid, too.
+    if( aSelection.HasType( SCH_GROUP_T ) && !topLeftItem->IsConnectable() && !topLeftItem->IsNew() )
+        aSelection.ClearReferencePoint();
 
     //------------------------------------------------------------------------
     // Setup a drag or a move

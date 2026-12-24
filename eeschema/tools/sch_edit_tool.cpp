@@ -1158,8 +1158,16 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
 
         case SCH_GROUP_T:
         {
-            // Rotate the group on itself. Groups do not have an anchor point.
             SCH_GROUP* group = static_cast<SCH_GROUP*>( head );
+
+            // Keep the point the group is being moved by under the cursor.
+            if( moving && selection.HasReferencePoint() )
+            {
+                group->Rotate( rotPoint, !clockwise );
+                break;
+            }
+
+            // Rotate the group on itself. Groups do not have an anchor point.
             rotPoint = m_frame->GetNearestHalfGridPosition( group->GetPosition() );
 
             group->Rotate( rotPoint, !clockwise );
@@ -1376,24 +1384,19 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
 
     if( selection.GetSize() == 1 )
     {
+        VECTOR2I mirrorPoint = item->GetPosition();
+
+        // While moving, keep the point the item is being moved by under the cursor.
+        if( moving && selection.HasReferencePoint() )
+            mirrorPoint = selection.GetReferencePoint();
+        else if( item->Type() == SCH_GROUP_T )
+            mirrorPoint = m_frame->GetNearestHalfGridPosition( mirrorPoint );
+
         if( !moving )
             commit->Modify( item, screen, RECURSE_MODE::RECURSE );
 
         switch( item->Type() )
         {
-        case SCH_SYMBOL_T:
-        {
-            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
-
-            if( vertical )
-                symbol->SetOrientation( SYM_MIRROR_X );
-            else
-                symbol->SetOrientation( SYM_MIRROR_Y );
-
-            symbol->SetFieldsAutoplaced( AUTOPLACE_NONE );
-            break;
-        }
-
         case SCH_TEXT_T:
         case SCH_LABEL_T:
         case SCH_GLOBAL_LABEL_T:
@@ -1454,7 +1457,7 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
             noConnects = sheet->GetNoConnects();
 
             // Mirror the sheet on itself. Sheets do not have a anchor point.
-            VECTOR2I mirrorPoint = m_frame->GetNearestHalfGridPosition( sheet->GetBoundingBox().Centre() );
+            mirrorPoint = m_frame->GetNearestHalfGridPosition( sheet->GetBoundingBox().Centre() );
 
             if( vertical )
                 sheet->MirrorVertically( mirrorPoint.y );
@@ -1467,9 +1470,9 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
 
         default:
             if( vertical )
-                item->MirrorVertically( item->GetPosition().y );
+                item->MirrorVertically( mirrorPoint.y );
             else
-                item->MirrorHorizontally( item->GetPosition().x );
+                item->MirrorHorizontally( mirrorPoint.x );
 
             item->SetFieldsAutoplaced( AUTOPLACE_NONE );
             break;
@@ -1480,7 +1483,12 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
     }
     else if( selection.GetSize() > 1 )
     {
-        VECTOR2I mirrorPoint = m_frame->GetNearestHalfGridPosition( selection.GetCenter() );
+        VECTOR2I mirrorPoint;
+
+        if( moving && selection.HasReferencePoint() )
+            mirrorPoint = selection.GetReferencePoint();
+        else
+            mirrorPoint = m_frame->GetNearestHalfGridPosition( selection.GetCenter() );
 
         for( EDA_ITEM* edaItem : selection )
         {
