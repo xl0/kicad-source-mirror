@@ -37,6 +37,7 @@
 #include <wx/checkbox.h>
 #include <wx/choice.h>
 #include <wx/menu.h>
+#include <wx/scopeguard.h>
 #include <wx/settings.h>
 #include <wx/srchctrl.h>
 #include <wx/sizer.h>
@@ -560,6 +561,18 @@ void DIALOG_KICAD_DIFF::Reload( const wxString& aReferencePath, const wxString& 
 void DIALOG_KICAD_DIFF::showChange( const KICAD_DIFF::ITEM_CHANGE* aChange )
 {
     m_listProperties->DeleteAllItems();
+
+    // Each step below would paint a whole frame of its own
+    if( m_canvas )
+        m_canvas->BeginUpdate();
+
+    wxScopeGuard endUpdate = wxMakeGuard(
+            [this]()
+            {
+                if( m_canvas )
+                    m_canvas->EndUpdate();
+            } );
+    wxUnusedVar( endUpdate );
 
     // Library differs name each change after its item
     if( m_drawLibraryItem && m_canvas )
