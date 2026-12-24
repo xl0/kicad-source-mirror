@@ -162,6 +162,33 @@ static struct hotkey_name_descr hotkeyNameList[] =
 #define MODIFIER_ALTGR      wxT( "AltGr+" )
 
 
+static bool isLatin1KeyCode( int aKeycode )
+{
+    return aKeycode > 0xA0 && aKeycode <= 0xFF;
+}
+
+
+bool IsLetterKeyCode( int aKeycode )
+{
+    // 0xD7 is the multiplication sign
+    return ( aKeycode >= 'A' && aKeycode <= 'Z' ) || ( aKeycode >= 0xC0 && aKeycode <= 0xDE && aKeycode != 0xD7 );
+}
+
+
+int KeyCodeFromKeyEvent( const wxKeyEvent& aEvent )
+{
+    int key = aEvent.GetUnicodeKey();
+
+    if( !isLatin1KeyCode( key ) )
+        return aEvent.GetKeyCode();
+
+    if( key >= 0xE0 && IsLetterKeyCode( key - 0x20 ) )
+        key -= 0x20;
+
+    return key;
+}
+
+
 wxString KeyNameFromKeyCode( int aKeycode, bool* aIsFound )
 {
     wxString keyname, modifier, fullkeyname;
@@ -206,7 +233,7 @@ wxString KeyNameFromKeyCode( int aKeycode, bool* aIsFound )
 
     aKeycode &= ~MD_MODIFIER_MASK;
 
-    if( (aKeycode > ' ') && (aKeycode < 0x7F ) )
+    if( ( aKeycode > ' ' && aKeycode < 0x7F ) || isLatin1KeyCode( aKeycode ) )
     {
         found   = true;
         keyname.Append( (wxChar)aKeycode );
@@ -339,7 +366,7 @@ int KeyCodeFromKeyName( const wxString& keyname )
             key.Remove( 0, prefix.Len() );
     }
 
-    if( (key.length() == 1) && (key[0] > ' ') && (key[0] < 0x7F) )
+    if( key.length() == 1 && ( ( key[0] > ' ' && key[0] < 0x7F ) || isLatin1KeyCode( key[0] ) ) )
     {
         keycode = key[0];
         keycode += modifier;

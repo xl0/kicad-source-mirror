@@ -23,6 +23,7 @@
 #include <settings/settings_manager.h>
 #include <advanced_config.h>
 #include <gestfich.h>
+#include <hotkeys_basic.h>
 #include <sch_screen.h>
 #include <sch_edit_frame.h>
 #include <widgets/wx_infobar.h>
@@ -282,7 +283,7 @@ void DIALOG_ERC::OnMenu( wxCommandEvent& event )
 
 void DIALOG_ERC::OnCharHook( wxKeyEvent& aEvt )
 {
-    if( int hotkey = aEvt.GetKeyCode() )
+    if( int hotkey = KeyCodeFromKeyEvent( aEvt ) )
     {
         if( aEvt.ControlDown() )
             hotkey |= MD_CTRL;

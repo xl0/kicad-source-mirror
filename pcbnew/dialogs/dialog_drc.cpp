@@ -29,6 +29,7 @@
 
 #include <bitmaps.h>
 #include <confirm.h>
+#include <hotkeys_basic.h>
 #include <core/throttle.h>
 #include <board_design_settings.h>
 #include <kiface_base.h>
@@ -439,7 +440,7 @@ void DIALOG_DRC::OnErrorLinkClicked( wxHtmlLinkEvent& event )
 
 void DIALOG_DRC::OnCharHook( wxKeyEvent& aEvt )
 {
-    if( int hotkey = aEvt.GetKeyCode() )
+    if( int hotkey = KeyCodeFromKeyEvent( aEvt ) )
     {
         if( aEvt.ControlDown() )
             hotkey |= MD_CTRL;
