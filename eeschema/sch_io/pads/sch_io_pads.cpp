@@ -156,88 +156,46 @@ static SCH_TEXT* createSchText( const PADS_SCH::TEXT_ITEM& aText, const VECTOR2I
 
 
 /**
- * Determine the orientation for a power symbol at an OPC position based on
- * the wire direction at that point. All power symbols are drawn with their
- * pin at (0,0). Ground-style symbols have their body below the pin (pin_up=false),
- * while VCC-style symbols have their body above the pin (pin_up=true).
- * We orient the symbol so its body faces away from the wire.
+ * Turn a KiCad power symbol so that its body is where PADS draws the decal of the off-page connector.
+ *
+ * @param aDecal is the PADS decal, or nullptr if the file does not define it; it is then taken to be
+ *               drawn like the KiCad symbol.
+ * @param aPinUp tells whether the unrotated KiCad symbol has its body above the pin or below it.
  */
-static int computePowerOrientation( const std::string& aOpcId, const std::vector<PADS_SCH::SCH_SIGNAL>& aSignals,
-                                    const VECTOR2I& aOpcPos, bool aPinUp, int aPageHeightIU )
+static void orientPowerSymbol( SCH_SYMBOL* aSymbol, const PADS_SCH::OFF_PAGE_CONNECTOR& aOpc,
+                               const PADS_SCH::SYMBOL_DEF* aDecal, bool aPinUp )
 {
-    // Find the wire endpoint matching this OPC and get the adjacent vertex
-    std::string opcRef = "@@@O" + aOpcId;
-    VECTOR2I    adjPos = aOpcPos;
-    bool        found = false;
+    // Angles from the pin, which is at the origin, to the body
+    const EDA_ANGLE symbolAngle = aPinUp ? ANGLE_90 : ANGLE_270;
+    EDA_ANGLE       decalAngle = symbolAngle;
 
-    for( const PADS_SCH::SCH_SIGNAL& signal : aSignals )
+    if( aDecal )
     {
-        for( const auto& wire : signal.wires )
+        BOX2D bbox;
+
+        for( const PADS_SCH::SYMBOL_GRAPHIC& graphic : aDecal->graphics )
         {
-            if( wire.vertices.size() < 2 )
-                continue;
+            bbox.Merge( VECTOR2D( graphic.center.x, graphic.center.y ) );
 
-            if( wire.endpoint_a == opcRef )
-            {
-                adjPos = VECTOR2I( schIUScale.MilsToIU( KiROUND( wire.vertices[1].x ) ),
-                                   aPageHeightIU - schIUScale.MilsToIU( KiROUND( wire.vertices[1].y ) ) );
-                found = true;
-                break;
-            }
-
-            if( wire.endpoint_b == opcRef )
-            {
-                size_t last = wire.vertices.size() - 1;
-                adjPos = VECTOR2I( schIUScale.MilsToIU( KiROUND( wire.vertices[last - 1].x ) ),
-                                   aPageHeightIU - schIUScale.MilsToIU( KiROUND( wire.vertices[last - 1].y ) ) );
-                found = true;
-                break;
-            }
+            for( const PADS_SCH::GRAPHIC_POINT& point : graphic.points )
+                bbox.Merge( VECTOR2D( point.coord.x, point.coord.y ) );
         }
 
-        if( found )
-            break;
+        if( bbox.GetCenter() != VECTOR2D( 0.0, 0.0 ) )
+            decalAngle = EDA_ANGLE( bbox.GetCenter() );
     }
 
-    if( !found )
-        return SYMBOL_ORIENTATION_T::SYM_ORIENT_0;
+    const VECTOR2I  pos = aSymbol->GetPosition();
+    const EDA_ANGLE rotation = decalAngle - symbolAngle + EDA_ANGLE( aOpc.rotation, DEGREES_T );
 
-    // Wire goes from aOpcPos toward adjPos
-    int dx = adjPos.x - aOpcPos.x;
-    int dy = adjPos.y - aOpcPos.y;
+    for( int turns = KiROUND( rotation.Normalized().AsDegrees() / 90.0 ); turns > 0; turns-- )
+        aSymbol->Rotate( pos, true );
 
-    // Determine which direction the wire approaches from (relative to OPC position).
-    // The symbol body should face AWAY from the wire.
-    // In KiCad Y-down coordinates: dy > 0 means wire goes down from OPC.
+    if( aOpc.flags1 & 1 )
+        aSymbol->MirrorHorizontally( pos.x );
 
-    if( std::abs( dx ) >= std::abs( dy ) )
-    {
-        // Horizontal wire
-        if( dx > 0 )
-        {
-            // Wire goes right → body should face left
-            return aPinUp ? SYMBOL_ORIENTATION_T::SYM_ORIENT_90 : SYMBOL_ORIENTATION_T::SYM_ORIENT_270;
-        }
-        else
-        {
-            // Wire goes left → body should face right
-            return aPinUp ? SYMBOL_ORIENTATION_T::SYM_ORIENT_270 : SYMBOL_ORIENTATION_T::SYM_ORIENT_90;
-        }
-    }
-    else
-    {
-        // Vertical wire
-        if( dy > 0 )
-        {
-            // Wire goes down → body should face up
-            return aPinUp ? SYMBOL_ORIENTATION_T::SYM_ORIENT_0 : SYMBOL_ORIENTATION_T::SYM_ORIENT_180;
-        }
-        else
-        {
-            // Wire goes up → body should face down
-            return aPinUp ? SYMBOL_ORIENTATION_T::SYM_ORIENT_180 : SYMBOL_ORIENTATION_T::SYM_ORIENT_0;
-        }
-    }
+    if( aOpc.flags1 & 2 )
+        aSymbol->MirrorVertically( pos.y );
 }
 
 
@@ -1166,8 +1124,9 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                           pageHeightIU - schIUScale.MilsToIU( KiROUND( opc.position.y ) ) );
 
             // Resolve power style from the PARTTYPE variant definition
-            std::string powerStyle;
-            auto        opcPtIt = parser.GetPartTypes().find( opc.symbol_lib );
+            std::string                 powerStyle;
+            const PADS_SCH::SYMBOL_DEF* powerDecal = nullptr;
+            auto                        opcPtIt = parser.GetPartTypes().find( opc.symbol_lib );
 
             if( opcPtIt != parser.GetPartTypes().end() && !opcPtIt->second.special_keyword.empty()
                 && opcPtIt->second.special_keyword != "OFF" && !opcPtIt->second.special_variants.empty() )
@@ -1176,6 +1135,7 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                 idx = std::min( idx, static_cast<int>( opcPtIt->second.special_variants.size() ) - 1 );
                 const PADS_SCH::PARTTYPE_DEF::SPECIAL_VARIANT& variant = opcPtIt->second.special_variants[idx];
 
+                powerDecal = parser.GetSymbolDef( variant.decal_name );
                 powerStyle = PADS_SCH::PADS_SCH_SYMBOL_BUILDER::GetPowerStyleFromVariant( variant.decal_name,
                                                                                           variant.pin_type );
             }
@@ -1202,10 +1162,8 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                     // VCC and PWR_TRIANGLE have pin pointing up (body above pin).
                     // All others (GND, GNDD, PWR_BAR, VEE, Earth) have pin pointing down.
                     bool pinUp = ( powerStyle == "VCC" || powerStyle == "PWR_TRIANGLE" );
-                    int  orient =
-                            computePowerOrientation( std::to_string( opc.id ), sheetSignals, pos, pinUp, pageHeightIU );
 
-                    symbol->SetOrientation( orient );
+                    orientPowerSymbol( symbol.get(), opc, powerDecal, pinUp );
 
                     wxString netName = wxString::FromUTF8( opc.signal_name );
 

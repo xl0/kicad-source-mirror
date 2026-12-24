@@ -4200,7 +4200,6 @@ BOOST_AUTO_TEST_CASE( Issue25511_PulsonixUnquotedDecalFonts )
 }
 
 
-
 // Sheet 2 draws the decal CAP with another origin and pin length than sheets 1 and 3. Its parts are
 // moved to make up for that, so the pins are at the same place on every sheet.
 //
@@ -4282,6 +4281,50 @@ BOOST_AUTO_TEST_CASE( Issue25259_DecalsDifferBetweenSheets )
     BOOST_CHECK( libIds[wxS( "C3" )] == libIds[wxS( "C1" )] );
     BOOST_CHECK( libIds[wxS( "U2" )] != libIds[wxS( "U1" )] );
     BOOST_CHECK( libIds[wxS( "U3" )] == libIds[wxS( "U1" )] );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26191
+// Pins and power symbols point the way their PADS decal is drawn, rotated and mirrored
+BOOST_AUTO_TEST_CASE( Issue26191_PinAndPowerSymbolDirections )
+{
+    SCH_IO_PADS plugin;
+    wxString    path = wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir() )
+                       + wxS( "/plugins/pads/issue26191_schematic.txt" );
+
+    SCH_SHEET* root = plugin.LoadSchematicFile( path, &m_schematic );
+    BOOST_REQUIRE( root );
+
+    std::map<wxString, PIN_ORIENTATION> pins;
+    std::map<wxString, VECTOR2I>        bodies;
+
+    for( SCH_ITEM* item : root->GetScreen()->Items().OfType( SCH_SYMBOL_T ) )
+    {
+        SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+
+        if( symbol->IsPower() )
+        {
+            wxString net = symbol->GetField( FIELD_T::VALUE )->GetText();
+            bodies[net] = symbol->GetBodyBoundingBox().GetCenter() - symbol->GetPosition();
+            continue;
+        }
+
+        for( const SCH_PIN* pin : symbol->GetLibSymbolRef()->GetGraphicalPins( 0, 0 ) )
+            pins[pin->GetNumber()] = pin->GetOrientation();
+    }
+
+    BOOST_REQUIRE_EQUAL( pins.size(), 3 );
+    BOOST_CHECK( pins["1"] == PIN_ORIENTATION::PIN_DOWN );
+    BOOST_CHECK( pins["2"] == PIN_ORIENTATION::PIN_RIGHT );
+    BOOST_CHECK( pins["3"] == PIN_ORIENTATION::PIN_LEFT );
+
+    const int minOffset = schIUScale.MilsToIU( 30 );
+
+    BOOST_REQUIRE_EQUAL( bodies.size(), 4 );
+    BOOST_CHECK_LT( bodies["UP"].y, -minOffset );
+    BOOST_CHECK_GT( bodies["DOWN"].y, minOffset );
+    BOOST_CHECK_LT( bodies["LEFT"].x, -minOffset );
+    BOOST_CHECK_GT( bodies["GND"].y, minOffset );
 }
 
 
