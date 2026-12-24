@@ -264,6 +264,6 @@ void PCB_IO_CADSTAR_ARCHIVE::ensureLoadedLibrary( const wxString& aLibraryPath )
         footprintMap.insert( { fp->GetFPID().GetLibItemName().wx_str(), std::move( fp ) } );
     }
 
-    m_cache.insert( { aLibraryPath, std::move( footprintMap ) } );
+    m_cache[aLibraryPath] = std::move( footprintMap );
     m_timestamps[aLibraryPath] = GetLibraryTimestamp( aLibraryPath );
 }

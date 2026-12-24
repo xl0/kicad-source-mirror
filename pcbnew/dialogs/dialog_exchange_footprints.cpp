@@ -23,6 +23,7 @@
 #include <bitmaps.h>
 #include <board.h>
 #include <footprint.h>
+#include <footprint_library_adapter.h>
 #include <footprint_utils.h>
 #include <pad.h>
 #include <dialog_exchange_footprints.h>
@@ -35,6 +36,7 @@
 #include <mdw/client/mdw_lifecycle.h>
 #include <macros.h>
 #include <pcb_edit_frame.h>
+#include <project_pcb.h>
 #include <widgets/wx_html_report_panel.h>
 #include <widgets/std_bitmap_button.h>
 #include <tool/tool_manager.h>
@@ -414,6 +416,13 @@ bool DIALOG_EXCHANGE_FOOTPRINTS::confirmPadChanges()
 
 void DIALOG_EXCHANGE_FOOTPRINTS::OnOKClicked( wxCommandEvent& aEvent )
 {
+    {
+        wxBusyCursor busy;
+
+        // Another program may have changed the libraries since they were loaded
+        PROJECT_PCB::FootprintLibAdapter( &Prj() )->RefreshChangedLibraries();
+    }
+
     if( m_updateMode && !confirmPadChanges() )
         return;
 

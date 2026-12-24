@@ -35,16 +35,22 @@
 #include <pcbnew_utils/board_test_utils.h>
 
 #include <board.h>
+#include <board_design_settings.h>
+#include <drc/drc_engine.h>
+#include <drc/drc_item.h>
 #include <footprint.h>
 #include <footprint_library_adapter.h>
 #include <libraries/library_manager.h>
 #include <libraries/library_table.h>
 #include <netinfo.h>
+#include <netlist_reader/pcb_netlist.h>
+#include <netlist_reader/pcb_netlist_utils.h>
 #include <pad.h>
 #include <pcb_io/pcb_io_mgr.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <project.h>
 #include <pgm_base.h>
+#include <reporter.h>
 #include <scoped_set_reset.h>
 #include <settings/kicad_settings.h>
 #include <settings/settings_manager.h>
@@ -905,5 +911,119 @@ BOOST_AUTO_TEST_CASE( GlobalProjectRelativeLibraryReloadsForNewProject )
 
     Pgm().GetSettingsManager().LoadProject( wxEmptyString );
 }
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24528
+ *
+ * An Altium library saved by Altium while KiCad runs must be read again when its footprints are used.
+ */
+BOOST_AUTO_TEST_CASE( ChangedAltiumLibraryIsReadAgain )
+{
+    KI_TEST::SCOPED_TEMP_DIR    tmp( "kicad_qa_changed_altium_lib" );
+    const std::filesystem::path libPath = tmp.Path() / "lib.PcbLib";
+    const LIB_ID                fpId( wxS( "ChangedAltium" ), wxS( "Espressif ESP32-WROOM-32" ) );
+
+    std::filesystem::copy_file( KI_TEST::GetPcbnewTestDataDir()
+                                        + "plugins/altium/pcblib/Espressif ESP32-WROOM-32.PcbLib",
+                                libPath );
+
+    std::ofstream( tmp.Path() / "fp-lib-table" )
+            << "(fp_lib_table (version 7)\n  (lib (name \"ChangedAltium\")(type \"Altium Designer\")(uri \""
+            << libPath.generic_string() << "\")))\n";
+
+    struct PROJECT_TABLES
+    {
+        PROJECT_TABLES( const wxString& aPath )
+        {
+            Pgm().GetLibraryManager().LoadProjectTables( aPath, { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+        }
+
+        ~PROJECT_TABLES() { Pgm().GetLibraryManager().LoadProjectTables( { LIBRARY_TABLE_TYPE::FOOTPRINT } ); }
+    } tables( tmp.PathStr() );
+
+    // Altium stores the 2 x 0.9 mm pads as two little-endian numbers in 1/10000 mil
+    auto setPadHeight =
+            [&]( const std::string& aOld, const std::string& aNew )
+            {
+                const std::string width( "\xCA\x03\x0C\x00", 4 );
+                std::ifstream     in( libPath, std::ios::binary );
+                std::string       bytes( std::istreambuf_iterator<char>( in ), {} );
+                int               count = 0;
+
+                in.close();
+
+                for( size_t pos = 0; ( pos = bytes.find( width + aOld, pos ) ) != std::string::npos; ++count )
+                    bytes.replace( pos + width.size(), aNew.size(), aNew );
+
+                BOOST_REQUIRE_GT( count, 0 );
+
+                // Library timestamps have a resolution of one second
+                const auto written = std::filesystem::last_write_time( libPath );
+                std::ofstream( libPath, std::ios::binary ) << bytes;
+                std::filesystem::last_write_time( libPath, written + std::chrono::seconds( 10 ) );
+            };
+
+    const std::string height0_9mm( "\x1B\x68\x05\x00", 4 );
+    const std::string height1_2mm( "\x79\x35\x07\x00", 4 );
+
+    BOARD board;
+    board.SetProject( &Pgm().GetSettingsManager().Prj() );
+
+    auto loadFromNetlist =
+            [&]()
+            {
+                NETLIST netlist;
+                netlist.AddComponent( new COMPONENT( fpId, wxS( "U1" ), wxS( "ESP32" ), KIID_PATH(), {} ) );
+                LoadNetlistFootprints( &board, netlist, NULL_REPORTER::GetInstance() );
+                BOOST_REQUIRE( netlist.GetComponent( 0 )->GetFootprint() );
+                return std::unique_ptr<FOOTPRINT>( static_cast<FOOTPRINT*>(
+                        netlist.GetComponent( 0 )->GetFootprint()->Duplicate( IGNORE_PARENT_GROUP ) ) );
+            };
+
+    auto padHeight =
+            []( const FOOTPRINT& aFootprint )
+            {
+                return aFootprint.FindPadByNumber( wxS( "1" ) )->GetSize( PADSTACK::ALL_LAYERS ).y;
+            };
+
+    BOOST_CHECK_EQUAL( padHeight( *loadFromNetlist() ), pcbIUScale.mmToIU( 0.9 ) );
+
+    setPadHeight( height0_9mm, height1_2mm );
+
+    std::unique_ptr<FOOTPRINT> placed = loadFromNetlist();
+    BOOST_CHECK_EQUAL( padHeight( *placed ), pcbIUScale.mmToIU( 1.2 ) );
+
+    // DRC compares the board with the library
+    board.Add( placed.release() );
+
+    auto mismatches =
+            [&]()
+            {
+                BOARD_DESIGN_SETTINGS& bds = board.GetDesignSettings();
+                int                    count = 0;
+
+                bds.m_DRCEngine = std::make_shared<DRC_ENGINE>( &board, &bds );
+                bds.m_DRCSeverities[DRCE_LIB_FOOTPRINT_MISMATCH] = RPT_SEVERITY_ERROR;
+                bds.m_DRCEngine->InitEngine( wxFileName() );
+                bds.m_DRCEngine->SetViolationHandler(
+                        [&]( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I&, int,
+                             const std::function<void( PCB_MARKER* )>& )
+                        {
+                            if( aItem->GetErrorCode() == DRCE_LIB_FOOTPRINT_MISMATCH )
+                                count++;
+                        } );
+                bds.m_DRCEngine->RunTests( EDA_UNITS::MM, true, false, nullptr );
+                bds.m_DRCEngine->ClearViolationHandler();
+                return count;
+            };
+
+    BOOST_CHECK_EQUAL( mismatches(), 0 );
+
+    setPadHeight( height1_2mm, height0_9mm );
+    BOOST_CHECK_EQUAL( mismatches(), 1 );
+
+    board.ClearProject();
+}
+
 
 BOOST_AUTO_TEST_SUITE_END()
