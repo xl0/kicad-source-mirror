@@ -1818,9 +1818,12 @@ std::vector<BOARD_ITEM*> PCB_SELECTION_TOOL::CollectMultiple( KIGFX::PREVIEW::SE
                                : aItem->HitTest( aArea.GetPoly(), containedMode );
             };
 
+    // The query returns an item once for each view layer it is on, which would toggle it back and forth
+    std::unordered_set<KIGFX::VIEW_ITEM*> seen;
+
     for( const auto& [item, layer] : candidates )
     {
-        if( !item->IsBOARD_ITEM() )
+        if( !item->IsBOARD_ITEM() || !seen.insert( item ).second )
             continue;
 
         BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
