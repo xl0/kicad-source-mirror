@@ -23,7 +23,9 @@
 
 #include <pcbnew/board.h>
 #include <board_design_settings.h>
+#include <footprint.h>
 #include <pcbnew/drc/drc_engine.h>
+#include <project/net_settings.h>
 #include <pcbnew_utils/board_test_utils.h>
 #include <pcbnew/pad.h>
 #include <pcbnew/pcb_track.h>
@@ -38,6 +40,7 @@
 #include <geometry/eda_angle.h>
 #include <router/pns_block_dragger.h>
 #include <router/pns_component_dragger.h>
+#include <router/pns_diff_pair_placer.h>
 #include <router/pns_dragger.h>
 #include <router/pns_routing_settings.h>
 #include <router/pns_arc.h>
@@ -2179,6 +2182,103 @@ BOOST_AUTO_TEST_CASE( PNSDiffPairViaGapCopperToHoleClearance )
     sizes.SetDiffPairHoleToHole( 0 );
     sizes.SetDiffPairCopperToHole( 0 );
     BOOST_CHECK_EQUAL( sizes.EffectiveDiffPairViaGap(), 200000 );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24743
+// Between the pads of a BGA, where the clearance is lower than the gap of the pair, parallel parts of
+// the pair ended up closer than the gap.
+BOOST_AUTO_TEST_CASE( PNSDiffPairKeepsGapAboveClearance )
+{
+    const int width = 99000;
+    const int gap = 100000;
+
+    BOARD                  board;
+    BOARD_DESIGN_SETTINGS& bds = board.GetDesignSettings();
+
+    bds.m_NetSettings->GetDefaultNetclass()->SetClearance( 75000 );
+    bds.m_DRCEngine = std::make_shared<DRC_ENGINE>( &board, &bds );
+    bds.m_DRCEngine->InitEngine( wxFileName() );
+
+    // The pair starts at the first two pads
+    FOOTPRINT* bga = new FOOTPRINT( &board );
+    PAD*       startPad = nullptr;
+    board.Add( bga );
+
+    for( int i = 0; i < 16; i++ )
+    {
+        const wxString name = i == 0 ? wxS( "D_P" ) : i == 1 ? wxS( "D_N" ) : wxString::Format( wxS( "N%d" ), i );
+        NETINFO_ITEM*  net = new NETINFO_ITEM( &board, name );
+        board.Add( net );
+
+        PAD* pad = new PAD( bga );
+        pad->SetAttribute( PAD_ATTRIB::SMD );
+        pad->SetLayerSet( LSET( { F_Cu } ) );
+        pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( 320000, 320000 ) );
+        pad->SetPosition( VECTOR2I( i % 4, i / 4 ) * 1000000 );
+        pad->SetNet( net );
+        bga->Add( pad );
+
+        if( i == 0 )
+            startPad = pad;
+    }
+
+    PNS_KICAD_IFACE_BASE  iface;
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    PNS::ROUTER           router;
+
+    iface.SetBoard( &board );
+    router.SetInterface( &iface );
+    router.SyncWorld();
+    settings.SetMode( PNS::RM_Walkaround );
+    router.LoadSettings( &settings );
+    router.SetMode( PNS::PNS_MODE_ROUTE_DIFF_PAIR );
+
+    PNS::SIZES_SETTINGS sizes( router.Sizes() );
+    sizes.SetDiffPairWidth( width );
+    sizes.SetDiffPairGap( gap );
+    router.UpdateSizes( sizes );
+
+    const int  layer = iface.GetPNSLayerFromBoardLayer( F_Cu );
+    PNS::ITEM* start = router.GetWorld()->FindItemByParent( startPad );
+
+    auto check =
+            [&]( const VECTOR2I& aCursor, bool aFlipPosture )
+            {
+                BOOST_REQUIRE( router.StartRouting( VECTOR2I( 0, 0 ), start, layer ) );
+
+                if( aFlipPosture )
+                    router.FlipPosture();
+
+                router.Move( aCursor, nullptr );
+
+                PNS::DIFF_PAIR trace = static_cast<PNS::DIFF_PAIR_PLACER*>( router.Placer() )->CurrentTrace();
+                int            distance = INT_MAX;
+
+                BOOST_CHECK_GT( trace.CP().SegmentCount(), 0 );
+
+                for( int i = 0; i < trace.CP().SegmentCount(); i++ )
+                {
+                    for( int j = 0; j < trace.CN().SegmentCount(); j++ )
+                    {
+                        const SEG p = trace.CP().CSegment( i );
+                        const SEG n = trace.CN().CSegment( j );
+
+                        if( p.ApproxParallel( n, 10 ) )
+                            distance = std::min( distance, p.Distance( n ) - width );
+                    }
+                }
+
+                // The router works to a micrometre
+                BOOST_CHECK_GE( distance, gap - 1000 );
+                router.StopRouting();
+            };
+
+    // The gap was lost by the choice of the gateways
+    check( VECTOR2I( 500000, 0 ), true );
+
+    // The gap was lost by the optimizer
+    check( VECTOR2I( 1800000, 2100000 ), false );
 }
 
 
