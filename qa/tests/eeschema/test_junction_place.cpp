@@ -68,7 +68,7 @@ BOOST_AUTO_TEST_CASE( CrossingSegmentsKeepJunction )
     SCHEMATIC schematic( nullptr);
     schematic.CleanUp( &commit, &screen );
 
-    // The wires cross without being split at j1.
+    // The wires crossed without being split at j1.
     // Make sure it's still present
     BOOST_CHECK( screen.GetItem( VECTOR2I( 0, 0 ), 0, SCH_JUNCTION_T ) != nullptr );
 
@@ -95,6 +95,48 @@ BOOST_AUTO_TEST_CASE( CrossingSegmentsKeepJunction )
     // There should be four wires connected at the explicit junction j2, the two
     // original h1, v2 and the two new segments h2, v3 after break.
     BOOST_CHECK_EQUAL( screen.GetBusesAndWires( VECTOR2I( 20, 0 ), false ).size(), 4 );
+}
+
+/**
+ * A wire laid over split wires replaces them, but must be split at the same junction again.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25002
+ */
+BOOST_AUTO_TEST_CASE( JunctionSplitsOverlappingWire )
+{
+    SCH_SCREEN   screen;
+    TOOL_MANAGER mgr;
+    SCHEMATIC    schematic( nullptr );
+
+    auto addWire =
+            [&]( const VECTOR2I& aStart, const VECTOR2I& aEnd )
+            {
+                SCH_LINE* wire = new SCH_LINE( aStart, LAYER_WIRE );
+                wire->SetEndPoint( aEnd );
+                screen.Append( wire );
+                return wire;
+            };
+
+    // An unsplit wire with a branch
+    const VECTOR2I branch( 1000, 0 );
+    addWire( { 0, 0 }, { 3000, 0 } );
+    addWire( branch, { 1000, 1000 } );
+    screen.Append( new SCH_JUNCTION( branch ) );
+
+    // Cleanup without an edit, e.g. after loading a file, must not modify the schematic
+    SCH_COMMIT noEdit( &mgr );
+    schematic.CleanUp( &noEdit, &screen );
+    BOOST_CHECK( noEdit.Empty() );
+    BOOST_CHECK_EQUAL( screen.GetBusesAndWires( branch, false ).size(), 2 );
+
+    // The second time the wire below is split already
+    for( int ii = 0; ii < 2; ++ii )
+    {
+        SCH_COMMIT commit( &mgr );
+        commit.Added( addWire( { 0, 0 }, { 4000, 0 } ), &screen );
+        schematic.CleanUp( &commit, &screen );
+        BOOST_CHECK_EQUAL( screen.GetBusesAndWires( branch, false ).size(), 3 );
+        BOOST_CHECK_EQUAL( screen.GetBusesAndWires( { 2000, 0 }, false ).size(), 1 );
+    }
 }
 
 /**
