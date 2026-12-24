@@ -20,7 +20,7 @@ import traceback
 import test_undo
 from sch_api import *  # noqa: F403
 from test_schedit import (FREE_ENDS, check_free_end, connections, copy_of, draggable, ended, free_corner, junctions, near, place_fields,
-                          refuse, two_pin)
+                          refuse, set_value, two_pin)
 from test_undo import BED, bed
 
 test_undo.NAME = NAME = os.environ.get('NAME', 'schedit-person')
@@ -276,17 +276,29 @@ def wire_only(s, sheet, part, x, y):
 DRAG, MOVE = ('g', (6, 6, 6), 'Return'), ('m', (6, 6, 6), 'Return')
 
 
-def check_ended(s, sheet, begun, before, applied, name):
+def check_ended(s, sheet, begun, before, applied, name, want='stayed' if 'NET' in os.environ else 'dropped'):
     """After the person has changed something that the open commit `begun` was about. `before` is the sheet before the
     commit, `applied` that with what the commit had put there."""
     after = s.content(sheet)
     how, text = ended(s, sheet, begun)
-    assert how == ('stayed' if 'NET' in os.environ else 'dropped'), text
+    assert how == want, text
     assert begun.value in text or how == 'dropped', text
     steps = [i for i in (before, applied, after) if i != applied or how == 'stayed']
     if how == 'dropped' and after == before:        # what the person has grabbed is gone
         return how, text
     assert after != steps[-2], f'{name}: the person has changed nothing'
+    last = s.unsaved()[:2]
+    assert not last[0].by_api, last
+    if how == 'stayed':
+        assert last[1].by_api and last[1].id.value == begun.value and last[1].message in text, last
+        play('ctrl+z')
+        assert settles(lambda: s.content(sheet), applied), f'{name}: undo by the person'
+        s.undo(begun)
+        assert s.content(sheet) == before, f'{name}: undo by the client'
+        s.undo(begun, redo=True)
+        assert s.content(sheet) == applied, f'{name}: redo by the client'
+        play('ctrl+y')
+        assert settles(lambda: s.content(sheet), after), f'{name}: redo by the person'
     for want in steps[-2::-1]:
         play('ctrl+z')
         assert settles(lambda: s.content(sheet), want), f'{name}: undo, {how}'
@@ -327,6 +339,31 @@ def test_person_takes_over(s, sheet):
             play('ctrl+z')
             assert settles(lambda: s.content(sheet), before), name
     return max(said)[1]
+
+
+def test_find_and_replace(s, sheet):
+    """A tool that doesn't say what it is about to edit: what the client had put on the sheet stays, as a step of its own."""
+    x, y = free_corner(s, sheet)
+    part, _, _ = part_with_bent_wire(s, sheet, x, y)
+    before = s.content(sheet)
+    begun = s.begin()
+    new_value(s, sheet, part, x, y)
+    own_part(s, sheet, part, x, y)
+    applied = s.content(sheet)
+    staged = wire((x, y + 60.96), (x + 10.16, y + 60.96))
+    s.create(staged, sheet=sheet)
+    title, by_name = 'Find and Replace', ('--window', 'Find and Replace')
+    play('ctrl+alt+f')
+    bed('place', NAME, title, '700', '400', '640', '340')
+    bed('click', NAME, '230', '25', *by_name)
+    bed('type', NAME, 'BY_THE_CLIENT')
+    bed('click', NAME, '230', '62', *by_name)
+    bed('type', NAME, 'BY_THE_PERSON')
+    bed('click', NAME, '577', '107', *by_name)      # Replace All
+    assert settles(lambda: 'BY_THE_PERSON' in s.content(sheet), True), 'nothing was replaced'
+    bed('click', NAME, '577', '147', *by_name)
+    assert staged.id.value not in s.content(sheet)
+    return check_ended(s, sheet, begun, before, applied, 'find and replace', 'stayed')[1]
 
 
 def test_person_elsewhere(s, sheet):
@@ -447,6 +484,71 @@ def test_dropped_member(s, sheet):
     assert settles(lambda: s.content(sheet), before), 'after a move, a deletion and their undo'
     play('ctrl+y', 'ctrl+y')
     assert settles(lambda: group.id.value in s.content(sheet), False), 'redo'
+
+
+def test_groups_of_ended(s, sheet):
+    """Another client takes an item of a commit that has changed groups. What was only staged gives back the members it had
+    taken; what is on the sheet is a step that undo takes back."""
+    other = Sch(s.socket, 'another').attach()
+    x, y = free_corner(s, sheet)
+    a, b, c, d = [r.id.value for i in range(4)
+                  for r in s.create(copy_of(two_pin(s), x + 25.4 * i, y, f'U90{i}'), sheet=sheet)]
+    groups = [st.Group(id=kiid(new_id()), name=name, items=[kiid(i) for i in members])
+              for name, members in (('one', (a, b)), ('two', (c, d)))]
+    s.create(*groups, sheet=sheet)
+    one, two = (g.id.value for g in groups)
+    before = s.content(sheet)
+
+    def members():
+        return {g.id.value: {i.value for i in g.items} for g in s.items(sheet, enums.KOT_SCH_GROUP)}
+
+    was = members()
+
+    # Only staged, but for the value
+    for changed in False, True:
+        begun = s.begin()
+        if changed:
+            set_value(s, sheet, a, 'CHANGED')
+        s.delete(c, sheet=sheet)
+        third = st.Group(id=kiid(new_id()), name='three', items=[kiid(b)])
+        s.create(third, sheet=sheet)
+        if changed:
+            set_value(s, sheet, b, 'CHANGED')
+        set_value(other, sheet, a if changed else c, 'BY ANOTHER')
+        how, text = ended(s, sheet, begun)
+        assert how == ('stayed' if changed else 'dropped'), text
+        assert members() == was, (changed, was, members())
+        s.undo(s.unsaved()[0].id)
+        if changed:
+            s.undo(begun)
+        assert s.content(sheet) == before, changed
+
+    # On the sheet
+    begun = s.begin()
+    now, = s.by_id(one, sheet=sheet)
+    del now.items[:]
+    now.items.extend(kiid(i) for i in (a, d))
+    s.update(now, sheet=sheet)
+    third = st.Group(id=kiid(new_id()), name='three', items=[kiid(b)])
+    s.create(third, sheet=sheet)
+    s.delete(c, sheet=sheet)
+    s.move([d], 0, 2.54, sheet=sheet)
+    set_value(s, sheet, b, 'CHANGED')
+    applied = s.content(sheet)
+    set_value(other, sheet, b, 'BY ANOTHER')
+    how, text = ended(s, sheet, begun)
+    after = s.content(sheet)
+    assert how == 'stayed' and members() == {one: {a, d}, two: set(), third.id.value: {b}}, (text, members())
+    last = s.unsaved()[0].id
+    for _ in range(2):
+        s.undo(last)
+        assert s.content(sheet) == applied, 'undo of the other'
+        s.undo(begun)
+        assert s.content(sheet) == before and members() == was, 'undo of the ended'
+        s.undo(begun, redo=True)
+        assert s.content(sheet) == applied, 'redo of the ended'
+        s.undo(last, redo=True)
+        assert s.content(sheet) == after, 'redo of the other'
 
 
 def test_changed_moved_deleted(s, sheet):

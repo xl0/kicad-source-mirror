@@ -703,6 +703,12 @@ def ended(s, sheet, begun):
     return 'stayed', text
 
 
+def set_value(client, sheet, ident, text):
+    part, = client.by_id(ident, sheet=sheet)
+    part.value_field.text.text = text
+    client.update(part, sheet=sheet)
+
+
 def test_two_clients(s):
     """A client takes an item that another's open commit has changed: the other's commit ends there, and that client is told.
     Commits about other items go on."""
@@ -714,32 +720,84 @@ def test_two_clients(s):
     else:
         return 'has no sheet with three parts'
 
-    def value(client, ident, text):
-        part, = client.by_id(ident, sheet=sheet)
-        part.value_field.text.text = text
-        client.update(part, sheet=sheet)
-
     def values():
         return [i.value_field.text.text for p in parts[:3] for i in s.by_id(p, sheet=sheet)]
 
     first, staged = s.begin(), wire((2.54, 2.54), (5.08, 2.54))        # not applied
-    value(s, parts[0], 'ONE')
+    set_value(s, sheet, parts[0], 'ONE')
     s.move([parts[2]], 0, 2.54, sheet=sheet)
     s.create(staged, sheet=sheet)
     second = other.begin()
-    value(other, parts[1], 'TWO')
-    value(other, parts[0], 'THREE')
+    set_value(other, sheet, parts[1], 'TWO')
+    set_value(other, sheet, parts[0], 'THREE')
     how, text = ended(s, sheet, first)
     assert how == 'stayed' and staged.id.value not in s.content(sheet), text
     assert values()[:2] == ['THREE', 'TWO']
 
     third = s.begin()
-    value(s, parts[2], 'FOUR')
+    set_value(s, sheet, parts[2], 'FOUR')
     other.end(second, None)
     assert values() == ['ONE', values()[1], 'FOUR'] and values()[1] != 'TWO'
     s.end(third)
     assert values()[2] == 'FOUR'
     s.move([parts[2]], 0, -2.54, sheet=sheet)
+
+
+def test_connections(s):
+    """Two programs of one name, each with a connection: none edits in the commit of the other or ends it, and each is told
+    of the end of its own only."""
+    same, other = Sch(s.socket, s.name).attach(), Sch(s.socket, 'another').attach()
+    sheet = s.sheets()[0].path
+    parts = [i.id.value for i in s.symbols(sheet) if not i.reference_field.text.text.startswith('#')][:2]
+    x, y = free_corner(s, sheet)
+
+    def refused(client, begun):
+        before = s.content(sheet)
+        for request in (lambda: client.create(wire((x, y), (x + 5.08, y)), sheet=sheet),
+                        lambda: client.delete(parts[1], sheet=sheet),
+                        lambda: client.update(*client.by_id(parts[1], sheet=sheet), sheet=sheet),
+                        lambda: client.move([parts[1]], 2.54, 0, sheet=sheet),
+                        lambda: client.autoplace(parts[1], sheet=sheet),
+                        lambda: client.end(begun), lambda: client.end(begun, None), client.begin):
+            try:
+                request()
+            except ApiError as error:
+                assert 'over another connection' in str(error) or 'already has a commit' in str(error), error
+            else:
+                raise AssertionError('another connection has changed something')
+        assert s.content(sheet) == before
+
+    begun = s.begin()
+    set_value(s, sheet, parts[0], 'V1')
+    refused(same, begun)
+    set_value(s, sheet, parts[0], 'V2')
+    s.end(begun)
+    made = s.content(sheet)
+
+    # The commit of the one is ended, and the other begins while the one doesn't know yet
+    begun = s.begin()
+    set_value(s, sheet, parts[0], 'V3')
+    set_value(other, sheet, parts[0], 'V4')
+    second = same.begin()
+    set_value(same, sheet, parts[1], 'V5')
+    how, text = ended(s, sheet, begun)
+    assert how == 'stayed', text
+    refused(s, second)
+    same.end(second)
+    set_value(s, sheet, parts[1], 'V6')
+    assert s.content(sheet) != made
+
+    # Nothing is left of a connection that is gone
+    before = s.content(sheet)
+    same.begin()
+    set_value(same, sheet, parts[1], 'V7')
+    same.conn.close()
+    for _ in range(50):
+        if s.content(sheet) == before:
+            break
+        time.sleep(0.1)
+    assert s.content(sheet) == before, 'the commit of a closed connection is still there'
+    s.end(s.begin(), None)
 
 
 def test_end_as_told(s):

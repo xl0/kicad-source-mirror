@@ -269,12 +269,25 @@ protected:
     /// Take back what the client's open commit did so far, and forget the commit
     void dropCommit( const std::string& aClientName );
 
+    /// The connection of the request being handled, 0 without a server
+    std::uint32_t connection() const;
+
+    /// Keep for the client why its last commit has ended, see m_endedCommits
+    void noteEnded( const std::string& aClientName, const std::string& aReason );
+
+    /**
+     * Several programs may use one name, to wait for each other's commits.  None may edit in that of another.
+     *
+     * @return why the client can neither edit nor end a commit over this connection, std::nullopt if they can
+     */
+    std::optional<std::string> refusal( const std::string& aClientName ) const;
+
 protected:
     std::map<std::string, std::pair<KIID, std::unique_ptr<COMMIT>>> m_commits;
 
     std::set<std::string> m_activeClients;
 
-    /// The connection over which each client began its last commit
+    /// The connection over which each client began its last commit, 0 without a server
     std::map<std::string, std::uint32_t> m_commitConnections;
 
     /// timesUnmodified() when each client began its last commit
@@ -283,8 +296,9 @@ protected:
     /// When each client last used its commit
     std::map<std::string, std::chrono::steady_clock::time_point> m_commitUsed;
 
-    /// Clients whose commit has ended without them, and why.  Until they begin another or end it, too.
-    std::map<std::string, std::string> m_endedCommits;
+    /// Clients whose commit has ended without them, the connections over which they began it, and why it ended.  Until they
+    /// begin another over that connection or end it, too.
+    std::map<std::pair<std::string, std::uint32_t>, std::string> m_endedCommits;
 
     EDA_BASE_FRAME* m_frame;
 };

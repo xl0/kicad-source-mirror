@@ -162,6 +162,14 @@ class Sch:
         self.send(editor.EndCommit(header=self.header(), id=begun, message=message or '',
                                    action=editor.CMA_COMMIT if message else editor.CMA_DROP))
 
+    def undo(self, commit, redo=False):
+        """The commit of this id, which must be the last change"""
+        self.send((editor.RedoCommit if redo else editor.UndoCommit)(header=self.header(), id=commit))
+
+    def unsaved(self):
+        """[UnsavedChange], the last one first"""
+        return list(self.send(editor.GetUnsavedChanges(document=self.doc)).changes)
+
     @contextlib.contextmanager
     def commit(self, message='test'):
         begun = self.begin()
