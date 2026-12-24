@@ -21,8 +21,10 @@
 #include <boost/test/results_collector.hpp> // To check if the current test failed (to be moved?).
 #include <test_netlist_exporter_spice.h>
 #include <netlist_exporter_spice.h>
+#include <netlist_exporter_spice_model.h>
 #include <mock_pgm_base.h>
 #include <locale_io.h>
+#include <richio.h>
 
 #include <schematic.h>
 #include <sch_symbol.h>
@@ -565,6 +567,43 @@ BOOST_AUTO_TEST_CASE( MultiUnitRepeatOpampSimulates )
     CompareNetlists();
 
     Cleanup();
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25640
+// ngspice takes text between single quotes or curly braces for a parameter expression, so these
+// characters must not get into the netlist as part of a net name.
+BOOST_AUTO_TEST_CASE( QuotesAndBracesInNetNames )
+{
+    LOCALE_IO dummy;
+
+    const std::vector<std::pair<wxString, wxString>> names = {
+        { wxS( "/a'b" ), wxS( "/a_b" ) },
+        { wxS( "/a{b" ), wxS( "/a_b" ) },
+        { wxS( "/a}b" ), wxS( "/a_b" ) },
+        { wxS( "/V_{OUT}" ), wxS( "/VOUT" ) }
+    };
+
+    for( const auto& [name, expected] : names )
+    {
+        wxString converted = name;
+        NETLIST_EXPORTER_SPICE::ConvertToSpiceMarkup( &converted );
+        BOOST_CHECK_EQUAL( converted, expected );
+    }
+
+    // The ports of an exported model must have the names of the nets in its body.  R1 is between in'1 and a{b.
+    LoadSchematic( SchematicQAPath( wxS( "issue25640" ) ) );
+
+    NETLIST_EXPORTER_SPICE_MODEL modelExporter( m_schematic.get(), nullptr );
+    STRING_FORMATTER             formatter;
+    WX_STRING_REPORTER           reporter;
+
+    BOOST_REQUIRE( modelExporter.DoWriteNetlist( wxEmptyString, GetNetlistOptions(), formatter, reporter ) );
+
+    const wxString model = wxString::FromUTF8( formatter.GetString() );
+    BOOST_CHECK( model.Contains( wxS( "+       in_1 ; input\n" ) ) );
+    BOOST_CHECK( model.Contains( wxS( "+       a_b ; input\n" ) ) );
+    BOOST_CHECK( model.Contains( wxS( "R1 in_1 a_b 1k\n" ) ) );
 }
 
 

@@ -305,6 +305,11 @@ void NETLIST_EXPORTER_SPICE::ConvertToSpiceMarkup( wxString* aNetName )
     aNetName->Replace( '~', '_' );
     aNetName->Replace( ' ', '_' );
 
+    // ngspice reads 'x' and {x} as parameter expressions, also between two names on one line
+    aNetName->Replace( '\'', '_' );
+    aNetName->Replace( '{', '_' );
+    aNetName->Replace( '}', '_' );
+
     // SPICE reserves ground names even when schematic power is local to a subsheet.
     const wxString localName = aNetName->AfterLast( '/' );
 
