@@ -45,7 +45,41 @@ class API_HANDLER_EDITOR : public API_HANDLER
 public:
     API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame = nullptr );
 
+    /// @return true while any client has begun a commit and neither pushed nor dropped it
+    bool HasOpenCommit() const;
+
+    /// A failed request's own commit (one the client did not begin) is reverted and dropped, so
+    /// that its edits do not stay in the document and the next request does not push them
+    void onRequestFailed( const std::string& aClientName ) override;
+
 protected:
+    /// The files a save of the open document writes, the main one first, for documents that can be
+    /// read-only or in conflict with their files.
+    virtual std::vector<wxString> documentFiles() const { return {}; }
+
+    /// Convert the files of a read-only document, see LIVE_FILES::Convert().
+    virtual bool convertDocument( wxString& aError ) { return true; }
+
+    /// @return true while the document is in an older file format and open read-only
+    bool isReadOnly() const;
+
+    /// Refuse to change a read-only document.
+    std::optional<ApiResponseStatus> checkRequest( const std::string& aTypeName, const ApiRequest& aRequest ) override;
+
+    /**
+     * Check that the document can be saved: it isn't read-only, no commit is open, whose half-done
+     * changes would be written, and none of its files was changed by another program.
+     *
+     * @return an error naming the situation, or std::nullopt.
+     */
+    std::optional<ApiResponseStatus> checkForSave() const;
+
+    /// The state to report for the document or the part of it in @p aFiles
+    commands::DocumentModifiedState documentState( const std::vector<wxString>& aFiles, bool aModified ) const;
+
+    HANDLER_RESULT<google::protobuf::Empty> handleConvertDocument(
+            const HANDLER_CONTEXT<commands::ConvertDocument>& aCtx );
+
     /// If the header is valid, returns the item container
     HANDLER_RESULT<std::optional<KIID>> validateItemHeaderDocument(
             const kiapi::common::types::ItemHeader& aHeader );

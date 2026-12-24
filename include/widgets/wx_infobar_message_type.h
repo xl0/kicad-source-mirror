@@ -30,6 +30,7 @@ enum class INFOBAR_MESSAGE_TYPE
     OUTDATED_SAVE,    ///< OUTDATED_SAVE Messages that should be cleared on save
     DRC_RULES_ERROR,
     DRC_VIOLATION,
+    FILE_CONFLICT,    ///< The open document and its file on disk both changed, or the file is unusable
     TEAM_LIBRARIES    ///< What the project's team libraries still need before they resolve
 };
 

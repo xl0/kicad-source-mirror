@@ -684,7 +684,8 @@ BOOST_AUTO_TEST_CASE( FilelessSheetLoadSaveRoundTrip )
 
     wxFileName out( tempDir.ChildPathStr( wxS( "fileless_sheet.kicad_sch" ) ) );
 
-    BOOST_REQUIRE( SCH_API_SAVE::SaveSchematicAs( *schematic, *project, out.GetFullPath() ) );
+    wxString error;
+    BOOST_REQUIRE_MESSAGE( SCH_API_SAVE::SaveSchematicAs( *schematic, *project, out.GetFullPath(), error ), error );
     BOOST_REQUIRE( wxFileExists( out.GetFullPath() ) );
 
     auto                    reloaded = std::make_unique<SCHEMATIC>( project );

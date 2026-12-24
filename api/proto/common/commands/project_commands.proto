@@ -142,6 +142,12 @@ message OpenDocument
     // Library item for DOCTYPE_FOOTPRINT and DOCTYPE_SYMBOL
     kiapi.common.types.LibraryIdentifier library_id = 3;
   }
+
+  // What to do with a board or schematic in an older file format.  By default it is opened
+  // read-only, which GetDocumentModifiedState tells and ConvertDocument ends.  If set, its files are
+  // converted to the current format on opening, as by ConvertDocument.
+  // Since: 11.0
+  bool convert_format = 4;
 }
 
 

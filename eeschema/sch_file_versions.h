@@ -163,3 +163,7 @@
 //#define SEXPR_SCHEMATIC_FILE_VERSION 20261113  // Rule area variants
 //#define SEXPR_SCHEMATIC_FILE_VERSION 20261123  // Stacked pin number display modes
 #define SEXPR_SCHEMATIC_FILE_VERSION 20261130 // Line endings on elliptical arcs
+
+/// What KiCad 10 writes, to tell the user when converting a schematic locks it out.  To be raised to
+/// what the next stable release writes when that is out.
+#define SEXPR_SCHEMATIC_FILE_VERSION_STABLE 20260306

@@ -1436,6 +1436,7 @@ bool DRC_PROVIDER_LIBRARY_PARITY::Run()
         {
             try
             {
+                adapter->RefreshLibraryIfChanged( libName );
                 libFootprint.reset( adapter->LoadFootprint( libName, fpName, true ) );
 
                 if( libFootprint )

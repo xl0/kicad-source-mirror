@@ -23,6 +23,7 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 #include <wx/string.h>
 
@@ -37,6 +38,7 @@ class TOOL_MANAGER;
 class HEADLESS_SCH_CONTEXT : public SCH_CONTEXT
 {
 public:
+    /// Best made while the TRACKED_FILES::READS that the schematic was loaded under still exists.
     HEADLESS_SCH_CONTEXT( SCHEMATIC** aSchematicSlot, PROJECT* aProject, KIWAY* aKiway = nullptr );
 
     ~HEADLESS_SCH_CONTEXT() override;
@@ -55,13 +57,18 @@ public:
 
     std::optional<SCH_SHEET_PATH> GetCurrentSheet() const override { return std::nullopt; }
 
-    bool SaveSchematic() override;
+    bool SaveSchematic( wxString& aError ) override;
 
-    bool SaveSchematicAs( const wxString& aFileName ) override;
+    bool SaveSchematicAs( const wxString& aFileName, wxString& aError ) override;
 
     bool SaveSchematicCopy( const wxString& aFileName, bool aCreateProject ) override;
 
-    bool RevertToSaved() override;
+    bool RevertToSaved( wxString& aError ) override;
+
+    bool Convert( wxString& aError ) override;
+
+    /// Have a schematic in an older file format be read-only, now and whenever it is loaded again.
+    void RefuseOlderFormat();
 
 private:
     // Pointer-to-pointer because we don't own the schematic and the underlying pointer gets
@@ -70,6 +77,14 @@ private:
     PROJECT*                      m_project;
     KIWAY*                        m_kiway;
     std::unique_ptr<TOOL_MANAGER> m_toolManager;
+
+    /// Have saves refuse to overwrite what another program writes to the sheets' files from now on.
+    void trackFiles();
+    void untrackFiles();
+    void noteReadOnly( bool aReadOnly );
+
+    std::vector<wxString> m_trackedFiles;
+    bool                  m_refuseOlder = false;
 };
 
 #endif

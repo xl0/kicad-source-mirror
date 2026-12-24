@@ -166,6 +166,10 @@ public:
     void SetFileExists( bool aFileExists )                  { m_fileExists = aFileExists; }
     bool FileExists() const                                 { return m_fileExists; }
 
+    /// Why the file could not be loaded, so that this screen holds nothing or just a part of it
+    void SetLoadError( const wxString& aError )             { m_loadError = aError; }
+    const wxString& GetLoadError() const                    { return m_loadError; }
+
     const VECTOR2I& GetAuxOrigin() const                    { return m_aux_origin; }
     void SetAuxOrigin( const VECTOR2I& aPosition )          { m_aux_origin = aPosition; }
 
@@ -796,6 +800,8 @@ private:
 
     /// Flag to indicate the file associated with this screen has been created.
     bool        m_fileExists;
+
+    wxString    m_loadError;
 
     /// Library symbols required for this schematic.
     std::map<wxString, LIB_SYMBOL*> m_libSymbols;

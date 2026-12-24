@@ -373,6 +373,14 @@ COMMON_SETTINGS::COMMON_SETTINGS() :
     m_params.emplace_back( new PARAM<int>( "graphics.antialiasing_mode",
             &m_Graphics.aa_mode, 2, 0, 2 ) );
 
+    m_params.emplace_back( new PARAM_ENUM<FILE_AUTOSAVE>( "system.file_autosave", &m_System.file_autosave,
+            FILE_AUTOSAVE::AFTER_DELAY, FILE_AUTOSAVE::OFF, FILE_AUTOSAVE::FOCUS_LOSS ) );
+
+    m_params.emplace_back( new PARAM<double>( "system.file_autosave_delay",
+            &m_System.file_autosave_delay, 1.0, 0.1, 3600.0 ) );
+
+    m_params.emplace_back( new PARAM<bool>( "system.file_auto_reload", &m_System.file_auto_reload, true ) );
+
     m_params.emplace_back( new PARAM<int>( "system.local_history_debounce",
             &m_System.local_history_debounce, 5, 0, 100000 ) );
 
@@ -427,6 +435,9 @@ COMMON_SETTINGS::COMMON_SETTINGS() :
 
     m_params.emplace_back( new PARAM<bool>( "do_not_show_again.migrate_wrl_prompt",
             &m_DoNotShowAgain.migrate_wrl_prompt, false ) );
+
+    m_params.emplace_back( new PARAM<bool>( "do_not_show_again.autosave_without_history",
+            &m_DoNotShowAgain.autosave_without_history, false ) );
 
     m_params.emplace_back( new PARAM<bool>( "embed_file_defaults.datasheet", &m_EmbedFileDefaults.datasheet, true ) );
 

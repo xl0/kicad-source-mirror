@@ -45,6 +45,7 @@
 #include <project/project_archiver.h>
 #include <project/project_file.h>
 #include <project/project_local_settings.h>
+#include <tracked_files.h>
 #include <reporter.h>
 #include <settings/color_settings.h>
 #include <settings/common_settings.h>
@@ -1444,7 +1445,7 @@ bool SETTINGS_MANAGER::SaveProject( const wxString& aFullPath, PROJECT* aProject
 }
 
 
-void SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProject )
+bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProject )
 {
     if( !aProject )
         aProject = &Prj();
@@ -1453,17 +1454,15 @@ void SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
     wxString newName = projectKey( aFullPath );
 
     if( newName.IsSameAs( oldName ) )
-    {
-        SaveProject( oldName, aProject );
-        return;
-    }
+        return aProject->IsReadOnly() || SaveProject( oldName, aProject );
 
     // Changing this will cause UnloadProject to not save over the "old" project when loading below
     aProject->setProjectFullName( newName );
 
     wxFileName fn( newName );
 
-    PROJECT_FILE* project = m_project_files.at( oldName );
+    PROJECT_FILE*  project = m_project_files.at( oldName );
+    const wxString oldFilename = project->GetFilename();
 
     // Ensure read-only flags are copied; this allows doing a "Save As" on a standalone board/sch
     // without creating project files if the checkbox is turned off
@@ -1473,18 +1472,34 @@ void SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
     project->SetFilename( fn.GetName() );
     project->SaveToFile( fn.GetPath(), true );
 
+    // SaveToFile() also returns false when there is nothing to write
+    if( project->GetParseError().IsEmpty() && project->LastSaveFailed() )
+    {
+        project->SetFilename( oldFilename );
+        aProject->setProjectFullName( oldName );
+        return false;
+    }
+
     // A broken file is not saved, so give the new project a copy to repair
     if( !project->GetParseError().IsEmpty() && !project->IsReadOnly() )
         wxCopyFile( oldName, newName, false );
 
+    // Local settings are best efforts; don't report errors
     aProject->GetLocalSettings().SetFilename( fn.GetName() );
     aProject->GetLocalSettings().SaveToFile( fn.GetPath() );
 
     m_project_files[fn.GetFullPath()] = project;
     m_project_files.erase( oldName );
 
+    for( const wxString& path : TRACKED_FILES::ProjectFiles( oldName ) )
+        TRACKED_FILES::Instance().Untrack( path );
+
+    std::optional<std::string> content = TRACKED_FILES::ReadFile( newName );
+    TRACKED_FILES::Instance().Track( newName, content, content.value_or( std::string() ) );
+
     m_projects[fn.GetFullPath()] = m_projects[oldName];
     m_projects.erase( oldName );
+    return true;
 }
 
 
@@ -1588,6 +1603,9 @@ bool SETTINGS_MANAGER::unloadProjectFile( PROJECT* aProject, bool aSave )
     }
 
     m_project_files.erase( name );
+
+    for( const wxString& path : TRACKED_FILES::ProjectFiles( name ) )
+        TRACKED_FILES::Instance().Untrack( path );
 
     return true;
 }

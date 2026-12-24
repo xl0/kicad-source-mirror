@@ -32,6 +32,9 @@ namespace SCH_API_SAVE
 /// Write a single sheet to disk via SCH_IO.
 bool SaveSheetToFile( SCH_SHEET* aSheet, SCHEMATIC& aSchematic, const wxString& aPath );
 
+/// Sync schematic metadata into the project file object, without saving it.
+void SyncProjectFile( SCHEMATIC& aSchematic, PROJECT& aProject );
+
 /// Sync schematic metadata into the project file (.kicad_pro) and save it.
 void UpdateProjectFile( SCHEMATIC& aSchematic, PROJECT& aProject );
 
@@ -56,9 +59,11 @@ bool SaveSchematicCopy( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString
  * location (creating a project file if none exists there).  Used by the headless IPC API
  * SaveDocumentAs handler; there is no frame, so no lock or file history is updated.
  *
- * @return true if the schematic was saved and the project re-targeted.
+ * @param aError is the reason for a failure, if known, and what was written.
+ * @return true if the schematic was saved and the project re-targeted.  If just the project file
+ *         could not be written, the schematic keeps its path and counts as modified.
  */
-bool SaveSchematicAs( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& aFileName );
+bool SaveSchematicAs( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& aFileName, wxString& aError );
 
 } // namespace SCH_API_SAVE
 

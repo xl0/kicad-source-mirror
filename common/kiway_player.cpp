@@ -22,6 +22,9 @@
 #include <kiway_player.h>
 #include <kiway_mail.h>
 #include <kiway.h>
+#include <confirm.h>
+#include <local_history.h>
+#include <wx/filename.h>
 #include <id.h>
 #include <macros.h>
 #include <typeinfo>
@@ -56,6 +59,43 @@ KIWAY_PLAYER::KIWAY_PLAYER( KIWAY* aKiway, wxWindow* aParent, FRAME_T aFrameType
         m_modal_ret_val( false ),
         m_socketServer( nullptr )
 {
+}
+
+
+bool KIWAY_PLAYER::mayOpenUnattended( const wxString& aFileName, int aCtl )
+{
+    m_openError.clear();
+
+    if( !( aCtl & KICTL_UNATTENDED ) )
+        return true;
+
+    const wxFileName fn( aFileName );
+
+    if( !fn.IsFileReadable() && !( aCtl & KICTL_CREATE ) )
+        m_openError = wxString::Format( _( "'%s' does not exist or cannot be read." ), aFileName );
+    else if( aCtl & KICTL_REVERT )
+        return true;
+    else if( IsContentModified() )
+        m_openError = _( "The document that is open has unsaved edits. Save or revert it first." );
+    else
+        m_openError = Kiway().LocalHistory().UndecidedAutosaves( fn.GetPath(), fn.GetExt() );
+
+    return m_openError.IsEmpty();
+}
+
+
+void KIWAY_PLAYER::reportOpenError( int aCtl, const wxString& aMessage, const wxString& aDetails )
+{
+    if( !( aCtl & KICTL_UNATTENDED ) )
+    {
+        DisplayErrorMessage( this, aMessage, aDetails );
+        return;
+    }
+
+    m_openError = aMessage;
+
+    if( !aDetails.IsEmpty() )
+        m_openError += wxS( " " ) + aDetails;
 }
 
 

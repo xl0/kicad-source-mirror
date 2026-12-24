@@ -216,9 +216,13 @@ BOOST_AUTO_TEST_CASE( TestMissingTopLevelSheetIsReported )
         BOOST_REQUIRE( sch != nullptr );
 
         std::vector<TOP_LEVEL_SHEET_INFO> loaded = sch->TopLevelSheetInfos();
-        BOOST_REQUIRE_EQUAL( loaded.size(), 2u );
+        BOOST_REQUIRE_EQUAL( sch->GetTopLevelSheets().size(), 2u );
+
+        // The missing one keeps its place in the list, so that saving the project does not drop it
+        BOOST_REQUIRE_EQUAL( loaded.size(), 3u );
         BOOST_CHECK_EQUAL( loaded[0].filename, "page1.kicad_sch" );
-        BOOST_CHECK_EQUAL( loaded[1].filename, "page3.kicad_sch" );
+        BOOST_CHECK_EQUAL( loaded[1].filename, "page2.kicad_sch" );
+        BOOST_CHECK_EQUAL( loaded[2].filename, "page3.kicad_sch" );
 
         std::vector<TOP_LEVEL_SHEET_INFO> unresolved = sch->UnresolvedTopLevelSheets();
         BOOST_REQUIRE_EQUAL( unresolved.size(), 1u );

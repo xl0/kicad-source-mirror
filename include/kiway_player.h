@@ -65,6 +65,8 @@ public:
 #define KICTL_CREATE            (1<<2)   ///< caller thinks requested project files may not exist.
 #define KICTL_IMPORT_LIB        (1<<3)   ///< import all footprints into a project library.
 #define KICTL_REVERT            (1<<4)   ///< reverting to a previously-saved (KiCad) file.
+#define KICTL_UNATTENDED        (1<<5)   ///< nobody may be there: no dialogs, and don't take the focus.  What would need
+                                         ///< an answer or shows an error fails instead, see GetOpenError().
 
     /**
      * Open a project or set of files given by @a aFileList.
@@ -111,6 +113,8 @@ public:
         return false;
     }
 
+    /// Why the last OpenProjectFiles() with KICTL_UNATTENDED returned false.
+    const wxString& GetOpenError() const { return m_openError; }
 
     /**
      * Show this wxFrame as if it were a modal dialog, with all other instantiated wxFrames
@@ -169,6 +173,20 @@ protected:
 
     /// Event handler, routes to derivative specific virtual #KiwayMailIn().
     void kiway_express( KIWAY_MAIL_EVENT& aEvent );
+
+    /**
+     * To be asked by OpenProjectFiles() before it touches the open document.  Always true without
+     * KICTL_UNATTENDED.
+     *
+     * @return false if somebody has to decide something first: whether to restore what an earlier
+     *         session left unsaved, to save the open document, or to create a missing file.
+     */
+    bool mayOpenUnattended( const wxString& aFileName, int aCtl );
+
+    /// Show why a file can't be opened, or keep it for GetOpenError() with KICTL_UNATTENDED.
+    void reportOpenError( int aCtl, const wxString& aMessage, const wxString& aDetails = wxEmptyString );
+
+    wxString        m_openError;
 
     // variables for modal behavior support, only used by a few derivatives.
     bool            m_modal;        // true if frame is intended to be modal, not modeless

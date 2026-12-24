@@ -59,4 +59,7 @@ private:
     void setPdfViewerPathState();
 
     ZOOM_CORRECTION_CTRL* m_zoomCorrectionCtrl;
+    wxCheckBox*           m_cbFileAutoReload;
+    wxChoice*             m_choiceFileAutosave;    ///< In the order of FILE_AUTOSAVE
+    wxSpinCtrlDouble*     m_fileAutosaveDelay;
 };

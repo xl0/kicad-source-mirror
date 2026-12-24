@@ -305,6 +305,14 @@ BOOST_FIXTURE_TEST_CASE( ExportBoardSeesBoardChanges, API_SERVER_E2E_FIXTURE )
 
     track.mutable_width()->set_value_nm( track.width().value_nm() + 500000 );
 
+    // It is in an older file format
+    kiapi::common::commands::ConvertDocument convert;
+    *convert.mutable_document() = document;
+
+    response.Clear();
+    BOOST_REQUIRE_MESSAGE( Client().SendCommand( convert, &response ), "ConvertDocument failed: " + Client().LastError() );
+    BOOST_REQUIRE_EQUAL( response.status().status(), kiapi::common::AS_OK );
+
     kiapi::common::commands::UpdateItems update;
     *update.mutable_header()->mutable_document() = document;
     BOOST_REQUIRE( update.add_items()->PackFrom( track ) );
@@ -921,6 +929,14 @@ BOOST_FIXTURE_TEST_CASE( ExportSchematicSeesSchematicChanges, API_SERVER_E2E_FIX
 
     symbol.mutable_value_field()->mutable_text()->set_text( "CHANGED_VALUE" );
 
+    // It is in an older file format
+    kiapi::common::commands::ConvertDocument convert;
+    *convert.mutable_document() = document;
+
+    response.Clear();
+    BOOST_REQUIRE_MESSAGE( Client().SendCommand( convert, &response ), "ConvertDocument failed: " + Client().LastError() );
+    BOOST_REQUIRE_EQUAL( response.status().status(), kiapi::common::AS_OK );
+
     kiapi::common::commands::UpdateItems update;
     *update.mutable_header()->mutable_document() = document;
     BOOST_REQUIRE( update.add_items()->PackFrom( symbol ) );
@@ -1088,18 +1104,28 @@ BOOST_FIXTURE_TEST_CASE( ExportBoardSpecctraDsn, API_SERVER_E2E_FIXTURE )
 }
 
 
+/// The board of cli/basic_test is in an older file format and has to be converted before it can be changed
+static void openConvertedBasicTest( API_TEST_CLIENT& aClient, const KI_TEST::SCOPED_TEMP_DIR& aDir,
+                                    kiapi::common::types::DocumentSpecifier& aDocument )
+{
+    const wxString source = wxString::FromUTF8( KI_TEST::GetTestDataRootDir() ) + wxS( "cli/basic_test/" );
+
+    for( const wxString& name : { wxS( "basic_test.kicad_pcb" ), wxS( "basic_test.kicad_pro" ) } )
+        BOOST_REQUIRE( wxCopyFile( source + name, aDir.ChildPathStr( name ) ) );
+
+    BOOST_REQUIRE_MESSAGE( aClient.OpenDocument( aDir.ChildPathStr( "basic_test.kicad_pcb" ), &aDocument, true ),
+                           "OpenDocument failed: " + aClient.LastError() );
+}
+
+
 BOOST_FIXTURE_TEST_CASE( ImportSpecctraSessionErrors, API_SERVER_E2E_FIXTURE )
 {
     BOOST_REQUIRE_MESSAGE( Start(), LastError() );
 
-    wxString testDataDir = wxString::FromUTF8( KI_TEST::GetTestDataRootDir() ) + wxS( "cli/basic_test/" );
-
-    wxFileName boardPath( testDataDir, wxS( "basic_test.kicad_pcb" ) );
-
+    KI_TEST::SCOPED_TEMP_DIR                boardDir( "api_job_specctra_ses_board" );
     kiapi::common::types::DocumentSpecifier document;
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( boardPath.GetFullPath(), &document ),
-                           "OpenDocument failed: " + Client().LastError() );
+    openConvertedBasicTest( Client(), boardDir, document );
 
     // Missing session path -> AS_BAD_REQUEST
     {
@@ -1139,14 +1165,10 @@ BOOST_FIXTURE_TEST_CASE( ImportSpecctraSession, API_SERVER_E2E_FIXTURE )
 {
     BOOST_REQUIRE_MESSAGE( Start(), LastError() );
 
-    wxString testDataDir = wxString::FromUTF8( KI_TEST::GetTestDataRootDir() ) + wxS( "cli/basic_test/" );
-
-    wxFileName boardPath( testDataDir, wxS( "basic_test.kicad_pcb" ) );
-
+    KI_TEST::SCOPED_TEMP_DIR                boardDir( "api_job_specctra_ses" );
     kiapi::common::types::DocumentSpecifier document;
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( boardPath.GetFullPath(), &document ),
-                           "OpenDocument failed: " + Client().LastError() );
+    openConvertedBasicTest( Client(), boardDir, document );
 
     FOOTPRINT footprint( nullptr );
     BOOST_REQUIRE_MESSAGE( Client().GetFootprintByReference( document, wxS( "J1" ), &footprint ),

@@ -23,6 +23,7 @@
 #include <drc/drc_rule_parser.h>
 #include <kiplatform/io.h>
 #include <string_utils.h>
+#include <tracked_files.h>
 #include <algorithm>
 #include <wx/convauto.h>
 #include <wx/ffile.h>
@@ -152,9 +153,15 @@ bool DRC_RULE_DOCUMENT::Save( wxString* aError )
 {
     wxString    text = GetText();
     std::string utf8 = std::string( text.mb_str( wxConvUTF8 ) );
+    wxString    error;
 
-    if( !KIPLATFORM::IO::AtomicWriteFile( m_board->GetDesignRulesPath(), utf8.data(), utf8.size(), aError ) )
+    if( !TRACKED_FILES::Instance().Write( m_board->GetDesignRulesPath(), utf8, error ) )
+    {
+        if( aError )
+            *aError = error;
+
         return false;
+    }
 
     m_modified = false;
     return true;

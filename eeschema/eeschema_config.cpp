@@ -25,6 +25,7 @@
 #include <dialogs/dialog_erc.h>
 #include <dialogs/dialog_symbol_fields_table.h>
 #include <kiway.h>
+#include <live_files.h>
 #include <symbol_edit_frame.h>
 #include <dialogs/panel_base_display_options.h>
 #include <filename_resolver.h>
@@ -200,7 +201,13 @@ void SCH_EDIT_FRAME::ReloadProjectFileSettings()
     // The sheet list decides what the schematic holds, so only a reload can follow a change to it
     if( TopLevelSheetsChangedOnDisk() )
     {
-        if( ConfirmReloadFromDisk( _( "The project file now lists different top-level sheets.\n\n"
+        // Taking in a change by another program, unsaved edits have been dealt with before
+        if( GetLiveFiles() && GetLiveFiles()->IsLoading() )
+        {
+            if( GetLiveFiles()->ReloadDocument() )
+                return;
+        }
+        else if( ConfirmReloadFromDisk( _( "The project file now lists different top-level sheets.\n\n"
                                       "Reloading loses your unsaved edits. Keeping them keeps the sheets "
                                       "you have open, and your next save writes those back to the "
                                       "project file." ),

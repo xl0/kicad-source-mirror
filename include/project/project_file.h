@@ -356,6 +356,6 @@ void from_json( const nlohmann::json& aJson, FILE_INFO_PAIR& aPair );
 
 void to_json( nlohmann::json& aJson, const TOP_LEVEL_SHEET_INFO& aInfo );
 
-void from_json( const nlohmann::json& aJson, TOP_LEVEL_SHEET_INFO& aInfo );
+KICOMMON_API void from_json( const nlohmann::json& aJson, TOP_LEVEL_SHEET_INFO& aInfo );
 
 #endif
