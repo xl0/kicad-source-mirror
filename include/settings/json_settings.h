@@ -169,11 +169,15 @@ public:
      * SaveToFile() also returns false when it had nothing to write, so its result cannot tell a
      * skipped save from a lost one.
      *
-     * @return true if the most recent SaveToFile() had changes to write and could not write them
+     * @return true if the most recent SaveToFile() had changes to write and could not write them, or
+     *         was refused because of GetParseError()
      */
     bool LastSaveFailed() const { return m_lastSaveFailed; }
 
     /**
+     * While this is set, the settings are defaults and SaveToFile() refuses to write them over the file.
+     * The next successful load clears it.
+     *
      * @return why the last load found the file not to be valid JSON, with line and column; empty if it was.
      *         Not for logs: the text can quote a piece of the file, which may be a password.
      */
@@ -409,7 +413,7 @@ protected:
     /// True once the store has been synchronized with an on-disk file (loaded or saved)
     bool m_fileSynced;
 
-    /// True if the most recent SaveToFile() had changes to write and could not write them
+    /// @see LastSaveFailed()
     bool m_lastSaveFailed;
 
     /// Whether or not to delete legacy file after migration

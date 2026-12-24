@@ -297,17 +297,6 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
 
         if( !parsed )
             success = false;
-
-        if( !m_parseError.IsEmpty() )
-        {
-            wxLogTrace( traceSettings, wxT( "Attempting migration in case file is in legacy format" ) );
-            migrateFromLegacy( path );
-
-            // The legacy file is the settings file itself.  Never delete it, and leave it for the user
-            // to repair unless it really was a legacy file.
-            legacy_migrated = false;
-            migrated = success;
-        }
     }
 
     // Now that we have new data in the JSON structure, load the params again
@@ -489,9 +478,10 @@ std::map<std::string, nlohmann::json> JSON_SETTINGS::GetFileHistories()
 
 bool JSON_SETTINGS::SaveToFile( const wxString& aDirectory, bool aForce )
 {
-    m_lastSaveFailed = false;
+    // Memory holds defaults instead of what the user can still repair in the file
+    m_lastSaveFailed = !m_parseError.IsEmpty();
 
-    if( !m_writeFile )
+    if( m_lastSaveFailed || !m_writeFile )
         return false;
 
     // Default PROJECT won't have a filename set

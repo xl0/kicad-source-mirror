@@ -1019,6 +1019,10 @@ std::string PROJECT_FILE::SerializeToString()
 {
     wxCHECK( m_project, "" );
 
+    // These are defaults, which restored from the local history would replace the file to be repaired
+    if( !GetParseError().IsEmpty() )
+        return std::string();
+
     Set( "meta.filename", m_project->GetProjectName() + "." + FILEEXT::ProjectFileExtension );
 
     m_modified |= flushToStore();

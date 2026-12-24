@@ -41,6 +41,7 @@
 #include <kiway.h>
 #include <lockfile.h>
 #include <project.h>
+#include <project/project_file.h>
 
 #include <wx/filename.h>
 
@@ -91,6 +92,18 @@ struct SETTINGS_MANAGER_FIXTURE
     wxString Path( const std::string& aName ) const
     {
         return wxString( ( m_tempDir / aName ).string() );
+    }
+
+    static void WriteFile( const fs::path& aPath, const std::string& aContents )
+    {
+        std::ofstream out( aPath, std::ios::binary );
+        out << aContents;
+    }
+
+    static std::string ReadFile( const fs::path& aPath )
+    {
+        std::ifstream in( aPath, std::ios::binary );
+        return std::string( std::istreambuf_iterator<char>( in ), std::istreambuf_iterator<char>() );
     }
 
     fs::path m_originalDir;
@@ -156,29 +169,116 @@ BOOST_AUTO_TEST_CASE( LoadDoesNotFlushNeverSyncedSettings )
 // A file with a syntax error must be left alone, so that the user can repair it.
 //
 // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23141
-BOOST_AUTO_TEST_CASE( MalformedFileNotOverwrittenOnLoad )
+BOOST_AUTO_TEST_CASE( MalformedFileNotOverwritten )
 {
     // The QA environment suppresses the write that used to destroy the file
     KI_TEST::SCOPED_PROCESS_ENV_VAR allowWrites( wxS( "KICAD_INHIBIT_SETTINGS_WRITES" ), std::nullopt );
 
     const std::string malformed = "{\n  \"meta\": { \"version\": 1 },\n  \"test\": { \"value\": 42, }\n}\n";
+    const std::string repaired = "{\n  \"meta\": { \"version\": 1 },\n  \"test\": { \"value\": 42 }\n}\n";
     const fs::path    path = m_tempDir / "malformed.json";
 
-    {
-        std::ofstream out( path, std::ios::binary );
-        out << malformed;
-    }
+    WriteFile( path, malformed );
 
     FLUSH_TEST_SETTINGS cfg( Path( "malformed" ) );
 
     BOOST_CHECK( !cfg.LoadFromFile() );
-    BOOST_REQUIRE( fs::exists( path ) );
+    BOOST_CHECK( !cfg.GetParseError().IsEmpty() );
+    BOOST_CHECK_EQUAL( ReadFile( path ), malformed );
 
-    std::ifstream     in( path, std::ios::binary );
-    std::stringstream contents;
-    contents << in.rdbuf();
+    cfg.m_value = 7;
 
-    BOOST_CHECK_EQUAL( contents.str(), malformed );
+    BOOST_CHECK( !cfg.SaveToFile() );
+    BOOST_CHECK( cfg.LastSaveFailed() );
+    BOOST_CHECK( !cfg.SaveToFile( wxEmptyString, true ) );
+    BOOST_CHECK( cfg.LastSaveFailed() );
+    BOOST_CHECK_EQUAL( ReadFile( path ), malformed );
+
+    // Memory still holds defaults after the user has repaired the file
+    WriteFile( path, repaired );
+
+    BOOST_CHECK( !cfg.SaveToFile() );
+    BOOST_CHECK_EQUAL( ReadFile( path ), repaired );
+
+    BOOST_CHECK( cfg.LoadFromFile() );
+    BOOST_CHECK( cfg.GetParseError().IsEmpty() );
+    BOOST_CHECK_EQUAL( cfg.m_value, 42 );
+
+    cfg.m_value = 7;
+
+    BOOST_CHECK( cfg.SaveToFile() );
+    BOOST_CHECK( !cfg.LastSaveFailed() );
+    BOOST_CHECK_EQUAL( nlohmann::json::parse( ReadFile( path ) )["test"]["value"].get<int>(), 7 );
+}
+
+
+// Git conflict markers in a project's files survive saving, saving as and closing the project
+BOOST_AUTO_TEST_CASE( MalformedProjectNotOverwritten )
+{
+    KI_TEST::SCOPED_PROCESS_ENV_VAR allowWrites( wxS( "KICAD_INHIBIT_SETTINGS_WRITES" ), std::nullopt );
+
+    const std::string conflict = "{\n<<<<<<< HEAD\n  \"meta\": { \"version\": 3 }\n=======\n"
+                                 "  \"meta\": { \"version\": 2 }\n>>>>>>> other\n}\n";
+    const fs::path    pro = m_tempDir / "conflict.kicad_pro";
+    const fs::path    prl = m_tempDir / "conflict.kicad_prl";
+    const fs::path    copy = m_tempDir / "copy.kicad_pro";
+
+    WriteFile( pro, conflict );
+    WriteFile( prl, conflict );
+
+    SETTINGS_MANAGER mgr;
+
+    BOOST_CHECK( !mgr.LoadProject( Path( "conflict.kicad_pro" ) ) );
+
+    PROJECT* project = mgr.GetProject( Path( "conflict.kicad_pro" ) );
+    BOOST_REQUIRE( project );
+
+    project->GetTextVars()[wxS( "REVISION" )] = wxS( "B" );
+
+    BOOST_CHECK( !mgr.SaveProject() );
+    BOOST_CHECK_EQUAL( ReadFile( pro ), conflict );
+    BOOST_CHECK_EQUAL( ReadFile( prl ), conflict );
+
+    // The local history must not get defaults to restore over the file either
+    BOOST_CHECK( project->GetProjectFile().SerializeToString().empty() );
+
+    mgr.SaveProjectAs( Path( "copy.kicad_pro" ) );
+    BOOST_CHECK_EQUAL( ReadFile( pro ), conflict );
+    BOOST_CHECK_EQUAL( ReadFile( copy ), conflict );
+
+    BOOST_CHECK( mgr.UnloadProject( project ) );
+    BOOST_CHECK_EQUAL( ReadFile( pro ), conflict );
+    BOOST_CHECK_EQUAL( ReadFile( prl ), conflict );
+    BOOST_CHECK_EQUAL( ReadFile( copy ), conflict );
+}
+
+
+// A wxConfig file from before KiCad 6 has another name, and is replaced by the migrated settings
+BOOST_AUTO_TEST_CASE( LegacyFileMigrated )
+{
+    class LEGACY_TEST_SETTINGS : public FLUSH_TEST_SETTINGS
+    {
+    public:
+        using FLUSH_TEST_SETTINGS::FLUSH_TEST_SETTINGS;
+
+        bool MigrateFromLegacy( wxConfigBase* aConfig ) override
+        {
+            return fromLegacy<int>( aConfig, "Value", "test.value" );
+        }
+    };
+
+    KI_TEST::SCOPED_PROCESS_ENV_VAR allowWrites( wxS( "KICAD_INHIBIT_SETTINGS_WRITES" ), std::nullopt );
+
+    WriteFile( m_tempDir / "legacy", "Value=42\n" );
+
+    LEGACY_TEST_SETTINGS cfg( Path( "migrated" ) );
+    cfg.SetLegacyFilename( wxS( "legacy" ) );
+
+    BOOST_CHECK( cfg.LoadFromFile() );
+    BOOST_CHECK_EQUAL( cfg.m_value, 42 );
+    BOOST_CHECK( !fs::exists( m_tempDir / "legacy" ) );
+    BOOST_CHECK_EQUAL( nlohmann::json::parse( ReadFile( m_tempDir / "migrated.json" ) )["test"]["value"].get<int>(),
+                       42 );
 }
 
 
