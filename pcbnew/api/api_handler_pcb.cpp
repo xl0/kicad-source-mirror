@@ -378,8 +378,7 @@ HANDLER_RESULT<GetOpenDocumentsResponse> API_HANDLER_PCB::handleGetOpenDocuments
     doc.set_type( DocumentType::DOCTYPE_PCB );
     doc.set_board_filename( fn.GetFullName() );
 
-    doc.mutable_project()->set_name( project().GetProjectName().ToStdString() );
-    doc.mutable_project()->set_path( project().GetProjectDirectory().ToStdString() );
+    kiapi::common::PackProject( *doc.mutable_project(), project() );
 
     response.mutable_documents()->Add( std::move( doc ) );
     return response;

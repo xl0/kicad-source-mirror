@@ -28,6 +28,7 @@
 #include <kiid.h>
 #include <project.h>
 #include <stroke_params.h>
+#include <wx/filename.h>
 #include <wx/log.h>
 
 const wxChar* const traceApi = wxT( "KICAD_API" );
@@ -410,6 +411,13 @@ KICOMMON_API void PackProject( types::ProjectSpecifier& aOutput, const PROJECT& 
 {
     aOutput.set_name( aInput.GetProjectName().ToUTF8() );
     aOutput.set_path( aInput.GetProjectPath().ToUTF8() );
+}
+
+
+KICOMMON_API bool IsProjectPath( const std::string& aPath, const PROJECT& aProject )
+{
+    return wxFileName::DirName( wxString::FromUTF8( aPath ) )
+            .SameAs( wxFileName::DirName( aProject.GetProjectPath() ) );
 }
 
 #if defined( __MINGW32__ )

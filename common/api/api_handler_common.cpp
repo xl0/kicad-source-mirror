@@ -134,7 +134,7 @@ tl::expected<bool, ApiResponseStatus> API_HANDLER_COMMON::validateProject( const
         return tl::unexpected( e );
     }
 
-    if( !aProject.path().empty() && aProject.path() != prj.GetProjectPath().utf8_string() )
+    if( !aProject.path().empty() && !kiapi::common::IsProjectPath( aProject.path(), prj ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
