@@ -18,8 +18,12 @@
  */
 
 #include <qa_utils/wx_utils/unit_test_utils.h>
+#include <sch_edit_frame.h>
+#include <sch_screen.h>
 #include <sch_table.h>
 #include <sch_tablecell.h>
+#include <tool/tool_manager.h>
+#include <tools/sch_edit_table_tool.h>
 
 
 BOOST_AUTO_TEST_SUITE( SchTable )
@@ -154,6 +158,135 @@ BOOST_AUTO_TEST_CASE( CellAddrResolvesThroughCellFunction )
     source->SetText( wxString::Format( wxT( "${CELL(\"%s\")}" ), target->GetAddr() ) );
 
     BOOST_CHECK_EQUAL( source->GetShownText( nullptr, nullptr, INTERNAL ), "target" );
+}
+
+
+/// Runs the table tool without a frame, on a table of 4 x 3 cells with the first 3 x 2 merged.
+class MERGED_CELLS_TOOL : public SCH_EDIT_TABLE_TOOL
+{
+public:
+    using ACTION = int ( SCH_EDIT_TABLE_TOOL::* )( const TOOL_EVENT& );
+
+    MERGED_CELLS_TOOL() :
+            m_table( createTable( 4, 12, 0, 0 ) )
+    {
+        m_screen.Append( m_table );
+
+        for( SCH_TABLECELL* cell : m_table->GetCells() )
+            cell->SetText( wxString::Format( wxT( "%d%d" ), cell->GetRow(), cell->GetColumn() ) );
+
+        Run( &SCH_EDIT_TABLE_TOOL::MergeCells, { { 0, 0 }, { 0, 1 }, { 0, 2 }, { 1, 0 }, { 1, 1 }, { 1, 2 } } );
+        m_table->GetCell( 0, 0 )->SetText( wxT( "M" ) );
+    }
+
+    /// Run an action with the given cells (row, column) selected.
+    void Run( ACTION aAction, const std::vector<std::pair<int, int>>& aCells )
+    {
+        for( const auto& [row, col] : aCells )
+        {
+            m_table->GetCell( row, col )->SetSelected();
+            m_selected.Add( m_table->GetCell( row, col ) );
+        }
+
+        ( this->*aAction )( TOOL_EVENT() );
+        clearSelection();
+    }
+
+    /// The texts of the cells, with [columns x rows] unless 1 x 1. "-" is a covered cell, "*" a selected one.
+    std::string Layout() const
+    {
+        wxString layout;
+
+        for( SCH_TABLECELL* cell : m_table->GetCells() )
+        {
+            int cols = cell->GetColSpan();
+            int rows = cell->GetRowSpan();
+
+            if( cell->GetColumn() == 0 && cell->GetRow() > 0 )
+                layout += wxT( "| " );
+
+            if( cols == 0 && rows == 0 )
+                layout += wxT( "-" );
+            else
+                layout += cell->GetText().IsEmpty() ? wxString( wxT( "." ) ) : cell->GetText();
+
+            if( cols != rows || cols > 1 )
+                layout += wxString::Format( wxT( "[%dx%d]" ), cols, rows );
+
+            layout += cell->IsSelected() ? wxT( "* " ) : wxT( " " );
+        }
+
+        return layout.Trim().ToStdString();
+    }
+
+    SCH_TABLE* m_table; ///< Owned by the screen
+
+private:
+    TOOL_MANAGER*    getToolMgr() override { return &m_manager; }
+    BASE_SCREEN*     getScreen() override { return &m_screen; }
+    const SELECTION& getTableCellSelection() override { return m_selected; }
+
+    void clearSelection() override
+    {
+        for( EDA_ITEM* item : m_selected )
+            item->ClearSelected();
+
+        m_selected.Clear();
+    }
+
+    TOOL_MANAGER m_manager;
+    SCH_SCREEN   m_screen;
+    SELECTION    m_selected;
+};
+
+
+BOOST_AUTO_TEST_CASE( EditRowsAndColumnsAtMergedCells )
+{
+    // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24277
+
+    using TOOL = SCH_EDIT_TABLE_TOOL;
+
+    auto check =
+            []( MERGED_CELLS_TOOL::ACTION aAction, const std::vector<std::pair<int, int>>& aCells, const std::string& aExpected )
+            {
+                MERGED_CELLS_TOOL tool;
+                BOOST_REQUIRE_EQUAL( tool.Layout(), "M[3x2] - - 03 | - - - 13 | 20 21 22 23" );
+
+                tool.Run( aAction, aCells );
+                BOOST_CHECK_EQUAL( tool.Layout(), aExpected );
+            };
+
+    // Beside the merged cell, from a cell in line with it and from itself
+    check( &TOOL::AddColumnAfter, { { 2, 2 } }, "M[3x2] - - . 03 | - - - . 13 | 20 21 22 . 23" );
+    check( &TOOL::AddColumnAfter, { { 0, 0 } }, "M[3x2] - - . 03 | - - - . 13 | 20 21 22 . 23" );
+    check( &TOOL::AddColumnBefore, { { 2, 0 } }, ". M[3x2] - - 03 | . - - - 13 | . 20 21 22 23" );
+    check( &TOOL::AddRowBelow, { { 0, 0 } }, "M[3x2] - - 03 | - - - 13 | . . . . | 20 21 22 23" );
+    check( &TOOL::AddRowAbove, { { 0, 3 } }, ". . . . | M[3x2] - - 03 | - - - 13 | 20 21 22 23" );
+
+    // From a covered cell: selecting whole rows or columns selects these too
+    check( &TOOL::AddRowBelow, { { 1, 0 } }, "M[3x2] - - 03 | - - - 13 | . . . . | 20 21 22 23" );
+    check( &TOOL::AddColumnAfter, { { 0, 2 } }, "M[3x2] - - . 03 | - - - . 13 | 20 21 22 . 23" );
+
+    // Through the merged cell
+    check( &TOOL::AddColumnBefore, { { 2, 1 } }, "M[4x2] - - - 03 | - - - - 13 | 20 . 21 22 23" );
+    check( &TOOL::AddRowBelow, { { 0, 3 } }, "M[3x3] - - 03 | - - - . | - - - 13 | 20 21 22 23" );
+    check( &TOOL::DeleteColumns, { { 2, 0 }, { 2, 2 } }, "M[1x2] 03 | - 13 | 21 23" );
+    check( &TOOL::DeleteRows, { { 0, 3 } }, "M[3x1] - - 13 | 20 21 22 23" );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( AddedRowKeepsColumnFormat, MERGED_CELLS_TOOL )
+{
+    m_table->GetCell( 2, 0 )->SetBold( true );
+
+    Run( &SCH_EDIT_TABLE_TOOL::AddRowAbove, { { 2, 0 } } );
+    Run( &SCH_EDIT_TABLE_TOOL::AddRowBelow, { { 3, 0 } } );
+
+    for( int row = 2; row < 5; ++row )
+    {
+        BOOST_CHECK( m_table->GetCell( row, 0 )->IsBold() );
+        BOOST_CHECK( !m_table->GetCell( row, 3 )->IsBold() );
+    }
 }
 
 
