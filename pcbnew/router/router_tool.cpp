@@ -1090,7 +1090,6 @@ void ROUTER_TOOL::switchLayerOnViaPlacement()
         newLayer = m_router->Sizes().GetLayerTop();
 
     m_router->SwitchLayer( *newLayer );
-    m_lastTargetLayer = m_iface->GetBoardLayerFromPNSLayer( *newLayer );
 
     updateSizesAfterRouterEvent( *newLayer, m_endSnapPoint );
     UpdateMessagePanel();
@@ -1304,7 +1303,10 @@ int ROUTER_TOOL::onViaStackCommand( const TOOL_EVENT& aEvent )
     m_router->UpdateSizes( sizes );
 
     if( !m_router->IsPlacingVia() )
+    {
+        m_lastTargetLayer = currentLayer;
         m_router->ToggleViaPlacement();
+    }
 
     if( m_router->RoutingInProgress() )
     {
@@ -1372,6 +1374,11 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
     PCB_LAYER_ID currentLayer = m_iface->GetBoardLayerFromPNSLayer( m_router->GetCurrentLayer() );
     PCB_LAYER_ID targetLayer  = UNDEFINED_LAYER;
 
+    // The router stays on its layer until a pending via is fixed, while the frame already shows the
+    // layer picked for after it.  Relative layer commands must step from that one.
+    if( !m_router->IsPlacingVia() )
+        m_lastTargetLayer = currentLayer;
+
     if( aEvent.IsAction( &PCB_ACTIONS::layerNext ) )
     {
         size_t idx = 0;
@@ -1379,7 +1386,7 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
 
         for( size_t i = 0; i < layers.size(); i++ )
         {
-            if( layers[i] == currentLayer )
+            if( layers[i] == m_lastTargetLayer )
             {
                 idx = i;
                 break;
@@ -1417,7 +1424,7 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
 
         for( size_t i = 0; i < layers.size(); i++ )
         {
-            if( layers[i] == currentLayer )
+            if( layers[i] == m_lastTargetLayer )
             {
                 idx = i;
                 break;
@@ -1450,7 +1457,7 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
     {
         PCB_SCREEN* screen = frame()->GetScreen();
 
-        if( currentLayer == screen->m_Route_Layer_TOP )
+        if( m_lastTargetLayer == screen->m_Route_Layer_TOP )
             targetLayer = screen->m_Route_Layer_BOTTOM;
         else
             targetLayer = screen->m_Route_Layer_TOP;
@@ -1465,6 +1472,8 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
 
     if( targetLayer != UNDEFINED_LAYER )
     {
+        m_lastTargetLayer = targetLayer;
+
         if( targetLayer == currentLayer )
             return 0;
 
@@ -1850,6 +1859,9 @@ void ROUTER_TOOL::performRouting( VECTOR2D aStartPosition )
                 PCB_EDIT_FRAME* editFrame = getEditFrame<PCB_EDIT_FRAME>();
 
                 editFrame->SetActiveLayer( pcbLayer );
+
+                // A rejected click leaves the via pending, but the frame returns to the router's layer.
+                m_lastTargetLayer = pcbLayer;
 
                 if( !getView()->IsLayerVisible( pcbLayer ) )
                 {
