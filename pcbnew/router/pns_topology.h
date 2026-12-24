@@ -36,8 +36,16 @@ class ITEM;
 class SOLID;
 class DIFF_PAIR;
 class ROUTER_IFACE;
+class RULE_RESOLVER;
 class LINKED_ITEM;
 class VIA;
+
+/**
+ * Order items by kind, layers, net and geometry, then by parent UUID.
+ *
+ * Use it where the choice between items must not depend on their heap addresses.
+ */
+bool ItemOrderLess( const ITEM* aA, const ITEM* aB, int aLayer, RULE_RESOLVER* aResolver );
 
 class TOPOLOGY
 {
