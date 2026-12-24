@@ -26,6 +26,7 @@
 #include <boost/test/tools/old/interface.hpp>
 #include <pcbnew_utils/board_test_utils.h>
 #include <pcbnew_utils/board_file_utils.h>
+#include <qa_utils/file_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
 #include <pcbnew/pcb_io/allegro/pcb_io_allegro.h>
@@ -1392,6 +1393,76 @@ BOOST_AUTO_TEST_CASE( PadstackAperturePads )
 
     // All 19 signal pads are this way.
     BOOST_CHECK_EQUAL( apertureCount, 19 );
+}
+
+
+/**
+ * Test that a padstack with copper on both outer layers and no drill gives an SMD pad on each side.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26207
+ */
+BOOST_AUTO_TEST_CASE( TwoSidedPadstackWithoutDrill )
+{
+    std::unique_ptr<BOARD> board = LoadAllegroBoard( "mainBoard/mainBoard.brd" );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    // Both pins use the padstack R66_36
+    FOOTPRINT* fp = board->FindFootprintByReference( wxS( "C4" ) );
+
+    BOOST_REQUIRE( fp != nullptr );
+    BOOST_CHECK_EQUAL( fp->Pads().size(), 4 );
+
+    const PAD* top = nullptr;
+    const PAD* bottom = nullptr;
+
+    for( const PAD* pad : fp->Pads() )
+    {
+        if( pad->GetNumber() == wxS( "1" ) )
+            ( pad->IsOnLayer( B_Cu ) ? bottom : top ) = pad;
+    }
+
+    BOOST_REQUIRE( top && bottom );
+    BOOST_CHECK( ( top->GetLayerSet() & LSET::AllCuMask() ) == LSET( { F_Cu } ) );
+    BOOST_CHECK( ( bottom->GetLayerSet() & LSET::AllCuMask() ) == LSET( { B_Cu } ) );
+    BOOST_CHECK( !top->IsOnLayer( B_Mask ) && !bottom->IsOnLayer( F_Mask ) );
+    BOOST_CHECK_EQUAL( bottom->GetPosition(), top->GetPosition() );
+    BOOST_CHECK_EQUAL( bottom->GetSize( B_Cu ), top->GetSize( F_Cu ) );
+    BOOST_CHECK_EQUAL( bottom->GetNetCode(), top->GetNetCode() );
+}
+
+
+/**
+ * Test that a two-pin net tie is still declared when its pins have a pad on each side.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26207
+ */
+BOOST_AUTO_TEST_CASE( TwoSidedPadsAreNetTie )
+{
+    KI_TEST::SCOPED_TEMP_DIR    dir( "allegro_two_sided_net_tie" );
+    const std::filesystem::path path = dir.Path() / "tie.brd";
+
+    std::filesystem::copy_file( KI_TEST::AllegroBoardFile( "mainBoard/mainBoard.brd" ), path );
+
+    // Make C4 a net tie: put both pins on the footprint's origin, and pin 2 on another net
+    {
+        std::fstream file( path, std::ios::in | std::ios::out | std::ios::binary );
+
+        file.seekp( 192616 ).write( "\0\0\0\0", 4 );         // X of pin 1 (block 0x0D)
+        file.seekp( 192804 ).write( "\0\0\0\0", 4 );         // X of pin 2 (block 0x0D)
+        file.seekp( 177888 ).write( "\x88\x59\xe5\x0f", 4 ); // Net assignment of pin 2 (block 0x32)
+    }
+
+    std::unique_ptr<BOARD> board = m_allegroPlugin.LoadBoard( path.string() );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    FOOTPRINT* tie = board->FindFootprintByReference( wxS( "C4" ) );
+
+    BOOST_REQUIRE( tie != nullptr );
+    BOOST_CHECK_EQUAL( tie->Pads().size(), 4 );
+    BOOST_REQUIRE_EQUAL( tie->GetNetTiePadGroups().size(), 1 );
+    BOOST_CHECK_EQUAL( tie->GetNetTiePadGroups()[0], wxS( "1,2" ) );
 }
 
 
@@ -3437,7 +3508,8 @@ BOOST_AUTO_TEST_CASE( SmdPadLayerConsistency )
                 }
             }
 
-            BOOST_CHECK_EQUAL( inconsistentCount, 0 );
+            // C4 of mainBoard has two pins with copper on both sides
+            BOOST_CHECK_EQUAL( inconsistentCount, boardName == "mainBoard.brd" ? 2 : 0 );
         }
     }
 }
