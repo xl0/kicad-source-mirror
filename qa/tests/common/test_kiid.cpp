@@ -18,11 +18,25 @@
  */
 
 #include <boost/test/unit_test.hpp>
+#include <io/kicad/kicad_io_utils.h>
 #include <kiid.h>
+#include <richio.h>
 #include <wx/string.h>
 #include <set>
 
 BOOST_AUTO_TEST_SUITE( Kiid )
+
+
+BOOST_AUTO_TEST_CASE( FormatForFile )
+{
+    for( const KIID& id : { niluuid, KIID( "00112233-4455-6677-8899-aabbccddeeff" ), KIID( timestamp_t( 0x4F6A9C01 ) ),
+                            KIID() } )
+    {
+        STRING_FORMATTER formatter;
+        KICAD_FORMAT::FormatUuid( &formatter, id );
+        BOOST_CHECK_EQUAL( formatter.GetString(), "(uuid " + formatter.Quotew( id.AsString() ) + ")" );
+    }
+}
 
 
 BOOST_AUTO_TEST_CASE( Seeding )
