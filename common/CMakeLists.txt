@@ -398,6 +398,7 @@ set( KICOMMON_SRCS
     api/api_task_scheduler.cpp
     api/api_utils.cpp
     api/cross_probe_client.cpp
+    api/ide_files.cpp
     api/ide_server.cpp
     api/ide_text.cpp
     api/python_manager.cpp

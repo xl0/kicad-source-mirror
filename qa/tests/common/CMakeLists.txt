@@ -73,6 +73,7 @@ set( QA_COMMON_SRCS
     test_frame_close_block.cpp
     test_hashtables.cpp
     test_hotkey_store.cpp
+    test_ide_files.cpp
     test_ide_text.cpp
     test_increment.cpp
     test_inplace_function.cpp
