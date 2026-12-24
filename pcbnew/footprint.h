@@ -1343,6 +1343,15 @@ public:
     /// Used post-loading of a footprint to adjust the layers on pads to match board inner layers
     void FixUpPadsForBoard( BOARD* aBoard );
 
+    /**
+     * Give the inner layers of aBoard that a custom padstack does not define the shape of In1.Cu.
+     *
+     * In a footprint with expanding inner layers, In1.Cu stands for all of them.  For footprints on their way
+     * from a library or the footprint editor to a board, before any flip.  Not for loading a board, where it
+     * would change copper.
+     */
+    void ExpandInnerPadstackLayers( const BOARD* aBoard );
+
     bool operator==( const BOARD_ITEM& aOther ) const override;
     bool operator==( const FOOTPRINT& aOther ) const;
 
