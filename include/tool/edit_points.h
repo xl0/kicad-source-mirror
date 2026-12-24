@@ -248,7 +248,8 @@ public:
     /// @copydoc EDIT_POINT::GetPosition()
     virtual VECTOR2I GetPosition() const override
     {
-        return m_origin.GetPosition() / 2 + m_end.GetPosition() / 2;
+        // Exact across a horizontal or vertical line, also at an odd coordinate
+        return m_origin.GetPosition() + ( m_end.GetPosition() / 2 - m_origin.GetPosition() / 2 );
     }
 
     /// @copydoc EDIT_POINT::GetPosition()
