@@ -109,6 +109,69 @@ message MoveItemsResponse
   repeated NetChange net_changes = 6;
 }
 
+enum ConnectStatus
+{
+  CS_UNKNOWN = 0;
+
+  // Wires were drawn
+  CS_OK = 1;
+
+  // Nothing was drawn, as the two are in the same net already.  On the sheet that may be by labels or power symbols only.
+  CS_ALREADY_CONNECTED = 2;
+
+  // Nothing was drawn, as wires would make the drawing hard to read: put the same label at both.  See PairResult.message
+  CS_USE_LABELS = 3;
+
+  // Nothing was drawn, as the wires would have connected others as well
+  CS_NETS_WOULD_CHANGE = 4;
+}
+
+message PinPair
+{
+  // Pins of symbols (see PinBounds.id) or of sheets, or labels
+  kiapi.common.types.KIID first = 1;
+  kiapi.common.types.KIID second = 2;
+}
+
+// Draws wires between pairs of pins: along the grid with few bends and crossings, round symbols and texts, with junctions where
+// needed.  A wire may end on one that its pin is connected to already.  Returns ConnectPinsResponse
+//
+// The nets of the two are joined, whatever their names; nothing else is connected.  Pairs given together take account of each
+// other, and their order makes no difference.  A pair that can't be drawn doesn't keep the others from it.
+//
+// Fails with AS_BAD_REQUEST if one of a pair is not on the sheet, or is no pin or label, or a bus.
+message ConnectPins
+{
+  kiapi.common.types.ItemHeader header = 1;
+
+  repeated PinPair pairs = 2;
+}
+
+message PairResult
+{
+  ConnectStatus status = 1;
+
+  // For a person: why nothing was drawn
+  string message = 2;
+
+  // The corners of what was drawn, from the first to the second of the pair.  The ends may be on a wire of theirs instead
+  repeated kiapi.common.types.Vector2 path = 3;
+
+  // How many wires it crosses
+  int32 crossings = 4;
+}
+
+message ConnectPinsResponse
+{
+  // In the order of the request
+  repeated PairResult pairs = 1;
+
+  // As in MoveItemsResponse
+  repeated google.protobuf.Any updated_items = 2;
+  repeated google.protobuf.Any created_items = 3;
+  repeated kiapi.common.types.KIID removed_items = 4;
+}
+
 // Places the fields of symbols, sheets and labels as the editor's Autoplace Fields does, those placed by hand too: beside the
 // item, clear of wires and other items where possible.  Returns AutoplaceFieldsResponse
 //
@@ -163,6 +226,9 @@ message PinBounds
   // Which way a wire leaves: (1, 0) right, (-1, 0) left, (0, 1) down, (0, -1) up
   int32 direction_x = 5;
   int32 direction_y = 6;
+
+  // Not drawn, and not in ItemBounds.full, but a wire that ends or bends here is connected to it all the same
+  bool hidden = 7;
 }
 
 message ItemBounds
@@ -172,7 +238,7 @@ message ItemBounds
   // Without fields.  Of a symbol the body, without its pins too; of a label or text the drawn text and its outline
   kiapi.common.types.Box2 body = 2;
 
-  // With pins and visible fields
+  // With visible pins and fields
   kiapi.common.types.Box2 full = 3;
 
   // Visible fields that show some text

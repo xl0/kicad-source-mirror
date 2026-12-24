@@ -50,12 +50,15 @@ public:
     SCH_LINE* BreakLine( SCH_LINE* aLine, const VECTOR2I& aPoint );
 
     /**
-     * Turns a slanted line into two or three with right angles, by a way that joins nothing else and rather keeps
-     * clear of bodies and other wires.  The line stays as it is if there is no such way.
+     * Turns slanted lines into ones with right angles, by ways that join nothing else (see #SCH_WIRE_ROUTER).  Lines whose
+     * ends are connected without them are removed.  One stays as it is if there is no such way.
      *
      * @return the added parts.
      */
-    std::vector<SCH_LINE*> SquareLine( SCH_LINE* aLine, int aGrid );
+    std::vector<SCH_LINE*> SquareLines( const std::vector<SCH_LINE*>& aLines, int aGrid );
+
+    /// Adds the wires between these corners, without junctions.
+    std::vector<SCH_LINE*> AddWires( const std::vector<VECTOR2I>& aCorners );
 
     /// Adds a junction and breaks the wires and buses that pass through it.
     void AddJunction( const VECTOR2I& aPoint );

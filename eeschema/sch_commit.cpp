@@ -43,6 +43,7 @@
 #include <functional>
 #include <memory>
 #include <set>
+#include <unordered_set>
 #include <wx/log.h>
 
 
@@ -133,6 +134,26 @@ COMMIT& SCH_COMMIT::Stage( std::vector<EDA_ITEM*> &container, CHANGE_TYPE aChang
 }
 
 
+void SCH_COMMIT::RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
+{
+    wxASSERT( !aScreen->CheckIfOnDrawList( aItem ) );
+
+    if( ( GetStatus( aItem, aScreen ) & CHT_TYPE ) == CHT_ADD )
+    {
+        // It leaves no trace in this commit, but the user may have edited it while a client's was open
+        if( SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() ) )
+            frame->ForgetItems( { aItem } );
+    }
+    else
+    {
+        // Cleanup must skip it until the commit is processed
+        aItem->SetFlags( STRUCT_DELETED );
+    }
+
+    Removed( aItem, aScreen );
+}
+
+
 void SCH_COMMIT::pushLibEdit( const wxString& aMessage, int aCommitFlags )
 {
     // Symbol editor just saves copies of the whole symbol, so grab the first and discard the rest
@@ -195,6 +216,14 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
     bool                refreshHierarchy = false;
     bool                refSuffixChanged = false;
     SCH_CLEANUP_FLAGS   connectivityCleanUp = NO_CLEANUP;
+
+    std::set<const EDA_ITEM*> unmoved;
+
+    if( aCommitFlags & FINISH_EDIT )
+    {
+        dropLostEntries();
+        unmoved = unmovedItems();
+    }
 
     if( Empty() )
     {
@@ -316,7 +345,7 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
             clear();
 
             if( aCommitFlags & FINISH_EDIT )
-                finishEdit( pushed );
+                finishEdit( pushed, unmoved );
 
             // Legacy cleanup stays schematic-wide; only the engine scopes it to the staged screens
             schematic->CleanUpConnections( this, connectivityCleanUp,
@@ -814,6 +843,8 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
     std::vector<SCH_ITEM*> bulkRemovedItems;
     std::vector<SCH_ITEM*> itemsChanged;
 
+    std::unordered_set<const EDA_ITEM*> addedItems;
+
     // Detach added groups before restoring any saved group memberships.
     for( int ii = aCheckpoint; ii < (int) m_entries.size(); ++ii )
     {
@@ -865,6 +896,7 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
             screen->Remove( item );
             bulkRemovedItems.push_back( item );
+            addedItems.insert( item );
             break;
 
         case CHT_REMOVE:
@@ -891,7 +923,10 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
         {
             wxCHECK2( copy, break );
 
-            if( view && screen == currentScreen )
+            // Not if it is on another sheet, or was deleted in the meantime
+            const bool inView = view && view->HasItem( item );
+
+            if( inView )
                 view->Remove( item );
 
             bool unselect = !item->IsSelected();
@@ -966,7 +1001,7 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
             item->SetConnectivityDirty();
 
-            if( view && screen == currentScreen )
+            if( inView )
                 view->Add( item );
 
             itemsChanged.push_back( item );
@@ -980,7 +1015,24 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
         delete copy;
         entry.m_copy = nullptr;
+
+        // As in pushSchEdit().  The next operation would take what this one left for its own.
+        const int selected_mask = ( SELECTED | STARTPOINT | ENDPOINT );
+        item->ClearFlags( EDA_ITEM_ALL_FLAGS - selected_mask );
+
+        if( item->Type() != SCH_GROUP_T )
+        {
+            item->RunOnChildren(
+                    [&]( SCH_ITEM* aChild )
+                    {
+                        aChild->ClearFlags( EDA_ITEM_ALL_FLAGS - selected_mask );
+                    },
+                    RECURSE_MODE::NO_RECURSE );
+        }
     }
+
+    if( frame && !addedItems.empty() )
+        frame->ForgetItems( addedItems );
 
     if( schematic )
     {
@@ -997,7 +1049,7 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
         // ApplyStaged() lets others see the hierarchy without a sheet that is back now, or with one that is gone
         if( std::ranges::any_of( bulkAddedItems, isSheet ) || std::ranges::any_of( bulkRemovedItems, isSheet ) )
-            schematic->RefreshHierarchy();
+            sheetsChanged( schematic );
     }
 
     if( selTool )
