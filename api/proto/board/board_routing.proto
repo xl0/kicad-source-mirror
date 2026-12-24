@@ -91,8 +91,9 @@ enum RouteStatus
   RTS_UNKNOWN           = 0;
   RTS_OK                = 1;
   RTS_NO_PATH           = 2; // The search found no way there on the allowed layers at this width
-  RTS_BLOCKED           = 3; // There seemed to be a way, but the router could not follow it, or connected tracks would
-                             // come apart: the router loses track ends that lie off the center of a pad or via
+  RTS_BLOCKED           = 3; // There seemed to be a way, but the router could not follow it, or connected copper would
+                             // come apart: the router loses track ends that lie off the center of a pad or via, and
+                             // a track may cut a filled zone in two
   RTS_START_BLOCKED     = 4; // The router can't start here: too little room for the track
   RTS_ALREADY_CONNECTED = 5; // Nothing to do
   RTS_COLLISION         = 6; // DragItems: the result would violate the design rules
@@ -120,9 +121,17 @@ message RouteWaypoint
 // finds, past what can't be moved, changing layers where that helps; what it lays obeys the design rules.
 //
 // Returns RouteConnectionResponse; that no way was found is no error but a status in it, and changes nothing.  Usually
-// takes a tenth of a second; on a crowded board it may take some 20 s to give up.
+// takes a tenth of a second to one second, up to half a minute to give up where pads are dense; on a board with ten
+// thousands of tracks several seconds in any case.  KiCad does nothing else meanwhile.
 // Fails with AS_BAD_REQUEST if an item does not exist, has no copper or is on another net than the other end, if a layer
-// is not an enabled copper layer, or if a width or size is less than the design rules allow.
+// is not an enabled copper layer, if a width or size is less than the design rules allow, or if a position is more than
+// 100 mm off the board.
+//
+// Zones are not filled again, but what is laid never leaves pads apart that a net's filled zones join.  In doubt the zones
+// are filled on trial, which takes as long as filling them does; on a large board (some 60000 corners in the fills) the
+// doubt is enough to refuse, and the message says so.  Zones that are not filled can't be judged; the message says that too.
+//
+// What other clients hold in an open commit stays as it is, and what they add there is in the way.
 // One undo step, or part of the client's open commit; items created earlier in that commit can be named and connected to.
 message RouteConnection
 {
@@ -156,13 +165,28 @@ message RouteConnection
 
   // Stay on one layer (waypoints may still change it)
   bool no_vias = 12;
+
+  // Where there is no room, take up connections that are in the way (from one pad, junction or plane to the next) and lay
+  // them anew elsewhere, at their width: all of them, or the request comes back as failed and nothing changes.  Takes
+  // some seconds, on a large and dense board minutes: set the client's timeout accordingly.  Never what is locked or in a group, of a differential pair, of a net with a rule for its length, with
+  // blind vias, or a loop.
+  bool rip_up = 13;
+}
+
+// A connection that was taken up to make room
+message RippedConnection
+{
+  kiapi.board.types.Net net = 1;
+
+  // What it was made of; also among removed_items
+  repeated kiapi.common.types.KIID items = 2;
 }
 
 message RouteConnectionResponse
 {
   RouteStatus status = 1;
 
-  // For a person, empty if status is RTS_OK
+  // For a person: why it failed.  With RTS_OK something worth knowing, usually nothing.
   string message = 2;
 
   // The tracks and vias laid, and tracks of the same net that were cut up or merged with them
@@ -185,6 +209,42 @@ message RouteConnectionResponse
 
   // If it failed, what was in the way there; with RM_HIGHLIGHT_COLLISIONS what the route collides with
   repeated kiapi.common.types.KIID obstacles = 11;
+
+  // With rip_up: the connections that were taken up.  What was laid for them is among shoved_items.
+  repeated RippedConnection ripped_up = 12;
+}
+
+// Lays connections anew where that makes them shorter, now that the others are in place: from one pad, junction or plane to
+// the next, each by itself, at the width it has.  It may arrive elsewhere on its net, and push others aside.  A via counts as
+// half a millimeter.  Tracks that rip_up of RouteConnection would leave alone stay, so do arcs and connections of
+// several widths.
+//
+// Returns ShortenTracksResponse.  Takes about a twentieth of a second per connection.
+// Fails with AS_BAD_REQUEST if a net does not exist or a layer is not an enabled copper layer.
+// One undo step, or part of the client's open commit.
+message ShortenTracks
+{
+  kiapi.common.types.DocumentSpecifier board = 1;
+
+  // Empty: all
+  repeated kiapi.board.types.Net nets = 2;
+
+  // Copper layers tracks may use besides those they are on.  Empty: front and back.
+  repeated kiapi.board.types.BoardLayer layers = 3;
+
+  // RM_SHOVE or RM_WALK_AROUND
+  RouterMode mode = 4;
+}
+
+message ShortenTracksResponse
+{
+  // Tracks and vias where they are now, those that were only pushed included
+  repeated google.protobuf.Any items = 1;
+  repeated kiapi.common.types.KIID removed_items = 2;
+
+  // How much longer all tracks are together, so 0 or negative, and how many more vias there are
+  kiapi.common.types.Distance length = 3;
+  int32 via_count = 4;
 }
 
 // Moves footprints, tracks and vias, the tracks connected to them following, as the editor's Drag does.
@@ -211,6 +271,9 @@ message DragItems
 message DragItemsResponse
 {
   RouteStatus status = 1;
+
+  // For a person: why it failed.  With RTS_OK what to look at: parts that now overlap or are off the board, which is
+  // allowed, locked tracks that followed, and zones that are not filled or were filled before the last changes.
   string message = 2;
 
   // Items that kept their id, as they are now

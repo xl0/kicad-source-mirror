@@ -4,11 +4,16 @@ naive order (nets with the least to connect first, the shortest connection of a 
 
     PYTHONPATH=<kipy with this tree's protocol> bench.py --kicad dist/route [--layers F,B,In2] BOARD.kicad_pro...
 
+For instance with
+    --any-end --planes-first --rip-up --shorten 1 demos/pic_programmer/pic_programmer.kicad_pro
+all 86 connections are there without a DRC error: 1422 mm and 7 vias, where the original has 1746 mm and 6; 0.5 s per connection,
+1.1 s for the slowest, on a busy machine.
+
 Prints a summary per board as it is done, and the failures with -v. Works on copies in a temporary directory; needs no display."""
 import argparse
 import collections
+import hashlib
 import json
-import math
 import os
 import shutil
 import subprocess
@@ -44,8 +49,21 @@ def processor_time(pid):
 
 
 def copper(board):
+    """Length, count of vias, both by net, and the items"""
     tracks, vias = board.get_tracks(), board.get_vias()
-    return sum(t.length() for t in tracks) / MM, len(vias), tracks, vias
+    nets = collections.defaultdict(lambda: [0, 0])
+    for t in tracks:
+        nets[t.net.name][0] += t.length() / MM
+    for v in vias:
+        nets[v.net.name][1] += 1
+    return sum(n[0] for n in nets.values()), len(vias), nets, [*tracks, *vias]
+
+
+def fingerprint(items):
+    """The same for the same copper: to see whether two runs did the same"""
+    return hashlib.sha1('\n'.join(sorted(
+        f'{i.net.name} {i.start} {i.end} {i.layer} {i.width}' if hasattr(i, 'start') else f'{i.net.name} {i.position}'
+        for i in items)).encode()).hexdigest()[:8]
 
 
 def run(project, args):
@@ -62,18 +80,18 @@ def run(project, args):
     log = open(f'{root}/server.log', 'w')
     server = subprocess.Popen([cli, 'api-server', '--socket', socket], env=env, stdout=log,
                               stderr=log)
-    r = dict(board=name, failures=[], seconds=[], wrong=[], requests=[], processor=0)
+    r = dict(board=name, failures=[], seconds=[], wrong=[], requests=[], processor=0, shorten=[], shortened=[], rip_up=False, ripped=0)
     try:
         while not os.path.exists(socket) and server.poll() is None:
             time.sleep(0.1)
-        kicad = KiCad(socket_path=f'ipc://{socket}', client_name='bench', timeout_ms=60000)
+        kicad = KiCad(socket_path=f'ipc://{socket}', client_name='bench', timeout_ms=600000)
         kicad.open_document(pcb, DocumentType.DOCTYPE_PCB)
         board = kicad.get_board()
         board.refill_zones(poll_interval_seconds=0.05)
-        r['human_length'], r['human_vias'], tracks, vias = copper(board)
+        r['human_length'], r['human_vias'], r['human_nets'], laid = copper(board)
         board.save()
         r['human_drc'], r['human_open'], _ = drc(cli, env, pcb)
-        board.remove_items([*tracks, *vias])
+        board.remove_items(laid)
         board.refill_zones(poll_interval_seconds=0.05)
 
         edges = routing.get_ratsnest(board)
@@ -91,7 +109,9 @@ def run(project, args):
                 before = len(routing.get_ratsnest(board))
                 t, used = time.time(), processor_time(server.pid)
                 end = None if args.any_end else (edge.end.item, routing.Vector2(edge.end.position))
-                answer = routing.route(board, edge.start.item, end, layers=layers, width=width, mode=getattr(pb, args.mode))
+                answer = routing.route(board, edge.start.item, end, layers=layers, width=width, mode=getattr(pb, args.mode),
+                                       rip_up=r['rip_up'])
+                r['ripped'] += len(answer.ripped_up)
                 r['seconds'].append(time.time() - t)
                 r['requests'].append((r['seconds'][-1], edge.net.name, edge.length.value_nm / MM, pb.RouteStatus.Name(answer.status)))
                 r['processor'] += processor_time(server.pid) - used
@@ -110,11 +130,12 @@ def run(project, args):
                     return None
                 last = answer
                 if width is None:
-                    widths = [w for w in NARROWER if w < class_width[edge.net.name]]
+                    widths = [w for w in NARROWER if narrowest <= w < class_width[edge.net.name]]
             return last
 
         class_width = {}
-        r['statuses'], r['narrow'], r['ripped'] = collections.Counter(), 0, 0
+        narrowest = board.get_design_rules().rules.constraints.min_track_width
+        r['statuses'], r['narrow'] = collections.Counter(), 0
         every = board.get_nets()
         for net, cls in board.get_netclass_for_nets(every).items():
             class_width[net] = cls.proto.board.track_width.value_nm
@@ -131,37 +152,33 @@ def run(project, args):
                         tried.add(key)
                         failed[key] = (edge, answer)
 
-        def rip_up(edge, answer, reach):
-            """Take away the nets with tracks near where it got stuck, of nets with a zone only what is near; their names"""
-            obstacles = {o.value for o in answer.obstacles}
-            places = [answer.reached, edge.start.position, edge.end.position]
-            zoned = {z.net.name for z in board.get_zones() if z.net}
-            near, everything = [], [*board.get_tracks(), *board.get_vias()]
-            for item in everything:
-                points = [item.start, item.end] if hasattr(item, 'start') else [item.position]
-                if item.net.name != edge.net.name and (item.id.value in obstacles or any(
-                        math.hypot(p.x - q.x_nm, p.y - q.y_nm) < reach for p in points for q in places)):
-                    near.append(item)
-            names = {i.net.name for i in near}
-            board.remove_items(near + [i for i in everything if i.net.name in names - zoned and i not in near])
-            return names
-
-        lay(sorted(nets, key=nets.get))
+        planes = {z.net.name for z in board.get_zones() if z.net} if args.planes_first else ()
+        lay(sorted(nets, key=lambda n: (n not in planes, nets[n])))
         r['open_first'] = len(routing.get_ratsnest(board))
-        tries = collections.Counter()
-        while failed and r['ripped'] < args.rip_up:
-            edge, answer = failed.pop(min(failed, key=lambda k: tries[k]))
-            tries[edge.start.item.value, edge.end.item.value] += 1
-            names = rip_up(edge, answer, MM * tries[edge.start.item.value, edge.end.item.value])
-            r['ripped'] += 1
-            for key in [k for k, (e, _) in failed.items() if e.net.name in names]:
-                del failed[key]
-            lay([edge.net.name, *sorted(names, key=lambda n: nets.get(n, 0))])
+        if args.rip_up:
+            again, r['rip_up'] = {e.net.name for e, _ in failed.values()}, True
+            failed.clear()
+            lay(sorted(again))
+        # Tracks cut the planes up; what that took off is laid too
+        for _ in range(3):
+            board.refill_zones(poll_interval_seconds=0.05)
+            if len(routing.get_ratsnest(board)) == len(failed):
+                break
+            failed.clear()
+            lay(sorted({e.net.name for e in routing.get_ratsnest(board)}))
+        for _ in range(args.shorten):
+            before = copper(board)[:2]
+            for net in sorted(nets):  # each by itself, so that KiCad stays responsive
+                t = time.time()
+                routing.shorten(board, [net], layers=layers, mode=getattr(pb, args.mode))
+                r['shorten'].append(time.time() - t)
+            r['shortened'].append((*before, *copper(board)[:2]))
         r['total'] = time.time() - started
 
         board.refill_zones(poll_interval_seconds=0.05)
         r['open'] = len(routing.get_ratsnest(board))
-        r['length'], r['vias'], _, _ = copper(board)
+        r['length'], r['vias'], r['nets'], laid = copper(board)
+        r['fingerprint'] = fingerprint(laid)
         board.save()
         r['drc'], r['drc_open'], r['report'] = drc(cli, env, pcb)
         r['failures'] = [(e.net.name, e.length.value_nm / MM, pb.RouteStatus.Name(a.status), a.message, a.remaining.value_nm / MM,
@@ -179,11 +196,14 @@ def run(project, args):
 def show(r, args):
     s, n = sorted(r['seconds']), r['connections']
     new, gone = r['drc'] - r['human_drc'], r['human_drc'] - r['drc']
-    out = [f"{r['board']}: {n - r['open']} of {n} connections, {n - r['open_first']} before ripping up {r['ripped']} times; "
+    out = [f"{r['board']}: {n - r['open']} of {n} connections, {n - r['open_first']} before {r['ripped']} were ripped up; "
            f"answers {dict(r['statuses'])}, {r['narrow']} narrowed",
-           f"  length {r['length']:.0f} mm (original {r['human_length']:.0f}), vias {r['vias']} ({r['human_vias']})",
+           f"  length {r['length']:.0f} mm (original {r['human_length']:.0f}), vias {r['vias']} ({r['human_vias']}), {r['fingerprint']}",
            f"  time {r['total']:.0f} s, {sum(s):.0f} s of it routing ({r['processor']:.0f} s on the processor), per request median {s[len(s) // 2]:.2f}, 90 % {s[len(s) * 9 // 10]:.2f}, max {s[-1]:.2f}",
            f"  DRC: more than the original {dict(new)}, less {dict(gone)}; unconnected {r['drc_open']} ({r['human_open']})"]
+    for l0, v0, l1, v1 in r['shortened']:
+        out.append(f"  shortened from {l0:.0f} mm, {v0} vias to {l1:.0f} mm, {v1} vias; "
+                   f"{sum(r['shorten']):.1f} s, {max(r['shorten']):.1f} for the longest net")
     if r['died'] is not None:
         out.append(f"  THE SERVER DIED with {r['died']}")
     for before, after, edge, answer in r['wrong']:
@@ -196,6 +216,8 @@ def show(r, args):
             by_status[status].append(seconds)
         out.append('  seconds by answer: ' + ', '.join(f'{k} {len(v)} x {sum(v) / len(v):.2f}' for k, v in by_status.items()))
         out += ['  slow: %.1f s %s %.1f mm %s' % x for x in sorted(r['requests'], reverse=True)[:12]]
+        longer = sorted(((n[0] - r['human_nets'][name][0], name, *n, *r['human_nets'][name]) for name, n in r['nets'].items()), reverse=True)
+        out += ['  longer: %+.1f mm %s %.1f mm %d vias (original %.1f, %d)' % x for x in longer[:12]]
         for f in sorted(r['failures']):
             out.append('  failed: %s %.1f mm: %s %s left %.1f mm at (%.2f, %.2f), %d obstacles' % (*f[:5], *f[5], f[6]))
         for v in r['report']['violations']:
@@ -211,8 +233,9 @@ def main():
     p.add_argument('--kicad', required=True, help='install directory')
     p.add_argument('--layers', default='F,B')
     p.add_argument('--mode', default='RM_SHOVE')
-    p.add_argument('--rip-up', type=int, default=0, metavar='N',
-                   help='up to N times, take away what is around a connection that failed, lay that first, then the others again')
+    p.add_argument('--rip-up', action='store_true', help='then try what failed again, with rip_up')
+    p.add_argument('--shorten', type=int, default=0, metavar='N', help='then ShortenTracks, net by net, N times')
+    p.add_argument('--planes-first', action='store_true', help='lay the nets with zones first')
     p.add_argument('--any-end', action='store_true', help='let the router pick where on the net to arrive, planes included')
     p.add_argument('--tmp', help='where the copies go; a short path, as the socket is there')
     p.add_argument('--keep', action='store_true', help='leave the routed copies')

@@ -17,11 +17,13 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <fstream>
 #include <memory>
 
 #include <boost/test/unit_test.hpp>
 
 #include <qa_utils/wx_utils/unit_test_utils.h>
+#include <pcbnew_utils/board_test_utils.h>
 
 #include <board.h>
 #include <board_design_settings.h>
@@ -33,6 +35,8 @@
 #include <pcb_shape.h>
 #include <pcb_track.h>
 #include <settings/settings_manager.h>
+#include <wx/filename.h>
+#include <zone.h>
 
 #include <api/api_handler_pcb.h>
 #include <api/headless_pcb_context.h>
@@ -129,14 +133,48 @@ struct ROUTING_FIXTURE
         return spec;
     }
 
-    template <typename RESPONSE, typename REQUEST>
-    RESPONSE send( const REQUEST& aCommand )
+    ZONE* addZone( NETINFO_ITEM* aNet, const VECTOR2I& aFrom, const VECTOR2I& aTo, const LSET& aLayers )
+    {
+        ZONE* zone = new ZONE( m_board );
+        zone->SetLayerSet( aLayers );
+        zone->SetIsRuleArea( !aNet );
+        zone->SetDoNotAllowTracks( false );     // a rule area is but a place the rules refer to
+        zone->SetDoNotAllowVias( false );
+        zone->SetDoNotAllowPads( false );
+        zone->SetDoNotAllowFootprints( false );
+        zone->SetDoNotAllowZoneFills( false );
+
+        if( aNet )
+            zone->SetNet( aNet );
+
+        for( const VECTOR2I& corner : { aFrom, VECTOR2I( aTo.x, aFrom.y ), aTo, VECTOR2I( aFrom.x, aTo.y ) } )
+            zone->AppendCorner( corner, -1 );
+
+        m_board->Add( zone );
+        return zone;
+    }
+
+    void setRules( const std::string& aRules )
+    {
+        wxFileName file( wxFileName::CreateTempFileName( wxS( "routing" ) ) );
+        std::ofstream( file.GetFullPath().fn_str() ) << "(version 1)\n" << aRules;
+        m_board->GetDesignSettings().m_DRCEngine->InitEngine( file );
+        wxRemoveFile( file.GetFullPath() );
+    }
+
+    template <typename REQUEST>
+    API_RESULT handle( const REQUEST& aCommand, const std::string& aClient = "kicad.qa" )
     {
         kiapi::common::ApiRequest request;
-        request.mutable_header()->set_client_name( "kicad.qa" );
+        request.mutable_header()->set_client_name( aClient );
         BOOST_REQUIRE( request.mutable_message()->PackFrom( aCommand ) );
+        return m_handler->Handle( request );
+    }
 
-        API_RESULT result = m_handler->Handle( request );
+    template <typename RESPONSE, typename REQUEST>
+    RESPONSE send( const REQUEST& aCommand, const std::string& aClient = "kicad.qa" )
+    {
+        API_RESULT result = handle( aCommand, aClient );
 
         BOOST_REQUIRE_MESSAGE( result.has_value(), result.error().error_message() );
 
@@ -279,6 +317,72 @@ BOOST_AUTO_TEST_CASE( WalksAroundOrShoves )
 }
 
 
+BOOST_AUTO_TEST_CASE( RipsUpWhatLeavesNoRoom )
+{
+    // From edge to edge
+    addPad( m_netB, mm( 10, 1 ) );
+    addPad( m_netB, mm( 10, 19 ) );
+    PCB_TRACK* wall = addTrack( mm( 10, 1 ), mm( 10, 19 ) );
+    const KIID id = wall->m_Uuid;
+
+    wall->SetLocked( true );
+    m_board->BuildConnectivity();
+
+    RouteConnection command = routeAcross();
+    command.set_no_vias( true );
+    command.set_rip_up( true );
+
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_NO_PATH );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 1 );
+    BOOST_CHECK( !m_context->IsContentModified() );
+
+    wall->SetLocked( false );
+    response = send<RouteConnectionResponse>( command );
+
+    BOOST_REQUIRE_EQUAL( response.status(), RTS_OK );
+    BOOST_CHECK_EQUAL( response.length().value_nm(), pcbIUScale.mmToIU( 10 ) );
+    BOOST_REQUIRE_EQUAL( response.ripped_up_size(), 1 );
+    BOOST_CHECK_EQUAL( response.ripped_up( 0 ).net().name(), "B" );
+    BOOST_REQUIRE_EQUAL( response.ripped_up( 0 ).items_size(), 1 );
+    BOOST_CHECK_EQUAL( response.ripped_up( 0 ).items( 0 ).value(), id.AsStdString() );
+    BOOST_CHECK_GT( response.shoved_items_size(), 2 );
+    BOOST_CHECK( !m_board->ResolveItem( id, true ) );
+    BOOST_CHECK( ratsnest().empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ShortensDetours )
+{
+    std::vector<PCB_TRACK*> detour = { addTrack( mm( 5, 10 ), mm( 5, 5 ) ), addTrack( mm( 5, 5 ), mm( 15, 5 ) ),
+                                       addTrack( mm( 15, 5 ), mm( 15, 10 ) ) };
+
+    for( PCB_TRACK* track : detour )
+        track->SetNet( m_netA );
+
+    detour[1]->SetLocked( true );
+    m_board->BuildConnectivity();
+
+    ShortenTracks command;
+    *command.mutable_board() = document();
+
+    ShortenTracksResponse response = send<ShortenTracksResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.length().value_nm(), 0 );
+    BOOST_CHECK_EQUAL( response.items_size(), 0 );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 3 );
+
+    detour[1]->SetLocked( false );
+    response = send<ShortenTracksResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.length().value_nm(), -pcbIUScale.mmToIU( 10 ) );
+    BOOST_CHECK_EQUAL( response.via_count(), 0 );
+    BOOST_CHECK_EQUAL( response.removed_items_size(), 3 );
+    BOOST_CHECK( ratsnest().empty() );
+}
+
+
 /// A via in the middle of a track has no joint with it in the router's world
 BOOST_AUTO_TEST_CASE( KeepsLooseContacts )
 {
@@ -417,6 +521,358 @@ BOOST_AUTO_TEST_CASE( DragKeepsWhatIsConnected )
     BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_BLOCKED );
     BOOST_CHECK( m_padA2->GetPosition() == mm( 16, 13 ) );
     BOOST_CHECK_EQUAL( ratsnest().size(), 1 );
+}
+
+
+BOOST_AUTO_TEST_CASE( KeepsAPlaneTogether )
+{
+    // Two pads joined by nothing but a strip of fill right in the way
+    addPad( m_netB, mm( 10, 3 ) );
+    addPad( m_netB, mm( 10, 17 ) );
+    addZone( m_netB, mm( 8, 1 ), mm( 12, 19 ), LSET( { F_Cu } ) );
+    KI_TEST::FillZones( m_board );
+    BOOST_REQUIRE_EQUAL( ratsnest().size(), 1 );
+
+    RouteConnection command = routeAcross();
+    command.set_no_vias( true );
+
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+
+    if( response.status() == RTS_OK )
+    {
+        // Past the strip
+        KI_TEST::FillZones( m_board );
+        BOOST_CHECK( ratsnest().empty() );
+    }
+    else
+    {
+        BOOST_CHECK( response.message().find( "B" ) != std::string::npos );
+        BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( DragsNothingThroughAPlane )
+{
+    addPad( m_netB, mm( 10, 3 ) );
+    addPad( m_netB, mm( 10, 17 ) );
+    addZone( m_netB, mm( 9.4, 1 ), mm( 10.6, 19 ), LSET( { F_Cu } ) )->SetPadConnection( ZONE_CONNECTION::FULL );
+    KI_TEST::FillZones( m_board );
+    BOOST_REQUIRE_EQUAL( ratsnest().size(), 1 );
+
+    DragItems command;
+    *command.mutable_header()->mutable_document() = document();
+    command.add_items()->set_value( m_padA2->GetParentFootprint()->m_Uuid.AsStdString() );
+    setPosition( command.mutable_offset(), mm( -5, 0 ) );
+
+    DragItemsResponse response = send<DragItemsResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+    BOOST_CHECK( response.message().find( "B" ) != std::string::npos );
+    BOOST_CHECK( m_padA2->GetPosition() == mm( 15, 10 ) );
+
+    setPosition( command.mutable_offset(), mm( -2, 0 ) );
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_OK );
+}
+
+
+BOOST_AUTO_TEST_CASE( ObeysDisallowTrack )
+{
+    ZONE* area = addZone( nullptr, mm( 9, 5 ), mm( 11, 15 ), LSET( { F_Cu, B_Cu } ) );
+    area->SetZoneName( wxS( "K" ) );
+    setRules( "(rule keep_off (constraint disallow track) (condition \"A.intersectsArea('K')\"))" );
+    m_board->BuildConnectivity();
+
+    RouteConnectionResponse response = send<RouteConnectionResponse>( routeAcross() );
+
+    BOOST_REQUIRE_MESSAGE( response.status() == RTS_OK, response.DebugString() );
+
+    for( const PCB_TRACK* track : m_board->Tracks() )
+        BOOST_CHECK( !area->Outline()->Collide( track->GetEffectiveShape().get() ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ObeysDisallowVia )
+{
+    addTrack( mm( 10, 0.6 ), mm( 10, 19.4 ) )->SetLocked( true );
+    setRules( "(rule no_vias (constraint disallow via))" );
+    m_board->BuildConnectivity();
+
+    BOOST_CHECK_NE( send<RouteConnectionResponse>( routeAcross() ).status(), RTS_OK );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 1 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ObeysWidthByPlace )
+{
+    addZone( nullptr, mm( 9, 0 ), mm( 11, 20 ), LSET( { F_Cu, B_Cu } ) )->SetZoneName( wxS( "K" ) );
+    setRules( "(rule wide (constraint track_width (min 0.5mm)) (condition \"A.intersectsArea('K')\"))" );
+    m_board->BuildConnectivity();
+
+    BOOST_CHECK_NE( send<RouteConnectionResponse>( routeAcross() ).status(), RTS_OK );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ObeysAnnularWidth )
+{
+    addTrack( mm( 10, 0.6 ), mm( 10, 19.4 ) )->SetLocked( true );
+    setRules( "(rule ring (constraint annular_width (min 0.3mm)))" );
+    m_board->BuildConnectivity();
+
+    BOOST_CHECK_EQUAL( send<RouteConnectionResponse>( routeAcross() ).status(), RTS_OK );
+
+    for( const PCB_TRACK* track : m_board->Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T )
+        {
+            const PCB_VIA* via = static_cast<const PCB_VIA*>( track );
+            BOOST_CHECK_GE( via->GetWidth( F_Cu ) - via->GetDrillValue(), 2 * pcbIUScale.mmToIU( 0.3 ) );
+        }
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( ChecksCopperOfFootprintsWithoutPads )
+{
+    addTrack( mm( 8, 5 ), mm( 12, 5 ) );
+
+    FOOTPRINT* footprint = new FOOTPRINT( m_board );
+    footprint->SetPosition( mm( 10, 15 ) );
+    PCB_SHAPE* bar = new PCB_SHAPE( footprint, SHAPE_T::SEGMENT );
+    bar->SetLayer( F_Cu );
+    bar->SetStart( mm( 9, 15 ) );
+    bar->SetEnd( mm( 11, 15 ) );
+    bar->SetWidth( pcbIUScale.mmToIU( 0.2 ) );
+    footprint->Add( bar );
+    m_board->Add( footprint );
+    m_board->BuildConnectivity();
+
+    DragItems command;
+    *command.mutable_header()->mutable_document() = document();
+    command.add_items()->set_value( footprint->m_Uuid.AsStdString() );
+    setPosition( command.mutable_offset(), mm( 0, -10 ) );
+
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_COLLISION );
+    BOOST_CHECK( footprint->GetPosition() == mm( 10, 15 ) );
+
+    setPosition( command.mutable_offset(), mm( 0, -5 ) );
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_OK );
+    BOOST_CHECK( footprint->GetPosition() == mm( 10, 10 ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( DragsATrackAllTheWayOrNotAtAll )
+{
+    addTrack( mm( 0.6, 6 ), mm( 19.4, 6 ) )->SetLocked( true );
+    PCB_TRACK* track = addTrack( mm( 8, 3 ), mm( 12, 3 ) );
+    track->SetNet( m_netA );
+    m_board->BuildConnectivity();
+
+    DragItems command;
+    *command.mutable_header()->mutable_document() = document();
+    command.add_items()->set_value( track->m_Uuid.AsStdString() );
+    setPosition( command.mutable_offset(), mm( 0, 8 ) );
+
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_COLLISION );
+    BOOST_CHECK( track->GetStart() == mm( 8, 3 ) );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 2 );
+
+    setPosition( command.mutable_offset(), mm( 0, 1 ) );
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_OK );
+}
+
+
+BOOST_AUTO_TEST_CASE( ARefusalLeavesNoCommit )
+{
+    m_board->BuildConnectivity();
+
+    RouteConnection route = routeAcross();
+    route.mutable_end()->mutable_item()->set_value( KIID().AsStdString() );
+    BOOST_CHECK( !handle( route ).has_value() );
+    BOOST_CHECK( handle( kiapi::common::commands::BeginCommit(), "kicad.qa" ).has_value() );
+
+    DragItems drag;
+    *drag.mutable_header()->mutable_document() = document();
+    drag.add_items()->set_value( KIID().AsStdString() );
+    BOOST_CHECK( !handle( drag, "other" ).has_value() );
+    BOOST_CHECK( handle( kiapi::common::commands::BeginCommit(), "other" ).has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( MindsTheCommitsOfOthers )
+{
+    PAD* top = addPad( m_netB, mm( 10, 1 ) );
+    PAD* bottom = addPad( m_netB, mm( 10, 19 ) );
+    m_board->BuildConnectivity();
+
+    send<kiapi::common::commands::BeginCommitResponse>( kiapi::common::commands::BeginCommit(), "other" );
+
+    RouteConnection wall = routeAcross();
+    wall.mutable_start()->mutable_item()->set_value( top->m_Uuid.AsStdString() );
+    wall.mutable_end()->mutable_item()->set_value( bottom->m_Uuid.AsStdString() );
+    BOOST_REQUIRE_EQUAL( send<RouteConnectionResponse>( wall, "other" ).status(), RTS_OK );
+
+    RouteConnection command = routeAcross();
+    command.set_no_vias( true );
+    BOOST_CHECK_NE( send<RouteConnectionResponse>( command ).status(), RTS_OK );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( LeavesWhatOthersEditInPlace )
+{
+    PCB_TRACK* track = addTrack( mm( 8, 13 ), mm( 12, 13 ) );
+    m_board->BuildConnectivity();
+
+    auto begun = send<kiapi::common::commands::BeginCommitResponse>( kiapi::common::commands::BeginCommit(), "other" );
+
+    // Onto the straight line between the pads
+    DragItems drag;
+    *drag.mutable_header()->mutable_document() = document();
+    drag.add_items()->set_value( track->m_Uuid.AsStdString() );
+    drag.add_items()->set_value( addTrack( mm( 8, 17 ), mm( 12, 17 ) )->m_Uuid.AsStdString() );
+    m_board->BuildConnectivity();
+    setPosition( drag.mutable_offset(), mm( 0, -3 ) );
+    BOOST_REQUIRE_EQUAL( send<DragItemsResponse>( drag, "other" ).status(), RTS_OK );
+
+    const int count = m_board->Tracks().size();
+
+    RouteConnection command = routeAcross();
+    command.set_no_vias( true );
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.shoved_items_size(), 0 );
+    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
+
+    kiapi::common::commands::EndCommit end;
+    *end.mutable_id() = begun.id();
+    end.set_action( kiapi::common::commands::CMA_DROP );
+    send<kiapi::common::commands::EndCommitResponse>( end, "other" );
+
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), count + response.created_items_size() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RefusesPlacesFarOff )
+{
+    m_board->BuildConnectivity();
+
+    RouteConnection command = routeAcross();
+    command.mutable_end()->Clear();
+    command.mutable_end()->mutable_position()->set_x_nm( 3'000'000'000 );
+    BOOST_CHECK( !handle( command ).has_value() );
+
+    command = routeAcross();
+    command.add_waypoints()->mutable_position()->set_y_nm( -1'500'000'000 );
+    BOOST_CHECK( !handle( command ).has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( KeepsLocks )
+{
+    PCB_TRACK* locked = addTrack( mm( 5, 10 ), mm( 10, 10 ) );
+    locked->SetNet( m_netA );
+    locked->SetLocked( true );
+    m_board->BuildConnectivity();
+
+    auto lockedLength =
+            [&]()
+            {
+                double length = 0;
+
+                for( const PCB_TRACK* track : m_board->Tracks() )
+                    length += track->IsLocked() ? track->GetLength() : 0;
+
+                return length;
+            };
+
+    // Into the middle of the locked track
+    RouteConnection route = routeAcross();
+    route.mutable_start()->mutable_item()->set_value( m_padA2->m_Uuid.AsStdString() );
+    route.mutable_end()->mutable_item()->set_value( locked->m_Uuid.AsStdString() );
+    setPosition( route.mutable_end()->mutable_position(), mm( 8, 10 ) );
+    setPosition( route.add_waypoints()->mutable_position(), mm( 8, 14 ) );
+
+    BOOST_REQUIRE_EQUAL( send<RouteConnectionResponse>( route ).status(), RTS_OK );
+    BOOST_CHECK_EQUAL( lockedLength(), pcbIUScale.mmToIU( 5 ) );
+
+    DragItems drag;
+    *drag.mutable_header()->mutable_document() = document();
+    drag.add_items()->set_value( m_padA1->GetParentFootprint()->m_Uuid.AsStdString() );
+    setPosition( drag.mutable_offset(), mm( 0, -3 ) );
+
+    DragItemsResponse response = send<DragItemsResponse>( drag );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
+    BOOST_CHECK_GE( lockedLength(), pcbIUScale.mmToIU( 5 ) );
+    BOOST_CHECK( !response.message().empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( DragsATrackBetweenTwoPadsOfAPart )
+{
+    FOOTPRINT* footprint = m_padA2->GetParentFootprint();
+    PAD*       second = new PAD( footprint );
+    second->SetAttribute( PAD_ATTRIB::SMD );
+    second->SetLayerSet( LSET( { F_Cu } ) );
+    second->SetSize( PADSTACK::ALL_LAYERS, mm( 1, 1 ) );
+    second->SetPosition( mm( 15, 13 ) );
+    second->SetNet( m_netA );
+    footprint->Add( second );
+
+    // One end off the center
+    addTrack( mm( 15, 10 ), mm( 15.3, 12.8 ) )->SetNet( m_netA );
+    m_board->BuildConnectivity();
+    BOOST_REQUIRE_EQUAL( ratsnest().size(), 1 );
+
+    DragItems command;
+    *command.mutable_header()->mutable_document() = document();
+    command.add_items()->set_value( footprint->m_Uuid.AsStdString() );
+    setPosition( command.mutable_offset(), mm( 1, 3 ) );
+
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_OK );
+    BOOST_CHECK_EQUAL( ratsnest().size(), 1 );
+    BOOST_REQUIRE_EQUAL( m_board->Tracks().size(), 1 );
+    BOOST_CHECK( m_board->Tracks().front()->GetStart() == mm( 16, 13 )
+                 || m_board->Tracks().front()->GetEnd() == mm( 16, 13 ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( SaysWhatAPersonShouldKnow )
+{
+    // An unfilled zone, and nothing else to connect to
+    m_padA2->GetParentFootprint()->SetPosition( mm( 15, 10 ) );
+    m_padA2->SetNet( m_netB );
+    addZone( m_netA, mm( 8, 1 ), mm( 12, 19 ), LSET( { B_Cu } ) );
+    m_board->BuildConnectivity();
+
+    RouteConnection route = routeAcross();
+    route.clear_end();
+    BOOST_CHECK( send<RouteConnectionResponse>( route ).message().find( "fill" ) != std::string::npos );
+
+    // A part off the board
+    DragItems drag;
+    *drag.mutable_header()->mutable_document() = document();
+    drag.add_items()->set_value( m_padA2->GetParentFootprint()->m_Uuid.AsStdString() );
+    setPosition( drag.mutable_offset(), mm( 15, 0 ) );
+
+    DragItemsResponse response = send<DragItemsResponse>( drag );
+    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
+    BOOST_CHECK( !response.message().empty() );
+
+    // Half of a differential pair
+    NETINFO_ITEM* plus = addNet( wxS( "D+" ), 3 );
+    addNet( wxS( "D-" ), 4 );
+    m_padA1->SetNet( plus );
+    m_padA2->SetNet( plus );
+    setPosition( drag.mutable_offset(), mm( -15, 0 ) );
+    BOOST_REQUIRE_EQUAL( send<DragItemsResponse>( drag ).status(), RTS_OK );
+    m_board->BuildConnectivity();
+
+    RouteConnectionResponse half = send<RouteConnectionResponse>( routeAcross() );
+    BOOST_CHECK_EQUAL( half.status(), RTS_OK );
+    BOOST_CHECK( half.message().find( "D-" ) != std::string::npos );
 }
 
 

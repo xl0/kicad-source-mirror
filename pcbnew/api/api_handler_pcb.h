@@ -137,6 +137,11 @@ private:
 
     HANDLER_RESULT<RouteConnectionResponse> handleRouteConnection( const HANDLER_CONTEXT<RouteConnection>& aCtx );
 
+    HANDLER_RESULT<ShortenTracksResponse> handleShortenTracks( const HANDLER_CONTEXT<ShortenTracks>& aCtx );
+
+    /// The open commits of all other clients
+    std::vector<const BOARD_COMMIT*> commitsOfOthers( const std::string& aClientName ) const;
+
     HANDLER_RESULT<DragItemsResponse> handleDragItems( const HANDLER_CONTEXT<DragItems>& aCtx );
 
     HANDLER_RESULT<Empty> handleRefillZones( const HANDLER_CONTEXT<RefillZones>& aCtx );
