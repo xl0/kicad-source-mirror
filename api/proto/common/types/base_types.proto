@@ -358,6 +358,11 @@ message TextBox
 
   // Since: 10.0.7
   kiapi.common.types.Distance margin_bottom = 12;
+
+  // The corners of a box that stands at an angle other than a multiple of 90 degrees, relative to top_left,
+  // which is the first of them.  bottom_right is ignored then.  Only used on boards and in footprints.
+  // Since: 11.0
+  repeated kiapi.common.types.Vector2 corners = 13;
 }
 
 message StrokeAttributes
@@ -575,9 +580,9 @@ enum RuleSeverity
 
 message MinOptMax
 {
-  optional int32 min = 1;
-  optional int32 opt = 2;
-  optional int32 max = 3;
+  optional int64 min = 1;
+  optional int64 opt = 2;
+  optional int64 max = 3;
 }
 
 enum PageSize

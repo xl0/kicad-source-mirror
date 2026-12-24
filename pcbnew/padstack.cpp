@@ -229,8 +229,8 @@ bool PADSTACK::unpackCopperLayer( const kiapi::board::types::PadStackLayer& aPro
     props.chamfered_rect_ratio = aProto.chamfer_ratio();
     props.round_rect_radius_ratio = aProto.corner_rounding_ratio();
 
-    if( Shape( layer ) == PAD_SHAPE::TRAPEZOID && aProto.has_trapezoid_delta() )
-        TrapezoidDeltaSize( layer ) = kiapi::common::UnpackVector2( aProto.trapezoid_delta() );
+    TrapezoidDeltaSize( layer ) = kiapi::common::UnpackVector2( aProto.trapezoid_delta() );
+    props.chamfered_rect_positions = RECT_NO_CHAMFER;
 
     if( aProto.chamfered_corners().top_left() )
         props.chamfered_rect_positions |= RECT_CHAMFER_TOP_LEFT;
@@ -243,6 +243,34 @@ bool PADSTACK::unpackCopperLayer( const kiapi::board::types::PadStackLayer& aPro
 
     if( aProto.chamfered_corners().bottom_right() )
         props.chamfered_rect_positions |= RECT_CHAMFER_BOTTOM_RIGHT;
+
+    if( layer != ALL_LAYERS )
+    {
+        COPPER_LAYER_PROPS& layerProps = CopperLayer( layer );
+        layerProps.zone_connection = std::nullopt;
+        layerProps.thermal_gap = std::nullopt;
+        layerProps.thermal_spoke_width = std::nullopt;
+        layerProps.thermal_spoke_angle = std::nullopt;
+        layerProps.clearance = std::nullopt;
+
+        if( aProto.zone_settings().zone_connection() != ZCS_UNKNOWN )
+            layerProps.zone_connection = FromProtoEnum<ZONE_CONNECTION>( aProto.zone_settings().zone_connection() );
+
+        const ThermalSpokeSettings& thermals = aProto.zone_settings().thermal_spokes();
+
+        if( thermals.has_gap() )
+            layerProps.thermal_gap = thermals.gap().value_nm();
+
+        if( thermals.has_width() )
+            layerProps.thermal_spoke_width = thermals.width().value_nm();
+
+        if( thermals.has_angle() )
+            layerProps.thermal_spoke_angle =
+                    EDA_ORIENTATION( EDA_ANGLE( thermals.angle().value_degrees(), DEGREES_T ) );
+
+        if( aProto.has_copper_clearance() )
+            layerProps.clearance = aProto.copper_clearance().value_nm();
+    }
 
     ClearPrimitives( layer );
     google::protobuf::Any a;
@@ -737,8 +765,39 @@ void PADSTACK::Serialize( kiapi::board::types::PadStack& padstack ) const
                 layer->set_chamfer_ratio( props.shape.chamfered_rect_ratio );
                 layer->set_corner_rounding_ratio( props.shape.round_rect_radius_ratio );
 
-                if( props.shape.shape == PAD_SHAPE::TRAPEZOID )
+                // The file has it for the other shapes too
+                if( props.shape.trapezoid_delta_size != VECTOR2I( 0, 0 ) )
                     kiapi::common::PackVector2( *layer->mutable_trapezoid_delta(), props.shape.trapezoid_delta_size );
+
+                if( aLayer != ALL_LAYERS )
+                {
+                    if( props.zone_connection.has_value() )
+                    {
+                        layer->mutable_zone_settings()->set_zone_connection(
+                                ToProtoEnum<ZONE_CONNECTION, ZoneConnectionStyle>( *props.zone_connection ) );
+                    }
+
+                    if( props.thermal_gap.has_value() )
+                    {
+                        layer->mutable_zone_settings()->mutable_thermal_spokes()->mutable_gap()->set_value_nm(
+                                *props.thermal_gap );
+                    }
+
+                    if( props.thermal_spoke_width.has_value() )
+                    {
+                        layer->mutable_zone_settings()->mutable_thermal_spokes()->mutable_width()->set_value_nm(
+                                *props.thermal_spoke_width );
+                    }
+
+                    if( props.thermal_spoke_angle.has_value() )
+                    {
+                        layer->mutable_zone_settings()->mutable_thermal_spokes()->mutable_angle()->set_value_degrees(
+                                props.thermal_spoke_angle->GetAngle().AsDegrees() );
+                    }
+
+                    if( props.clearance.has_value() )
+                        layer->mutable_copper_clearance()->set_value_nm( *props.clearance );
+                }
 
                 if( props.shape.chamfered_rect_positions & RECT_CHAMFER_TOP_LEFT )
                     layer->mutable_chamfered_corners()->set_top_left( true );
