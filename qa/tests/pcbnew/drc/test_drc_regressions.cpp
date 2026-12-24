@@ -137,6 +137,39 @@ BOOST_FIXTURE_TEST_CASE( DRCFalsePositiveRegressions, DRC_REGRESSION_TEST_FIXTUR
 }
 
 
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25895
+ *
+ * The netlist updater puts same-number pads of a no-connect pin on separate nets (<net>, <net>_1, ...).
+ * That is not a short, whatever the net is called (U1).  Same-number pads on different real nets are (U2).
+ */
+BOOST_FIXTURE_TEST_CASE( DRCNoConnectPadsNotShorted, DRC_REGRESSION_TEST_FIXTURE )
+{
+    KI_TEST::LoadBoard( m_settingsManager, "issue25895", m_board );
+
+    std::vector<wxString>  shorted;
+    BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+
+    bds.m_DRCEngine->SetViolationHandler(
+            [&]( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos, int aLayer,
+                 const std::function<void( PCB_MARKER* )>& aPathGenerator )
+            {
+                if( aItem->GetErrorCode() == DRCE_SHORTING_ITEMS )
+                {
+                    BOARD_ITEM* item = m_board->ResolveItem( aItem->GetMainItemID() );
+                    shorted.push_back( item->GetParentFootprint()->GetReference() );
+                }
+            } );
+
+    bds.m_DRCEngine->RunTests( EDA_UNITS::MM, REPORT_ALL_TRACK_ERRORS, !CHECK_PARITY, nullptr );
+    bds.m_DRCEngine->ClearViolationHandler();
+
+    std::vector<wxString> expected = { wxS( "U2" ) };
+
+    BOOST_CHECK_EQUAL_COLLECTIONS( shorted.begin(), shorted.end(), expected.begin(), expected.end() );
+}
+
+
 BOOST_FIXTURE_TEST_CASE( DRCFalseNegativeRegressions, DRC_REGRESSION_TEST_FIXTURE )
 {
     // These documents at one time failed to catch DRC errors that they should have
