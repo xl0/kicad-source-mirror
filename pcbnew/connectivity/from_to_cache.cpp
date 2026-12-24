@@ -306,10 +306,17 @@ bool  FROM_TO_CACHE::IsOnFromToPath( BOARD_CONNECTED_ITEM* aItem, const wxString
             }
         }
 
-        if( !nFromTosFound )
-            cacheFromToPaths( aFrom, aTo );
-        else
+        if( nFromTosFound )
             return false;
+
+        // The search is expensive, so repeat a failed one only after the board has changed
+        int& searched = m_unmatched[{ aFrom, aTo }];
+
+        if( searched == m_board->GetTimeStamp() )
+            return false;
+
+        if( cacheFromToPaths( aFrom, aTo ) == 0 )
+            searched = m_board->GetTimeStamp();
     }
 
     return false;
@@ -323,6 +330,7 @@ void FROM_TO_CACHE::Rebuild( BOARD* aBoard )
     m_board = aBoard;
     buildEndpointList();
     m_ftPaths.clear();
+    m_unmatched.clear();
 }
 
 

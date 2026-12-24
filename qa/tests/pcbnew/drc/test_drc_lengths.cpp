@@ -334,3 +334,65 @@ BOOST_AUTO_TEST_CASE( FromToPathKeepsShortTracks )
 
     BOOST_CHECK( !ftCache->IsOnFromToPath( downstream, wxT( "R1-1" ), wxT( "R2-1" ) ) );
 }
+
+
+// A from/to pair without a path was searched for again for every item.
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26013
+BOOST_AUTO_TEST_CASE( FromToWithoutPathIsCached )
+{
+    BOARD         board;
+    NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "N1" ), 1 );
+    board.Add( net );
+
+    auto mm = []( int aX )
+    {
+        return VECTOR2I( pcbIUScale.mmToIU( aX ), 0 );
+    };
+
+    auto addPad = [&]( const wxString& aRef, const VECTOR2I& aPos )
+    {
+        FOOTPRINT* footprint = new FOOTPRINT( &board );
+        footprint->SetReference( aRef );
+
+        PAD* pad = new PAD( footprint );
+        pad->SetNumber( wxT( "1" ) );
+        pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( pcbIUScale.mmToIU( 1 ), pcbIUScale.mmToIU( 1 ) ) );
+        pad->SetAttribute( PAD_ATTRIB::SMD );
+        pad->SetLayerSet( LSET( { F_Cu } ) );
+        pad->SetNet( net );
+        footprint->Add( pad );
+        footprint->SetPosition( aPos );
+        board.Add( footprint );
+    };
+
+    auto addTrack = [&]( const VECTOR2I& aStart, const VECTOR2I& aEnd )
+    {
+        PCB_TRACK* track = new PCB_TRACK( &board );
+        track->SetLayer( F_Cu );
+        track->SetWidth( pcbIUScale.mmToIU( 0.2 ) );
+        track->SetStart( aStart );
+        track->SetEnd( aEnd );
+        track->SetNet( net );
+        board.Add( track );
+        return track;
+    };
+
+    addPad( wxT( "R1" ), mm( 0 ) );
+    addPad( wxT( "R2" ), mm( 5 ) );
+    PCB_TRACK* track = addTrack( mm( 0 ), mm( 2 ) );
+    board.BuildConnectivity();
+
+    std::shared_ptr<FROM_TO_CACHE> ftCache = board.GetConnectivity()->GetFromToCache();
+    ftCache->Rebuild( &board );
+    BOOST_CHECK( !ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R2-1" ) ) );
+
+    addTrack( mm( 2 ), mm( 5 ) );
+    board.GetConnectivity()->RecalculateRatsnest();
+
+    // Only a search could find the new path, and there is none until the change has a time stamp
+    BOOST_CHECK( !ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R2-1" ) ) );
+
+    board.IncrementTimeStamp();
+    BOOST_CHECK( ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R2-1" ) ) );
+}
