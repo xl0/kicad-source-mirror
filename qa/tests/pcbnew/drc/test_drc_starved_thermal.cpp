@@ -54,6 +54,9 @@ BOOST_FIXTURE_TEST_CASE( DRCStarvedThermal, DRC_REGRESSION_TEST_FIXTURE )
     std::vector<std::pair<wxString, int>> tests = {
         { "test_starved_thermal", 2 },
         { "issue19090/issue19090", 0 }, // Copper graphic shapes count as thermal connections
+        // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24443
+        // A pad outside of the zone, closer to it than half the thermal gap, has no thermal relief
+        { "issue24443", 0 },
     };
     // clang-format on
 
