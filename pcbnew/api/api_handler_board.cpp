@@ -768,10 +768,22 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 {
                     // Ensure children have unique identifiers; in case the API client created
                     // this new item by cloning an existing one and only changing the parent UUID.
+                    std::map<KIID, KIID> newIds;
+
                     item->RunOnChildren(
-                            []( BOARD_ITEM* aChild )
+                            [&]( BOARD_ITEM* aChild )
                             {
+                                KIID id = aChild->m_Uuid;
                                 aChild->ResetUuid();
+                                newIds[id] = aChild->m_Uuid;
+                            },
+                            RECURSE );
+
+                    // Constraints name their members by them
+                    item->RunOnChildren(
+                            [&]( BOARD_ITEM* aChild )
+                            {
+                                aChild->RemapKIIDs( newIds );
                             },
                             RECURSE );
                 }
@@ -796,15 +808,21 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
 
             if( boardItem->Type() == PCB_GENERATOR_T )
             {
-                commit->Modify( boardItem );
-                boardItem->Deserialize( anyItem );
-
-                static_cast<PCB_GROUP*>( boardItem )->FinalizeGroupDeserialization();
-
-                if( GENERATOR_TOOL* genTool = ensureGeneratorTool() )
-                    regenerateGenerators( genTool, commit, { static_cast<PCB_GENERATOR*>( boardItem ) }, {} );
-
                 boardItem->Serialize( newItem );
+
+                // Regenerating replaces its tracks: not for a generator that is sent back as it was read
+                if( newItem.value() != anyItem.value() )
+                {
+                    commit->Modify( boardItem );
+                    boardItem->Deserialize( anyItem );
+
+                    static_cast<PCB_GROUP*>( boardItem )->FinalizeGroupDeserialization();
+
+                    if( GENERATOR_TOOL* genTool = ensureGeneratorTool() )
+                        regenerateGenerators( genTool, commit, { static_cast<PCB_GENERATOR*>( boardItem ) }, {} );
+
+                    boardItem->Serialize( newItem );
+                }
             }
 
             // A client cannot format generated cells, so the live cells hold the only formatting and a copy would
