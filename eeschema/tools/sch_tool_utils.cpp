@@ -32,8 +32,11 @@
 #include <sch_sheet.h>
 #include <sch_sheet_pin.h>
 #include <sch_screen.h>
+#include <sch_commit.h>
 #include <sch_group.h>
+#include <sch_rule_area.h>
 #include <kiid.h>
+#include <refdes_utils.h>
 
 #include <algorithm>
 #include <limits>
@@ -649,6 +652,118 @@ void PrunePastedSymbolInstances( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSchemati
 
     for( const KIID_PATH& path : pathsToRemove )
         aSymbol->RemoveInstance( path );
+}
+
+
+/// Give an item for the sheet path \a aTo what it has for \a aFrom, if anything
+static void copyInstance( SCH_ITEM* aItem, const KIID_PATH& aFrom, const KIID_PATH& aTo, bool aKeepAnnotation )
+{
+    auto find =
+            [&]( const auto& aInstances )
+            {
+                return std::ranges::find_if( aInstances,
+                                             [&]( const auto& aInstance )
+                                             {
+                                                 return aInstance.m_Path == aFrom;
+                                             } );
+            };
+
+    if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( aItem ) )
+    {
+        if( auto it = find( symbol->GetInstances() ); it != symbol->GetInstances().end() )
+        {
+            SCH_SYMBOL_INSTANCE instance = *it;
+            instance.m_Path = aTo;
+
+            if( !aKeepAnnotation )
+                instance.m_Reference = UTIL::GetRefDesUnannotated( instance.m_Reference );
+
+            symbol->AddHierarchicalReference( instance );
+        }
+    }
+    else if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( aItem ) )
+    {
+        if( auto it = find( sheet->GetInstances() ); it != sheet->GetInstances().end() )
+        {
+            SCH_SHEET_INSTANCE instance = *it;
+            instance.m_Path = aTo;
+            sheet->AddInstance( instance );
+        }
+    }
+    else if( SCH_RULE_AREA* ruleArea = dynamic_cast<SCH_RULE_AREA*>( aItem ) )
+    {
+        if( auto it = find( ruleArea->GetInstances() ); it != ruleArea->GetInstances().end() )
+        {
+            SCH_RULE_AREA_INSTANCE instance = *it;
+            instance.m_Path = aTo;
+            ruleArea->AddInstance( instance );
+        }
+    }
+}
+
+
+void MoveInstancesIntoSheet( SCH_ITEM* aItem, const SCH_SHEET* aTarget, const SCH_SHEET_PATH& aCurrent,
+                             const SCH_SHEET_LIST& aHierarchy, SCH_COMMIT& aCommit )
+{
+    // The old and the new path for each placement of the target's content, first the one moved into
+    std::vector<std::pair<KIID_PATH, KIID_PATH>> moves;
+
+    for( const SCH_SHEET_PATH& path : aHierarchy )
+    {
+        if( path.LastScreen() != aTarget->GetScreen() )
+            continue;
+
+        SCH_SHEET_PATH around = path;
+        around.pop_back();
+
+        if( path.Last() != aTarget )
+            moves.emplace_back( aCurrent.Path(), path.Path() );
+        else if( around == aCurrent )
+            moves.emplace( moves.begin(), around.Path(), path.Path() );
+        else
+            moves.emplace_back( around.Path(), path.Path() );
+    }
+
+    std::set<KIID_PATH> done;
+
+    for( const auto& [from, to] : moves )
+    {
+        const bool keepAnnotation = done.insert( from ).second;
+
+        copyInstance( aItem, from, to, keepAnnotation );
+
+        if( aItem->Type() != SCH_SHEET_T )
+            continue;
+
+        KIID_PATH sheetPath = from;
+        sheetPath.push_back( aItem->m_Uuid );
+
+        for( const SCH_SHEET_PATH& path : aHierarchy )
+        {
+            const KIID_PATH oldPath = path.Path();
+
+            if( !oldPath.IsContainedWithin( sheetPath ) )
+                continue;
+
+            KIID_PATH newPath = to;
+            newPath.insert( newPath.end(), oldPath.begin() + from.size(), oldPath.end() );
+
+            for( SCH_ITEM* item : path.LastScreen()->Items() )
+            {
+                if( item->IsType( { SCH_SYMBOL_T, SCH_SHEET_T, SCH_RULE_AREA_T } ) )
+                {
+                    aCommit.Modify( item, path.LastScreen() );
+                    copyInstance( item, oldPath, newPath, keepAnnotation );
+                }
+            }
+        }
+    }
+
+    if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( aItem ) )
+    {
+        for( const auto& [from, to] : moves )
+            symbol->RemoveInstance( from );
+    }
 }
 
 
