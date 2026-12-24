@@ -450,7 +450,8 @@ HANDLER_RESULT<ShortenTracksResponse> API_HANDLER_PCB::handleShortenTracks( cons
 
     BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
 
-    tl::expected<API_ROUTER::RESULT, wxString> result = API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode ).Shorten( nets, layers, seconds );
+    tl::expected<API_ROUTER::RESULT, wxString> result =
+            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode ).Shorten( nets, layers, seconds );
 
     if( !result )
         return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
