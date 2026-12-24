@@ -164,6 +164,9 @@ void TRACKS_CLEANER::CleanupBoard( bool aDryRun,
 
         cleanup( false, false, false, true );
     }
+
+    if( !m_dryRun )
+        PCB_GENERATOR::RemoveEmptied( *m_brd, m_commit );
 }
 
 
@@ -326,8 +329,7 @@ bool TRACKS_CLEANER::deleteDanglingTracks( bool aTrack, bool aVia )
 
                 if( !m_dryRun )
                 {
-                    m_brd->Remove( track );
-                    m_commit.Removed( track );
+                    removeItem( track );
                     modified = true;
                 }
             }
@@ -813,19 +815,27 @@ bool TRACKS_CLEANER::mergeCollinearSegments( PCB_TRACK* aSeg1, PCB_TRACK* aSeg2 
         m_brd->GetConnectivity()->Update( aSeg1 );
 
         // Merge successful, seg2 has to go away
-        m_brd->Remove( aSeg2 );
-        m_commit.Removed( aSeg2 );
+        removeItem( aSeg2 );
     }
 
     return true;
 }
 
 
+void TRACKS_CLEANER::removeItem( BOARD_ITEM* aItem )
+{
+    EDA_GROUP* group = aItem->GetParentGroup();
+
+    m_commit.Removed( aItem );
+    m_brd->Remove( aItem );
+
+    if( group )
+        group->AddItem( aItem );
+}
+
+
 void TRACKS_CLEANER::removeItems( std::set<BOARD_ITEM*>& aItems )
 {
     for( BOARD_ITEM* item : aItems )
-    {
-        m_brd->Remove( item );
-        m_commit.Removed( item );
-    }
+        removeItem( item );
 }

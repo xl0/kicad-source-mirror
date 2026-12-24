@@ -540,6 +540,7 @@ set( EESCHEMA_SRCS
     sch_textbox.cpp
     sch_validators.cpp
     sch_view.cpp
+    sch_wire_router.cpp
     sch_wiring_edit.cpp
     schematic.cpp
     schematic_text_var_adapter.cpp

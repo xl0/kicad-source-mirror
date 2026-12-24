@@ -32,6 +32,7 @@
 #include <pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 
 #include <board.h>
+#include <board_design_settings.h>
 #include <footprint.h>
 #include <pad.h>
 #include <pcb_track.h>
@@ -183,6 +184,23 @@ BOOST_AUTO_TEST_CASE( BottomLayersListedBeforeBottomCopper )
 }
 
 
+// https://gitlab.com/kicad/code/kicad/-/issues/26104
+// The board editor infers the edge clearance from the outline width unless the importer flags it as loaded
+BOOST_AUTO_TEST_CASE( CopperEdgeClearanceIsFlaggedAsLoaded )
+{
+    std::string dataDir = KI_TEST::GetPcbnewTestDataDir() + "plugins/cadstar/";
+
+    std::unique_ptr<BOARD> board;
+
+    BOOST_REQUIRE_NO_THROW( board = cstarPlugin.LoadBoard( dataDir + "issue26027/test2_layer_side.cpa" ) );
+    BOOST_REQUIRE( board != nullptr );
+
+    // Spacing code C_B of the file
+    BOOST_CHECK_EQUAL( board->GetDesignSettings().m_CopperEdgeClearance, pcbIUScale.mmToIU( 0.254 ) );
+    BOOST_CHECK( board->m_LegacyCopperEdgeClearanceLoaded );
+}
+
+
 /**
  * A PADREASSIGN/VIAREASSIGN whose shape node is unknown (e.g. from a newer CADSTAR version)
  * must warn and continue rather than throwing, and must not report a (default-circle) shape so
@@ -239,6 +257,84 @@ BOOST_AUTO_TEST_CASE( CadstarPartPinsExceedPads )
 
     for( size_t i = 0; i < expected.size(); ++i )
         BOOST_CHECK_EQUAL( j1->Pads()[i]->GetNumber(), expected[i] );
+}
+
+
+/**
+ * Power planes are plotted negative: copper drawn on them is a gap in the plane.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26083
+ */
+BOOST_AUTO_TEST_CASE( CopperOnPowerPlaneIsGap )
+{
+    wxString filePath = KI_TEST::GetPcbnewTestDataDir() + "plugins/cadstar/issue26083/plane_gaps.cpa";
+
+    std::unique_ptr<BOARD> board = cstarPlugin.LoadBoard( filePath );
+    BOOST_REQUIRE( board != nullptr );
+
+    // Copper on a signal layer is still copper
+    BOOST_REQUIRE_EQUAL( board->Tracks().size(), 5 );
+    BOOST_CHECK_EQUAL( std::ranges::count_if( board->Tracks(),
+                                              []( PCB_TRACK* aTrack )
+                                              {
+                                                  return aTrack->Type() == PCB_TRACE_T && aTrack->GetLayer() == F_Cu;
+                                              } ),
+                       1 );
+
+    std::map<PCB_LAYER_ID, ZONE*> planes;
+    std::map<wxString, int>       gaps;
+
+    for( ZONE* zone : board->Zones() )
+    {
+        if( zone->GetIsRuleArea() )
+        {
+            BOOST_CHECK( zone->GetDoNotAllowZoneFills() );
+            BOOST_CHECK( !zone->GetDoNotAllowVias() );
+            gaps[zone->GetZoneName()]++;
+        }
+        else
+        {
+            BOOST_CHECK( planes.emplace( zone->GetFirstLayer(), zone ).second );
+        }
+    }
+
+    // The outline and the cutout of COP4 are two separate rings
+    const std::map<wxString, int> expectedGaps{ { wxT( "COP0" ), 1 }, { wxT( "COP1" ), 1 }, { wxT( "COP2" ), 1 },
+                                                { wxT( "COP3" ), 1 }, { wxT( "COP4" ), 2 } };
+
+    BOOST_CHECK( gaps == expectedGaps );
+    BOOST_REQUIRE( planes.contains( In1_Cu ) && planes.contains( In2_Cu ) );
+
+    // Removal of the islands is not of interest here
+    for( const auto& [layer, zone] : planes )
+        zone->SetIslandRemovalMode( ISLAND_REMOVAL_MODE::NEVER );
+
+    KI_TEST::FillZones( board.get() );
+
+    // The board is 40 x 30 mm
+    VECTOR2I centre = planes[In1_Cu]->GetBoundingBox().GetCenter();
+
+    auto hasCopper =
+            [&]( PCB_LAYER_ID aLayer, double aX, double aY )
+            {
+                VECTOR2I pos = centre + VECTOR2I( pcbIUScale.mmToIU( aX - 20 ), pcbIUScale.mmToIU( 15 - aY ) );
+                return planes[aLayer]->GetFilledPolysList( aLayer )->Contains( pos );
+            };
+
+    // Positions in mm from the lower left corner of the board. The copper is 0.381 mm wide.
+    BOOST_CHECK( !hasCopper( In1_Cu, 20, 10 ) );     // slot
+    BOOST_CHECK( !hasCopper( In1_Cu, 20.15, 10 ) );
+    BOOST_CHECK( hasCopper( In1_Cu, 20.25, 10 ) );   // no clearance added to the gap
+    BOOST_CHECK( hasCopper( In1_Cu, 20, 16 ) );      // beyond the end of the slot
+    BOOST_CHECK( !hasCopper( In1_Cu, 0.5, 15 ) );    // ring
+    BOOST_CHECK( hasCopper( In1_Cu, 0.75, 15 ) );
+
+    BOOST_CHECK( !hasCopper( In2_Cu, 7.5, 14.5 ) );  // solid
+    BOOST_CHECK( !hasCopper( In2_Cu, 17.5, 14.5 ) ); // hatched
+    BOOST_CHECK( !hasCopper( In2_Cu, 25, 15 ) );     // outline
+    BOOST_CHECK( hasCopper( In2_Cu, 26.5, 15 ) );    // between outline and cutout
+    BOOST_CHECK( !hasCopper( In2_Cu, 28, 15 ) );     // cutout
+    BOOST_CHECK( hasCopper( In2_Cu, 30, 15 ) );      // inside the cutout
 }
 
 

@@ -76,6 +76,7 @@ set( QA_EESCHEMA_SRCS
     sch_io/cadstar/test_issue26025_pin_renumber.cpp
     sch_io/cadstar/test_issue26030_net_label_split.cpp
     sch_io/cadstar/test_issue26031_wire_over_pin.cpp
+    sch_io/cadstar/test_issue26084_junction_stub.cpp
     sch_io/test_sch_io_cancel.cpp
     sch_io/kicad_sexpr/test_sch_io_kicad_sexpr_leak_cache.cpp
 
@@ -203,6 +204,7 @@ set( QA_EESCHEMA_SRCS
     test_issue24606_derived_symbol_fields.cpp
     test_issue25606_derived_symbol_footprint.cpp
     test_issue25900_delete_base_symbol.cpp
+    test_issue25915_borrowed_project.cpp
     test_issue23687_sim_value_field.cpp
     test_issue9673_bus_alias_highlighting.cpp
     test_nc_pin_connectivity.cpp

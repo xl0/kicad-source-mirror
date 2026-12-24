@@ -331,7 +331,9 @@ BOOST_AUTO_TEST_CASE( SpecctraImportSkipsInvalidWireLayer )
 }
 
 
-// #25958: a via keeps the drill of its session padstack, also when that is the drill of the Default
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25958
+//
+// A via keeps the drill of its session padstack, also when that is the drill of the Default
 // netclass and the via's net belongs to another netclass.
 BOOST_AUTO_TEST_CASE( SpecctraImportKeepsViaDrill )
 {

@@ -858,6 +858,18 @@ public:
     void RollbackSchematicFromUndo();
 
     /**
+     * Check that no client of the API is in the middle of a commit, and tell the user if one is.
+     *
+     * @see API_HANDLER_EDITOR::ReadyForUndo().
+     */
+    bool ReadyForUndo();
+
+    /**
+     * Take items that were removed for good out of the undo and redo lists.
+     */
+    void ForgetItems( const std::unordered_set<const EDA_ITEM*>& aItems );
+
+    /**
      * Create a library \a aFileName that contains all symbols used in the current schematic.
      *
      * @param aFileName The full path and file name of the archive library.

@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_handler_sch.h>
 #include <sch_actions.h>
 #include <advanced_config.h>
 #include <sch_edit_frame.h>
@@ -610,6 +611,23 @@ void SCH_EDIT_FRAME::RollbackSchematicFromUndo()
     }
 
     GetCanvas()->Refresh();
+}
+
+
+bool SCH_EDIT_FRAME::ReadyForUndo()
+{
+    if( !m_apiHandler || m_apiHandler->ReadyForUndo() )
+        return true;
+
+    ShowInfoBarMsg( _( "Another program is changing the schematic.  Undo and redo work again when it is done." ), true );
+    return false;
+}
+
+
+void SCH_EDIT_FRAME::ForgetItems( const std::unordered_set<const EDA_ITEM*>& aItems )
+{
+    m_undoList.ForgetItems( aItems );
+    m_redoList.ForgetItems( aItems );
 }
 
 

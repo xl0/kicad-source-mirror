@@ -209,16 +209,52 @@ SCH_IO_WIRE_DETOUR::RESULT SCH_IO_WIRE_DETOUR::Route( const SEG& aWire, int aNet
     const VECTOR2I along = aWire.B - aWire.A;
     const VECTOR2I stepVec = along.Resize( step );
 
-    std::sort( foreign.begin(), foreign.end(),
-               [&]( const VECTOR2I& a, const VECTOR2I& b )
-               {
-                   return ( a - aWire.A ).SquaredEuclideanNorm() < ( b - aWire.A ).SquaredEuclideanNorm();
-               } );
-
     auto alongWire = [&]( const VECTOR2I& aPt )
     {
         return ( aPt - aWire.A ).Dot( along );
     };
+
+    // Stretches of the wire to avoid, a single point for an item and the shared stretch for a wire drawn over this one
+    std::vector<std::pair<VECTOR2I, VECTOR2I>> stretches;
+
+    for( const VECTOR2I& pt : foreign )
+        stretches.emplace_back( pt, pt );
+
+    for( const WIRE& wire : m_wires )
+    {
+        if( wire.Net == aNet || !aWire.Collinear( wire.Seg ) )
+            continue;
+
+        VECTOR2I first = wire.Seg.A;
+        VECTOR2I last = wire.Seg.B;
+
+        if( alongWire( first ) > alongWire( last ) )
+            std::swap( first, last );
+
+        if( alongWire( first ) < 0 )
+            first = aWire.A;
+
+        if( alongWire( last ) > alongWire( aWire.B ) )
+            last = aWire.B;
+
+        if( alongWire( first ) >= alongWire( last ) )
+            continue;
+
+        // Wires that also end together stay joined there
+        if( wire.Seg.A == aWire.A || wire.Seg.A == aWire.B || wire.Seg.B == aWire.A || wire.Seg.B == aWire.B )
+        {
+            result.Failed = true;
+            continue;
+        }
+
+        stretches.emplace_back( first, last );
+    }
+
+    std::sort( stretches.begin(), stretches.end(),
+               [&]( const auto& a, const auto& b )
+               {
+                   return alongWire( a.first ) < alongWire( b.first );
+               } );
 
     // A branch of this net joins the wire here, so a detour has to end there rather than pass it
     std::vector<VECTOR2I> branches;
@@ -241,16 +277,19 @@ SCH_IO_WIRE_DETOUR::RESULT SCH_IO_WIRE_DETOUR::Route( const SEG& aWire, int aNet
     // Items close together share one detour
     std::vector<std::pair<VECTOR2I, VECTOR2I>> clusters;
 
-    for( const VECTOR2I& pt : foreign )
+    for( const auto& [first, last] : stretches )
     {
-        if( !clusters.empty() && ( pt - clusters.back().second ).EuclideanNorm() <= 3 * step
-            && !branchBetween( clusters.back().second, pt ) )
+        if( !clusters.empty()
+            && ( alongWire( first ) <= alongWire( clusters.back().second )
+                 || ( ( first - clusters.back().second ).EuclideanNorm() <= 3 * step
+                      && !branchBetween( clusters.back().second, first ) ) ) )
         {
-            clusters.back().second = pt;
+            if( alongWire( last ) > alongWire( clusters.back().second ) )
+                clusters.back().second = last;
         }
         else
         {
-            clusters.emplace_back( pt, pt );
+            clusters.emplace_back( first, last );
         }
     }
 

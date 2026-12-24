@@ -153,6 +153,9 @@ message RunActionResponse
  * Begins a staged set of changes.  Any modifications made to a document through the API after this
  * call will be saved to a pending commit, and will not appear in KiCad until a matching call to
  * END_COMMIT.
+ *
+ * In the schematic editor the person can't undo or redo while a commit with changes is pending.  One that was not used for
+ * 10 seconds is dropped when they do, and the client's next edit, or END_COMMIT, fails and says so.
  */
 message BeginCommit
 {

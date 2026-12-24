@@ -399,60 +399,95 @@ bool TEARDROP_MANAGER::computeFittedTeardropPolygon( const TEARDROP_PARAMETERS& 
     // two-segment extension when it differs from aSourceTrack, so both have to be named.
     const std::vector<const BOARD_ITEM*> exempt = { aOther, aSourceTrack, aTrack };
 
-    if( !computeTeardropPolygon( aParams, aPoints, aTrack, aSourceTrack, aOther, aOtherPos ) )
-        return false;
-
-    if( !collidesWithOtherNets( aPoints, aSourceTrack, exempt ) )
-        return true;
-
-    // Bisect between the requested width and the track width, the narrowest worth keeping.
-    PCB_LAYER_ID layer = aTrack->GetLayer();
-    int          preferred = KiROUND( GetWidth( aOther, layer ) * aParams.m_BestWidthRatio );
-    int          hi = aParams.m_TdMaxWidth > 0 ? std::min( aParams.m_TdMaxWidth, preferred )
-                                               : preferred;
-    int          lo = aTrack->GetWidth();
-
-    // Nothing narrower than the track is kept, so a track at or over the bound leaves nothing
-    // that fits.  Only the pad and via paths reject this before they get here.
-    if( lo >= hi )
-        return false;
-
-    TEARDROP_PARAMETERS   params = aParams;
-    std::vector<VECTOR2I> fitted;
-
-    auto tryWidth =
-            [&]( int aWidth ) -> bool
-            {
-                std::vector<VECTOR2I> candidate;
-
-                params.m_TdMaxWidth = aWidth;
-
-                if( !computeTeardropPolygon( params, candidate, aTrack, aSourceTrack, aOther, aOtherPos )
-                    || collidesWithOtherNets( candidate, aSourceTrack, exempt ) )
-                {
-                    return false;
-                }
-
-                fitted = std::move( candidate );
-                return true;
-            };
-
-    // Midpoints alone never probe the bottom of the range, losing a teardrop that only fits
-    // close to the track width.
-    if( !tryWidth( lo ) )
-        return false;
-
-    for( int ii = 0; ii < 4 && hi - lo > 1; ++ii )
+    if( computeTeardropPolygon( aParams, aPoints, aTrack, aSourceTrack, aOther, aOtherPos, true )
+        && !collidesWithOtherNets( aPoints, aSourceTrack, exempt ) )
     {
-        int mid = lo + ( hi - lo ) / 2;
-
-        if( tryWidth( mid ) )
-            lo = mid;
-        else
-            hi = mid;
+        return true;
     }
 
-    aPoints = std::move( fitted );
+    PCB_LAYER_ID layer = aTrack->GetLayer();
+    int          preferred = KiROUND( GetWidth( aOther, layer ) * aParams.m_BestWidthRatio );
+    int          maxWidth = aParams.m_TdMaxWidth > 0 ? std::min( aParams.m_TdMaxWidth, preferred )
+                                                     : preferred;
+
+    // Bisect between the requested width and the track width, the narrowest worth keeping.
+    auto fitWidth =
+            [&]( bool aFlarePastBend ) -> std::vector<VECTOR2I>
+            {
+                TEARDROP_PARAMETERS   params = aParams;
+                std::vector<VECTOR2I> fitted;
+                int                   hi = maxWidth;
+                int                   lo = aTrack->GetWidth();
+
+                auto tryWidth =
+                        [&]( int aWidth ) -> bool
+                        {
+                            std::vector<VECTOR2I> candidate;
+
+                            params.m_TdMaxWidth = aWidth;
+
+                            if( !computeTeardropPolygon( params, candidate, aTrack, aSourceTrack, aOther, aOtherPos,
+                                                         aFlarePastBend )
+                                || collidesWithOtherNets( candidate, aSourceTrack, exempt ) )
+                            {
+                                return false;
+                            }
+
+                            fitted = std::move( candidate );
+                            return true;
+                        };
+
+                // Nothing narrower than the track is kept, so a track at or over the bound leaves
+                // nothing that fits.  Only the pad and via paths reject this before they get here.
+                // Midpoints alone never probe the bottom of the range, losing a teardrop that only
+                // fits close to the track width.
+                if( lo >= hi || !tryWidth( lo ) )
+                    return fitted;
+
+                for( int ii = 0; ii < 4 && hi - lo > 1; ++ii )
+                {
+                    int mid = lo + ( hi - lo ) / 2;
+
+                    if( tryWidth( mid ) )
+                        lo = mid;
+                    else
+                        hi = mid;
+                }
+
+                return fitted;
+            };
+
+    // A flare past a bend cuts the corner, where another net may be, while one that ends at the
+    // bend follows the track. Neither fits better everywhere: keep the one adding more copper.
+    std::vector<VECTOR2I> toBend;
+
+    if( !computeTeardropPolygon( aParams, toBend, aTrack, aSourceTrack, aOther, aOtherPos, false ) )
+        return false;
+
+    if( toBend == aPoints )
+    {
+        aPoints = fitWidth( false );
+        return !aPoints.empty();
+    }
+
+    if( collidesWithOtherNets( toBend, aSourceTrack, exempt ) )
+        toBend = fitWidth( false );
+
+    std::vector<VECTOR2I> pastBend = fitWidth( true );
+    SHAPE_POLY_SET        anchor;
+
+    aOther->TransformShapeToPolygon( anchor, layer, 0, m_board->GetDesignSettings().m_MaxError, ERROR_INSIDE );
+
+    auto addedArea =
+            [&]( const std::vector<VECTOR2I>& aOutline ) -> double
+            {
+                SHAPE_POLY_SET added( SHAPE_LINE_CHAIN( aOutline, true ) );
+                added.Simplify();
+                added.BooleanSubtract( anchor );
+                return added.Area();
+            };
+
+    aPoints = addedArea( pastBend ) > addedArea( toBend ) ? std::move( pastBend ) : std::move( toBend );
 
     return !aPoints.empty();
 }
@@ -965,7 +1000,7 @@ void TEARDROP_MANAGER::computeCurvedForRectShape( const TEARDROP_PARAMETERS& aPa
 
 bool TEARDROP_MANAGER::computeAnchorPoints( const TEARDROP_PARAMETERS& aParams, PCB_LAYER_ID aLayer,
                                             BOARD_ITEM* aItem, const VECTOR2I& aPos,
-                                            std::vector<VECTOR2I>& aPts ) const
+                                            const VECTOR2I& aAxisStart, std::vector<VECTOR2I>& aPts ) const
 {
     int maxError = m_board->GetDesignSettings().m_MaxError;
 
@@ -1014,11 +1049,9 @@ bool TEARDROP_MANAGER::computeAnchorPoints( const TEARDROP_PARAMETERS& aParams, 
         int halfsize = ( aParams.m_TdMaxWidth > 0 ? std::min( aParams.m_TdMaxWidth, preferred_width )
                                                   : preferred_width ) / 2;
 
-        // teardrop_axis is the line from anchor point on the track and the end point
-        // of the teardrop in the pad/via
+        // teardrop_axis is the line from aAxisStart to the end point of the teardrop in the pad/via
         // this is the teardrop_axis of the teardrop shape to build
-        VECTOR2I ref_on_track = ( aPts[0] + aPts[1] ) / 2;
-        VECTOR2I teardrop_axis( aPts[3] - ref_on_track );
+        VECTOR2I teardrop_axis( aPts[3] - aAxisStart );
 
         EDA_ANGLE orient( teardrop_axis );
         int len = teardrop_axis.EuclideanNorm();
@@ -1036,7 +1069,7 @@ bool TEARDROP_MANAGER::computeAnchorPoints( const TEARDROP_PARAMETERS& aParams, 
         clipping_rect.Append( len, - halfsize );
 
         clipping_rect.Rotate( -orient );
-        clipping_rect.Move( ref_on_track );
+        clipping_rect.Move( aAxisStart );
 
         // Clip the shape to the max allowed teadrop area
         c_buffer.BooleanIntersection( clipping_rect );
@@ -1360,7 +1393,7 @@ bool TEARDROP_MANAGER::findAnchorPointsOnTrack( const TEARDROP_PARAMETERS& aPara
 bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParams,
                                                std::vector<VECTOR2I>& aCorners, PCB_TRACK* aTrack,
                                                PCB_TRACK* aSourceTrack, BOARD_ITEM* aOther,
-                                               const VECTOR2I& aOtherPos ) const
+                                               const VECTOR2I& aOtherPos, bool aFlarePastBend ) const
 {
     VECTOR2I start, end;    // Start and end points of the track anchor of the teardrop
                             // the start point is inside the teardrop shape
@@ -1400,6 +1433,14 @@ bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParam
 
     if( twoSegments && start != intersection )
         vecVia = NormalizeVector( start - intersection );
+
+    // Flaring only up to the junction leaves next to nothing when the first segment barely leaves
+    // the pad/via. When most of the teardrop is on the second segment, flare past the junction.
+    bool flarePastBend = aFlarePastBend && twoSegments
+                         && ( start - intersection ).EuclideanNorm() < track_stub_len;
+
+    if( flarePastBend )
+        twoSegments = false;
 
     // find the 2 points on the track, sharp end of the teardrop
     int track_halfwidth = aTrack->GetWidth() / 2;
@@ -1594,8 +1635,15 @@ bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParam
 
     std::vector<VECTOR2I> pts = { anchorA, anchorB, pointC, pointD, pointE };
 
+    // The teardrop spreads around the line on which the track enters the pad/via. Past a bend the
+    // track points are off that line.
+    VECTOR2I axisStart = ( anchorA + anchorB ) / 2;
+
+    if( flarePastBend )
+        axisStart = pointD + VECTOR2I( vecVia * ( axisStart - pointD ).EuclideanNorm() );
+
     // On failure the pad-side anchors are left at the origin, stretching the shape to (0, 0).
-    if( !computeAnchorPoints( aParams, aTrack->GetLayer(), aOther, aOtherPos, pts ) )
+    if( !computeAnchorPoints( aParams, aTrack->GetLayer(), aOther, aOtherPos, axisStart, pts ) )
         return false;
 
     // For off-center track connections, the convex hull produces asymmetric anchor points
@@ -1707,12 +1755,9 @@ bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParam
         {
             aCorners = std::move( pts );
         }
-
-        return true;
     }
-
     // See if we can use curved teardrop shape
-    if( IsRound( aOther, layer ) )
+    else if( IsRound( aOther, layer ) )
     {
         if( twoSegments )
         {
@@ -1767,6 +1812,29 @@ bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParam
         {
             computeCurvedForRectShape( aParams, aCorners, td_width, track_halfwidth, pts, intersection, aOther,
                                        aOtherPos, layer );
+        }
+    }
+
+    // A narrow flare past the bend misses the track there and would enclose a hole with it. Extend
+    // the flare to the track's centerline to fill that.
+    if( flarePastBend )
+    {
+        SHAPE_LINE_CHAIN outline( aCorners, true );
+        SHAPE_LINE_CHAIN bend( { intersection, start, start + VECTOR2I( vecT * ( track_stub_len - offset ) ) } );
+
+        std::vector<SHAPE_LINE_CHAIN::INTERSECTION> crossings;
+
+        if( !outline.PointInside( intersection ) || outline.Intersect( bend, crossings ) > 0 )
+        {
+            bend.SetClosed( true );
+
+            SHAPE_POLY_SET filled( outline );
+            filled.BooleanAdd( SHAPE_POLY_SET( bend ) );
+
+            if( filled.OutlineCount() != 1 )
+                return false;
+
+            aCorners = filled.COutline( 0 ).CPoints();
         }
     }
 

@@ -340,8 +340,8 @@ BOOST_AUTO_TEST_CASE( TuningPathReachesPadThroughStackedVias )
 
 
 /**
- * The walk continues through a pad or a via only to tracks that are connected to it on some layer.  The result must fit the connected tracks, whichever of them
- * the walk starts from.
+ * The walk continues through pads and vias to the tracks that are connected to them on some layer, and to
+ * no others.  The result must fit the connected tracks, whichever of them the walk starts from.
  * https://gitlab.com/kicad/code/kicad/-/issues/25497
  */
 BOOST_AUTO_TEST_CASE( TuningPathContinuesOnlyToConnectedTracks )
@@ -374,6 +374,9 @@ BOOST_AUTO_TEST_CASE( TuningPathContinuesOnlyToConnectedTracks )
         std::vector<PAD_DEF>   pads;
         std::vector<VIA_DEF>   vias;
         std::vector<TRACK_DEF> tracks;
+
+        /// Layer changes of the path; their heights add to its length
+        std::vector<std::pair<PCB_LAYER_ID, PCB_LAYER_ID>> layerChanges;
     };
 
     const LSET     front( { F_Cu } );
@@ -385,29 +388,78 @@ BOOST_AUTO_TEST_CASE( TuningPathContinuesOnlyToConnectedTracks )
         { "track passes over a pad of another layer",
           { { "U1", front, 0 }, { "U2", back, 10 } },
           { { F_Cu, B_Cu, 15 } },
-          { { F_Cu, { 0, 1, 15 }, { "U1", "U2" }, 20 }, { B_Cu, { 15, 10 }, { "U1", "U2" }, 20 } } },
+          { { F_Cu, { 0, 1, 15 }, { "U1", "U2" }, 20 }, { B_Cu, { 15, 10 }, { "U1", "U2" }, 20 } },
+          { { F_Cu, B_Cu } } },
         { "track ends over a pad of another layer",
           { { "U1", front, 0 }, { "U2", back, 10 }, { "U3", back, 14 } },
           {},
-          { { F_Cu, { 0, 10 }, { "U1", none }, 10 }, { B_Cu, { 10, 14 }, { "U2", "U3" }, 4 } } },
+          { { F_Cu, { 0, 10 }, { "U1", none }, 10 }, { B_Cu, { 10, 14 }, { "U2", "U3" }, 4 } },
+          {} },
         { "tracks joined by a via in the pad",
           { { "U1", front, 0 }, { "U2", back, 10 }, { "U3", back, 14 } },
           { { F_Cu, B_Cu, 10 } },
-          { { F_Cu, { 0, 10 }, { "U1", "U3" }, 14 }, { B_Cu, { 10, 14 }, { "U1", "U3" }, 14 } } },
+          { { F_Cu, { 0, 10 }, { "U1", "U3" }, 14 }, { B_Cu, { 10, 14 }, { "U1", "U3" }, 14 } },
+          { { F_Cu, B_Cu } } },
+        { "tracks joined by a via in the pad, one ends beside the centre",
+          { { "U1", front, 0 }, { "U2", back, 10 }, { "U3", back, 14 } },
+          { { F_Cu, B_Cu, 10 } },
+          { { F_Cu, { 0, 10 }, { "U1", "U3" }, 14 }, { B_Cu, { 10.2, 14 }, { "U1", "U3" }, 14 } },
+          { { F_Cu, B_Cu } } },
+        { "tracks joined by stacked vias in the pad",
+          { { "U1", front, 0 }, { "U2", front, 10 }, { "U3", back, 20 } },
+          { { F_Cu, In1_Cu, 10 }, { In1_Cu, In2_Cu, 10 }, { In2_Cu, B_Cu, 14 } },
+          { { F_Cu, { 0, 10 }, { "U1", "U3" }, 20 },
+            { In2_Cu, { 10, 14 }, { "U1", "U3" }, 20 },
+            { B_Cu, { 14, 20 }, { "U1", "U3" }, 20 } },
+          { { F_Cu, In2_Cu }, { In2_Cu, B_Cu } } },
+        { "via beside the centre of an in-line pad",
+          { { "U1", front, 0 }, { "U2", back, 10 }, { "U3", back, 14 } },
+          { { F_Cu, B_Cu, 9.6 } },
+          { { F_Cu, { 0, 9.6 }, { "U1", "U3" }, 14 },
+            { B_Cu, { 9.6, 10 }, { "U1", "U3" }, 14 },
+            { B_Cu, { 10, 14 }, { "U1", "U3" }, 14 } },
+          { { F_Cu, B_Cu } } },
+        { "via beside the centre of the last pad",
+          { { "U1", front, 0 }, { "U2", back, 10 } },
+          { { F_Cu, B_Cu, 9.6 } },
+          { { F_Cu, { 0, 9.6 }, { "U1", "U2" }, 10 }, { B_Cu, { 9.6, 10 }, { "U1", "U2" }, 10 } },
+          { { F_Cu, B_Cu } } },
+        { "short stub in an in-line pad",
+          { { "U1", front, 0 }, { "U2", front, 10 }, { "U3", front, 18 } },
+          {},
+          { { F_Cu, { 0, 10 }, { "U1", "U3" }, 18 },
+            { F_Cu, { 10, 10.05 }, { "U1", "U3" }, 18.05 },
+            { F_Cu, { 10, 18 }, { "U1", "U3" }, 18 } },
+          {} },
         { "tracks joined by a through-hole pad",
           { { "U1", front, 0 }, { "U2", both, 10 }, { "U3", back, 14 } },
           {},
-          { { F_Cu, { 0, 10 }, { "U1", "U3" }, 14 }, { B_Cu, { 10, 14 }, { "U1", "U3" }, 14 } } },
+          { { F_Cu, { 0, 10 }, { "U1", "U3" }, 14 }, { B_Cu, { 10, 14 }, { "U1", "U3" }, 14 } },
+          {} },
+        { "tracks joined by two stacked vias",
+          { { "U1", front, 0 }, { "U3", back, 20 } },
+          { { F_Cu, In1_Cu, 10 }, { In1_Cu, In2_Cu, 10 }, { In2_Cu, B_Cu, 14 } },
+          { { F_Cu, { 0, 10 }, { "U1", "U3" }, 20 },
+            { In2_Cu, { 10, 14 }, { "U1", "U3" }, 20 },
+            { B_Cu, { 14, 20 }, { "U1", "U3" }, 20 } },
+          { { F_Cu, In2_Cu }, { In2_Cu, B_Cu } } },
+        { "tracks joined by three stacked vias",
+          { { "U1", front, 0 }, { "U3", back, 14 } },
+          { { F_Cu, In1_Cu, 10 }, { In1_Cu, In2_Cu, 10 }, { In2_Cu, B_Cu, 10 } },
+          { { F_Cu, { 0, 10 }, { "U1", "U3" }, 14 }, { B_Cu, { 10, 14 }, { "U1", "U3" }, 14 } },
+          { { F_Cu, B_Cu } } },
         { "track ends over a via of other layers",
           { { "U1", front, 0 }, { "U3", back, 14 } },
           { { In1_Cu, B_Cu, 10 } },
-          { { F_Cu, { 0, 10 }, { "U1", none }, 10 }, { B_Cu, { 10, 14 }, { none, "U3" }, 4 } } },
+          { { F_Cu, { 0, 10 }, { "U1", none }, 10 }, { B_Cu, { 10, 14 }, { none, "U3" }, 4 } },
+          {} },
     };
 
     for( const CASE& testCase : cases )
     {
         BOARD board;
         board.SetCopperLayerCount( 4 );
+        board.GetDesignSettings().m_UseHeightForLengthCalcs = true;
 
         NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "NET" ), 1 );
         board.Add( net );
@@ -435,7 +487,7 @@ BOOST_AUTO_TEST_CASE( TuningPathContinuesOnlyToConnectedTracks )
         for( const VIA_DEF& def : testCase.vias )
         {
             PCB_VIA* via = new PCB_VIA( &board );
-            via->SetViaType( def.top == F_Cu ? VIATYPE::THROUGH : VIATYPE::BLIND );
+            via->SetViaType( def.top == F_Cu && def.bottom == B_Cu ? VIATYPE::THROUGH : VIATYPE::BLIND );
             via->SetLayerPair( def.top, def.bottom );
             via->SetPosition( VECTOR2I( pcbIUScale.mmToIU( def.x ), 0 ) );
             via->SetWidth( PADSTACK::ALL_LAYERS, pcbIUScale.mmToIU( 0.5 ) );
@@ -470,6 +522,11 @@ BOOST_AUTO_TEST_CASE( TuningPathContinuesOnlyToConnectedTracks )
         router.ClearWorld();
         router.SyncWorld();
 
+        int64_t viaHeight = 0;
+
+        for( const auto& [from, to] : testCase.layerChanges )
+            viaHeight += board.GetLengthCalculation()->StackupHeight( from, to );
+
         for( const auto& [track, def] : starts )
         {
             BOOST_TEST_CONTEXT( testCase.name << ", from the track on layer " << track->GetLayer() << " at x = "
@@ -498,6 +555,8 @@ BOOST_AUTO_TEST_CASE( TuningPathContinuesOnlyToConnectedTracks )
                 }
 
                 BOOST_CHECK_EQUAL( length, pcbIUScale.mmToIU( def->length ) );
+                BOOST_CHECK_EQUAL( iface.CalculateRoutedPathLength( path, startPad, endPad, nullptr ),
+                                   length + viaHeight );
             }
         }
     }

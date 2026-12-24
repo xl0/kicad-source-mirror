@@ -1,0 +1,82 @@
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "8b689556-7ad8-55ee-b0cb-61890e0cfdc5")
+	(paper "A4")
+	(lib_symbols)
+	(bus
+		(pts (xy 50.8 35.56) (xy 76.2 35.56))
+		(stroke (width 0) (type default))
+		(uuid "b9431cf7-16e9-5043-802b-b6e33acacb2d")
+	)
+	(hierarchical_label "P{X Y}"
+		(shape bidirectional)
+		(at 50.8 35.56 180)
+		(effects (font (size 1.27 1.27)) (justify right))
+		(uuid "a75f8137-fdb6-52e2-a8cf-e0e798f28e50")
+	)
+	(bus
+		(pts (xy 50.8 45.72) (xy 76.2 45.72))
+		(stroke (width 0) (type default))
+		(uuid "123678d0-3f68-5d33-88a9-4277c1ddffe9")
+	)
+	(hierarchical_label "Q[4..5]"
+		(shape bidirectional)
+		(at 50.8 45.72 180)
+		(effects (font (size 1.27 1.27)) (justify right))
+		(uuid "322384b5-2abb-539c-a1c1-0c26bfd58960")
+	)
+	(bus
+		(pts (xy 50.8 55.88) (xy 76.2 55.88))
+		(stroke (width 0) (type default))
+		(uuid "508a02ea-45d8-557b-b51d-1cd01c11a975")
+	)
+	(hierarchical_label "R{Z W}"
+		(shape bidirectional)
+		(at 50.8 55.88 180)
+		(effects (font (size 1.27 1.27)) (justify right))
+		(uuid "8be945dd-0b82-517b-9951-327eb4f27cd4")
+	)
+	(bus
+		(pts (xy 50.8 66.04) (xy 76.2 66.04))
+		(stroke (width 0) (type default))
+		(uuid "e7144324-9182-505c-b5f3-4d32aa7346a2")
+	)
+	(hierarchical_label "S{X Y}"
+		(shape bidirectional)
+		(at 50.8 66.04 180)
+		(effects (font (size 1.27 1.27)) (justify right))
+		(uuid "423b0d55-3e2b-5770-8d82-401e432705f0")
+	)
+	(wire
+		(pts (xy 25.4 35.56) (xy 40.64 35.56))
+		(stroke (width 0) (type default))
+		(uuid "310304a2-c6a3-5455-a662-223e588fddbe")
+	)
+	(label "P.X"
+		(at 25.4 35.56 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "c2d51e83-c9fd-51df-9423-cd835d402474")
+	)
+	(wire
+		(pts (xy 25.4 45.72) (xy 40.64 45.72))
+		(stroke (width 0) (type default))
+		(uuid "f33faac6-1991-5e5b-912c-18089ca9bb52")
+	)
+	(label "Q4"
+		(at 25.4 45.72 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "50d0aaeb-aeca-5cdb-ae0e-5ee02d65f0e4")
+	)
+	(wire
+		(pts (xy 25.4 55.88) (xy 40.64 55.88))
+		(stroke (width 0) (type default))
+		(uuid "032f6901-613d-586c-a8c2-a007a09e3bfd")
+	)
+	(label "R.Z"
+		(at 25.4 55.88 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "9a1c80bf-b35d-58eb-b9e1-c614c41bf4fe")
+	)
+)

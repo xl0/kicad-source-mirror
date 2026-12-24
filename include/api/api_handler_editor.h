@@ -21,6 +21,8 @@
 #ifndef KICAD_API_HANDLER_EDITOR_H
 #define KICAD_API_HANDLER_EDITOR_H
 
+#include <chrono>
+
 #include <api/api_handler.h>
 #include <api/common/commands/editor_commands.pb.h>
 #include <base_units.h>
@@ -52,6 +54,17 @@ public:
     /// Drops the commits that were begun over the connection
     bool onConnectionClosed( std::uint32_t aConnection ) override;
 
+    /**
+     * Prepares for an undo or redo by the person.  It must not meet a client's commit that is under way: what that has
+     * put on the document or taken off belongs to the commit, and an undo step may be about the same items.
+     *
+     * Commits that no client has used for some seconds are dropped, so that one that hangs can't keep undo away; the
+     * client is told at its next edit.
+     *
+     * @return false if a client is at work.
+     */
+    bool ReadyForUndo();
+
 protected:
     /// If the header is valid, returns the item container
     HANDLER_RESULT<std::optional<KIID>> validateItemHeaderDocument(
@@ -72,6 +85,7 @@ protected:
     HANDLER_RESULT<commands::EndCommitResponse> handleEndCommit(
         const HANDLER_CONTEXT<commands::EndCommit>& aCtx );
 
+    /// Throws if the client's commit was dropped, so that the rest of it isn't taken for edits of their own.
     COMMIT* getCurrentCommit( const std::string& aClientName );
 
     /// @param aCommitFlags are those of COMMIT::Push()
@@ -217,6 +231,12 @@ protected:
 
     /// timesUnmodified() when each client began its last commit
     std::map<std::string, unsigned> m_commitTimesUnmodified;
+
+    /// When each client last used its commit
+    std::map<std::string, std::chrono::steady_clock::time_point> m_commitUsed;
+
+    /// Clients that don't know yet that ReadyForUndo() has dropped their commit
+    std::set<std::string> m_droppedClients;
 
     EDA_BASE_FRAME* m_frame;
 };
