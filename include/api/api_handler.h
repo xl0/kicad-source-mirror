@@ -102,6 +102,9 @@ public:
         return false;
     }
 
+    /// Called when a request of aClientName's ended in an exception: undo what it left half done
+    virtual void onRequestFailed( const std::string& aClientName ) {}
+
     void requestNetSettingsNotification() { m_notifyNetSettings = true; }
 
     /// Returns true if the notification had been requested at the time of the call

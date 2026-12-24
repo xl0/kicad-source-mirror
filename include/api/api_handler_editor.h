@@ -45,6 +45,10 @@ class API_HANDLER_EDITOR : public API_HANDLER
 public:
     API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame = nullptr );
 
+    /// A failed request's own commit (one the client did not begin) is reverted and dropped, so
+    /// that its edits do not stay in the document and the next request does not push them
+    void onRequestFailed( const std::string& aClientName ) override;
+
 protected:
     /// If the header is valid, returns the item container
     HANDLER_RESULT<std::optional<KIID>> validateItemHeaderDocument(

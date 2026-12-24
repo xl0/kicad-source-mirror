@@ -151,6 +151,26 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
 }
 
 
+void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
+{
+    auto it = m_commits.find( aClientName );
+
+    if( it == m_commits.end() || m_activeClients.count( aClientName ) )
+        return;
+
+    // Called from the handler's catch: an exception here would end KiCad
+    try
+    {
+        it->second.second->Revert();
+    }
+    catch( const std::exception& )
+    {
+    }
+
+    m_commits.erase( it );
+}
+
+
 COMMIT* API_HANDLER_EDITOR::getCurrentCommit( const std::string& aClientName )
 {
     if( !m_commits.count( aClientName ) )
@@ -171,9 +191,13 @@ void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
     if( it == m_commits.end() )
         return;
 
-    it->second.second->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage );
+    // Out of the map before the push: one that throws halfway has given its copies away, and must
+    // be neither reverted (onRequestFailed) nor pushed again
+    std::unique_ptr<COMMIT> commit = std::move( it->second.second );
     m_commits.erase( it );
     m_activeClients.erase( aClientName );
+
+    commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage );
 }
 
 
