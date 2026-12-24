@@ -45,6 +45,8 @@
 #include <core/utf8.h>
 #include <eda_text.h>
 #include <embedded_files.h>
+#include <import_proj_properties.h>
+#include <io/altium/altium_project_variants.h>
 #include <ki_exception.h>
 #include <netinfo.h>
 #include <netclass.h>
@@ -2339,6 +2341,40 @@ BOOST_AUTO_TEST_CASE( BodyTwoDRotationFollowsBoardSide )
             BOOST_CHECK_SMALL( footprint->Models().front().m_Rotation.z, 1e-9 );
         }
     }
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26132
+// A footprint's path holds the uuids of the sheets below the top-level one, then the component's own
+BOOST_AUTO_TEST_CASE( Issue26132_FootprintPathsFollowSchematic )
+{
+    const KIID                         topLevel, channel;
+    const std::map<wxString, wxString> sheets = { { wxT( "mini_backplane" ), topLevel.AsString() },
+                                                  { wxT( "SFP_DP0" ), channel.AsString() } };
+
+    std::map<std::string, UTF8> properties;
+    properties[IMPORT_PROJ_PROPS::SHEET_NAME_MAP] =
+            IMPORT_PROJ_PROPS::JoinTaggedMap( IMPORT_PROJ_PROPS::SHEET_NAME_MAP_TAG, sheets );
+
+    std::unique_ptr<BOARD> board = m_altiumPlugin.LoadBoard(
+            KI_TEST::GetPcbnewTestDataDir() + "plugins/altium/wrs_low_jitter/mini_backplane.PcbDoc", &properties );
+    BOOST_REQUIRE( board );
+
+    auto check = [&]( const wxString& aRef, const KIID_PATH& aExpected )
+    {
+        FOOTPRINT* footprint = board->FindFootprintByReference( aRef );
+        BOOST_REQUIRE( footprint );
+        BOOST_CHECK_EQUAL( footprint->GetPath().AsString(), aExpected.AsString() );
+    };
+
+    KIID_PATH onTopLevel;
+    onTopLevel.push_back( AltiumUniqueIdToKiid( wxT( "QLPWFVIB" ) ) );
+    check( wxT( "C48" ), onTopLevel );
+
+    KIID_PATH onChannel;
+    onChannel.push_back( channel );
+    onChannel.push_back( AltiumUniqueIdToKiid( wxT( "BHYKMQUE" ) ) );
+    check( wxT( "C73_SFP_DP0" ), onChannel );
 }
 
 
