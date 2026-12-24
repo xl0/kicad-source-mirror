@@ -3767,13 +3767,14 @@ ZONE* BOARD::AddArea( PICKED_ITEMS_LIST* aNewZonesList, int aNetcode, PCB_LAYER_
 
 bool BOARD::GetBoardPolygonOutlines( SHAPE_POLY_SET& aOutlines, bool aInferOutlineIfNecessary,
                                      OUTLINE_ERROR_HANDLER* aErrorHandler, bool aAllowUseArcsInPolygons,
-                                     bool aIncludeNPTHAsOutlines )
+                                     bool aIncludeNPTHAsOutlines, std::set<const BOARD_ITEM*>* aOpenShapes )
 {
     // max dist from one endPt to next startPt: use the current value
     int chainingEpsilon = GetOutlinesChainingEpsilon();
 
     bool success = BuildBoardPolygonOutlines( this, aOutlines, GetDesignSettings().m_MaxError, chainingEpsilon,
-                                              aInferOutlineIfNecessary, aErrorHandler, aAllowUseArcsInPolygons );
+                                              aInferOutlineIfNecessary, aErrorHandler, aAllowUseArcsInPolygons,
+                                              aOpenShapes );
 
     // Now subtract NPTH oval holes from outlines if required
     if( aIncludeNPTHAsOutlines )

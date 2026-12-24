@@ -850,7 +850,8 @@ static bool buildChainedClosedContour( PCB_SHAPE* aStart, std::set<PCB_SHAPE*>& 
 bool doConvertOutlineToPolygon( std::vector<PCB_SHAPE*>& aShapeList, SHAPE_POLY_SET& aPolygons,
                                 int aErrorMax, int aChainingEpsilon, bool aAllowDisjoint,
                                 OUTLINE_ERROR_HANDLER* aErrorHandler, bool aAllowUseArcsInPolygons,
-                                SCOPED_FLAGS_CLEANER& aCleaner )
+                                SCOPED_FLAGS_CLEANER& aCleaner,
+                                std::set<const BOARD_ITEM*>* aOpenShapes = nullptr )
 {
     if( aShapeList.size() == 0 )
         return true;
@@ -1100,6 +1101,12 @@ bool doConvertOutlineToPolygon( std::vector<PCB_SHAPE*>& aShapeList, SHAPE_POLY_
 
                 report_gap( currContour.CPoint( 0 ) );
                 report_gap( currContour.CLastPoint() );
+
+                if( aOpenShapes )
+                {
+                    aOpenShapes->insert( chain.begin(), chain.end() );
+                    contours.pop_back();
+                }
             }
         }
     }
@@ -1387,7 +1394,8 @@ bool TestBoardOutlinesGraphicItems( BOARD* aBoard, int aMinDist, OUTLINE_ERROR_H
 
 bool BuildBoardPolygonOutlines( BOARD* aBoard, SHAPE_POLY_SET& aOutlines, int aErrorMax,
                                 int aChainingEpsilon, bool aInferOutlineIfNecessary,
-                                OUTLINE_ERROR_HANDLER* aErrorHandler, bool aAllowUseArcsInPolygons )
+                                OUTLINE_ERROR_HANDLER* aErrorHandler, bool aAllowUseArcsInPolygons,
+                                std::set<const BOARD_ITEM*>* aOpenShapes )
 {
     PCB_TYPE_COLLECTOR items;
     SHAPE_POLY_SET     fpHoles;
@@ -1463,7 +1471,7 @@ bool BuildBoardPolygonOutlines( BOARD* aBoard, SHAPE_POLY_SET& aOutlines, int aE
     if( segList.size() )
     {
         success = doConvertOutlineToPolygon( segList, aOutlines, aErrorMax, aChainingEpsilon, true,
-                                             aErrorHandler, aAllowUseArcsInPolygons, cleaner );
+                                             aErrorHandler, aAllowUseArcsInPolygons, cleaner, aOpenShapes );
     }
 
     if( ( !success || !aOutlines.OutlineCount() ) && aInferOutlineIfNecessary )

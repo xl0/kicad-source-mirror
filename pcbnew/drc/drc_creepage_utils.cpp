@@ -28,6 +28,32 @@
 #include <thread_pool.h>
 
 
+bool BuildCreepageBoardOutline( BOARD& aBoard, SHAPE_POLY_SET& aOutline, std::set<const BOARD_ITEM*>& aOpenEdges )
+{
+    // Subtract NPTH holes from the outline polygon so candidate-path midpoint tests
+    // reject creepage segments routed through slot interiors. Without subtraction,
+    // a midpoint inside an NPTH oval still counts as "inside the board" and the
+    // creepage validator accepts straight-through-slot paths (issue #24286).
+    if( !aBoard.GetBoardPolygonOutlines( aOutline, false, nullptr, false, true, &aOpenEdges ) )
+        return false;
+
+    if( aOpenEdges.empty() )
+        return true;
+
+    // Copper off the outline means that the open shapes may be the edge of the board itself
+    for( BOARD_CONNECTED_ITEM* item : aBoard.AllConnectedItems() )
+    {
+        if( item->Type() != PCB_ZONE_T && item->IsOnCopperLayer()
+            && !aOutline.Collide( item->GetEffectiveShape().get() ) )
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
 void BuildCreepageBoardEdges( BOARD& aBoard, std::vector<BOARD_ITEM*>& aVector,
                               std::vector<std::unique_ptr<PCB_SHAPE>>&  aOwned,
                               const std::set<const BOARD_ITEM*>*        aExclude )
