@@ -1049,21 +1049,25 @@ std::unique_ptr<KIGFX::PAINTER> PCB_IDE_TOOL::createPainter( KIGFX::GAL* aGal )
 }
 
 
-std::vector<IDE_DIAGNOSTICS> PCB_IDE_TOOL::IdeDiagnostics()
+std::vector<IDE_DIAGNOSTICS> PCB_IDE_TOOL::IdeDiagnostics( const std::function<bool( const wxString& )>& aWanted,
+                                                           size_t aLimit )
 {
-    BOARD*          board = frame()->GetBoard();
-    IDE_DIAGNOSTICS result{ board->GetFileName(), wxS( "DRC" ), board->GetDrcState(), {} };
+    BOARD* board = frame()->GetBoard();
 
-    const BOARD_RC_ITEM_RESOLVER resolver( *board );
+    if( !aWanted( board->GetFileName() ) )
+        return {};
 
-    for( const PCB_MARKER* marker : board->Markers() )
+    std::vector<const MARKER_BASE*> markers( board->Markers().begin(), board->Markers().end() );
+    const size_t                    omitted = keepMostSevere( markers, aLimit );
+    const BOARD_RC_ITEM_RESOLVER    resolver( *board );
+
+    IDE_DIAGNOSTICS result{ board->GetFileName(), wxS( "DRC" ), board->GetDrcState(), {}, omitted };
+
+    for( const MARKER_BASE* marker : markers )
     {
-        if( marker->IsExcluded() )
-            continue;
-
         result.entries.push_back( describeViolation(
                 *marker->GetRCItem(), marker->GetSeverity(),
-                wxS( " at " ) + position( marker->GetPosition() ) + wxS( " mm" ), resolver ) );
+                wxS( " at " ) + position( marker->GetPos() ) + wxS( " mm" ), resolver ) );
     }
 
     return { result };

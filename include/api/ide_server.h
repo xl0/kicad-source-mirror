@@ -21,6 +21,7 @@
 
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <list>
 #include <memory>
 #include <set>
@@ -67,7 +68,8 @@ struct IDE_DIAGNOSTICS
     wxString           filePath;
     wxString           source; ///< "DRC" or "ERC"
     RC_RUN_STATE       state;
-    std::vector<ENTRY> entries;
+    std::vector<ENTRY> entries; ///< The most severe first
+    size_t             omitted; ///< How many more there are
 };
 
 
@@ -84,8 +86,14 @@ public:
 
     virtual IDE_DESCRIPTION IdeDescribe( IDE_DETAIL aDetail ) = 0;
 
-    /// Violations found by the last check. Must not run one.
-    virtual std::vector<IDE_DIAGNOSTICS> IdeDiagnostics() = 0;
+    /**
+     * Violations found by the last check. Must not run one.
+     *
+     * @param aWanted tells by its path whether a file is asked for. The others are left out.
+     * @param aLimit is the most entries for one file, as it takes time to describe one.
+     */
+    virtual std::vector<IDE_DIAGNOSTICS> IdeDiagnostics( const std::function<bool( const wxString& )>& aWanted,
+                                                         size_t aLimit ) = 0;
 
     /// True when the document is being loaded or checked, so that nothing may be read from it
     virtual bool IdeIsBusy() = 0;
