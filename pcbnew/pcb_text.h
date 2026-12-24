@@ -109,6 +109,7 @@ public:
 
     // Lib-frame setters for the parser (board-frame setters bake the parent scale).
     void SetLibTextPos( const VECTOR2I& aPos );
+    VECTOR2I GetLibTextPos() const { return EDA_TEXT::GetTextPos(); }
     void SetLibTextSize( const VECTOR2I& aSize );
     void SetLibTextThickness( int aWidth );
 

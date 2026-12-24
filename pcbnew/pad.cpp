@@ -365,7 +365,21 @@ PAD& PAD::operator=( const PAD &aOther )
     SetSimElectricalType( aOther.GetSimElectricalType() );
     SetPadToDieLength( aOther.GetPadToDieLength() );
     SetPadToDieDelay( aOther.GetPadToDieDelay() );
-    SetPosition( aOther.GetPosition() );
+
+    // Under the same footprint transform the library position is copied as it is: taken back
+    // from the board position it would be rounded a second time (a nanometre at odd angles)
+    const FOOTPRINT* mine = GetParentFootprint();
+    const FOOTPRINT* theirs = aOther.GetParentFootprint();
+
+    if( mine && theirs && mine->GetTransform() == theirs->GetTransform() )
+    {
+        m_libPos = aOther.m_libPos;
+        SetDirty();
+    }
+    else
+    {
+        SetPosition( aOther.GetPosition() );
+    }
     SetNumber( aOther.GetNumber() );
     SetPinType( aOther.GetPinType() );
     SetPinFunction( aOther.GetPinFunction() );
