@@ -109,8 +109,8 @@ private:
     /// Set up handlers for various events.
     void setTransitions() override;
 
-    /// Cleanup dangling lines left after a drag
-    void trimDanglingLines( SCH_COMMIT* aCommit );
+    /// Cleanup dangling lines left after a drag, except those ending at \a aFreeLineEnds
+    void trimDanglingLines( SCH_COMMIT* aCommit, const std::set<VECTOR2I>& aFreeLineEnds );
 
     /// Break or slice the current selection before initiating a move, if required
     void preprocessBreakOrSliceSelection( SCH_COMMIT* aCommit, const TOOL_EVENT& aEvent );
@@ -209,8 +209,9 @@ private:
 
     std::vector<HIDDEN_JUNCTION> m_hiddenJunctions;
 
-    /// Unconnected ends of wires and buses before the move.
-    std::set<VECTOR2I>    m_freeLineEnds;
+    /// Ends (STARTPOINT or ENDPOINT) of lines that were unconnected before the move.
+    /// The lines are only for comparison, they may be gone.
+    std::set<std::pair<const SCH_LINE*, EDA_ITEM_FLAGS>> m_freeLineEnds;
 
     VECTOR2I              m_moveOffset;
 

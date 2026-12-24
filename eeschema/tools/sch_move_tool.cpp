@@ -1381,6 +1381,10 @@ void SCH_MOVE_TOOL::restartMoveOperation( const TOOL_EVENT& aEvent, SCH_SELECTIO
     getViewControls()->SetAutoPan( false );
 
     preprocessBreakOrSliceSelection( aCommit, aEvent );
+
+    // setupItemsForMove() evaluated the selection on its own, and Revert() restores that state
+    m_frame->GetScreen()->TestDanglingEnds();
+
     prepareMoveOperation( aSelection, aCommit, aInternalPoints, aSnapLayer );
 
     if( m_mode == BREAK && m_breakPos )
@@ -1427,10 +1431,10 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
             SCH_LINE* line = static_cast<SCH_LINE*>( it );
 
             if( line->IsStartDangling() )
-                m_freeLineEnds.insert( line->GetStartPoint() );
+                m_freeLineEnds.insert( { line, STARTPOINT } );
 
             if( line->IsEndDangling() )
-                m_freeLineEnds.insert( line->GetEndPoint() );
+                m_freeLineEnds.insert( { line, ENDPOINT } );
         }
     }
 
@@ -2240,6 +2244,20 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
             sch_item->SetConnectivityDirty( true );
     }
 
+    // Where the free line ends are now, before lines get merged and split below
+    std::set<VECTOR2I> freeLineEnds;
+
+    for( SCH_ITEM* item : m_frame->GetScreen()->Items().OfType( SCH_LINE_T ) )
+    {
+        SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+        if( m_freeLineEnds.contains( { line, STARTPOINT } ) )
+            freeLineEnds.insert( line->GetStartPoint() );
+
+        if( m_freeLineEnds.contains( { line, ENDPOINT } ) )
+            freeLineEnds.insert( line->GetEndPoint() );
+    }
+
     if( aSelection.GetSize() == 1 && aSelection.Front()->IsNew() )
         m_frame->SaveCopyForRepeatItem( static_cast<SCH_ITEM*>( aSelection.Front() ) );
 
@@ -2275,7 +2293,7 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
     // This needs to run prior to `RecalculateConnections` because we need to identify the
     // lines that are newly dangling
     if( isDragLike && !isSlice )
-        trimDanglingLines( aCommit );
+        trimDanglingLines( aCommit, freeLineEnds );
 
     // Auto-rotate any moved labels
     for( EDA_ITEM* item : aSelection )
@@ -2423,7 +2441,7 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET* 
 }
 
 
-void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit )
+void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit, const std::set<VECTOR2I>& aFreeLineEnds )
 {
     // Need a local cleanup first to ensure we remove unneeded junctions
     m_frame->Schematic().CleanUp( aCommit, m_frame->GetScreen() );
@@ -2447,8 +2465,8 @@ void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit )
                 // past the break point.  An end that was free before the drag is no such stub.
                 if( line->HasFlag( IS_BROKEN ) )
                 {
-                    if( ( line->IsStartDangling() && !m_freeLineEnds.contains( line->GetStartPoint() ) )
-                        || ( line->IsEndDangling() && !m_freeLineEnds.contains( line->GetEndPoint() ) ) )
+                    if( ( line->IsStartDangling() && !aFreeLineEnds.contains( line->GetStartPoint() ) )
+                        || ( line->IsEndDangling() && !aFreeLineEnds.contains( line->GetEndPoint() ) ) )
                     {
                         danglers.insert( aChangedItem );
                     }
