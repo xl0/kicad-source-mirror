@@ -704,6 +704,46 @@ class TestDropApproximations(unittest.TestCase):
         self.assertEqual(self.source_snapshot(), original)
 
 
+    def test_variant_alternate_symbol_is_loaded_from_project_library(self):
+        """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25868"""
+        def symbol(name, value):
+            return f"""(symbol "{name}"
+              (property "Reference" "R" (at 0 0 0))
+              (property "Value" "{value}" (at 0 0 0))
+              (symbol "{name.split(':')[-1]}_1_1"
+                (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1"))))"""
+
+        source = self.root / "variant" / "source"
+        source.mkdir(parents=True)
+        # The library is beside the project, where a copy of the project cannot find it
+        (source / "sym-lib-table").write_text('(sym_lib_table (version 7) (lib (name "Lib") (type "KiCad")'
+                                              ' (uri "${KIPRJMOD}/../Lib.kicad_sym") (options "") (descr "")))')
+        (source.parent / "Lib.kicad_sym").write_text(
+            f'(kicad_symbol_lib (version 20260629) (generator "eeschema") {symbol("Alternate", "AltValue")})')
+
+        root_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        schematic = source / "variant.kicad_sch"
+        schematic.write_text(f"""(kicad_sch (version 20260722) (generator "eeschema") (uuid "{root_uuid}") (paper "A4")
+            (lib_symbols {symbol("Base:R", "BaseValue")})
+            (symbol (lib_id "Base:R") (at 50 50 0) (unit 1) (uuid "11111111-2222-3333-4444-555555555555")
+              (property "Reference" "R1" (at 0 0 0))
+              (property "Value" "BaseValue" (at 0 0 0))
+              (instances (project "variant" (path "/{root_uuid}" (reference "R1") (unit 1)
+                (variant (name "Alt") (symbol_override "Lib:Alternate"))))))
+            (sheet_instances (path "/" (page "1"))))""")
+        project = source / "variant.kicad_pro"
+        project.write_text(json.dumps({"schematic": {"variants": [{"name": "Alt"}]}}))
+
+        for kind, path in (("sch", schematic), ("project", project)):
+            with self.subTest(kind=kind):
+                output = self.root / f"variant-{kind}"
+                self.require_success(self.cli(kind, "downgrade", path, "--target", "9.0", "--variant", "Alt",
+                                              "--force", "--output", output))
+                exported = (output / schematic.name).read_text()
+                self.assertIn('(lib_id "Lib:Alternate")', exported)
+                self.assertIn('(property "Value" "AltValue"', exported[exported.index("(lib_id "):])
+
+
     def test_schematic_public_export_requires_output_even_with_force(self):
         source = self.source / "body_styles.kicad_sch"
         original = self.source_snapshot()
