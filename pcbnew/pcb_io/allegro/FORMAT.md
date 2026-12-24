@@ -569,6 +569,18 @@ Multiple classes can share the same list. The subclass byte indexes
 into this list for low-valued subclass codes. Each entry provides a
 layer name string.
 
+Each entry also has a word of property bits. Known for the ETCH list:
+
+* `0x100`: plane layer
+* `0x600`: unused pads are suppressed on this layer. Presumably one bit
+  is for pins and one for vias, but they have only been seen together.
+  The board with these bits (BeagleBone-AI) is also the only one with
+  bit `0x4000` in the header's `m_Unknown8`; its meaning is not known.
+
+Suppressed pads are missing from Allegro's extracted reports as well as
+from the artwork. Padstacks with fixed internal layers keep their pads
+(`AllowsUnusedPadSuppression()`).
+
 The map is indexed by class number and has 28 entries, covering
 class 0x00 up to class 0x1b. This appears to be a constant value.
 
