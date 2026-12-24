@@ -200,4 +200,58 @@ BOOST_FIXTURE_TEST_CASE( FpidChangeKeepsVariantBaseFootprintPlaced, UPDATER_FIXT
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26186
+// R1 uses a second footprint in a variant. Once that variant is removed no symbol asks for the
+// second footprint, so deleting unused footprints must remove it.
+BOOST_FIXTURE_TEST_CASE( RemovedVariantFootprintIsUnused, UPDATER_FIXTURE )
+{
+    const KIID     kiid;
+    const wxString r0603 = wxS( "TestLib:R_0603" );
+    const wxString r0805 = wxS( "TestLib:R_0805" );
+
+    auto update =
+            [&]( bool aWithVariant, bool aDeleteUnused )
+            {
+                COMPONENT* component = new COMPONENT( makeFpid( r0603 ), wxS( "R1" ), wxS( "R1" ), KIID_PATH(),
+                                                      std::vector<KIID>{ kiid } );
+
+                if( aWithVariant )
+                {
+                    COMPONENT_VARIANT variant( wxS( "Alt" ) );
+                    variant.m_fields[wxS( "Footprint" )] = r0805;
+                    component->AddVariant( variant );
+                }
+
+                NETLIST netlist;
+                netlist.AddComponent( component );
+
+                BOARD_NETLIST_UPDATER updater( &m_toolMgr, m_board.get() );
+                updater.SetWillDrag( false );
+                updater.SetLookupByTimestamp( true );
+                updater.SetReplaceFootprints( false );
+                updater.SetDeleteUnusedFootprints( aDeleteUnused );
+
+                BOOST_REQUIRE( updater.UpdateNetlist( netlist ) );
+            };
+
+    addBoardFootprint( wxS( "R1" ), r0805 )->SetPath( pathOf( kiid ) );
+    addBoardFootprint( wxS( "R1" ), r0603 )->SetPath( pathOf( kiid ) );
+
+    // A second footprint which no variant has put there is the user's
+    update( false, true );
+    BOOST_CHECK_EQUAL( m_board->Footprints().size(), 2 );
+
+    update( true, true );
+    BOOST_CHECK_EQUAL( m_board->Footprints().size(), 2 );
+
+    // An update which is not to delete footprints keeps it, and the next one still finds it
+    update( false, false );
+    BOOST_CHECK_EQUAL( m_board->Footprints().size(), 2 );
+
+    update( false, true );
+    BOOST_REQUIRE_EQUAL( m_board->Footprints().size(), 1 );
+    BOOST_CHECK( m_board->Footprints().front()->GetFPID() == makeFpid( r0603 ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
