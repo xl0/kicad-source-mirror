@@ -410,6 +410,17 @@ std::vector<wxString> SYMBOL_LIBRARY_ADAPTER::GetAvailableExtraFields( const wxS
 }
 
 
+std::vector<wxString> SYMBOL_LIBRARY_ADAPTER::GetDefaultExtraFields( const wxString& aNickname )
+{
+    std::vector<wxString> fields;
+
+    if( std::optional<LIB_DATA*> result = fetchIfLoaded( aNickname ) )
+        schplugin( *result )->GetDefaultSymbolFields( fields );
+
+    return fields;
+}
+
+
 bool SYMBOL_LIBRARY_ADAPTER::SupportsSubLibraries( const wxString& aNickname ) const
 {
     if( std::optional<const LIB_DATA*> result = fetchIfLoaded( aNickname ) )

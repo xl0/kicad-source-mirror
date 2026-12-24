@@ -155,7 +155,6 @@ public:
     void ResumeLoad() noexcept override { m_loadCancelled.store( false ); }
 
     void GetAvailableSymbolFields( std::vector<wxString>& aNames ) override;
-    void GetDefaultSymbolFields( std::vector<wxString>& aNames ) override;
 
     const wxString& GetError() const override { return m_error; }
 
