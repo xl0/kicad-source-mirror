@@ -24,6 +24,7 @@
 
 #include <pcbnew_utils/board_test_utils.h>
 #include <pcbnew_utils/board_file_utils.h>
+#include <qa_utils/file_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
 #include <pcbnew/pcb_io/easyedapro/pcb_io_easyedapro.h>
@@ -35,6 +36,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 
@@ -84,6 +86,41 @@ BOOST_AUTO_TEST_CASE( PolygonPadImport )
     // Check that primitives were added to the custom pads
     BOOST_CHECK( !pad9->GetPrimitives( PADSTACK::ALL_LAYERS ).empty() );
     BOOST_CHECK( !pad10->GetPrimitives( PADSTACK::ALL_LAYERS ).empty() );
+}
+
+
+/**
+ * Blank lines in a footprint file, such as one left by a trailing newline, must be ignored.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25817
+ */
+BOOST_AUTO_TEST_CASE( FootprintWithBlankLines )
+{
+    const std::string attr = R"(["ATTR","e1",0,"",3,null,null,"Footprint","TEST",0,0,"default",45,6,0,0,3,0,0,0,0,0])";
+    const std::string pad = R"(["PAD","e2",0,"",1,"1",0,0,0,null,["RECT",22,22],[],0,0,0,1,0,2,2,0,0,0])";
+
+    const std::map<std::string, std::string> cases = {
+        { "no blank lines", attr + "\n" + pad },
+        { "trailing newline", attr + "\n" + pad + "\n" },
+        { "trailing CRLF", attr + "\r\n" + pad + "\r\n" },
+        { "leading and inner blank lines", "\n" + attr + "\n\n" + pad },
+    };
+
+    KI_TEST::SCOPED_TEMP_DIR tempDir( wxS( "easyedapro_blank_lines" ) );
+    std::filesystem::path    path = tempDir.Path() / "test.efoo";
+
+    for( const auto& [name, content] : cases )
+    {
+        BOOST_TEST_CONTEXT( name )
+        {
+            std::ofstream( path, std::ios::binary ) << content;
+
+            std::unique_ptr<FOOTPRINT> fp;
+            BOOST_CHECK_NO_THROW( fp = plugin.FootprintLoad( path.string(), wxS( "TEST" ), false, nullptr ) );
+
+            BOOST_CHECK( fp && fp->Pads().size() == 1 );
+        }
+    }
 }
 
 
