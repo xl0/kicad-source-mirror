@@ -615,6 +615,8 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
 
     if( aResetFabricationAttrs )
     {
+        aNew->SetAttributes( aNew->GetAttributes() | ( aExisting->GetAttributes() & FP_JUST_ADDED ) );
+
         // We've replaced the existing footprint with the library one, so the fabrication attrs
         // are already reset.  Just set the aUpdated flag if appropriate.
         if( aNew->GetAttributes() != aExisting->GetAttributes() )
