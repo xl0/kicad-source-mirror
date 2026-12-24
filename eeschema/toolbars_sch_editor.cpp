@@ -449,7 +449,13 @@ bool SCH_EDIT_FRAME::ShowAddVariantDialog( wxWindow* aParent )
 
 void SCH_EDIT_FRAME::SetCurrentVariant( const wxString& aVariantName )
 {
+    const wxString previousVariant = Schematic().GetCurrentVariant();
+
     Schematic().SetCurrentVariant( aVariantName );
+
+    // Values, DNP and symbols depend on the variant
+    if( Schematic().GetCurrentVariant() != previousVariant && Schematic().GetErcState() == RC_RUN_STATE::CURRENT )
+        Schematic().SetErcState( RC_RUN_STATE::OUTDATED );
 
     if( m_currentVariantCtrl )
         selectCurrentVariant();

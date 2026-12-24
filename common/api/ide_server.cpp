@@ -741,30 +741,22 @@ json IDE_SERVER::diagnostics( const wxString& aPath )
 {
     json files = json::array();
 
+    const auto wanted = [&]( const wxString& aFilePath )
+    {
+        return aPath.IsEmpty() || wxFileName( aPath ).SameAs( wxFileName( aFilePath ) );
+    };
+
     for( const SOURCE_STATE& state : m_sources )
     {
-        for( IDE_DIAGNOSTICS& file : state.source->IdeDiagnostics() )
+        for( IDE_DIAGNOSTICS& file : state.source->IdeDiagnostics( wanted, MAX_DIAGNOSTICS ) )
         {
-            if( !aPath.IsEmpty() && !wxFileName( aPath ).SameAs( wxFileName( file.filePath ) ) )
-                continue;
-
             // There is no line in the file to point to: the document may not even be saved
             const json range = { { "start", { { "line", 0 }, { "character", 0 } } },
                                  { "end", { { "line", 0 }, { "character", 0 } } } };
 
-            std::stable_sort( file.entries.begin(), file.entries.end(),
-                              []( const IDE_DIAGNOSTICS::ENTRY& a, const IDE_DIAGNOSTICS::ENTRY& b )
-                              {
-                                  return a.severity == wxS( "Error" ) && b.severity != wxS( "Error" );
-                              } );
-
-            const size_t count = file.entries.size();
-
-            if( count > MAX_DIAGNOSTICS )
+            if( file.omitted )
             {
-                file.entries.resize( MAX_DIAGNOSTICS );
-                file.entries.push_back( { wxString::Format( wxS( "... and %zu more violations" ),
-                                                            count - MAX_DIAGNOSTICS ),
+                file.entries.push_back( { wxString::Format( wxS( "... and %zu more violations" ), file.omitted ),
                                           wxS( "Info" ), wxS( "truncated" ) } );
             }
 

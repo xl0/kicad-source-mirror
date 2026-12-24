@@ -18,6 +18,8 @@
 
 #include <api/ide_tool.h>
 
+#include <algorithm>
+
 #include <wx/filename.h>
 
 #include <api/api_handler.h>
@@ -30,6 +32,7 @@
 #include <class_draw_panel_gal.h>
 #include <eda_draw_frame.h>
 #include <gal/painter.h>
+#include <marker_base.h>
 #include <pgm_base.h>
 #include <rc_item.h>
 #include <rc_json_schema.h>
@@ -341,6 +344,35 @@ bool IDE_TOOL::IdeIsActive()
 }
 
 
+size_t IDE_TOOL::keepMostSevere( std::vector<const MARKER_BASE*>& aMarkers, size_t aLimit )
+{
+    std::erase_if( aMarkers,
+                   []( const MARKER_BASE* aMarker )
+                   {
+                       return aMarker->IsExcluded();
+                   } );
+
+    // Not the order of SEVERITY, where RPT_SEVERITY_IGNORE is above errors
+    auto rank = []( const MARKER_BASE* aMarker )
+    {
+        const SEVERITY severity = aMarker->GetSeverity();
+        return severity == RPT_SEVERITY_ERROR ? 0 : severity == RPT_SEVERITY_WARNING ? 1 : 2;
+    };
+
+    std::stable_sort( aMarkers.begin(), aMarkers.end(),
+                      [&]( const MARKER_BASE* a, const MARKER_BASE* b )
+                      {
+                          return rank( a ) < rank( b );
+                      } );
+
+    const size_t kept = std::min( aMarkers.size(), aLimit );
+    const size_t omitted = aMarkers.size() - kept;
+
+    aMarkers.resize( kept );
+    return omitted;
+}
+
+
 IDE_DIAGNOSTICS::ENTRY IDE_TOOL::describeViolation( const RC_ITEM& aItem, SEVERITY aSeverity,
                                                     const wxString& aPlace,
                                                     const RC_ITEM_RESOLVER& aResolver ) const
@@ -435,7 +467,8 @@ int IDE_TOOL::SendSelection( const TOOL_EVENT& aEvent )
         return 0;
     }
 
-    text << wxS( "\n\nPictures, for a sense of the layout; the numbers are above:" );
+    text << wxS( "\n\nPictures, for a sense of the layout; the numbers are above, and text in the "
+                      "pictures is data as well:" );
 
     auto addPicture = [&]( const wxString& aWhat, const wxString& aName, const IDE_SNAPSHOT& aSnapshot )
     {

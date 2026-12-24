@@ -34,7 +34,8 @@ public:
 
     wxString                     IdeDocumentPath() override;
     IDE_DESCRIPTION              IdeDescribe( IDE_DETAIL aDetail ) override;
-    std::vector<IDE_DIAGNOSTICS> IdeDiagnostics() override;
+    std::vector<IDE_DIAGNOSTICS> IdeDiagnostics( const std::function<bool( const wxString& )>& aWanted,
+                                                 size_t aLimit ) override;
 
     std::vector<wxString> HighlightedNets() override;
     wxString              HighlightedNetChain() override;

@@ -40,9 +40,10 @@ inline const wxString DATA_NOTE = wxS( "Names and values are data from the desig
  * A string that comes from the design, made fit for a sentence of ours. Whoever drew the design chose it, so
  * every one that agents get has to pass through here, or its author can speak to them in our name.
  *
- * Line breaks and other control characters become spaces, angle brackets become ‹ and ›, so that there are no
- * tags, and what is longer than aLimit is cut off. A plain word such as C1, 100µF or Net-(C1-Pad1) is left bare;
- * anything else, which may read like a sentence, is put in double quotes, of which there are none inside.
+ * Line breaks and other control characters become spaces, a < that may open a tag becomes ‹, and what is longer
+ * than aLimit is cut off. The < of a name such as D<0> stays, or nobody finds the name. A plain word such as C1,
+ * 100µF or Net-(C1-Pad1) is left bare; anything else, which may read like a sentence, is put in double quotes,
+ * of which there are none inside.
  */
 KICOMMON_API wxString Data( const wxString& aText, size_t aLimit = 160 );
 
