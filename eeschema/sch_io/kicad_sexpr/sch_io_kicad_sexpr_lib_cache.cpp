@@ -107,7 +107,16 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Load()
 
         SCH_IO_KICAD_SEXPR_PARSER parser( &reader, m_progressReporter );
 
-        parser.ParseLib( m_symbols );
+        try
+        {
+            parser.ParseLib( m_symbols );
+        }
+        catch( const IO_ERROR& )
+        {
+            // The cache stays, with the symbols read so far: a save would cut the file down to them
+            SetParseError( true );
+            throw;
+        }
 
         SetFileFormatVersionAtLoad( parser.GetParsedRequiredVersion() );
         updateParentSymbolLinks();
