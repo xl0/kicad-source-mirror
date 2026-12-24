@@ -631,8 +631,8 @@ bool PROPERTIES_PANEL::extractValueAndWritability( const SELECTION& aSelection, 
 
         if( getItemValue( item, property, value ) )
         {
-            // Null value indicates different property values between items
-            if( !different && ( property->IsIndeterminate( item ) || ( !aValue.IsNull() && value != aValue ) ) )
+            // Null value indicates different property values between items, or between the sheets of one item
+            if( !different && ( property->IsIndeterminate( item ) || value.IsNull() || ( !aValue.IsNull() && value != aValue ) ) )
             {
                 different = true;
                 aValue.MakeNull();

@@ -1444,6 +1444,29 @@ SCH_ITEM* SCH_SHEET_LIST::ResolveItem( const KIID& aID, SCH_SHEET_PATH* aPathOut
 }
 
 
+std::vector<std::pair<SCH_ITEM*, SCH_SHEET_PATH>>
+SCH_SHEET_LIST::ResolveItems( const std::map<KIID_PATH, std::set<KIID>>& aItems ) const
+{
+    std::vector<std::pair<SCH_ITEM*, SCH_SHEET_PATH>> found;
+
+    for( const SCH_SHEET_PATH& sheet : *this )
+    {
+        auto it = aItems.find( sheet.Path() );
+
+        if( it == aItems.end() || !sheet.LastScreen() )
+            continue;
+
+        for( SCH_ITEM* item : sheet.LastScreen()->Items() )
+        {
+            if( it->second.contains( item->m_Uuid ) )
+                found.emplace_back( item, sheet );
+        }
+    }
+
+    return found;
+}
+
+
 SCH_ITEM* SCH_SHEET_PATH::ResolveItem( const KIID& aID ) const
 {
     if( !LastScreen() )

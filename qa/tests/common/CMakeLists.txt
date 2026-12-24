@@ -102,6 +102,7 @@ set( QA_COMMON_SRCS
     test_lib_id.cpp
     test_lib_tree_model_adapter.cpp
     test_layer_range.cpp
+    test_issue24840_search_pane_highlight.cpp
     test_lset.cpp
     test_markup_parser.cpp
     test_notifications_manager.cpp
