@@ -797,11 +797,29 @@ HANDLER_RESULT<GetItemsResponse> API_HANDLER_PCB::handleGetItems( const HANDLER_
 }
 
 
+std::optional<ApiResponseStatus> API_HANDLER_PCB::checkForLayerChange()
+{
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return busy;
+
+    if( m_commits.empty() )
+        return std::nullopt;
+
+    ApiResponseStatus error;
+    error.set_status( ApiStatusCode::AS_BUSY );
+    error.set_error_message( "cannot change the board's layers while a commit is open" );
+    return error;
+}
+
+
 HANDLER_RESULT<BoardEnabledLayersResponse> API_HANDLER_PCB::handleSetBoardEnabledLayers(
         const HANDLER_CONTEXT<SetBoardEnabledLayers>& aCtx )
 {
     if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() ); !documentValidation )
         return tl::unexpected( documentValidation.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForLayerChange() )
+        return tl::unexpected( *busy );
 
     if( aCtx.Request.copper_layer_count() < 2 || aCtx.Request.copper_layer_count() % 2 != 0 )
     {
@@ -893,18 +911,8 @@ API_HANDLER_PCB::handleUpdateBoardStackup( const HANDLER_CONTEXT<UpdateBoardStac
     if( auto document = validateDocument( aCtx.Request.board() ); !document )
         return tl::unexpected( document.error() );
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForLayerChange() )
         return tl::unexpected( *busy );
-
-    // Removing a layer while a change is open would leave the staged change
-    // in an invalid state, so refuse to update the stackup in that case
-    if( !m_commits.empty() )
-    {
-        ApiResponseStatus error;
-        error.set_status( ApiStatusCode::AS_BUSY );
-        error.set_error_message( "Cannot update the stackup while a change is open" );
-        return tl::unexpected( error );
-    }
 
     // The proposed stackup stays in a separate object until it is validated
     BOARD_STACKUP newStackup;
@@ -1300,6 +1308,9 @@ HANDLER_RESULT<BoardDesignRulesResponse> API_HANDLER_PCB::handleSetBoardDesignRu
     if( !documentValidation )
         return tl::unexpected( documentValidation.error() );
 
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
     BOARD_DESIGN_SETTINGS newSettings( board()->GetDesignSettings() );
     const kiapi::board::BoardDesignRules& rules = aCtx.Request.rules();
 
@@ -1596,6 +1607,9 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
 
     if( !documentValidation )
         return tl::unexpected( documentValidation.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
 
     wxString rulesPath = board()->GetDesignRulesPath();
 

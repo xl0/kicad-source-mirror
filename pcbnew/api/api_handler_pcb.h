@@ -283,6 +283,10 @@ private:
 
     /// Zones were filled around edits of a commit still open then: its revert leaves them stale
     bool m_filledInCommit = false;
+
+    /// @return an error if the board cannot lose a layer now: that frees items, which a dialog or an open
+    ///         commit may point to
+    std::optional<ApiResponseStatus> checkForLayerChange();
 };
 
 #endif //KICAD_API_HANDLER_PCB_H
