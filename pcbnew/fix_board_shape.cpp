@@ -96,6 +96,32 @@ static PCB_SHAPE* findNext( PCB_SHAPE* aShape, const VECTOR2I& aPoint, const KDT
     if( distances[0] == std::numeric_limits<double>::max() )
         return nullptr;
 
+    // True if a third shape is closer to an end point than aShape. That end point is to be left alone, as moving
+    // it would open the corner between those two shapes.
+    auto hasCloserPartner = [&]( uint32_t aIndex, double aDistSq )
+    {
+        const auto& [point, owner] = adaptor.endpoints[aIndex];
+        const VECTOR2I& otherEnd = adaptor.endpoints[aIndex ^ 1].first; // start and end are stored in pairs
+        const double    end_pt[2] = { static_cast<double>( point.x ), static_cast<double>( point.y ) };
+
+        std::vector<nanoflann::ResultItem<uint32_t, double>> matches;
+        kdTree.radiusSearch( end_pt, aDistSq, matches );
+
+        for( const auto& [index, distSq] : matches )
+        {
+            const auto& [partnerPoint, partner] = adaptor.endpoints[index];
+
+            // The next shape after a short one is near both of its ends, but belongs to the other
+            if( partner != aShape && partner != owner
+                && distSq <= ( partnerPoint - otherEnd ).SquaredEuclideanNorm() )
+            {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
     // Find the closest valid candidate
     PCB_SHAPE* closest_graphic = nullptr;
     double closest_dist_sq = aChainingEpsilon * aChainingEpsilon;
@@ -113,7 +139,7 @@ static PCB_SHAPE* findNext( PCB_SHAPE* aShape, const VECTOR2I& aPoint, const KDT
         if( candidate->GetFlags() & SKIP_STRUCT )
             continue;
 
-        if( distances[i] < closest_dist_sq )
+        if( distances[i] < closest_dist_sq && !hasCloserPartner( indices[i], distances[i] ) )
         {
             closest_dist_sq = distances[i];
             closest_graphic = candidate;
