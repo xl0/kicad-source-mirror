@@ -956,6 +956,13 @@ void PANEL_JOBSET::EnsureFramesOpenForJobs( const std::vector<JOBSET_JOB>& aJobs
         // A parity check reads its netlist out of the schematic editor
         if( JOB_PCB_DRC* drcJob = dynamic_cast<JOB_PCB_DRC*>( job.m_job.get() ) )
             needSch |= drcJob->m_parity;
+
+        if( std::optional<KIWAY::FACE_T> titleBlockFace =
+                    JOBS_RUNNER::GetTitleBlockFace( *job.m_job, &m_frame->Kiway().Prj() ) )
+        {
+            needPcb |= ( *titleBlockFace == KIWAY::FACE_PCB );
+            needSch |= ( *titleBlockFace == KIWAY::FACE_SCH );
+        }
     }
 
     if( needPcb )

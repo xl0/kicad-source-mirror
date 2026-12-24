@@ -358,6 +358,7 @@ static int pcbnewMergeExport( int aKind, const wxString& aAncestor, const wxStri
 static int pcbnewOpenDiffDialogExport( int aKind, const wxString& aFileA, const wxString& aFileB,
                                        const wxString& aLabelA, const wxString& aLabelB,
                                        wxWindow* aParent, REPORTER* aReporter );
+static std::optional<TITLE_BLOCK> pcbnewProjectTitleBlockExport( REPORTER* aReporter );
 static KICAD_DIFF::DIFF_CANVAS_CONTEXT*
 pcbnewAttachDiffCanvasesExport( int aKind, const wxString& aFileA, const wxString& aFileB, WIDGET_DIFF_CANVAS* aBefore,
                                 WIDGET_DIFF_CANVAS* aAfter, KICAD_DIFF::DOCUMENT_DIFF* aDiff, REPORTER* aReporter );
@@ -700,6 +701,9 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
         case KIFACE_ATTACH_DIFF_CANVASES:
             return KifaceServiceAddress<KIFACE_ATTACH_DIFF_CANVASES_SERVICE>( &pcbnewAttachDiffCanvasesExport );
 
+        case KIFACE_PROJECT_TITLE_BLOCK:
+            return KifaceServiceAddress<KIFACE_PROJECT_TITLE_BLOCK_SERVICE>( &pcbnewProjectTitleBlockExport );
+
         case KIFACE_COLLECT_PLACED_PARTS:
             return KifaceServiceAddress<KIFACE_COLLECT_PLACED_PARTS_SERVICE>( &PcbCollectPlacedParts );
 
@@ -787,6 +791,12 @@ int pcbnewOpenDiffDialogExport( int aKind, const wxString& aFileA, const wxStrin
 {
     return kiface.JobHandler()->OpenDiffDialog( static_cast<KICAD_DIFF::DOC_KIND>( aKind ), aFileA,
                                                 aFileB, aLabelA, aLabelB, aParent, aReporter );
+}
+
+
+std::optional<TITLE_BLOCK> pcbnewProjectTitleBlockExport( REPORTER* aReporter )
+{
+    return kiface.JobHandler()->GetProjectTitleBlock( aReporter );
 }
 
 

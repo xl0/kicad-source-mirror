@@ -1,0 +1,45 @@
+{
+  "jobs": [
+    {
+      "description": "",
+      "id": "2c0f7f0e-52b7-4f1c-9b53-0a3f8f1c6a01",
+      "settings": {
+        "command": "echo rev=${REVISION} title=${TITLE} name=${PROJECTNAME}",
+        "output_filename": "log_${REVISION}.txt",
+        "record_output": true
+      },
+      "type": "special_execute"
+    },
+    {
+      "description": "",
+      "id": "2c0f7f0e-52b7-4f1c-9b53-0a3f8f1c6a02",
+      "settings": {
+        "dest": "copy_${REVISION}",
+        "source": "notes_${REVISION}.txt",
+        "zero_copies_error": true
+      },
+      "type": "special_copyfiles"
+    },
+    {
+      "description": "",
+      "id": "2c0f7f0e-52b7-4f1c-9b53-0a3f8f1c6a03",
+      "settings": {
+        "output_filename": "archive_${REVISION}.zip"
+      },
+      "type": "special_archive"
+    }
+  ],
+  "meta": {
+    "version": 1
+  },
+  "outputs": [
+    {
+      "description": "Out folder",
+      "id": "2c0f7f0e-52b7-4f1c-9b53-0a3f8f1c6a04",
+      "settings": {
+        "output_path": "out/"
+      },
+      "type": "folder"
+    }
+  ]
+}

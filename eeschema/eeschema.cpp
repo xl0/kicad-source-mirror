@@ -113,6 +113,7 @@ static int eeschemaMergeExport( int aKind, const wxString& aAncestor, const wxSt
 static int eeschemaOpenDiffDialogExport( int aKind, const wxString& aFileA, const wxString& aFileB,
                                          const wxString& aLabelA, const wxString& aLabelB,
                                          wxWindow* aParent, REPORTER* aReporter );
+static std::optional<TITLE_BLOCK> eeschemaProjectTitleBlockExport( REPORTER* aReporter );
 static KICAD_DIFF::DIFF_CANVAS_CONTEXT*
 eeschemaAttachDiffCanvasesExport( int aKind, const wxString& aFileA, const wxString& aFileB,
                                   WIDGET_DIFF_CANVAS* aBefore, WIDGET_DIFF_CANVAS* aAfter,
@@ -702,6 +703,9 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
             return KifaceServiceAddress<KIFACE_DIFF_SYMBOL_LIBRARY_TEXT_SERVICE>(
                     &KICAD_DIFF::SYM_LIB_DIFFER::DiffLibraryText );
 
+        case KIFACE_PROJECT_TITLE_BLOCK:
+            return KifaceServiceAddress<KIFACE_PROJECT_TITLE_BLOCK_SERVICE>( &eeschemaProjectTitleBlockExport );
+
         case KIFACE_COLLECT_PLACED_PARTS:
             return KifaceServiceAddress<KIFACE_COLLECT_PLACED_PARTS_SERVICE>( &SchCollectPlacedParts );
 
@@ -793,6 +797,12 @@ int eeschemaOpenDiffDialogExport( int aKind, const wxString& aFileA, const wxStr
 {
     return kiface.JobHandler()->OpenDiffDialog( static_cast<KICAD_DIFF::DOC_KIND>( aKind ), aFileA,
                                                 aFileB, aLabelA, aLabelB, aParent, aReporter );
+}
+
+
+std::optional<TITLE_BLOCK> eeschemaProjectTitleBlockExport( REPORTER* aReporter )
+{
+    return kiface.JobHandler()->GetProjectTitleBlock( aReporter );
 }
 
 

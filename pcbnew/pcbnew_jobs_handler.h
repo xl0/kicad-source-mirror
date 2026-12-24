@@ -24,6 +24,8 @@
 #include <jobs/job_dispatcher.h>
 #include <pcb_plot_params.h>
 #include <diff_merge/diff_doc_kind.h>
+#include <optional>
+#include <title_block.h>
 
 class KIWAY;
 class BOARD;
@@ -91,6 +93,9 @@ public:
     int OpenDiffDialog( KICAD_DIFF::DOC_KIND aKind, const wxString& aFileA, const wxString& aFileB,
                         const wxString& aLabelA, const wxString& aLabelB, wxWindow* aParent,
                         REPORTER* aReporter );
+
+    /// The title block jobs of the open project resolve their text variables with
+    std::optional<TITLE_BLOCK> GetProjectTitleBlock( REPORTER* aReporter );
 
     /// Diff two boards for a window outside the kiface, drawing the first on aBefore and the
     /// second on aAfter. The result keeps both loaded while the canvases show them.
