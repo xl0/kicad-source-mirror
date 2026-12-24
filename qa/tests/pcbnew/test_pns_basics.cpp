@@ -2719,3 +2719,54 @@ BOOST_FIXTURE_TEST_CASE( PNSNearestObstacleTieIgnoresAddresses, PNS_TEST_FIXTURE
         }
     }
 }
+
+
+/**
+ * A via that touches several items has to end up in the same place whichever of them is found first.
+ */
+BOOST_FIXTURE_TEST_CASE( PNSViaPushoutIgnoresOrder, PNS_TEST_FIXTURE )
+{
+    PNS::NET_HANDLE net = reinterpret_cast<PNS::NET_HANDLE>( 1 );
+    PNS::NET_HANDLE obstacleNet = reinterpret_cast<PNS::NET_HANDLE>( 2 );
+
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    m_router->LoadSettings( &settings );
+
+    // The way out of one leads along the other, so that the order matters
+    const SEG upright( VECTOR2I( 350000, -3000000 ), VECTOR2I( 350000, 3000000 ) );
+    const SEG slanted( VECTOR2I( -3000000, -2400000 ), VECTOR2I( 3000000, 3300000 ) );
+
+    std::vector<VECTOR2I> forces;
+
+    for( bool swapAddresses : { false, true } )
+    {
+        for( bool swapOrder : { false, true } )
+        {
+            std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+            PNS::SEGMENT* tracks[2] = { makeTestTrack( upright.A, upright.B, obstacleNet ),
+                                        makeTestTrack( upright.A, upright.B, obstacleNet ) };
+
+            std::sort( std::begin( tracks ), std::end( tracks ), std::less<PNS::SEGMENT*>() );
+            tracks[swapAddresses ? 0 : 1]->SetEnds( slanted.A, slanted.B );
+
+            if( swapOrder )
+                std::swap( tracks[0], tracks[1] );
+
+            for( PNS::SEGMENT* track : tracks )
+            {
+                track->SetWidth( 200000 );
+                world->AddRaw( track );
+            }
+
+            PNS::VIA via( VECTOR2I( 0, 0 ), PNS_LAYER_RANGE( F_Cu, B_Cu ), 600000, 300000, net );
+            VECTOR2I force;
+
+            BOOST_REQUIRE( via.PushoutForce( world.get(), VECTOR2I( -1000000, 0 ), force, PNS::ITEM::ANY_T, 50 ) );
+            BOOST_CHECK( force != VECTOR2I( 0, 0 ) );
+            forces.push_back( force );
+        }
+    }
+
+    for( const VECTOR2I& force : forces )
+        BOOST_CHECK_EQUAL( force, forces.front() );
+}
