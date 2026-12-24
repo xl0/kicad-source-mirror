@@ -27,12 +27,13 @@ def _end(target, out):
 
 
 def route(board, start, end=None, *, net=None, start_layer=None, layers=(), width=None, via=None, mode=SHOVE,
-          waypoints=(), vias=True, rip_up=False):
+          waypoints=(), vias=True, rip_up=False, max_seconds=None):
     """Lay one connection; pb.RouteConnectionResponse says how it went, its `status` is RTS_OK if it is there.
 
     start, end: see _end; without an end, to whatever is left of the net. Sizes in nm, via is (diameter, drill).
     waypoints: Vector2, or (Vector2, layer to change to there).
-    rip_up: connections of others may be taken up and laid elsewhere if there is no room; those are in ripped_up."""
+    rip_up: connections of others may be taken up and laid elsewhere if there is no room; those are in ripped_up.
+    max_seconds: then it is given up, after 20 by default."""
     command = pb.RouteConnection(mode=mode, no_vias=not vias, rip_up=rip_up, layers=layers, start_layer=start_layer or 0)
     command.header.document.CopyFrom(board.document)
     _end(start, command.start)
@@ -40,6 +41,8 @@ def route(board, start, end=None, *, net=None, start_layer=None, layers=(), widt
         _end(end, command.end)
     if net:
         command.net.name = net
+    if max_seconds:
+        command.max_seconds = max_seconds
     if width:
         command.track_width.value_nm = width
     if via:

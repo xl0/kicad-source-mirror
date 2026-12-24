@@ -312,6 +312,14 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
     connection.vias = !request.no_vias();
     connection.ripUp = request.rip_up();
 
+    if( request.has_max_seconds() )
+    {
+        connection.maxSeconds = request.max_seconds();
+
+        if( !( connection.maxSeconds > 0 && connection.maxSeconds <= 3600 ) )
+            error = "max_seconds is from 0 to 3600";
+    }
+
     if( !error.empty() )
         return tl::unexpected( badRequest( error ) );
 
@@ -451,6 +459,7 @@ HANDLER_RESULT<ShortenTracksResponse> API_HANDLER_PCB::handleShortenTracks( cons
 
     response.mutable_length()->set_value_nm( KiROUND( result->length ) );
     response.set_via_count( result->vias );
+    response.set_message( result->message.ToUTF8() );
 
     if( !m_activeClients.count( aCtx.ClientName ) )
         pushCurrentCommit( aCtx.ClientName, _( "Shortened tracks via API" ) );

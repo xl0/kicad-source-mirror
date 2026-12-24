@@ -267,6 +267,10 @@ public:
     void SetFailureReason( const wxString& aReason ) { m_failureReason = aReason; }
     const wxString& FailureReason() const { return m_failureReason; }
 
+    /// An algorithm was cut short by the clock, so that its result depends on the speed and load of the machine.
+    void SetTimedOut() { m_timedOut = true; }
+    bool TimedOut() const { return m_timedOut; }
+
     PLACEMENT_ALGO* Placer() { return m_placer.get(); }
 
     ROUTER_IFACE* GetInterface() const { return m_iface; }
@@ -334,6 +338,7 @@ private:
 
     wxString          m_toolStatusbarName;
     wxString          m_failureReason;
+    bool              m_timedOut = false;
 
     CLUSTER_OVERFLOW_SET m_clusterOverflowCache;
 };

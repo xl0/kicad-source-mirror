@@ -1924,6 +1924,10 @@ SHOVE::SHOVE_STATUS SHOVE::shoveMainLoop()
         {
             PNS_DBG( Dbg(), Message, wxString::Format( "Fail [time limit expired: %d iter %d iter limit %d",
                                                timeLimit.Expired()?1:0, m_iter, iterLimit ) );
+
+            if( timeLimit.Expired() )
+                Router()->SetTimedOut();
+
             st = SH_INCOMPLETE;
             break;
         }

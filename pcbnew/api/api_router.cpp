@@ -404,6 +404,22 @@ void API_ROUTER::addRemark( const wxString& aRemark, RESULT& aResult )
 }
 
 
+bool API_ROUTER::isLate()
+{
+    m_wasLate |= m_deadline && std::chrono::steady_clock::now() > *m_deadline;
+    return m_wasLate;
+}
+
+
+wxString API_ROUTER::timeRemark() const
+{
+    if( !m_wasLate && !m_router->TimedOut() )
+        return wxString();
+
+    return _( "A time limit was reached on the way; with less load on the machine the result may differ." );
+}
+
+
 wxString API_ROUTER::fillsRemark() const
 {
     const bool unfilled = std::ranges::any_of( m_board->Zones(),
@@ -1321,6 +1337,9 @@ std::optional<API_ROUTER::CHANGES> API_ROUTER::follow( const std::vector<ROUTE_S
 
             for( size_t k = i; k < last && aLead != LEAD::ENDS; ++k )
             {
+                if( isLate() )
+                    return fail( aPath[k].pos );
+
                 m_router->Move( aPath[k].pos, nullptr );
 
                 if( aLead == LEAD::PINNED )
@@ -1357,6 +1376,9 @@ std::optional<API_ROUTER::CHANGES> API_ROUTER::follow( const std::vector<ROUTE_S
 
         if( via )
             m_router->ToggleViaPlacement();
+
+        if( isLate() )
+            return fail( target );
 
         m_router->Move( target, endItem );
 
@@ -1770,7 +1792,7 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
                 return success;
             }
 
-            if( blocked->status == RTS_START_BLOCKED || m_followed >= giveUp )
+            if( blocked->status == RTS_START_BLOCKED || m_followed >= giveUp || isLate() )
                 return *blocked;
 
             settled = wanted;
@@ -1798,6 +1820,9 @@ std::set<NETINFO_ITEM*> API_ROUTER::suspects( PNS::NODE* aNode )
 
 tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& aConnection )
 {
+    m_deadline = std::chrono::steady_clock::now()
+                 + std::chrono::milliseconds( static_cast<int64_t>( aConnection.maxSeconds * 1000 ) );
+
     if( std::optional<wxString> error = syncWorld() )
         return tl::unexpected( *error );
 
@@ -1844,6 +1869,16 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
     const int        vias = before.ViaCount();
     RESULT           result = lay( *plan, aConnection.waypoints, aConnection.vias );
 
+    auto refuse =
+            [&]( RESULT aResult )
+            {
+                if( m_wasLate )
+                    addRemark( wxString::Format( _( "Given up after %g seconds." ), aConnection.maxSeconds ), aResult );
+
+                addRemark( timeRemark(), aResult );
+                return aResult;
+            };
+
     if( result.status != RTS_OK && aConnection.ripUp )
     {
         const RESULT refused = result;
@@ -1854,11 +1889,11 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
             result = lay( *plan, aConnection.waypoints, aConnection.vias );
 
         if( result.status != RTS_OK || !layRipped() )
-            return refused;
+            return refuse( refused );
     }
 
     if( result.status != RTS_OK )
-        return result;
+        return refuse( result );
 
     const NET_COPPER after( m_router->GetWorld(), net );
 
@@ -1874,6 +1909,7 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
     }
 
     addRemark( fillsRemark(), result );
+    addRemark( timeRemark(), result );
 
     m_iface->Stage( *m_commit, result );
     return result;
@@ -2120,6 +2156,7 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Drag( const std::vector<B
 
     addRemark( remarksOn( result.updated ), result );
     addRemark( fillsRemark(), result );
+    addRemark( timeRemark(), result );
 
     return result;
 }
