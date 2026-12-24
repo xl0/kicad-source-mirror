@@ -41,6 +41,7 @@
 #include <sch_symbol.h>
 #include <settings/settings_manager.h>
 
+#include <fstream>
 #include <map>
 #include <optional>
 #include <set>
@@ -74,6 +75,13 @@ struct ALTIUM_SCH_IMPORT_FIXTURE
     {
         return wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir()
                                    + "/plugins/altium/issue24861/" )
+               + aName;
+    }
+
+    wxString issue24895DataFile( const wxString& aName ) const
+    {
+        return wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir()
+                                   + "/plugins/altium/issue24895/" )
                + aName;
     }
 
@@ -286,6 +294,81 @@ BOOST_AUTO_TEST_CASE( Issue24861_RepeatedSchematicChannels )
 
             if( !symbol->GetRef( &sheetPath ).StartsWith( wxT( "#" ) ) )
                 BOOST_CHECK( !symbol->GetBaseRef( &sheetPath ).Contains( wxT( "_CH" ) ) );
+        }
+    }
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24895
+// The parts of repeated channels are named by the project's channel designator format, unless its
+// annotation file names them otherwise
+BOOST_AUTO_TEST_CASE( Issue24895_ChannelDesignatorFormat )
+{
+    struct CASE
+    {
+        std::string           format;
+        std::string           annotation;
+        wxString              sheet;
+        std::vector<wxString> resistors; // in the order of the sheets' names
+    };
+
+    const wxString flat = issue24861DataFile( wxT( "Repeated_Schematic.SchDoc" ) );
+
+    // BANK1 and BANK2 repeat a sheet with IN1 and IN2, which repeat the same file as OUT1 and OUT2
+    const wxString nested = issue24895DataFile( wxT( "Nested.SchDoc" ) );
+
+    // The parts of CH2 share no suffix, so it falls back to the format
+    const std::string annotation = "[DesignatorManager]\n"
+                                   "LogicalDesignator0=R1\nChannelName0=CH1\nPhysicalDesignator0=R1_X1\n"
+                                   "LogicalDesignator1=R1\nChannelName1=CH2\nPhysicalDesignator1=R1_X2\n"
+                                   "LogicalDesignator2=LED1\nChannelName2=CH2\nPhysicalDesignator2=LED9\n";
+
+    const std::vector<CASE> cases = {
+        { "$Component$ChannelAlpha", "", flat, { "R1A", "R1B", "R1C" } },
+        { "$Component_$ChannelPrefix$ChannelAlpha", "", flat, { "R1_CH1A", "R1_CH2B", "R1_CH3C" } },
+        { "$RoomName_$Component", "", flat, { "R1_CH1", "R1_CH2", "R1_CH3" } },
+        { "$Component_$ChannelIndex", annotation, flat, { "R1_X1", "R1_2", "R1_3" } },
+        { "$Component$ChannelAlpha", "", nested, { "R1AC", "R1AD", "R1BC", "R1BD", "R1A", "R1B" } },
+    };
+
+    for( const CASE& test : cases )
+    {
+        BOOST_TEST_CONTEXT( test.format << " " << test.sheet )
+        {
+            KI_TEST::SCOPED_TEMP_DIR directory( "altium-channels" );
+
+            std::ofstream( directory.Path() / "Test.PrjPcb" )
+                    << "[Design]\nChannelDesignatorFormatString=" << test.format << "\n";
+            std::ofstream( directory.Path() / "Test.Annotation" ) << test.annotation;
+
+            std::map<std::string, UTF8> properties;
+            properties.emplace( "project_file", UTF8( directory.PathStr() + wxT( "/Test.PrjPcb" ) ) );
+            properties.emplace( "sch0", UTF8( test.sheet ) );
+
+            SCH_IO_ALTIUM plugin;
+            m_schematic.Reset();
+            BOOST_REQUIRE( plugin.LoadSchematicFile( wxEmptyString, &m_schematic, nullptr, &properties ) );
+
+            std::map<wxString, wxString> resistorsBySheet;
+
+            for( const SCH_SHEET_PATH& sheetPath : m_schematic.Hierarchy() )
+            {
+                for( SCH_ITEM* item : sheetPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+                {
+                    wxString ref = static_cast<SCH_SYMBOL*>( item )->GetRef( &sheetPath );
+
+                    if( ref.StartsWith( wxT( "R" ) ) )
+                        resistorsBySheet[sheetPath.PathHumanReadable()] = ref;
+                }
+            }
+
+            std::vector<wxString> resistors;
+
+            for( const auto& [path, ref] : resistorsBySheet )
+                resistors.push_back( ref );
+
+            BOOST_CHECK_EQUAL_COLLECTIONS( resistors.begin(), resistors.end(), test.resistors.begin(),
+                                           test.resistors.end() );
         }
     }
 }

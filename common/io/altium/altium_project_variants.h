@@ -125,6 +125,27 @@ ALTIUM_NET_SCOPE ParseAltiumNetIdentifierScope( const wxString& aPrjPcbPath );
 
 
 /**
+ * Read what the project's Channel Designator Format option puts after the designators of repeated
+ * channels, as $ChannelAlpha of $Component$ChannelAlpha.
+ *
+ * Altium's default, _$RoomName, also stands in for formats which are not just a suffix.
+ *
+ * @param aPrjPcbPath Full path to the .PrjPcb file.
+ */
+wxString ParseAltiumChannelSuffixFormat( const wxString& aPrjPcbPath );
+
+
+/**
+ * Read what the .Annotation file next to a project appends to the designators of each channel.
+ * These designators are final: the channel designator format does not apply to them.
+ *
+ * @param aPrjPcbPath Full path to the .PrjPcb file.
+ * @return Map of channel name to suffix, empty if the channel's components do not share one.
+ */
+std::map<wxString, wxString> ParseAltiumAnnotatedChannelSuffixes( const wxString& aPrjPcbPath );
+
+
+/**
  * Register Altium project parameters as KiCad project text variables so that imported board
  * text referencing special strings (e.g. ".PCB_Revision") resolves to its value.
  *
