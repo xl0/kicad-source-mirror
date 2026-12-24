@@ -133,9 +133,13 @@ bool FOOTPRINT_EDIT_FRAME::LoadFootprintFromBoard( FOOTPRINT* aFootprint )
         m_originalFootprintCopy.reset( static_cast<FOOTPRINT*>( aFootprint->Clone() ) );
         m_originalFootprintCopy->SetParent( nullptr );
 
+        // The copy can outlive the board and its nets, and a revert brings it into the editor
+        m_originalFootprintCopy->ClearAllNets();
+
         // Mirror the load baseline into the tab context so it survives a tab switch (the frame
         // members are only a borrowed view of the active context's baseline).
-        ctx->SetOriginalFootprintCopy( std::unique_ptr<FOOTPRINT>( static_cast<FOOTPRINT*>( aFootprint->Clone() ) ) );
+        ctx->SetOriginalFootprintCopy(
+                std::unique_ptr<FOOTPRINT>( static_cast<FOOTPRINT*>( m_originalFootprintCopy->Clone() ) ) );
 
         // For undo/redo:
         ClearUndoRedoList();

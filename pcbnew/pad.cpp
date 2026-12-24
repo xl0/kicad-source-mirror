@@ -1887,8 +1887,8 @@ bool PAD::IsOnCopperLayer() const
     if( GetAttribute() == PAD_ATTRIB::NPTH )
     {
         // NPTH pads have no plated hole cylinder.  If their annular ring size is 0 or
-        // negative, then they have no annular ring either.
-        bool hasAnnularRing = true;
+        // negative on every layer, then they have no annular ring either.
+        bool hasAnnularRing = false;
 
         Padstack().ForEachUniqueLayer(
                 [&]( PCB_LAYER_ID aLayer )
@@ -1899,31 +1899,31 @@ bool PAD::IsOnCopperLayer() const
                         // Note: dx == dy is not guaranteed for circle pads (or holes?) in legacy boards
                         if( IsRound( aLayer ) && IsRoundDrill() )
                         {
-                            if( m_padStack.Size( aLayer ).x <= m_padStack.Drill().size.x )
-                                hasAnnularRing = false;
+                            if( m_padStack.Size( aLayer ).x > m_padStack.Drill().size.x )
+                                hasAnnularRing = true;
                         }
                         else if( IsRoundDrill() )
                         {
-                            if( m_padStack.Size( aLayer ).x <= m_padStack.Drill().size.x
-                                && m_padStack.Size( aLayer ).y <= m_padStack.Drill().size.x )
+                            if( m_padStack.Size( aLayer ).x > m_padStack.Drill().size.x
+                                || m_padStack.Size( aLayer ).y > m_padStack.Drill().size.x )
                             {
-                                hasAnnularRing = false;
+                                hasAnnularRing = true;
                             }
                         }
                         else if( IsRound( aLayer ) )
                         {
-                            if( m_padStack.Size( aLayer ).x <= m_padStack.Drill().size.x
-                                && m_padStack.Size( aLayer ).x <= m_padStack.Drill().size.y )
+                            if( m_padStack.Size( aLayer ).x > m_padStack.Drill().size.x
+                                || m_padStack.Size( aLayer ).x > m_padStack.Drill().size.y )
                             {
-                                hasAnnularRing = false;
+                                hasAnnularRing = true;
                             }
                         }
                         else
                         {
-                            if( m_padStack.Size( aLayer ).x <= m_padStack.Drill().size.x
-                                && m_padStack.Size( aLayer ).y <= m_padStack.Drill().size.y )
+                            if( m_padStack.Size( aLayer ).x > m_padStack.Drill().size.x
+                                || m_padStack.Size( aLayer ).y > m_padStack.Drill().size.y )
                             {
-                                hasAnnularRing = false;
+                                hasAnnularRing = true;
                             }
                         }
                     }
@@ -1931,6 +1931,7 @@ bool PAD::IsOnCopperLayer() const
                     {
                         // We could subtract the hole polygon from the shape polygon for these, but it
                         // would be expensive and we're probably well out of the common use cases....
+                        hasAnnularRing = true;
                     }
                 } );
 
