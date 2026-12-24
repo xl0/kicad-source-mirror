@@ -1350,7 +1350,8 @@ bool DIFF_PAIR_PLACER::AbortPlacement()
 
 bool DIFF_PAIR_PLACER::HasPlacedAnything() const
 {
-     return m_currentTrace.CP().SegmentCount() > 0 || m_currentTrace.CN().SegmentCount() > 0;
+     // Fixing clears the current trace
+     return m_hasFixedAnything || m_currentTrace.CP().SegmentCount() > 0 || m_currentTrace.CN().SegmentCount() > 0;
 }
 
 

@@ -185,6 +185,7 @@ set( QA_PCBNEW_SRCS
     test_pns_tuning_path_through_pad.cpp
     test_pns_diff_pair_tuning_width.cpp
     test_pns_meander_spacing.cpp
+    test_pns_start_item_width.cpp
     test_pns_via_layer_span.cpp
     test_pns_end_on_other_layer.cpp
     test_pns_via_on_via.cpp
