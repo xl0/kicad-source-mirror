@@ -31,6 +31,7 @@
 #include <api/api_task_scheduler.h>
 #include <api/api_utils.h> // traceApi
 #include <api/api_server.h>
+#include <api/ide_server.h>
 #include <kiid.h>
 #include <kinng.h>
 #include <paths.h>
@@ -71,6 +72,8 @@ KICAD_API_SERVER::KICAD_API_SERVER( bool aAutoStart ) :
 {
     if( !aAutoStart )
         return;
+
+    m_ideServer = std::make_shared<IDE_SERVER>();
 
     if( !Pgm().GetCommonSettings()->m_Api.enable_server )
     {

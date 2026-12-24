@@ -26,6 +26,7 @@
 #include <kiface_base.h>
 #include <pcb_edit_frame.h>
 #include <pcbnew_id.h>
+#include <api/ide_tool.h>
 #include <pgm_base.h>
 #include <settings/common_settings.h>
 #include <tool/action_manager.h>
@@ -496,6 +497,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     submenuActionPlugins->Add( ACTIONS::pluginsShowFolder );
 
     toolsMenu->AppendSeparator();
+    toolsMenu->Add( IDE_TOOL::sendSelection );
     toolsMenu->Add( submenuActionPlugins );
 
     //-- Preferences menu ----------------------------------------------------

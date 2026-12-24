@@ -858,6 +858,8 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         progressReporter.KeepRefreshing();
 
         RecalculateConnections( &dummy, GLOBAL_CLEANUP, &progressReporter );
+
+        bool cleanedUp = !dummy.Empty();
         dummy.Push( _( "Schematic Cleanup" ), SKIP_UNDO | SKIP_SET_DIRTY | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
 
         // Migrate conflicting bus definitions, but only for files old enough to store them.
@@ -883,9 +885,15 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
 
             // Relabeling the conflicting buses changes connectivity, so rebuild it.
             RecalculateConnections( &dummy, GLOBAL_CLEANUP, &progressReporter );
+            cleanedUp |= !dummy.Empty();
             dummy.Push( _( "Schematic Cleanup" ),
                         SKIP_UNDO | SKIP_SET_DIRTY | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
         }
+
+        // Merging wires deletes items that the connectivity was built with, after which it answers
+        // for none of them
+        if( cleanedUp )
+            Schematic().RebuildConnectivity( nullptr, &progressReporter, GetCanvas()->GetView() );
 
         if( schematic.HasSymbolFieldNamesWithWhiteSpace() )
         {
