@@ -1195,6 +1195,9 @@ HANDLER_RESULT<PadShapeAsPolygonResponse> API_HANDLER_BOARD::handleGetPadShapeAs
     PadShapeAsPolygonResponse response;
     PCB_LAYER_ID layer = FromProtoEnum<PCB_LAYER_ID, board::types::BoardLayer>( aCtx.Request.layer() );
 
+    if( !IsValidLayer( layer ) )
+        return tl::unexpected( MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, "a valid layer is required" ) );
+
     for( const types::KIID& padRequest : aCtx.Request.pads() )
     {
         KIID id( padRequest.value() );
@@ -1203,9 +1206,14 @@ HANDLER_RESULT<PadShapeAsPolygonResponse> API_HANDLER_BOARD::handleGetPadShapeAs
         if( !optPad || ( *optPad )->Type() != PCB_PAD_T )
             continue;
 
+        PAD* pad = static_cast<PAD*>( *optPad );
+
+        // EffectiveLayerFor maps any layer to one the pad has: a pad not on the layer has no shape there
+        if( !pad->IsOnLayer( layer ) )
+            continue;
+
         response.add_pads()->set_value( padRequest.value() );
 
-        PAD* pad = static_cast<PAD*>( *optPad );
         SHAPE_POLY_SET poly;
         pad->TransformShapeToPolygon( poly, pad->Padstack().EffectiveLayerFor( layer ), 0,
                                       pad->GetMaxError(), ERROR_INSIDE );
