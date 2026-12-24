@@ -27,6 +27,8 @@
 
 #include <schematic.h>
 #include <sch_bitmap.h>
+#include <sch_label.h>
+#include <sch_line.h>
 #include <sch_plotter.h>
 #include <sch_render_settings.h>
 #include <sch_sheet.h>
@@ -178,6 +180,62 @@ BOOST_AUTO_TEST_CASE( TestPlotImageAboveSheetBackground )
     BOOST_REQUIRE( bitmap != std::string::npos );
 
     BOOST_CHECK_MESSAGE( bitmap > fill, "image is plotted under the sheet background fill" );
+}
+
+
+/**
+ * Changing the type of a label must only reverse it where the wire calls for it.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26251
+ */
+BOOST_AUTO_TEST_CASE( ConvertedLabelOrientation )
+{
+    struct CASE
+    {
+        std::string name;
+        int         wireStart; ///< mils from the label, positive in the direction of the text
+        int         wireEnd;
+        bool        reverseToGlobal;
+        bool        reverseToLocal;
+    };
+
+    const std::vector<CASE> cases = {
+        { "text off a stub", 0, -50, false, false },
+        { "text off a long wire", 0, -1000, false, true },
+        { "text on a stub", 0, 50, true, false },
+        { "text on a long wire", 1000, 0, true, false },
+        { "label within a wire", -1000, 1000, false, false }
+    };
+
+    auto check =
+            [&]( SPIN_STYLE aSpin, SPIN_STYLE aReversed, const VECTOR2I& aTextDir )
+            {
+                for( const CASE& c : cases )
+                {
+                    BOOST_TEST_CONTEXT( c.name << ", orientation " << aSpin )
+                    {
+                        SCH_SCREEN screen( m_schematic.get() );
+                        SCH_LINE*  wire = new SCH_LINE( aTextDir * schIUScale.MilsToIU( c.wireStart ), LAYER_WIRE );
+
+                        wire->SetEndPoint( aTextDir * schIUScale.MilsToIU( c.wireEnd ) );
+                        screen.Append( wire );
+
+                        SCH_LABEL       local( VECTOR2I( 0, 0 ), wxT( "IOX_CS2" ) );
+                        SCH_GLOBALLABEL global( VECTOR2I( 0, 0 ), wxT( "IOX_CS2" ) );
+
+                        local.SetSpinStyle( aSpin );
+                        global.SetSpinStyle( aSpin );
+
+                        BOOST_CHECK_EQUAL( screen.GetConvertedLabelOrientation( local, SCH_GLOBAL_LABEL_T ),
+                                           c.reverseToGlobal ? aReversed : aSpin );
+                        BOOST_CHECK_EQUAL( screen.GetConvertedLabelOrientation( global, SCH_LABEL_T ),
+                                           c.reverseToLocal ? aReversed : aSpin );
+                    }
+                }
+            };
+
+    check( SPIN_STYLE::LEFT, SPIN_STYLE::RIGHT, VECTOR2I( -1, 0 ) );
+    check( SPIN_STYLE::UP, SPIN_STYLE::BOTTOM, VECTOR2I( 0, -1 ) );
 }
 
 
