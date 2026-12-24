@@ -166,6 +166,47 @@ std::optional<BOARD_ITEM*> API_HANDLER_BOARD::getItemById( const KIID& aId ) con
 }
 
 
+/// True if aItem or its footprint was added in aCommit: its edits are part of that addition
+static bool isStagedAdd( BOARD_COMMIT* aCommit, BOARD_ITEM* aItem )
+{
+    return ( aCommit->GetStatus( aItem ) & CHT_TYPE ) == CHT_ADD;
+}
+
+
+std::optional<BOARD_ITEM*> API_HANDLER_BOARD::getItemById( const KIID& aId, BOARD_COMMIT* aCommit ) const
+{
+    std::optional<BOARD_ITEM*> item = getItemById( aId );
+
+    if( !item || ( aCommit->GetStatus( *item ) & CHT_TYPE ) != CHT_REMOVE )
+        return item;
+
+    BOARD_ITEM* replaced = ( *item )->GetParentFootprint() ? ( *item )->GetParentFootprint() : *item;
+
+    for( const auto& [staged, change] : aCommit->StagedItems() )
+    {
+        if( ( change & CHT_TYPE ) != CHT_ADD || staged->m_Uuid != replaced->m_Uuid )
+            continue;
+
+        BOARD_ITEM* replacement = static_cast<BOARD_ITEM*>( staged );
+
+        if( replaced == *item )
+            return replacement;
+
+        item.reset();
+        replacement->RunOnChildren(
+                [&]( BOARD_ITEM* aChild )
+                {
+                    if( aChild->m_Uuid == aId )
+                        item = aChild;
+                },
+                RECURSE_MODE::RECURSE );
+        return item;
+    }
+
+    return item;
+}
+
+
 HANDLER_RESULT<std::unique_ptr<BOARD_ITEM>> API_HANDLER_BOARD::createItemForType( KICAD_T aType,
         BOARD_ITEM_CONTAINER* aContainer )
 {
@@ -231,12 +272,12 @@ HANDLER_RESULT<std::unique_ptr<BOARD_ITEM>> API_HANDLER_BOARD::createItemForType
 void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& aItemsToDelete,
                                               const std::string& aClientName )
 {
-    BOARD* board = this->board();
+    BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aClientName ) );
     std::vector<BOARD_ITEM*> validatedItems;
 
     for( std::pair<const KIID, ItemDeletionStatus> pair : aItemsToDelete )
     {
-        if( BOARD_ITEM* item = board->ResolveItem( pair.first, true ) )
+        if( BOARD_ITEM* item = getItemById( pair.first, commit ).value_or( nullptr ) )
         {
             // A footprint without its mandatory fields is not a state the editor can load or
             // render; the const field accessors return nullptr and callers dereference them
@@ -253,6 +294,14 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
                 continue;
             }
 
+            // Its footprint was replaced in this commit, and may be freed by a further update: an entry for
+            // the child would then point at nothing.  The client can leave it out of the footprint instead.
+            if( item->GetParentFootprint() && isStagedAdd( commit, item ) )
+            {
+                aItemsToDelete[pair.first] = ItemDeletionStatus::IDS_IMMUTABLE;
+                continue;
+            }
+
             validatedItems.push_back( item );
             aItemsToDelete[pair.first] = ItemDeletionStatus::IDS_OK;
         }
@@ -260,8 +309,6 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
         // Note: we don't currently support locking items from API modification, but here is where
         // to add it in the future (and return IDS_IMMUTABLE)
     }
-
-    COMMIT* commit = getCurrentCommit( aClientName );
 
     for( BOARD_ITEM* item : validatedItems )
     {
@@ -288,7 +335,7 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
         }
         else
         {
-            commit->Remove( item );
+            commit->RemoveOrDiscard( item );
         }
     }
 
@@ -561,7 +608,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
             continue;
         }
 
-        std::optional<BOARD_ITEM*> optItem = getItemById( item->m_Uuid );
+        std::optional<BOARD_ITEM*> optItem = getItemById( item->m_Uuid, commit );
 
         if( aCreate && optItem )
         {
@@ -616,7 +663,22 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
         google::protobuf::Any newItem;
 
         if( item->Type() == PCB_GROUP_T )
-            static_cast<PCB_GROUP*>( item.get() )->FinalizeGroupDeserialization();
+        {
+            PCB_GROUP* group = static_cast<PCB_GROUP*>( item.get() );
+            group->FinalizeGroupDeserialization();
+
+            // Members were looked up on the board: take the replacements of those updated in this commit
+            for( BOARD_ITEM* member : group->GetBoardItems() )
+            {
+                std::optional<BOARD_ITEM*> current = getItemById( member->m_Uuid, commit );
+
+                if( current && *current != member )
+                {
+                    group->RemoveItem( member );
+                    group->AddItem( *current );
+                }
+            }
+        }
 
         if( aCreate )
         {
@@ -705,7 +767,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 // Save group membership before removal, since Remove() severs the relationship
                 PCB_GROUP* parentGroup = dynamic_cast<PCB_GROUP*>( boardItem->GetParentGroup() );
 
-                commit->Remove( boardItem );
+                commit->RemoveOrDiscard( boardItem );
                 SerializeApiItem( *item, newItem, aActiveCapabilities );
 
                 BOARD_ITEM* newBoardItem = item.release();
@@ -734,7 +796,9 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                     }
                 }
 
-                commit->Modify( boardItem );
+                if( !isStagedAdd( commit, boardItem ) )
+                    commit->Modify( boardItem );
+
                 boardItem->CopyFrom( item.get() );
 
                 if( parentGroup )
@@ -1422,7 +1486,7 @@ HANDLER_RESULT<FlipItemsResponse> API_HANDLER_BOARD::handleFlipItems( const HAND
     {
         ItemFlipResult* result = response.add_flipped_items();
 
-        std::optional<BOARD_ITEM*> optItem = getItemById( id );
+        std::optional<BOARD_ITEM*> optItem = getItemById( id, commit );
 
         if( !optItem )
         {
@@ -1494,7 +1558,9 @@ HANDLER_RESULT<FlipItemsResponse> API_HANDLER_BOARD::handleFlipItems( const HAND
             continue;
         }
 
-        commit->Modify( boardItem, nullptr, RECURSE_MODE::RECURSE );
+        if( !isStagedAdd( commit, boardItem ) )
+            commit->Modify( boardItem, nullptr, RECURSE_MODE::RECURSE );
+
         boardItem->Flip( boardItem->GetPosition(), flipDirection );
         boardItem->Normalize();
 
