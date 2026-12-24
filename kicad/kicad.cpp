@@ -408,6 +408,8 @@ bool PGM_KICAD::OnPgmInit()
             }
         }
 
+        const bool projFromArgs = !projToLoad.IsEmpty();
+
         // If no file was given as an argument, check that there was a file open.
         if( projToLoad.IsEmpty() && settings->m_OpenProjects.size() && !parser.FoundSwitch( "new" ) )
         {
@@ -436,6 +438,10 @@ bool PGM_KICAD::OnPgmInit()
 
                 if( appType == KICAD_MAIN_FRAME_T )
                     loaded = managerFrame->LoadProject( fn );
+
+                // Starting KiCad was a request to open this project, so declining it cancels the start.
+                if( !loaded && projFromArgs )
+                    return false;
             }
         }
 
