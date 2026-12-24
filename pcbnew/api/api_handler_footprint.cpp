@@ -168,6 +168,9 @@ HANDLER_RESULT<Empty> API_HANDLER_FOOTPRINT::handleOpenLibraryItem(
         return tl::unexpected( e );
     }
 
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
     FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &frame()->Prj() );
 
     wxString libraryName = aCtx.Request.identifier().library_nickname();
@@ -242,6 +245,9 @@ HANDLER_RESULT<Empty> API_HANDLER_FOOTPRINT::handleSaveDocument(
     if( !footprint )
         return tl::unexpected( footprint.error() );
 
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
     if( !footprintContext()->SaveFootprint( *footprint ) )
     {
         ApiResponseStatus e;
@@ -261,6 +267,9 @@ HANDLER_RESULT<Empty> API_HANDLER_FOOTPRINT::handleSaveCopyOfDocument(
 
     if( !footprint )
         return tl::unexpected( footprint.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
 
     if( !aCtx.Request.has_library_id() )
     {

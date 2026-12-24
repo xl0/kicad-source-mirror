@@ -378,6 +378,9 @@ API_HANDLER_LIBRARIES::handleGetLibraryTable( const HANDLER_CONTEXT<GetLibraryTa
 HANDLER_RESULT<LibraryCommandStatus>
 API_HANDLER_LIBRARIES::handleAddLibraryTableEntry( const HANDLER_CONTEXT<AddLibraryTableEntry>& aCtx )
 {
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
+
     const kiapi::common::types::LibraryTableEntry& entry = aCtx.Request.entry();
     LIBRARY_TABLE_TYPE tableType = FromProtoEnum<LIBRARY_TABLE_TYPE, LibraryType>( entry.type() );
 
@@ -459,6 +462,9 @@ API_HANDLER_LIBRARIES::handleAddLibraryTableEntry( const HANDLER_CONTEXT<AddLibr
 HANDLER_RESULT<LibraryCommandStatus>
 API_HANDLER_LIBRARIES::handleUpdateLibraryTableEntry( const HANDLER_CONTEXT<UpdateLibraryTableEntry>& aCtx )
 {
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
+
     const kiapi::common::types::LibraryTableEntry& entry = aCtx.Request.entry();
     LIBRARY_TABLE_TYPE tableType = FromProtoEnum<LIBRARY_TABLE_TYPE, LibraryType>( entry.type() );
 
@@ -546,6 +552,9 @@ API_HANDLER_LIBRARIES::handleUpdateLibraryTableEntry( const HANDLER_CONTEXT<Upda
 HANDLER_RESULT<LibraryCommandStatus>
 API_HANDLER_LIBRARIES::handleDeleteLibraryTableEntry( const HANDLER_CONTEXT<DeleteLibraryTableEntry>& aCtx )
 {
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
+
     LIBRARY_TABLE_TYPE tableType = FromProtoEnum<LIBRARY_TABLE_TYPE, LibraryType>( aCtx.Request.type() );
 
     if( tableType == LIBRARY_TABLE_TYPE::UNINITIALIZED )
@@ -630,6 +639,9 @@ API_HANDLER_LIBRARIES::handleDeleteLibraryTableEntry( const HANDLER_CONTEXT<Dele
 HANDLER_RESULT<LibraryCommandStatus>
 API_HANDLER_LIBRARIES::handleCreateLibrary( const HANDLER_CONTEXT<CreateLibrary>& aCtx )
 {
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
+
     LIBRARY_TABLE_TYPE tableType = FromProtoEnum<LIBRARY_TABLE_TYPE, LibraryType>( aCtx.Request.type() );
 
     if( tableType == LIBRARY_TABLE_TYPE::UNINITIALIZED )
@@ -708,6 +720,9 @@ API_HANDLER_LIBRARIES::handleCreateLibrary( const HANDLER_CONTEXT<CreateLibrary>
 HANDLER_RESULT<LibraryCommandStatus>
 API_HANDLER_LIBRARIES::handleReloadLibrary( const HANDLER_CONTEXT<ReloadLibrary>& aCtx )
 {
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
+
     auto makeStatus =
             []( LibraryCommandStatus::Code aCode, const wxString& aMessage = wxEmptyString )
             {
