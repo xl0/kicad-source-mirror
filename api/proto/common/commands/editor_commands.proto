@@ -178,7 +178,15 @@ message RunActionResponse
  * END_COMMIT.
  *
  * In the schematic editor the person can't undo or redo while a commit with changes is pending.  One that was not used for
- * 10 seconds is dropped when they do, and the client's next edit, or END_COMMIT, fails and says so.
+ * 10 seconds is dropped when they do.
+ *
+ * There a commit also ends when somebody else, the person or another client, edits an item that it has changed, added or
+ * deleted.  Most tools of the person say so before they begin, and the commit is dropped: nothing of it is in the document.
+ * After an edit that shows only when it is done, and after one of another client, what the commit had put on the sheets by
+ * then stays as an undo step of its own; the rest is dropped.
+ *
+ * After any of these all edits of the client fail and say which it was, about what item, and the id of a step that stayed,
+ * until the client ends the commit (which fails, too) or begins another one.
  */
 message BeginCommit
 {

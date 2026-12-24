@@ -18,7 +18,7 @@ NAME = 'schedit-undo'
 
 
 def bed(*arguments):
-    return subprocess.run(['/usr/bin/python3', BED, *arguments], check=True, capture_output=True, text=True,
+    return subprocess.run(['/usr/bin/python3', BED, *arguments], check=True, stdout=subprocess.PIPE, text=True,
                           env={**os.environ, 'KICAD_AGENT_PREFIX': PREFIX}).stdout
 
 

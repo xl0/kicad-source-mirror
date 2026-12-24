@@ -109,7 +109,7 @@ int SCH_TOOL_BASE<T>::Increment( const TOOL_EVENT& aEvent )
 
     // A move started by hover owns its hover selection, so clear only one acquired here
     const bool     acquired = m_selectionTool->GetSelection().Empty();
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( incrementable );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( incrementable );
 
     if( selection.Empty() )
         return 0;

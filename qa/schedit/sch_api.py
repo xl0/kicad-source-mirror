@@ -66,7 +66,7 @@ class Sch:
     """One open schematic. `sheet` in the calls is a SheetPath, or None for the root."""
 
     def __init__(self, socket, name='test'):
-        self.name = name
+        self.socket, self.name = socket, name
         self.conn = pynng.Req0(dial=socket, block_on_dial=True, send_timeout=60000, recv_timeout=60000)
         self.doc = None
 
@@ -154,15 +154,23 @@ class Sch:
         r = self.send(editor.DeleteItems(header=self.header(sheet), item_ids=[kiid(i) for i in ids]))
         assert all(d.status == editor.IDS_OK for d in r.deleted_items), r
 
+    def begin(self):
+        return self.send(editor.BeginCommit(header=self.header())).id
+
+    def end(self, begun, message='test'):
+        """Drops the commit without a message."""
+        self.send(editor.EndCommit(header=self.header(), id=begun, message=message or '',
+                                   action=editor.CMA_COMMIT if message else editor.CMA_DROP))
+
     @contextlib.contextmanager
     def commit(self, message='test'):
-        begun = self.send(editor.BeginCommit(header=self.header())).id
+        begun = self.begin()
         try:
             yield
         except BaseException:
-            self.send(editor.EndCommit(header=self.header(), id=begun, action=editor.CMA_DROP))
+            self.end(begun, None)
             raise
-        self.send(editor.EndCommit(header=self.header(), id=begun, action=editor.CMA_COMMIT, message=message))
+        self.end(begun, message)
 
     def _ids(self, request, sheet, ids, **more):
         return self.send(request(header=self.header(sheet), items=[kiid(i) for i in ids], **more))

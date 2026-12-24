@@ -28,7 +28,9 @@ import "common/types/base_types.proto";
 // (without a window: the root sheet).  container in the header is not used.
 //
 // Changes are one undo step, or part of the client's open commit.  Created and deleted items of an open commit take their
-// place on the sheet, or leave it, when one of the requests here that change something is made.
+// place on the sheet, or leave it, when one of the requests here is made.  Junctions are added then and wires in one line
+// joined, as at the end of the commit, so that what is reported connected is so in the end.  A wire that was joined to
+// another one has no id any more.
 
 enum MoveMode
 {

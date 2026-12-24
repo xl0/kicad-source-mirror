@@ -357,6 +357,34 @@ def test_free_end(s):
     assert not wrong, '\n'.join(wrong)
 
 
+def test_free_end_beyond_pin(s):
+    """As in a file from elsewhere: a wire that runs over a pin without a junction keeps its free end, too, when the part at
+    its other end is dragged."""
+    sheet = s.sheets()[0].path
+    x, y = free_corner(s, sheet)
+
+    def part(px, reference):
+        r, = s.create(copy_of(two_pin(s), px, y, reference), sheet=sheet)
+        pin = at(s.bounds(r.id.value, sheet=sheet)[r.id.value].pins[0].position)
+        s.move([r.id.value], px - pin[0], y - pin[1], sheet=sheet, drag=False)
+        return r.id.value
+
+    part(x + 20.32, 'U912')
+    dragged = part(x + 40.64, 'U911')
+    s.save()
+    with open(s.path) as f:
+        text = f.read()
+    ident = new_id()
+    with open(s.path, 'w') as f:
+        f.write(text.replace('\t(symbol\n', f'\t(wire (pts (xy {x:g} {y:g}) (xy {x + 40.64:g} {y:g})) (stroke (width 0) '
+                             f'(type solid)) (uuid "{ident}"))\n\t(symbol\n', 1))
+    s.send(editor.RevertDocument(document=s.doc))
+    assert ident in s.content(sheet)
+    r = s.move([dragged], 0, 5.08, sheet=sheet, allow_net_changes=True)
+    assert r.status == se.MS_OK
+    assert any(near((x, y), at(p)) for w in s.items(sheet, LINE) for p in (w.start, w.end)), 'the free end is gone'
+
+
 def test_junction_taken_away(s):
     """A junction that was deleted stays away when a wire there is sent back where it was."""
     sheet = s.sheets()[0].path
@@ -650,6 +678,98 @@ def test_orientation_from_file(s):
     read, = s.by_id(r.id.value, sheet=sheet)
     s.update(read, sheet=sheet)
     assert pins() == want
+
+
+def ended(s, sheet, begun):
+    """How somebody else's edit has ended the commit: 'dropped', or 'stayed' if what was applied has. And what the client
+    is told, which is the same at every request until it ends the commit itself."""
+    def told(request):
+        try:
+            request()
+        except ApiError as error:
+            return re.sub(r'^\w+: \w+ (kiapi\S+ failed: )?', '', str(error))
+        raise AssertionError('a request of an ended commit goes in')
+
+    said = {told(request) for request in (lambda: s.create(wire((0, 0), (2.54, 0)), sheet=sheet),
+                                          lambda: s.delete(new_id(), sheet=sheet),
+                                          lambda: s.autoplace(sheet=sheet),
+                                          lambda: s.move([s.symbols(sheet)[0].id.value], 0, 2.54, sheet=sheet),
+                                          lambda: s.end(begun))}
+    assert len(said) == 1, said
+    text, = said
+    if 'nothing of it is in the document' in text:
+        return 'dropped', text
+    assert 'the rest was dropped' in text, text
+    return 'stayed', text
+
+
+def test_two_clients(s):
+    """A client takes an item that another's open commit has changed: the other's commit ends there, and that client is told.
+    Commits about other items go on."""
+    other = Sch(s.socket, 'another').attach()
+    for sheet in (i.path for i in s.sheets()):
+        parts = [i.id.value for i in s.symbols(sheet) if not i.reference_field.text.text.startswith('#')]
+        if len(parts) > 2:
+            break
+    else:
+        return 'has no sheet with three parts'
+
+    def value(client, ident, text):
+        part, = client.by_id(ident, sheet=sheet)
+        part.value_field.text.text = text
+        client.update(part, sheet=sheet)
+
+    def values():
+        return [i.value_field.text.text for p in parts[:3] for i in s.by_id(p, sheet=sheet)]
+
+    first, staged = s.begin(), wire((2.54, 2.54), (5.08, 2.54))        # not applied
+    value(s, parts[0], 'ONE')
+    s.move([parts[2]], 0, 2.54, sheet=sheet)
+    s.create(staged, sheet=sheet)
+    second = other.begin()
+    value(other, parts[1], 'TWO')
+    value(other, parts[0], 'THREE')
+    how, text = ended(s, sheet, first)
+    assert how == 'stayed' and staged.id.value not in s.content(sheet), text
+    assert values()[:2] == ['THREE', 'TWO']
+
+    third = s.begin()
+    value(s, parts[2], 'FOUR')
+    other.end(second, None)
+    assert values() == ['ONE', values()[1], 'FOUR'] and values()[1] != 'TWO'
+    s.end(third)
+    assert values()[2] == 'FOUR'
+    s.move([parts[2]], 0, -2.54, sheet=sheet)
+
+
+def test_end_as_told(s):
+    """What is said of the nets inside a commit holds after it, whatever its end joins and cleans up."""
+    sheet = s.sheets()[0].path
+    x, y = free_corner(s, sheet)
+    part, _ = (i.id.value for i in s.create(copy_of(two_pin(s), x, y + 50.8), copy_of(two_pin(s), x + 25.4, y + 50.8, 'U901'),
+                                            sheet=sheet))
+    labels = []
+    for name, place in ('ACROSS', (x, y)), ('UP', (x + 10.16, y - 10.16)):
+        label = st.LocalLabel(id=kiid(new_id()), spin_style=st.SLSS_RIGHT)
+        label.position.x_nm, label.position.y_nm = nm(place[0]), nm(place[1])
+        label.text.text = name
+        labels.append(label)
+    lines = [((x, y), (x + 20.32, y)), ((x + 10.16, y - 10.16), (x + 10.16, y)), ((x + 10.16, y - 5.08), (x + 10.16, y + 10.16))]
+    results = set()
+    for order in itertools.permutations(lines):
+        begun = s.begin()
+        for line in order:
+            s.create(wire(*line), sheet=sheet)
+        s.create(*labels, sheet=sheet)
+        s.move([part], 0, 2.54, sheet=sheet)
+        inside, drawn = connections(s), drawing(s, sheet)
+        s.end(begun)
+        assert connections(s) == inside, f'{order}: the end of the commit has changed nets'
+        assert drawing(s, sheet) == drawn
+        here = {l.id.value for l in labels}
+        results.add(any({i for _, i in net} >= here for net in inside))
+        s.delete(*here, *[w.id.value for w in s.items(sheet, LINE) if at(w.start)[0] >= x], sheet=sheet)
+    return f'joined: {results}'
 
 
 def main():

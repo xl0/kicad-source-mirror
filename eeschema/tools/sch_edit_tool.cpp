@@ -1081,7 +1081,7 @@ static VECTOR2I gridCenter( TOOL_MANAGER* aToolMgr, const SCH_SELECTION& aItems,
 int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
 {
     bool           clockwise = ( aEvent.Matches( SCH_ACTIONS::rotateCW.MakeEvent() ) );
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( RotatableItems, true, false );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( RotatableItems, true, false );
 
     m_selectionTool->FilterSelectionForLockedItems();
 
@@ -1415,7 +1415,7 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
 
 int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( RotatableItems, false, false );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( RotatableItems, false, false );
 
     m_selectionTool->FilterSelectionForLockedItems();
 
@@ -1747,7 +1747,7 @@ static void swapFieldPositionsWithMatching( std::vector<SCH_FIELD>& aAFields, st
 
 int SCH_EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION&         selection = m_selectionTool->RequestSelection( SwappableItems );
+    SCH_SELECTION&         selection = m_selectionTool->RequestSelectionToEdit( SwappableItems );
 
     m_selectionTool->FilterSelectionForLockedItems();
 
@@ -1962,7 +1962,7 @@ int SCH_EDIT_TOOL::SwapPins( const TOOL_EVENT& aEvent )
     if( !m_frame->eeconfig()->m_Input.allow_unconstrained_pin_swaps )
         return 0;
 
-    SCH_SELECTION&         selection = m_selectionTool->RequestSelection( { SCH_PIN_T } );
+    SCH_SELECTION&         selection = m_selectionTool->RequestSelectionToEdit( { SCH_PIN_T } );
     m_selectionTool->FilterSelectionForLockedItems();
     std::vector<EDA_ITEM*> sorted = selection.GetItemsSortedBySelectionOrder();
 
@@ -2172,7 +2172,7 @@ static SCH_LABEL_BASE* findSingleNetLabelForPin( SCH_PIN* aPin, SCHEMATIC& aSche
 
 int SCH_EDIT_TOOL::SwapPinLabels( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION&         selection = m_selectionTool->RequestSelection( { SCH_PIN_T } );
+    SCH_SELECTION&         selection = m_selectionTool->RequestSelectionToEdit( { SCH_PIN_T } );
     std::vector<EDA_ITEM*> orderedPins = selection.GetItemsSortedBySelectionOrder();
 
     if( orderedPins.size() < 2 )
@@ -2223,7 +2223,7 @@ int SCH_EDIT_TOOL::SwapPinLabels( const TOOL_EVENT& aEvent )
 
 int SCH_EDIT_TOOL::SwapUnitLabels( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION&           selection = m_selectionTool->RequestSelection( { SCH_SYMBOL_T } );
+    SCH_SELECTION&           selection = m_selectionTool->RequestSelectionToEdit( { SCH_SYMBOL_T } );
     std::vector<SCH_SYMBOL*> selectedUnits = GetSameSymbolMultiUnitSelection( selection );
 
     if( selectedUnits.size() < 2 )
@@ -2448,7 +2448,7 @@ int SCH_EDIT_TOOL::DoDelete( const TOOL_EVENT& aEvent )
 {
     SCH_SCREEN*           screen = m_frame->GetScreen();
 
-    m_selectionTool->RequestSelection( SCH_COLLECTOR::DeletableItems );
+    m_selectionTool->RequestSelectionToEdit( SCH_COLLECTOR::DeletableItems );
     m_selectionTool->FilterSelectionForLockedItems();
 
     std::deque<EDA_ITEM*> items = m_selectionTool->GetSelection().GetItems();
@@ -2601,7 +2601,7 @@ void SCH_EDIT_TOOL::editFieldText( SCH_FIELD* aField )
 
 int SCH_EDIT_TOOL::EditField( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION sel = m_selectionTool->RequestSelection( { SCH_FIELD_T, SCH_SYMBOL_T, SCH_PIN_T } );
+    SCH_SELECTION sel = m_selectionTool->RequestSelectionToEdit( { SCH_FIELD_T, SCH_SYMBOL_T, SCH_PIN_T } );
 
     if( sel.Size() != 1 )
         return 0;
@@ -2687,7 +2687,7 @@ int SCH_EDIT_TOOL::EditField( const TOOL_EVENT& aEvent )
 
 int SCH_EDIT_TOOL::AutoplaceFields( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( RotatableItems );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( RotatableItems );
     SCH_COMMIT     commit( m_toolMgr );
     SCH_ITEM*      head = static_cast<SCH_ITEM*>( selection.Front() );
     bool           moving = head && head->IsMoving();
@@ -2740,7 +2740,7 @@ int SCH_EDIT_TOOL::AutoplaceFields( const TOOL_EVENT& aEvent )
 int SCH_EDIT_TOOL::ChangeSymbols( const TOOL_EVENT& aEvent )
 {
     SCH_SYMBOL*    selectedSymbol = nullptr;
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( { SCH_SYMBOL_T } );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( { SCH_SYMBOL_T } );
 
     if( !selection.Empty() )
         selectedSymbol = dynamic_cast<SCH_SYMBOL*>( selection.Front() );
@@ -2776,7 +2776,7 @@ int SCH_EDIT_TOOL::ChangeSymbols( const TOOL_EVENT& aEvent )
 
 int SCH_EDIT_TOOL::SetVariantSymbol( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( { SCH_SYMBOL_T } );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( { SCH_SYMBOL_T } );
 
     if( selection.Empty() )
         return 0;
@@ -2899,7 +2899,7 @@ int SCH_EDIT_TOOL::SetVariantSymbol( const TOOL_EVENT& aEvent )
 
 int SCH_EDIT_TOOL::ClearVariantSymbol( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( { SCH_SYMBOL_T } );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( { SCH_SYMBOL_T } );
 
     if( selection.Empty() )
         return 0;
@@ -2940,7 +2940,7 @@ int SCH_EDIT_TOOL::ClearVariantSymbol( const TOOL_EVENT& aEvent )
 
 int SCH_EDIT_TOOL::CycleBodyStyle( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( { SCH_SYMBOL_T } );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( { SCH_SYMBOL_T } );
 
     if( selection.Empty() )
         return 0;
@@ -2965,7 +2965,7 @@ int SCH_EDIT_TOOL::CycleBodyStyle( const TOOL_EVENT& aEvent )
 
 int SCH_EDIT_TOOL::Properties( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection();
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit();
     bool           clearSelection = selection.IsHover();
 
     if( selection.Empty() )
@@ -3383,9 +3383,9 @@ void SCH_EDIT_TOOL::EditProperties( EDA_ITEM* aItem )
 int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
 {
     KICAD_T       convertTo = aEvent.Parameter<KICAD_T>();
-    SCH_SELECTION selection = m_selectionTool->RequestSelection( { SCH_LABEL_LOCATE_ANY_T,
-                                                                   SCH_TEXT_T,
-                                                                   SCH_TEXTBOX_T } );
+    SCH_SELECTION selection = m_selectionTool->RequestSelectionToEdit( { SCH_LABEL_LOCATE_ANY_T,
+                                                                         SCH_TEXT_T,
+                                                                         SCH_TEXTBOX_T } );
     SCH_COMMIT    localCommit( m_toolMgr );
     SCH_COMMIT*   commit = dynamic_cast<SCH_COMMIT*>( aEvent.Commit() );
 
@@ -3726,7 +3726,7 @@ int SCH_EDIT_TOOL::JustifyText( const TOOL_EVENT& aEvent )
 {
     static std::vector<KICAD_T> justifiableItems = { SCH_FIELD_T, SCH_TEXT_T, SCH_TEXTBOX_T, SCH_LABEL_T };
 
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( justifiableItems );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( justifiableItems );
 
     if( selection.GetSize() == 0 )
         return 0;
@@ -3815,7 +3815,7 @@ int SCH_EDIT_TOOL::JustifyText( const TOOL_EVENT& aEvent )
 
 int SCH_EDIT_TOOL::CleanupSheetPins( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( { SCH_SHEET_T } );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( { SCH_SHEET_T } );
     SCH_SHEET*     sheet = (SCH_SHEET*) selection.Front();
     SCH_COMMIT     commit( m_toolMgr );
 
@@ -4056,8 +4056,8 @@ int SCH_EDIT_TOOL::SetAttribute( const TOOL_EVENT& aEvent )
 {
     SCH_SELECTION& selection =
             aEvent.IsAction( &SCH_ACTIONS::setExcludeFromPosFiles )
-                    ? m_selectionTool->RequestSelection( { SCH_SYMBOL_T } )
-                    : m_selectionTool->RequestSelection( { SCH_SYMBOL_T, SCH_SHEET_T, SCH_RULE_AREA_T } );
+                    ? m_selectionTool->RequestSelectionToEdit( { SCH_SYMBOL_T } )
+                    : m_selectionTool->RequestSelectionToEdit( { SCH_SYMBOL_T, SCH_SHEET_T, SCH_RULE_AREA_T } );
     std::set<std::pair<SCH_ITEM*, SCH_SCREEN*>> collectedItems;
 
     for( EDA_ITEM* item : selection )
@@ -4252,7 +4252,7 @@ int SCH_EDIT_TOOL::Unlock( const TOOL_EVENT& aEvent )
 
 int SCH_EDIT_TOOL::modifyLockSelected( MODIFY_MODE aMode )
 {
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection();
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit();
 
     if( selection.Empty() )
         m_toolMgr->RunAction( ACTIONS::cursorClick );

@@ -57,12 +57,26 @@ public:
 
     bool HandleInternalApiRequest( const std::string& aRequest, std::string& aResponse ) override;
 
+    /**
+     * Somebody is about to add an undo step for these items, or to edit them in another commit: open commits of clients that
+     * have changed one of them end, see SCH_COMMIT::HandOver().  The clients are told at their next edit.
+     *
+     * Else the steps would lie on the undo list in another order than the changes were made in, and with images of each
+     * other's.  A person's tools ask ReadyToEdit() first where they can; this is for the others.
+     */
+    void EndCommitsWith( const std::vector<const EDA_ITEM*>& aItems, const COMMIT* aExcept = nullptr );
+
 protected:
     virtual bool processApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest, std::string& aResponse );
 
     std::optional<ApiResponseStatus> checkForHeadless( const std::string& aCommandName ) const;
 
     std::unique_ptr<COMMIT> createCommit() override;
+
+    /// No two open commits have the same item: when this one takes one of another client's, the other one ends.
+    COMMIT* getCurrentCommit( const std::string& aClientName ) override;
+
+    bool commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const override;
 
     kiapi::common::types::DocumentType thisDocumentType() const override
     {
@@ -297,6 +311,7 @@ protected:
 private:
 
     std::shared_ptr<SCH_CONTEXT> m_context;
+    bool                         m_endingCommits = false;       ///< EndCommitsWith() is at work
     static std::set<KICAD_T>     s_allowedTypes;
 };
 

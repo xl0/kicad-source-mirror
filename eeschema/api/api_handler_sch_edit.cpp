@@ -55,6 +55,7 @@
 #include <sch_wire_router.h>
 #include <sch_wiring_edit.h>
 #include <schematic.h>
+#include <scoped_set_reset.h>
 #include <symb_transforms_utils.h>
 #include <tool/tool_manager.h>
 #include <tools/sch_move_tool.h>
@@ -141,9 +142,89 @@ std::optional<ApiResponseStatus> API_HANDLER_SCH::rebuildConnectivity()
 
 void API_HANDLER_SCH::applyStaged( const std::string& aClientName )
 {
-    // Of a client whose commit was dropped, getCurrentCommit() complains
-    if( m_activeClients.contains( aClientName ) || m_droppedClients.contains( aClientName ) )
+    // Of a client whose commit has ended without them, getCurrentCommit() complains
+    if( m_activeClients.contains( aClientName ) || m_endedCommits.contains( aClientName ) )
         static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) )->ApplyStaged();
+}
+
+
+COMMIT* API_HANDLER_SCH::getCurrentCommit( const std::string& aClientName )
+{
+    SCH_COMMIT* commit = static_cast<SCH_COMMIT*>( API_HANDLER_EDITOR::getCurrentCommit( aClientName ) );
+
+    commit->SetOnNewEntry(
+            [this, commit]( const EDA_ITEM* aItem )
+            {
+                if( m_commits.size() > 1 )
+                    EndCommitsWith( { aItem }, commit );
+            } );
+
+    return commit;
+}
+
+
+bool API_HANDLER_SCH::commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const
+{
+    // As in SCH_COMMIT::undoLevelItem()
+    if( const EDA_ITEM* parent = aItem->GetParent();
+        parent && parent->IsType( { SCH_SYMBOL_T, SCH_TABLE_T, SCH_SHEET_T, SCH_LABEL_LOCATE_ANY_T } ) )
+    {
+        aItem = parent;
+    }
+
+    return API_HANDLER_EDITOR::commitTouches( aCommit, aItem );
+}
+
+
+void API_HANDLER_SCH::EndCommitsWith( const std::vector<const EDA_ITEM*>& aItems, const COMMIT* aExcept )
+{
+    // The step of an ended commit goes on the undo list as well
+    if( m_endingCommits )
+        return;
+
+    SCOPED_SET_RESET<bool> ending( m_endingCommits, true );
+
+    for( auto it = m_commits.begin(); it != m_commits.end(); )
+    {
+        const std::string client = it->first;
+        const COMMIT&     open = *it->second.second;
+        auto              shared = std::ranges::find_if( aItems,
+                                                         [&]( const EDA_ITEM* aItem )
+                                                         {
+                                                             return commitTouches( open, aItem );
+                                                         } );
+
+        if( &open == aExcept || shared == aItems.end() )
+        {
+            ++it;
+            continue;
+        }
+
+        const std::string       item = describe( *shared );
+        const std::string       id = it->second.first.AsStdString();
+        const wxString          message = _( "Unfinished edit through the API" );
+        std::unique_ptr<COMMIT> commit = std::move( it->second.second );
+
+        it = m_commits.erase( it );
+        m_activeClients.erase( client );
+
+        if( !static_cast<SCH_COMMIT*>( commit.get() )->HandOver( message ) )
+        {
+            m_endedCommits[client] = fmt::format( "the commit was dropped, as somebody else has edited {}: nothing of it "
+                                                  "is in the document", item );
+        }
+        else if( m_frame )
+        {
+            m_endedCommits[client] = fmt::format( "the commit has ended, as somebody else has edited {}: what was applied "
+                                                  "until then stayed as undo step {}, '{}'; the rest was dropped",
+                                                  item, id, message.utf8_string() );
+        }
+        else
+        {
+            m_endedCommits[client] = fmt::format( "the commit has ended, as somebody else has edited {}: what was applied "
+                                                  "until then stayed in the document; the rest was dropped", item );
+        }
+    }
 }
 
 
@@ -617,10 +698,10 @@ HANDLER_RESULT<bool> API_HANDLER_SCH::tryEdit( const std::string& aClientName, c
     }
 
     // Not done again in the client's commit: what was accepted is what they get
-    if( m_activeClients.contains( aClientName ) )
-        static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) )->Absorb( *trial );
-    else
-        trial->Push( aDescription, commitFlags() );
+    static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) )->Absorb( *trial );
+
+    if( !m_activeClients.contains( aClientName ) )
+        pushCurrentCommit( aClientName, aDescription );
 
     restoreSelection();
     return true;
@@ -757,12 +838,33 @@ HANDLER_RESULT<ConnectPinsResponse> API_HANDLER_SCH::handleConnectPins( const HA
             {
                 SCH_WIRING_EDIT wiring( *aCommit, screen, frame() );
 
-                // One after the other: two that end on a third from both sides would pass for one that crosses it
+                std::deque<EDA_ITEM*> wires;
+
                 for( const SCH_WIRE_ROUTER::ROUTE& route : routes )
                 {
-                    const std::vector<SCH_LINE*> wires = wiring.AddWires( route.points );
-                    wiring.AddNeededJunctions( { wires.begin(), wires.end() } );
+                    for( SCH_LINE* wire : wiring.AddWires( route.points ) )
+                        wires.push_back( wire );
                 }
+
+                // First where they end on others: two on a third from both sides would pass for one that crosses it
+                for( const SCH_WIRE_ROUTER::ROUTE& route : routes )
+                {
+                    if( route.points.empty() )
+                        continue;
+
+                    for( const VECTOR2I& end : { route.points.front(), route.points.back() } )
+                    {
+                        int ways = 0;
+
+                        for( const SCH_LINE* wire : screen->GetBusesAndWires( end ) )
+                            ways += wire->IsEndPoint( end ) ? 1 : 2;
+
+                        if( ways >= 3 && !screen->GetItem( end, 0, SCH_JUNCTION_T ) )
+                            wiring.AddJunction( end );
+                    }
+                }
+
+                wiring.AddNeededJunctions( wires );
 
                 schematic()->CleanUp( aCommit, screen );
             },
