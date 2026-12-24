@@ -483,6 +483,33 @@ VECTOR2I PCB_GRID_HELPER::AlignToArc( const VECTOR2I& aPoint, const SHAPE_ARC& a
 }
 
 
+VECTOR2I PCB_GRID_HELPER::AlignToFilledShape( const VECTOR2I& aPoint, const PCB_SHAPE& aShape,
+                                              GRID_HELPER_GRIDS aGrid )
+{
+    VECTOR2I aligned = Align( aPoint, aGrid );
+
+    if( !m_enableSnap )
+        return aligned;
+
+    SHAPE_POLY_SET poly;
+    aShape.TransformShapeToPolygon( poly, aShape.GetLayer(), 0, aShape.GetMaxError(), ERROR_INSIDE );
+
+    // The center of a concave shape can be outside of it
+    VECTOR2I center = aShape.GetCenter();
+
+    if( aPoint.SquaredDistance( center ) < aPoint.SquaredDistance( aligned ) && poly.Collide( center ) )
+        return center;
+
+    if( poly.Collide( aligned ) )
+        return aligned;
+
+    VECTOR2I nearest = aligned;
+    poly.SquaredDistance( aPoint, false, &nearest );
+
+    return nearest;
+}
+
+
 VECTOR2I PCB_GRID_HELPER::SnapToPad( const VECTOR2I& aMousePos, std::deque<PAD*>& aPads )
 {
     wxLogTrace( traceSnap, "SnapToPad: mouse pos (%d, %d), pads count: %zu", aMousePos.x, aMousePos.y, aPads.size() );
