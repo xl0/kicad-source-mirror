@@ -23,6 +23,7 @@
 #include <deque>
 
 #include <board.h>
+#include <board_design_settings_defaults.h>
 #include <pcb_shape.h>
 #include <eda_item.h>
 #include <locale_io.h>
@@ -117,6 +118,36 @@ BOOST_AUTO_TEST_CASE( CreatePolygonFromSplineOutline )
                                          } );
 
     BOOST_CHECK_EQUAL( chainedItems, items.size() );
+}
+
+
+/**
+ * "Create Polygon from Selection" finds no area in unfilled shapes without a line width, so the importer
+ * must not create them.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25033
+ */
+BOOST_AUTO_TEST_CASE( ImportedZeroWidthLinesGetDefaultWidth )
+{
+    BOARD                    board;
+    GRAPHICS_IMPORTER_PCBNEW importer( &board );
+
+    importer.SetLineWidthMM( 0.0 );
+
+    auto lastWidth =
+            [&]()
+            {
+                return static_cast<PCB_SHAPE*>( importer.GetItems().back().get() )->GetWidth();
+            };
+
+    importer.AddLine( { 0, 0 }, { 1, 0 }, IMPORTED_STROKE( 0.0 ) );
+    BOOST_REQUIRE_EQUAL( importer.GetItems().size(), 1 );
+    BOOST_CHECK_EQUAL( lastWidth(), pcbIUScale.mmToIU( DEFAULT_LINE_WIDTH ) );
+
+    // A filled shape without a stroke must not grow one
+    importer.AddPolygon( { { 0, 0 }, { 1, 0 }, { 1, 1 } }, IMPORTED_STROKE( -1 ), true, COLOR4D::UNSPECIFIED );
+    BOOST_REQUIRE_EQUAL( importer.GetItems().size(), 2 );
+    BOOST_CHECK_EQUAL( lastWidth(), 0 );
 }
 
 
