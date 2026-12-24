@@ -63,6 +63,9 @@ public:
 
     virtual void Remove( GENERATOR_TOOL* aTool, BOARD* aBoard, BOARD_COMMIT* aCommit ) = 0;
 
+    /// Stage the removal of generators whose members are all staged for removal in \a aCommit.
+    static void RemoveEmptied( const BOARD& aBoard, BOARD_COMMIT& aCommit );
+
     /**
      * @return true if individual children of this generator can individually selected
      */

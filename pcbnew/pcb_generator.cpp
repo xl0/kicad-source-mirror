@@ -20,7 +20,10 @@
 
 #include "pcb_generator.h"
 
+#include <algorithm>
+
 #include <board.h>
+#include <board_commit.h>
 #include <properties/property.h>
 #include <properties/property_mgr.h>
 
@@ -56,6 +59,27 @@ PCB_GENERATOR* PCB_GENERATOR::DeepClone() const
     }
 
     return newGenerator;
+}
+
+
+void PCB_GENERATOR::RemoveEmptied( const BOARD& aBoard, BOARD_COMMIT& aCommit )
+{
+    for( PCB_GENERATOR* generator : aBoard.Generators() )
+    {
+        // Via stitching has an outline of its own and stays useful without vias.  CvPcb links this file, but
+        // not the class with the constant.
+        if( generator->GetGeneratorType() == wxS( "via_stitch" ) )
+            continue;
+
+        if( std::ranges::all_of( generator->GetItems(),
+                                 [&]( EDA_ITEM* aMember )
+                                 {
+                                     return ( aCommit.GetStatus( aMember ) & CHT_TYPE ) == CHT_REMOVE;
+                                 } ) )
+        {
+            aCommit.Remove( generator );
+        }
+    }
 }
 
 
