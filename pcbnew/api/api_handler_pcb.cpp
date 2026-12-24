@@ -2282,7 +2282,8 @@ HANDLER_RESULT<NetClassForNetsResponse> API_HANDLER_PCB::handleGetNetClassForNet
 
 
 HANDLER_RESULT<std::vector<ZONE*>> API_HANDLER_PCB::resolveZonesToFill(
-        const google::protobuf::RepeatedPtrField<kiapi::common::types::KIID>& aZoneIds ) const
+        const google::protobuf::RepeatedPtrField<kiapi::common::types::KIID>& aZoneIds,
+        const std::string& aClientName ) const
 {
     std::vector<ZONE*> toFill;
 
@@ -2313,6 +2314,25 @@ HANDLER_RESULT<std::vector<ZONE*>> API_HANDLER_PCB::resolveZonesToFill(
         // A repeated id would enqueue concurrent fill tasks for the same zone
         if( !alg::contains( toFill, zone ) )
             toFill.push_back( zone );
+    }
+
+    auto own = m_commits.find( aClientName );
+
+    if( own == m_commits.end() || refusal( aClientName ) )
+        return toFill;
+
+    // The undo step of the fill would lie below that of the commit, which holds the zones with their old fills
+    for( ZONE* zone : aZoneIds.empty() ? board()->Zones() : toFill )
+    {
+        if( !zone->GetIsRuleArea() && ( own->second.second->GetStatus( zone ) & CHT_TYPE ) == CHT_MODIFY )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( fmt::format( "the open commit of the client {} has changed {}: end it before filling that "
+                                              "zone, or let its end refill the zones; nothing was filled",
+                                              aClientName, describe( zone ) ) );
+            return tl::unexpected( e );
+        }
     }
 
     return toFill;
@@ -2371,6 +2391,11 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
         commitId = KIID( id );
     }
 
+    HANDLER_RESULT<std::vector<ZONE*>> toFill = resolveZonesToFill( aCtx.Request.zones(), aCtx.ClientName );
+
+    if( !toFill )
+        return tl::unexpected( toFill.error() );
+
     TOOL_MANAGER* mgr = toolManager();
 
     // A frame's tool manager always carries the zone filler tool; headless sessions start with a
@@ -2405,11 +2430,6 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
     }
     else
     {
-        HANDLER_RESULT<std::vector<ZONE*>> toFill = resolveZonesToFill( aCtx.Request.zones() );
-
-        if( !toFill )
-            return tl::unexpected( toFill.error() );
-
         std::unique_ptr<COMMIT> commit = createCommit();
         ZONE_FILLER             filler( board(), commit.get() );
 

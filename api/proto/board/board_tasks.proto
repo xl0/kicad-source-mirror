@@ -32,6 +32,7 @@ import "common/tasks.proto";
 // Refills some or all zones on the board as a background task.  Returns a StartTaskResponse immediately;
 // poll GetTaskStatus with the returned token to determine when it has completed.
 // For blocking behavior, use the pre-existing RefillZones command.
+// Refused in the same case as RefillZones, too.
 // Since: 11.0
 message StartRefillZonesTask
 {

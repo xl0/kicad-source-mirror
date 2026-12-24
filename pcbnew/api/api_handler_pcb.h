@@ -283,8 +283,11 @@ private:
 
     PCB_EDIT_FRAME* frame() const;
 
+    /// @return the zones of these ids, none for no ids, which stands for all zones; or an error if one cannot be filled or
+    ///         the client's own open commit has changed one
     HANDLER_RESULT<std::vector<ZONE*>>
-    resolveZonesToFill( const google::protobuf::RepeatedPtrField<kiapi::common::types::KIID>& aZoneIds ) const;
+    resolveZonesToFill( const google::protobuf::RepeatedPtrField<kiapi::common::types::KIID>& aZoneIds,
+                        const std::string& aClientName ) const;
 
     /// Headless: refills the zones edits have marked stale, before the board is written
     /// @return an error if they could not be, and the board must not be written

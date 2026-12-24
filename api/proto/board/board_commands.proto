@@ -384,6 +384,8 @@ message ImportSpecctraSessionResponse
 // Empty is returned immediately and KiCad returns ApiStatusCode.AS_BUSY to all future API
 // requests until the fill completes.  When specific zones are given, or in headless sessions,
 // the fill runs synchronously and the response is not sent until it has completed.
+// Refused if the client's own open commit has changed one of the zones: end the commit first, or let
+// EndCommit refill the zones.
 message RefillZones
 {
   kiapi.common.types.DocumentSpecifier board = 1;
