@@ -3938,6 +3938,77 @@ BOOST_FIXTURE_TEST_CASE( RepeatLayoutCopiesPadOverrides, MULTICHANNEL_TEST_FIXTU
 }
 
 
+/**
+ * Repeat layout onto a channel turned by 180 degrees must turn footprint texts that are kept upright
+ * about their anchor, as rotating the footprint does.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25753
+ */
+BOOST_FIXTURE_TEST_CASE( RepeatLayoutRotatedKeepsTextUpright, MULTICHANNEL_TEST_FIXTURE )
+{
+    KI_TEST::LoadBoard( m_settingsManager, "issue22548/issue22548", m_board );
+
+    TOOL_MANAGER       toolMgr;
+    MOCK_TOOLS_HOLDER* toolsHolder = new MOCK_TOOLS_HOLDER;
+
+    toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, toolsHolder );
+
+    MULTICHANNEL_TOOL* mtTool = new MULTICHANNEL_TOOL;
+    toolMgr.RegisterTool( mtTool );
+
+    FOOTPRINT* refFP = m_board->FindFootprintByReference( wxT( "U1" ) );
+    FOOTPRINT* targetFP = m_board->FindFootprintByReference( wxT( "U2" ) );
+
+    BOOST_REQUIRE( refFP );
+    BOOST_REQUIRE( targetFP );
+
+    targetFP->SetOrientation( refFP->GetOrientation() + ANGLE_180 );
+
+    PCB_TEXT* refText = new PCB_TEXT( refFP );
+    PCB_TEXT* targetText = new PCB_TEXT( targetFP );
+
+    for( PCB_TEXT* text : { refText, targetText } )
+    {
+        text->SetText( wxT( "KEEP" ) );
+        text->SetLayer( F_SilkS );
+        text->GetParentFootprint()->Add( text );
+    }
+
+    const VECTOR2I offset( pcbIUScale.mmToIU( 1 ), pcbIUScale.mmToIU( -2 ) );
+
+    for( PCB_TEXT* text : { refText, static_cast<PCB_TEXT*>( &refFP->Reference() ) } )
+    {
+        text->SetKeepUpright( true );
+        text->SetHorizJustify( GR_TEXT_H_ALIGN_LEFT );
+        text->SetVertJustify( GR_TEXT_V_ALIGN_BOTTOM );
+        text->SetTextAngle( ANGLE_0 );
+        text->SetPosition( refFP->GetPosition() + offset );
+    }
+
+    mtTool->FindExistingRuleAreas();
+
+    RULE_AREA* refArea = findRuleAreaByPartialName( mtTool, wxT( "Untitled Sheet/" ) );
+    RULE_AREA* targetArea = findRuleAreaByPartialName( mtTool, wxT( "Untitled Sheet1/" ) );
+
+    BOOST_REQUIRE( refArea );
+    BOOST_REQUIRE( targetArea );
+
+    mtTool->CheckRACompatibility( refArea->m_zone );
+    mtTool->GetData()->m_compatMap[targetArea].m_doCopy = true;
+    mtTool->GetData()->m_options.m_copyPlacement = true;
+    mtTool->GetData()->m_options.m_anchor = refFP->m_Uuid;
+
+    BOOST_REQUIRE( mtTool->RepeatLayout( TOOL_EVENT(), refArea->m_zone ) >= 0 );
+
+    for( PCB_TEXT* text : { targetText, static_cast<PCB_TEXT*>( &targetFP->Reference() ) } )
+    {
+        BOOST_CHECK_EQUAL( text->GetPosition(), targetFP->GetPosition() - offset );
+        BOOST_CHECK_EQUAL( text->GetDrawRotation().AsDegrees(), 0.0 );
+        BOOST_CHECK( text->GetHorizJustify() == GR_TEXT_H_ALIGN_RIGHT );
+        BOOST_CHECK( text->GetVertJustify() == GR_TEXT_V_ALIGN_TOP );
+    }
+}
+
+
 static std::vector<PCB_GROUP*> findGroupsByName( BOARD* aBoard, const wxString& aName )
 {
     std::vector<PCB_GROUP*> found;
