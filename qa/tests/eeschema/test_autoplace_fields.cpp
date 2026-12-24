@@ -559,4 +559,34 @@ BOOST_AUTO_TEST_CASE( MultiUnitAutoplaceUsesOwnUnitPins )
 }
 
 
+/**
+ * Power symbols read from a file must be known as such without annotating first, so that their value is
+ * autoplaced above or below them and not beside them.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/15534
+ */
+BOOST_AUTO_TEST_CASE( PowerSymbolsKnownAfterLoad )
+{
+    LoadSchematic( wxFileName( KI_TEST::GetEeschemaTestDataDir() + "issue23962", wxS( "issue23962" ),
+                               FILEEXT::KiCadSchematicFileExtension ) );
+
+    const SCH_SHEET_PATH path = m_schematic->Hierarchy()[1];
+    int                  powerSymbols = 0;
+
+    for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+    {
+        SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+
+        BOOST_TEST_CONTEXT( symbol->GetRef( &path ) )
+        {
+            BOOST_CHECK_EQUAL( symbol->DoNetList(), !symbol->IsPower() );
+        }
+
+        powerSymbols += symbol->IsPower();
+    }
+
+    BOOST_CHECK_EQUAL( powerSymbols, 16 );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
