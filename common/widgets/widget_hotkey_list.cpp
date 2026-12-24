@@ -201,6 +201,12 @@ protected:
             // Let EVT_CHAR handle this one
             aEvent.DoAllowNextEvent();
 
+#ifdef __WXGTK__
+            // GTK sends no EVT_CHAR for most digits and punctuation with the Ctrl key modifier
+            if( aEvent.ControlDown() )
+                m_event = aEvent;
+#endif
+
 #ifdef __WXMSW__
             // On Windows, looks like a OnChar event is not generated when
             // using the Alt key modifier. So ensure m_event is up to date
@@ -218,6 +224,14 @@ protected:
 
     void OnChar( wxKeyEvent& aEvent )
     {
+        // With Ctrl, some punctuation gives control characters (Ctrl+[ is Escape).  Keep the key
+        // from EVT_CHAR_HOOK.
+        if( m_event.GetEventType() == wxEVT_CHAR_HOOK && aEvent.ControlDown() && aEvent.GetKeyCode() > WXK_CONTROL_Z
+            && aEvent.GetKeyCode() < WXK_SPACE )
+        {
+            return;
+        }
+
         m_event = aEvent;
     }
 
@@ -696,6 +710,8 @@ long WIDGET_HOTKEY_LIST::MapKeypressToKeycode( const wxKeyEvent& aEvent )
     }
     else
     {
+        key = ShiftedKeyCode( aEvent, key );
+
         if( key >= 'a' && key <= 'z' )    // convert to uppercase
             key = key + ('A' - 'a');
 
