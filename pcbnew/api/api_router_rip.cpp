@@ -81,13 +81,6 @@ std::vector<PNS::ITEM*> API_ROUTER::connectionOf( PNS::ITEM* aItem )
     PNS::NODE*              world = m_router->GetWorld();
     std::vector<PNS::ITEM*> found = { aItem };
 
-    auto add =
-            [&]( PNS::ITEM* aOther )
-            {
-                if( std::find( found.begin(), found.end(), aOther ) == found.end() && mayTakeUp( aOther ) )
-                    found.push_back( aOther );
-            };
-
     for( size_t i = 0; i < found.size(); ++i )
     {
         for( int a = 0; a < found[i]->AnchorCount(); ++a )
@@ -105,8 +98,17 @@ std::vector<PNS::ITEM*> API_ROUTER::connectionOf( PNS::ITEM* aItem )
 
             for( PNS::ITEM* linked : joint->LinkList() )
             {
-                if( linked->OfKind( TRACK | PNS::ITEM::VIA_T ) )
-                    add( linked );
+                if( !linked->OfKind( TRACK | PNS::ITEM::VIA_T ) || linked->IsVirtual()
+                    || std::ranges::find( found, linked ) != found.end() )
+                {
+                    continue;
+                }
+
+                // The rest of it would lead nowhere
+                if( !mayTakeUp( linked ) )
+                    return {};
+
+                found.push_back( linked );
             }
         }
     }
@@ -310,11 +312,18 @@ bool API_ROUTER::ripUp( PNS::ITEM* aItem )
     NETINFO_ITEM*                 net = static_cast<NETINFO_ITEM*>( aItem->Net() );
     const std::vector<PNS::ITEM*> connection = connectionOf( aItem );
 
+    if( connection.empty() || !isPlain( connection ) )
+    {
+        m_staying.insert( aItem );
+        m_staying.insert( connection.begin(), connection.end() );
+        return false;
+    }
+
     // Sizes first, as those of the net at hand are needed again
     NETINFO_ITEM* const                      currentNet = m_net;
     const std::map<int, PNS::SIZES_SETTINGS> currentSizes = m_sizes;
     DEBT                                     debt;
-    bool                                     possible = isPlain( connection ) && resizeAs( net, connection, m_layers );
+    bool                                     possible = resizeAs( net, connection, m_layers );
 
     debt.sizes = m_sizes;
     m_net = currentNet;
