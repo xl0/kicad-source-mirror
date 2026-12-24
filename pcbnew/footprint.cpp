@@ -5256,6 +5256,35 @@ void FOOTPRINT::FixUpPadsForBoard( BOARD* aBoard )
 }
 
 
+void FOOTPRINT::ExpandInnerPadstackLayers( const BOARD* aBoard )
+{
+    if( !aBoard || GetStackupMode() != FOOTPRINT_STACKUP::EXPAND_INNER_LAYERS )
+        return;
+
+    const LSET innerCopper = LSET::AllCuMask( aBoard->GetCopperLayerCount() ) & LSET::InternalCuMask();
+
+    for( PAD* pad : Pads() )
+    {
+        PADSTACK& padstack = pad->Padstack();
+
+        if( padstack.Mode() != PADSTACK::MODE::CUSTOM || !padstack.HasExplicitDefinitionForLayer( In1_Cu ) )
+            continue;
+
+        for( PCB_LAYER_ID layer : innerCopper )
+        {
+            if( padstack.HasExplicitDefinitionForLayer( layer ) )
+                continue;
+
+            padstack.CopperLayer( layer ) = padstack.CopperLayer( In1_Cu );
+
+            // Each layer owns its primitives
+            padstack.ReplacePrimitives( padstack.CopperLayer( In1_Cu ).custom_shapes, layer );
+            pad->SetDirty();
+        }
+    }
+}
+
+
 static struct FOOTPRINT_DESC
 {
     FOOTPRINT_DESC()

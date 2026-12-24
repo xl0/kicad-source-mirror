@@ -1043,6 +1043,9 @@ bool FOOTPRINT::FootprintNeedsUpdate( const FOOTPRINT* aLibFP, int aCompareFlags
 
     if( !( aCompareFlags & COMPARE_FLAGS::INSTANCE_TO_INSTANCE ) )
     {
+        // As when placing it
+        temp->ExpandInnerPadstackLayers( GetBoard() );
+
         if( IsFlipped() != temp->IsFlipped() )
             temp->Flip( { 0, 0 }, FLIP_DIRECTION::TOP_BOTTOM );
 

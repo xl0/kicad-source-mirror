@@ -98,6 +98,7 @@ bool samePadOverrides( FOOTPRINT& aInstance, const FOOTPRINT& aDef )
     std::unique_ptr<FOOTPRINT> def( static_cast<FOOTPRINT*>( aDef.Clone() ) );
 
     def->SetParent( aInstance.GetBoard() );
+    def->ExpandInnerPadstackLayers( aInstance.GetBoard() );
 
     if( def->IsFlipped() != aInstance.IsFlipped() )
         def->Flip( { 0, 0 }, FLIP_DIRECTION::TOP_BOTTOM );
