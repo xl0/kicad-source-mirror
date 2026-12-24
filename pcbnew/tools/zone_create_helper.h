@@ -60,6 +60,9 @@ public:
 
         /// Zone leader mode
         LEADER_MODE m_leaderMode;
+
+        /// Net of the item selected when the tool started, for a new zone if no net is highlighted; -1 for none
+        int m_selectedNet = -1;
     };
 
     /**

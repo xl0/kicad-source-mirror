@@ -516,6 +516,8 @@ int DRAWING_TOOL::DrawLine( const TOOL_EVENT& aEvent )
     line->SetShape( SHAPE_T::SEGMENT );
     line->SetFlags( IS_NEW );
 
+    m_toolMgr->RunAction( ACTIONS::selectionClear );
+
     if( aEvent.HasPosition() )
         startingPoint = snapEventPosition( aEvent );
 
@@ -578,6 +580,8 @@ int DRAWING_TOOL::DrawRectangle( const TOOL_EVENT& aEvent )
     rect->SetShape( SHAPE_T::RECTANGLE );
     rect->SetFilled( false );
     rect->SetFlags( IS_NEW );
+
+    m_toolMgr->RunAction( ACTIONS::selectionClear );
 
     if( aEvent.HasPosition() )
         startingPoint = snapEventPosition( aEvent );
@@ -666,6 +670,8 @@ int DRAWING_TOOL::DrawArc( const TOOL_EVENT& aEvent )
 
     Activate();
 
+    m_toolMgr->RunAction( ACTIONS::selectionClear );
+
     if( aEvent.HasPosition() )
         initialPts.push_back( snapEventPosition( aEvent ) );
 
@@ -742,6 +748,8 @@ int DRAWING_TOOL::DrawEllipseArc( const TOOL_EVENT& aEvent )
 
     Activate();
 
+    m_toolMgr->RunAction( ACTIONS::selectionClear );
+
     if( aEvent.HasPosition() )
         initialPts.push_back( snapEventPosition( aEvent ) );
 
@@ -803,6 +811,8 @@ int DRAWING_TOOL::DrawBezier( const TOOL_EVENT& aEvent )
     SCOPED_TOOL_PUSHER raii( m_frame, aEvent );
 
     Activate();
+
+    m_toolMgr->RunAction( ACTIONS::selectionClear );
 
     if( aEvent.HasPosition() )
         initialPts.push_back( snapEventPosition( aEvent ) );
@@ -3898,6 +3908,17 @@ int DRAWING_TOOL::DrawZone( const TOOL_EVENT& aEvent )
     if( !getSourceZoneForAction( zoneMode, &sourceZone ) )
         return 0;
 
+    int selectedNet = -1;
+
+    if( !sourceZone )
+    {
+        if( BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( selection().Front() ) )
+            selectedNet = bci->GetNetCode();
+
+        // A selected grid item is not snapped to
+        m_toolMgr->RunAction( ACTIONS::selectionClear );
+    }
+
     // Turn zones on if they are off, so that the created object will be visible after completion
     m_frame->SetObjectVisible( LAYER_ZONES );
 
@@ -3907,6 +3928,7 @@ int DRAWING_TOOL::DrawZone( const TOOL_EVENT& aEvent )
     params.m_thieving = drawingThieving;
     params.m_mode = zoneMode;
     params.m_sourceZone = sourceZone;
+    params.m_selectedNet = selectedNet;
     params.m_layer = m_frame->GetActiveLayer();
 
     if( zoneMode == ZONE_MODE::SIMILAR && !sourceZone->IsOnLayer( params.m_layer ) )
@@ -4998,6 +5020,8 @@ int DRAWING_TOOL::runSimpleShapeDraw( const TOOL_EVENT& aEvent, SHAPE_T aShapeTy
             };
 
     PCB_SHAPE* shape = makeShape();
+
+    m_toolMgr->RunAction( ACTIONS::selectionClear );
 
     if( aEvent.HasPosition() )
         startingPoint = snapEventPosition( aEvent );
