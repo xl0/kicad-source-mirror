@@ -204,6 +204,7 @@ public:
     }
 
     void SetTitleBlock( const TITLE_BLOCK& aTitleBlock ) { m_titleBlock = aTitleBlock; }
+    const TITLE_BLOCK& GetTitleBlock() const { return m_titleBlock; }
 
     virtual void FromJson( const nlohmann::json& j );
     virtual void ToJson( nlohmann::json& j ) const;

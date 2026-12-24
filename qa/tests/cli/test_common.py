@@ -183,3 +183,42 @@ def test_jobset_run_malformed_file(tmp_path):
     assert exitcode == 3
     assert "line 4" in stderr
     assert jobset.read_text() == malformed
+
+
+@pytest.mark.parametrize("has_schematic, revision", [(True, "S1"), (False, "B2")])
+def test_jobset_special_jobs_use_title_block(tmp_path, monkeypatch, has_schematic, revision):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26108
+
+    Special jobs have no document. They take the title block of the schematic, or of the board
+    in a project without one. An environment variable of the same name still wins in a copy path.
+    """
+    monkeypatch.setenv("COMPANY", "env")
+
+    jobs = [
+        ("special_execute", {"command": "echo rev=${REVISION}", "output_filename": "log_${REVISION}.txt",
+                             "record_output": True}),
+        ("special_copyfiles", {"source": "notes_${REVISION}.txt", "dest": "copy_${COMPANY}"}),
+        ("special_archive", {"output_filename": "archive_${REVISION}.zip"}),
+    ]
+    jobset = {
+        "jobs": [{"id": str(i), "type": t, "settings": s} for i, (t, s) in enumerate(jobs)],
+        "outputs": [{"id": "out", "type": "folder", "settings": {"output_path": "out/"}}],
+        "meta": {"version": 1},
+    }
+    (tmp_path / "test.kicad_jobset").write_text(json.dumps(jobset))
+    (tmp_path / "test.kicad_pro").write_text('{"meta": {"version": 3}}')
+    (tmp_path / "test.kicad_pcb").write_text(
+        '(kicad_pcb (version 20260206) (generator "pcbnew") (title_block (rev "B2")))')
+    (tmp_path / f"notes_{revision}.txt").write_text("notes")
+
+    if has_schematic:
+        (tmp_path / "test.kicad_sch").write_text(
+            '(kicad_sch (version 20260306) (generator "eeschema") (title_block (rev "S1")))')
+
+    command = [utils.kicad_cli(), "jobset", "run", "--file", "test.kicad_jobset", "test.kicad_pro"]
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=tmp_path)
+
+    assert exitcode == 0, stdout + stderr
+    assert (tmp_path / "out" / f"log_{revision}.txt").read_text().startswith(f"rev={revision}")
+    assert (tmp_path / "out" / "copy_env" / f"notes_{revision}.txt").exists()
+    assert (tmp_path / "out" / f"archive_{revision}.zip").exists()

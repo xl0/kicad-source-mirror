@@ -573,6 +573,26 @@ PCBNEW_JOBS_HANDLER::PCBNEW_JOBS_HANDLER( KIWAY* aKiway ) :
                   DIALOG_EXPORT_IDF3 dlg( idfJob, editFrame, aParent );
                   return dlg.ShowModal() == wxID_OK;
               } );
+
+    // Special jobs are run by the project manager, which has no document to take the title block from
+    for( const char* type : { "special_execute", "special_copyfiles", "special_archive" } )
+    {
+        Register( type,
+                  [this]( JOB* aJob ) -> int
+                  {
+                      BOARD* board = getBoard();
+
+                      if( !board )
+                          return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+
+                      aJob->SetTitleBlock( board->GetTitleBlock() );
+                      return CLI::EXIT_CODES::SUCCESS;
+                  },
+                  []( JOB* aJob, wxWindow* aParent ) -> bool
+                  {
+                      return true;
+                  } );
+    }
 }
 
 
