@@ -757,13 +757,14 @@ const SHAPE_POLY_SET& PCB_TEXT::GetKnockoutCache( const KIFONT::FONT* aFont, con
 }
 
 
-void PCB_TEXT::buildBoundingHull( SHAPE_POLY_SET* aBuffer, const SHAPE_POLY_SET& aRenderedText, int aClearance ) const
+void PCB_TEXT::buildBoundingHull( SHAPE_POLY_SET* aBuffer, int aClearance ) const
 {
-    SHAPE_POLY_SET poly( aRenderedText );
+    // Only the extents are needed, so don't merge the strokes: that takes seconds for a very long text.
+    std::shared_ptr<SHAPE_COMPOUND> textShape = GetEffectiveTextShape();
 
-    poly.Rotate( -GetDrawRotation(), GetDrawPos() );
+    textShape->Rotate( -GetDrawRotation(), GetDrawPos() );
 
-    BOX2I    rect = poly.BBox( aClearance );
+    BOX2I    rect = textShape->BBox().GetInflated( aClearance );
     VECTOR2I corners[4];
 
     corners[0].x = rect.GetOrigin().x;
@@ -831,7 +832,7 @@ void PCB_TEXT::TransformTextToPolySet( SHAPE_POLY_SET& aBuffer, int aClearance, 
         SHAPE_POLY_SET finalPoly;
         int            margin = GetKnockoutTextMargin( attrs.m_Size, penWidth );
 
-        buildBoundingHull( &finalPoly, textShape, margin + aClearance );
+        buildBoundingHull( &finalPoly, margin + aClearance );
         finalPoly.BooleanSubtract( textShape );
 
         aBuffer.Append( finalPoly );
@@ -853,6 +854,10 @@ void PCB_TEXT::TransformTextToPolySet( SHAPE_POLY_SET& aBuffer, int aClearance, 
 
 double PCB_TEXT::GetCoverageArea( int aTextMargin ) const
 {
+    // Merging the strokes of a very long text takes seconds.  Its box is good enough to rank it by size.
+    if( GetShownText( FOR_CANVAS ).length() > 1000 )
+        return BOARD_ITEM::GetCoverageArea( aTextMargin );
+
     SHAPE_POLY_SET poly;
     TransformTextToPolySet( poly, aTextMargin, ARC_LOW_DEF, ERROR_INSIDE );
     return polygonArea( poly );
@@ -862,11 +867,12 @@ double PCB_TEXT::GetCoverageArea( int aTextMargin ) const
 void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aLayer, int aClearance, int aMaxError,
                                         ERROR_LOC aErrorLoc, bool aIgnoreLineWidth ) const
 {
-    SHAPE_POLY_SET poly;
+    if( IsKnockout() )
+        aClearance += GetKnockoutTextMargin( GetTextSize(), GetEffectiveTextPenWidth() );
+    else if( aErrorLoc == ERROR_OUTSIDE )
+        aClearance += aMaxError;
 
-    TransformTextToPolySet( poly, 0, aMaxError, aErrorLoc );
-
-    buildBoundingHull( &aBuffer, poly, aClearance );
+    buildBoundingHull( &aBuffer, aClearance );
 }
 
 
