@@ -26,11 +26,15 @@
 #include <api/api_handler_common.h>
 #include <api/api_task_scheduler.h>
 #include <build_version.h>
+#include <eda_base_frame.h>
 #include <eda_shape.h>
 #include <eda_text.h>
+#include <frame_type.h>
 #include <gestfich.h>
 #include <geometry/shape_compound.h>
 #include <google/protobuf/empty.pb.h>
+#include <kiway.h>
+#include <kiway_player.h>
 #include <paths.h>
 #include <pgm_base.h>
 #include <api/api_plugin.h>
@@ -38,6 +42,11 @@
 #include <project/net_settings.h>
 #include <project/project_file.h>
 #include <settings/settings_manager.h>
+#include <tool/tool_manager.h>
+#include <wildcards_and_files_ext.h>
+#include <wx/app.h>
+#include <wx/evtloop.h>
+#include <wx/filename.h>
 #include <wx/string.h>
 
 using namespace kiapi::common::commands;
@@ -80,6 +89,10 @@ API_HANDLER_COMMON::API_HANDLER_COMMON() :
             &API_HANDLER_COMMON::handleCreateDocument );
     registerHandler<tasks::GetTaskStatus, tasks::TaskStatusResponse>(
             &API_HANDLER_COMMON::handleGetTaskStatus, true );
+    registerHandler<OpenEditor, OpenEditorResponse>(
+            &API_HANDLER_COMMON::handleOpenEditor );
+    registerHandler<CloseEditor, Empty>(
+            &API_HANDLER_COMMON::handleCloseEditor );
 }
 
 
@@ -736,4 +749,152 @@ HANDLER_RESULT<tasks::TaskStatusResponse> API_HANDLER_COMMON::handleGetTaskStatu
     }
 
     return *status;
+}
+
+
+/// An editor the project manager can open in its own process
+struct EDITOR_WINDOW
+{
+    FRAME_T     frame;
+    const char* openAction; ///< The project manager's action that opens it
+    std::string extension;  ///< Of the project's file it edits; empty for the library editors
+};
+
+
+static HANDLER_RESULT<EDITOR_WINDOW> editorWindow( kiapi::common::types::FrameType aFrame )
+{
+    switch( aFrame )
+    {
+    case kiapi::common::types::FT_SCHEMATIC_EDITOR:
+        return EDITOR_WINDOW{ FRAME_SCH, "kicad.Control.editSchematic", FILEEXT::KiCadSchematicFileExtension };
+
+    case kiapi::common::types::FT_PCB_EDITOR:
+        return EDITOR_WINDOW{ FRAME_PCB_EDITOR, "kicad.Control.editPCB", FILEEXT::KiCadPcbFileExtension };
+
+    case kiapi::common::types::FT_SYMBOL_EDITOR:
+        return EDITOR_WINDOW{ FRAME_SCH_SYMBOL_EDITOR, "kicad.Control.editSymbols", "" };
+
+    case kiapi::common::types::FT_FOOTPRINT_EDITOR:
+        return EDITOR_WINDOW{ FRAME_FOOTPRINT_EDITOR, "kicad.Control.editFootprints", "" };
+
+    default:
+        return tl::unexpected( kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST,
+                                                                  "not an editor that can be opened or closed" ) );
+    }
+}
+
+
+/// The project manager's window, when it is in a state to open and close editors
+static HANDLER_RESULT<EDA_BASE_FRAME*> projectManager()
+{
+    EDA_BASE_FRAME* frame = dynamic_cast<EDA_BASE_FRAME*>( wxTheApp->GetTopWindow() );
+
+    // A standalone editor's Kiway would open the other editor inside it
+    if( !frame || frame->GetFrameType() != KICAD_MAIN_FRAME_T )
+    {
+        return tl::unexpected( kiapi::common::MakeResponseStatus( ApiStatusCode::AS_UNIMPLEMENTED,
+                                                                  "this needs KiCad's project manager" ) );
+    }
+
+    // Under a dialog, or inside a load that yields, an editor may be half open or still in use
+    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+
+    if( !loop || loop != wxTheApp->GetMainLoop() || loop->IsYielding() )
+    {
+        return tl::unexpected( kiapi::common::MakeResponseStatus(
+                ApiStatusCode::AS_BUSY, "KiCad is busy and cannot respond to API requests right now" ) );
+    }
+
+    return frame;
+}
+
+
+HANDLER_RESULT<OpenEditorResponse> API_HANDLER_COMMON::handleOpenEditor( const HANDLER_CONTEXT<OpenEditor>& aCtx )
+{
+    HANDLER_RESULT<EDITOR_WINDOW> editor = editorWindow( aCtx.Request.frame() );
+
+    if( !editor )
+        return tl::unexpected( editor.error() );
+
+    HANDLER_RESULT<EDA_BASE_FRAME*> manager = projectManager();
+
+    if( !manager )
+        return tl::unexpected( manager.error() );
+
+    PROJECT&   project = Pgm().GetSettingsManager().Prj();
+    const bool hasDocument = !editor->extension.empty();
+
+    // What the action would ask the user about
+    if( hasDocument && project.IsNullProject() )
+    {
+        return tl::unexpected(
+                kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, "no project is open" ) );
+    }
+
+    KIWAY_PLAYER* player = ( *manager )->Kiway().Player( editor->frame, false );
+
+    if( hasDocument && !player )
+    {
+        wxFileName fn( project.GetProjectFullName() );
+        fn.SetExt( editor->extension );
+
+        if( !fn.FileExists() )
+        {
+            return tl::unexpected( kiapi::common::MakeResponseStatus(
+                    ApiStatusCode::AS_BAD_REQUEST,
+                    fmt::format( "the project has no {}", fn.GetFullName().ToStdString( wxConvUTF8 ) ) ) );
+        }
+    }
+
+    ( *manager )->GetToolManager()->RunAction( editor->openAction );
+    player = ( *manager )->Kiway().Player( editor->frame, false );
+
+    if( !player || !player->IsVisible() )
+    {
+        return tl::unexpected(
+                kiapi::common::MakeResponseStatus( ApiStatusCode::AS_INTERNAL_ERROR, "the editor did not open" ) );
+    }
+
+    OpenEditorResponse response;
+
+    if( hasDocument )
+    {
+        types::DocumentSpecifier* doc = response.mutable_document();
+        kiapi::common::PackProject( *doc->mutable_project(), project );
+
+        if( editor->frame == FRAME_PCB_EDITOR )
+        {
+            doc->set_type( types::DOCTYPE_PCB );
+            doc->set_board_filename( wxFileName( player->GetCurrentFileName() ).GetFullName().ToUTF8() );
+        }
+        else
+        {
+            doc->set_type( types::DOCTYPE_SCHEMATIC );
+        }
+    }
+
+    return response;
+}
+
+
+HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleCloseEditor( const HANDLER_CONTEXT<CloseEditor>& aCtx )
+{
+    HANDLER_RESULT<EDITOR_WINDOW> editor = editorWindow( aCtx.Request.frame() );
+
+    if( !editor )
+        return tl::unexpected( editor.error() );
+
+    HANDLER_RESULT<EDA_BASE_FRAME*> manager = projectManager();
+
+    if( !manager )
+        return tl::unexpected( manager.error() );
+
+    // False when the user kept the editor open (the save prompt was cancelled)
+    if( !( *manager )->Kiway().PlayerClose( editor->frame, aCtx.Request.force() ) )
+    {
+        return tl::unexpected(
+                kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, "the editor was not closed" ) );
+    }
+
+    return Empty();
 }

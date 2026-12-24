@@ -192,3 +192,33 @@ message CreateDocument
     kiapi.common.types.LibraryIdentifier library_id = 3;
   }
 }
+
+
+// Opens an editor window from the project manager, or raises the one that is open.  The schematic and
+// board editors load the open project's file, which must exist.
+// Returns OpenEditorResponse
+// Since: 11.0
+message OpenEditor
+{
+  // The schematic, board, symbol or footprint editor
+  kiapi.common.types.FrameType frame = 1;
+}
+
+// Since: 11.0
+message OpenEditorResponse
+{
+  // The document the editor has open.  Unset for the symbol and footprint editors.
+  kiapi.common.types.DocumentSpecifier document = 1;
+}
+
+// Closes an editor window of the project manager.
+// Since: 11.0
+message CloseEditor
+{
+  // The schematic, board, symbol or footprint editor
+  kiapi.common.types.FrameType frame = 1;
+
+  // If set, unsaved changes are discarded.  Otherwise KiCad asks the user about them, and answers once
+  // the user has; it is an error if the user keeps the editor open.
+  bool force = 2;
+}

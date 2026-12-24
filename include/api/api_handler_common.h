@@ -128,6 +128,12 @@ private:
     HANDLER_RESULT<tasks::TaskStatusResponse> handleGetTaskStatus(
         const HANDLER_CONTEXT<tasks::GetTaskStatus>& aCtx );
 
+    HANDLER_RESULT<commands::OpenEditorResponse> handleOpenEditor(
+        const HANDLER_CONTEXT<commands::OpenEditor>& aCtx );
+
+    HANDLER_RESULT<Empty> handleCloseEditor(
+        const HANDLER_CONTEXT<commands::CloseEditor>& aCtx );
+
 private:
     static tl::expected<bool, ApiResponseStatus> validateProject( const ProjectSpecifier& aProject,
                                                                   bool aAllowEmpty = false );
