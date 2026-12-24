@@ -2501,3 +2501,49 @@ BOOST_AUTO_TEST_CASE( PNSViaOntoParallelTrackOnOtherLayer )
                                       } ),
                        1 );
 }
+
+
+/**
+ * The choice between equally near obstacles must not depend on their heap addresses.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26308
+ */
+BOOST_FIXTURE_TEST_CASE( PNSNearestObstacleTieIgnoresAddresses, PNS_TEST_FIXTURE )
+{
+    PNS::NET_HANDLE net = reinterpret_cast<PNS::NET_HANDLE>( 1 );
+    PNS::NET_HANDLE obstacleNet = reinterpret_cast<PNS::NET_HANDLE>( 2 );
+
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    m_router->LoadSettings( &settings );
+
+    for( bool upperFirst : { true, false } )
+    {
+        // Two parallel tracks with a gap too narrow for the head between them
+        std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+        PNS::SEGMENT* upper = makeTestTrack( VECTOR2I(), VECTOR2I(), obstacleNet );
+        PNS::SEGMENT* lower = makeTestTrack( VECTOR2I(), VECTOR2I(), obstacleNet );
+
+        if( std::less<>()( upper, lower ) != upperFirst )
+            std::swap( upper, lower );
+
+        upper->SetEnds( VECTOR2I( 3000000, -350000 ), VECTOR2I( 6000000, -350000 ) );
+        lower->SetEnds( VECTOR2I( 3000000, 350000 ), VECTOR2I( 6000000, 350000 ) );
+        world->AddRaw( upper );
+        world->AddRaw( lower );
+
+        // The first head enters both hulls at the same distance, the second lies inside them and crosses neither
+        for( const SEG& seg : { SEG( 0, 0, 11000000, 0 ), SEG( 4000000, 0, 5000000, 0 ) } )
+        {
+            PNS::LINE head;
+            head.SetWidth( 200000 );
+            head.SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+            head.SetNet( net );
+            head.Line().Append( seg.A );
+            head.Line().Append( seg.B );
+
+            PNS::NODE::OPT_OBSTACLE obstacle = world->NearestObstacle( &head );
+            BOOST_REQUIRE( obstacle );
+            BOOST_CHECK( obstacle->m_item == upper );
+        }
+    }
+}
