@@ -240,6 +240,44 @@ bool OBSTACLE_VISITOR::visit( ITEM* aCandidate )
 }
 
 
+ITEM_ORDER_KEY::ITEM_ORDER_KEY( const ITEM* aItem, int aLayer, RULE_RESOLVER* aResolver ) :
+        m_item( aItem )
+{
+    const SHAPE* shape = aItem->Shape( aLayer );
+    const BOX2I  bbox = shape ? shape->BBox() : BOX2I();
+
+    m_key = { aItem->Kind(), aItem->Layers().Start(), aItem->Layers().End(), aResolver->NetCode( aItem->Net() ),
+              bbox.GetX(), bbox.GetY(), bbox.GetWidth(), bbox.GetHeight() };
+}
+
+
+// Parentless items that tie here too are identical copies, so their order cannot change the result
+bool ITEM_ORDER_KEY::operator<( const ITEM_ORDER_KEY& aOther ) const
+{
+    if( m_key != aOther.m_key )
+        return m_key < aOther.m_key;
+
+    const int count = m_item->AnchorCount();
+
+    if( count != aOther.m_item->AnchorCount() )
+        return count < aOther.m_item->AnchorCount();
+
+    for( int i = 0; i < count; i++ )
+    {
+        const VECTOR2I anchorA = m_item->Anchor( i );
+        const VECTOR2I anchorB = aOther.m_item->Anchor( i );
+
+        if( anchorA != anchorB )
+            return anchorA < anchorB;
+    }
+
+    const KIID& idA = m_item->Parent() ? m_item->Parent()->m_Uuid : niluuid;
+    const KIID& idB = aOther.m_item->Parent() ? aOther.m_item->Parent()->m_Uuid : niluuid;
+
+    return idA < idB;
+}
+
+
 // function object that visits potential obstacles and performs the actual collision refining
 struct NODE::DEFAULT_OBSTACLE_VISITOR : public OBSTACLE_VISITOR
 {
@@ -467,27 +505,27 @@ NODE::OPT_OBSTACLE NODE::NearestObstacle( const LINE* aLine,
             processObstacle( i );
     }
 
-    OBSTACLE nearest;
-    nearest.m_head = nullptr;
-    nearest.m_item = nullptr;
-    nearest.m_distFirst = INT_MAX;
-    nearest.m_maxFanoutWidth = 0;
+    int best = 0;
 
-    for( int i = 0; i < numObstacles; i++ )
+    for( int i = 1; i < numObstacles; i++ )
     {
-        if( results[i].dist < nearest.m_distFirst )
+        if( results[i].dist < results[best].dist
+            || ( results[i].dist == results[best].dist
+                 && ITEM_ORDER_KEY( obstacles[i].m_item, layer, ruleResolver )
+                            < ITEM_ORDER_KEY( obstacles[best].m_item, layer, ruleResolver ) ) )
         {
-            nearest = obstacles[i];
-            nearest.m_distFirst = results[i].dist;
-            nearest.m_ipFirst = results[i].ip;
-
-            if( results[i].dist == 0 )
-                break;
+            best = i;
         }
     }
 
-    if( nearest.m_distFirst == INT_MAX )
-        nearest = obstacles[0];
+    OBSTACLE nearest = obstacles[best];
+
+    // Without an intersection the obstacle still counts, but there is no position to report
+    if( results[best].dist != INT_MAX )
+    {
+        nearest.m_distFirst = results[best].dist;
+        nearest.m_ipFirst = results[best].ip;
+    }
 
     return nearest;
 }

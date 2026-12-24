@@ -23,6 +23,7 @@
 #ifndef __PNS_NODE_H
 #define __PNS_NODE_H
 
+#include <array>
 #include <vector>
 #include <list>
 #include <set>
@@ -261,6 +262,25 @@ public:
 private:
     OBSTACLE_VISITOR& m_visitor;
 };
+
+/**
+ * Sort key that orders items by kind, layers, net and geometry, then by parent UUID.
+ *
+ * OBSTACLES follows heap addresses, which differ from run to run. Use this order wherever the choice
+ * between obstacles changes the result.
+ */
+class ITEM_ORDER_KEY
+{
+public:
+    ITEM_ORDER_KEY( const ITEM* aItem, int aLayer, RULE_RESOLVER* aResolver );
+
+    bool operator<( const ITEM_ORDER_KEY& aOther ) const;
+
+private:
+    const ITEM*            m_item;
+    std::array<int64_t, 8> m_key;
+};
+
 
 /**
  * Keep the router "world" - i.e. all the tracks, vias, solids in a hierarchical and indexed way.
