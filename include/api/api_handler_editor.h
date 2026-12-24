@@ -73,6 +73,9 @@ protected:
 
     virtual void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage );
 
+    /// Called after a client's commit was reverted, because it was dropped or its request failed
+    virtual void onCommitReverted() {}
+
     HANDLER_RESULT<commands::CreateItemsResponse> handleCreateItems(
         const HANDLER_CONTEXT<commands::CreateItems>& aCtx );
 
