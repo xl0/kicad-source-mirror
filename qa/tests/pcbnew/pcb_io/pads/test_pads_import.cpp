@@ -2191,6 +2191,42 @@ BOOST_AUTO_TEST_CASE( Issue26036_TestPointViaKept )
 }
 
 
+/**
+ * Relief rows with spokes at 0 degrees must not get KiCad's default of 45 degrees.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26035
+ */
+BOOST_AUTO_TEST_CASE( Issue26035_ThermalSpokeAngle )
+{
+    PCB_IO_PADS plugin;
+
+    // The same design as in issue 26035
+    wxString filename = KI_TEST::GetPcbnewTestDataDir() + "plugins/pads/issue26036.asc";
+
+    std::unique_ptr<BOARD> board = plugin.LoadBoard( filename, nullptr, nullptr );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    int thermalPads = 0;
+
+    for( FOOTPRINT* footprint : board->Footprints() )
+    {
+        for( PAD* pad : footprint->Pads() )
+        {
+            if( pad->GetLocalZoneConnection( F_Cu ) != ZONE_CONNECTION::THERMAL )
+                continue;
+
+            thermalPads++;
+
+            for( PCB_LAYER_ID layer : { F_Cu, B_Cu } )
+                BOOST_CHECK_EQUAL( pad->GetThermalSpokeAngle( layer ).AsDegrees(), 0.0 );
+        }
+    }
+
+    BOOST_CHECK_EQUAL( thermalPads, 8 );
+}
+
+
 // Imported zones inherit the netclass clearance instead of the board default zone clearance
 BOOST_AUTO_TEST_CASE( Issue26319_ZoneInheritsNetclassClearance )
 {
