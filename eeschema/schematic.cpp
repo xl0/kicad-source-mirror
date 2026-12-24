@@ -48,6 +48,7 @@
 #include <schematic_text_var_adapter.h>
 #include <sch_bus_entry.h>
 #include <sch_commit.h>
+#include <sch_group.h>
 #include <sch_junction.h>
 #include <sch_label.h>
 #include <sch_line.h>
@@ -2814,6 +2815,10 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
 
                     aCommit->RemovedForCleanup( aItem, aScreen );
 
+                    // The commit no longer knows an item that it added itself, so won't take it out of its group
+                    if( EDA_GROUP* group = aItem->GetParentGroup(); group && !aCommit->GetStatus( aItem, aScreen ) )
+                        group->RemoveItem( aItem );
+
                     if( aItem->Type() == SCH_LINE_T && generatedLines.erase( static_cast<SCH_LINE*>( aItem ) )
                         && !aCommit->GetStatus( aItem, aScreen ) )
                     {
@@ -2983,8 +2988,18 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
                     generatedLines.insert( mergedLine );
                     aCommit->Added( mergedLine, aScreen );
 
-                    if( selectionTool && ( firstLine->IsSelected() || secondLine->IsSelected() ) )
+                    // The merged line took over the selected flag; remove_item() has unselected the originals
+                    if( selectionTool && mergedLine->IsSelected() )
+                    {
+                        // Selecting an item outside the entered group would leave the group
+                        if( SCH_GROUP* group = selectionTool->GetEnteredGroup() )
+                        {
+                            aCommit->Modify( group, aScreen );
+                            group->AddItem( mergedLine );
+                        }
+
                         selectionTool->AddItemToSel( mergedLine, true /*quiet mode*/ );
+                    }
 
                     break;
                 }
