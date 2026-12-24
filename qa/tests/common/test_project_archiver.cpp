@@ -196,6 +196,24 @@ BOOST_AUTO_TEST_CASE( Archive_KeepsPartialArchiveWhenAFileIsUnreadable )
     removeProjectDir( dir, sheet );
 }
 
+// Autosave files hold unsaved edits and come and go between saves, https://gitlab.com/kicad/code/kicad/-/issues/26343
+BOOST_AUTO_TEST_CASE( Archive_SkipsAutosaveFiles )
+{
+    wxString dir = makeProjectDir( wxT( "autosave" ) );
+    wxString zip = dir + wxT( ".zip" );
+
+    writeFile( dir + wxFileName::GetPathSeparator() + wxT( "board.kicad_pcb" ), "(kicad_pcb)\n" );
+    writeFile( dir + wxFileName::GetPathSeparator() + wxT( "_autosave-board.kicad_pcb" ), "(kicad_pcb)\n" );
+
+    WX_STRING_REPORTER reporter;
+
+    BOOST_CHECK( PROJECT_ARCHIVER::Archive( dir, zip, reporter ) );
+    BOOST_CHECK( zipEntryNames( zip ) == std::set<wxString>{ wxT( "board.kicad_pcb" ) } );
+
+    wxRemoveFile( zip );
+    wxFileName::Rmdir( dir, wxPATH_RMDIR_RECURSIVE );
+}
+
 #endif // !_WIN32
 
 BOOST_AUTO_TEST_SUITE_END()
