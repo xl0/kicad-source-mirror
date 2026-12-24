@@ -23,6 +23,7 @@
 #ifndef LIB_TREE_MODEL_ADAPTER_H
 #define LIB_TREE_MODEL_ADAPTER_H
 
+#include <embedded_files.h>
 #include <lib_id.h>
 #include <lib_tree_model.h>
 #include <settings/app_settings.h>
@@ -329,6 +330,9 @@ public:
     LIB_TREE_NODE* GetTreeNodeFor( const wxDataViewItem& aSelection ) const;
 
     virtual wxString GenerateInfo( const LIB_ID& aLibId, int aUnit ) { return wxEmptyString; }
+
+    /// Get the embedded files (sharing their data) which links in GenerateInfo() can refer to
+    virtual EMBEDDED_FILES GetEmbeddedFiles( const LIB_ID& aLibId ) { return EMBEDDED_FILES(); }
 
     virtual bool HasPreview( const wxDataViewItem& aItem ) { return false; }
     virtual void ShowPreview( wxWindow* aParent, const wxDataViewItem& aItem ) {}
