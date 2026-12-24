@@ -96,6 +96,7 @@ private:
     int                          m_grid;
     bool                         m_atAnyCost;
     std::vector<BOX2I>           m_bodies;
+    std::vector<BOX2I>           m_blocked; ///< The bodies, without the ways from pins that end inside
     std::vector<BOX2I>           m_texts;
     std::vector<SEG>             m_pinLines;
     std::vector<WIRE>            m_wires;
