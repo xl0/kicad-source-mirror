@@ -261,6 +261,9 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
     m_SkewMeanderSettings.m_spacing = pcbIUScale.mmToIU( DEFAULT_MEANDER_SPACING );
     m_DiffPairMeanderSettings.m_spacing = pcbIUScale.mmToIU( DEFAULT_DP_MEANDER_SPACING );
 
+    // The coupled track is in the way on the other side
+    m_SkewMeanderSettings.m_singleSided = true;
+
     m_viaSizeIndex = 0;
     m_viaStackIndex = 0;
     m_trackWidthIndex = 0;
