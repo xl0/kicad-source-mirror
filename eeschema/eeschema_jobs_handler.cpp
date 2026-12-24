@@ -1647,37 +1647,87 @@ int EESCHEMA_JOBS_HANDLER::JobUpgrade( JOB* aJob )
     if( !sch )
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
 
-    bool shouldSave = aUpgradeJob->m_force;
-
-    if( sch->RootScreen()->GetFileFormatVersionAtLoad() < SEXPR_SCHEMATIC_FILE_VERSION )
-        shouldSave = true;
-
-    if( !shouldSave )
-    {
-        m_reporter->Report( _( "Schematic file was not updated\n" ), RPT_SEVERITY_ERROR );
-        return CLI::EXIT_CODES::SUCCESS;
-    }
-
     // needs an absolute path
     wxFileName schPath( aUpgradeJob->m_filename );
     schPath.MakeAbsolute();
-    const wxString schFullPath = schPath.GetFullPath();
+
+    wxString path = schPath.GetFullPath();
+    int      saved = 0;
 
     try
     {
-        IO_RELEASER<SCH_IO> pi( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
-        SCH_SHEET*          loadedSheet = pi->LoadSchematicFile( schFullPath, sch );
-        pi->SaveSchematicFile( schFullPath, loadedSheet, sch );
+        // Read again: the loaded schematic had its connections cleaned up, which an upgrade must not do
+        IO_RELEASER<SCH_IO>        pi( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
+        std::unique_ptr<SCH_SHEET> loadedSheet( pi->LoadSchematicFile( path, sch ) );
+
+        // A sheet below the root that fails to load does not throw: it is left half read, and saving it
+        // would cut the file off where the error was
+        if( !pi->GetError().IsEmpty() )
+        {
+            m_reporter->Report( wxString::Format( _( "Error loading schematic '%s'; nothing was saved.\n%s\n" ),
+                                                  path, pi->GetError() ),
+                                RPT_SEVERITY_ERROR );
+            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+        }
+
+        SCH_SCREENS       screens( loadedSheet.get() );
+        const SCH_SCREEN* rootScreen = loadedSheet->GetScreen();
+        const int         rootVersion = rootScreen->GetFileFormatVersionAtLoad();
+        bool              shouldSave = aUpgradeJob->m_force;
+
+        for( size_t i = 0; i < screens.GetCount(); i++ )
+            shouldSave |= screens.GetScreen( i )->GetFileFormatVersionAtLoad() < SEXPR_SCHEMATIC_FILE_VERSION;
+
+        if( !shouldSave )
+        {
+            m_reporter->Report( _( "Schematic file was not updated\n" ), RPT_SEVERITY_ERROR );
+            return CLI::EXIT_CODES::SUCCESS;
+        }
+
+        // What every load does for these versions (EESCHEMA_HELPERS::LoadSchematic) and none will do again
+        // once the files carry the current one
+        if( rootVersion < SEXPR_SCHEMATIC_FILE_VERSION )
+        {
+            SCH_SHEET_LIST sheets( loadedSheet.get() );
+
+            for( size_t i = 0; i < screens.GetCount(); i++ )
+                screens.GetScreen( i )->UpdateLocalLibSymbolLinks();
+
+            if( rootVersion < 20221002 )
+                sheets.UpdateSymbolInstanceData( rootScreen->GetSymbolInstances() );
+
+            if( rootVersion < 20221110 )
+                sheets.UpdateSheetInstanceData( rootScreen->GetSheetInstances() );
+
+            if( rootVersion < 20230221 )
+                screens.FixLegacyPowerSymbolMismatches();
+
+            sch->FixupJunctionsAfterImport( screens );
+        }
+
+        // Every sheet's file, as the editor saves them: the root's may hold instance data of the others. A
+        // sheet used twice appears once.
+        for( size_t i = 0; i < screens.GetCount(); i++ )
+        {
+            path = screens.GetScreen( i )->GetFileName();
+
+            if( path.IsEmpty() )
+                continue;
+
+            pi->SaveSchematicFile( path, screens.GetSheet( i ), sch );
+            saved++;
+        }
     }
     catch( const IO_ERROR& ioe )
     {
-        wxString msg =
-                wxString::Format( _( "Error saving schematic file '%s'.\n%s" ), schFullPath, ioe.What().GetData() );
+        wxString msg = wxString::Format( _( "Error saving schematic file '%s'.\n%s" ), path, ioe.What().GetData() );
         m_reporter->Report( msg, RPT_SEVERITY_ERROR );
         return CLI::EXIT_CODES::ERR_UNKNOWN;
     }
 
-    m_reporter->Report( _( "Successfully saved schematic file using the latest format\n" ), RPT_SEVERITY_INFO );
+    m_reporter->Report( wxString::Format( _( "Successfully saved %d schematic file(s) using the latest format\n" ),
+                                          saved ),
+                        RPT_SEVERITY_INFO );
 
     return CLI::EXIT_CODES::SUCCESS;
 }
