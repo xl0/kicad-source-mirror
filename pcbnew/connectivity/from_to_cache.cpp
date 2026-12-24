@@ -280,10 +280,21 @@ bool  FROM_TO_CACHE::IsOnFromToPath( BOARD_CONNECTED_ITEM* aItem, const wxString
             }
         }
 
-        if( !nFromTosFound )
-            cacheFromToPaths( aFrom, aTo );
-        else
+        if( nFromTosFound )
             return false;
+
+        // The search is expensive, so a failed one is repeated only after the connectivity has changed
+        const int revision = m_board->GetConnectivity()->GetRevision();
+        const auto it = m_unmatched.find( { aFrom, aTo } );
+
+        if( it != m_unmatched.end() && it->second == revision )
+            return false;
+
+        if( cacheFromToPaths( aFrom, aTo ) == 0 )
+        {
+            m_unmatched[{ aFrom, aTo }] = revision;
+            return false;
+        }
     }
 
     return false;
@@ -297,6 +308,7 @@ void FROM_TO_CACHE::Rebuild( BOARD* aBoard )
     m_board = aBoard;
     buildEndpointList();
     m_ftPaths.clear();
+    m_unmatched.clear();
 }
 
 

@@ -26,6 +26,7 @@
 #include <core/typeinfo.h>
 #include <core/spinlock.h>
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -288,6 +289,12 @@ public:
 
     std::shared_ptr<FROM_TO_CACHE> GetFromToCache() { return m_fromToCache; }
 
+    /**
+     * Return a number which changes each time the connections are recalculated, for caches of
+     * results derived from them.
+     */
+    int GetRevision() const { return m_revision; }
+
 private:
 
     /**
@@ -310,6 +317,8 @@ private:
     bool                            m_skipRatsnestUpdate;
 
     bool                            m_buildCancelled = false;
+
+    std::atomic<int>                m_revision = 0;
 
     KISPINLOCK                      m_lock;
 
