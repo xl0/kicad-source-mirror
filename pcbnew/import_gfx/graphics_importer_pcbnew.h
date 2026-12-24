@@ -93,7 +93,8 @@ public:
      */
     int MapLineWidth( double aLineWidth );
 
-    STROKE_PARAMS MapStrokeParams( const IMPORTED_STROKE& aStroke );
+    /// Unfilled shapes get the default line width in place of a zero one.
+    STROKE_PARAMS MapStrokeParams( const IMPORTED_STROKE& aStroke, bool aFilled = false );
 
 protected:
     /// Target layer for the imported shapes.
