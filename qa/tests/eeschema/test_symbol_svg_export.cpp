@@ -306,4 +306,31 @@ BOOST_AUTO_TEST_CASE( SvgExport_ViewBoxOrigin )
 }
 
 
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/18064
+ *
+ * Body fills are plotted below the other fills, whatever the order of the shapes
+ */
+BOOST_AUTO_TEST_CASE( SvgExport_BodyFillsBelowOtherFills )
+{
+    auto addRect = [&]( int aWidth, FILL_T aFill )
+    {
+        SCH_SHAPE* rect = new SCH_SHAPE( SHAPE_T::RECTANGLE, LAYER_DEVICE );
+        rect->SetEnd( VECTOR2I( schIUScale.mmToIU( aWidth ), schIUScale.mmToIU( 1 ) ) );
+        rect->SetFillMode( aFill );
+        rect->SetFillColor( KIGFX::COLOR4D( 1.0, 0.0, 0.0, 1.0 ) );
+        m_symbol->AddDrawItem( rect, false );
+    };
+
+    addRect( 2, FILL_T::FILLED_WITH_COLOR );
+    addRect( 3, FILL_T::FILLED_WITH_BG_BODYCOLOR );
+
+    const wxString svg = PlotToSvgString();
+    const int      body = svg.Find( wxT( "width=\"3.000000\"" ) );
+
+    BOOST_CHECK_GE( body, 0 );
+    BOOST_CHECK_GT( svg.Find( wxT( "fill:#FF0000" ) ), body );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
