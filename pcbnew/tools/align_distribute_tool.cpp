@@ -484,12 +484,7 @@ int ALIGN_DISTRIBUTE_TOOL::DistributeItems( const TOOL_EVENT& aEvent )
                 // Don't filter for free pads.  We want to allow for distributing other
                 // items (such as a via) between two pads.
                 // sTool->FilterCollectorForFreePads( aCollector );
-
-                sTool->FilterCollectorForLockedItems( aCollector );
             } );
-
-    if( m_selectionTool->ReportFilteredLockedItems() )
-        return 0;
 
     // Need at least 3 items to distribute - one at each end and at least on in the middle
     if( selection.Size() < 3 )
@@ -534,6 +529,22 @@ int ALIGN_DISTRIBUTE_TOOL::DistributeItems( const TOOL_EVENT& aEvent )
 }
 
 
+bool ALIGN_DISTRIBUTE_TOOL::reportLockedItemsToMove( const std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
+                                                     const std::vector<int>& aDeltas ) const
+{
+    GENERAL_COLLECTOR itemsToMove;
+
+    for( size_t i = 0; i < aItems.size(); ++i )
+    {
+        if( aDeltas[i] != 0 )
+            itemsToMove.Append( aItems[i].first );
+    }
+
+    m_selectionTool->FilterCollectorForLockedItems( itemsToMove );
+    return m_selectionTool->ReportFilteredLockedItems();
+}
+
+
 void ALIGN_DISTRIBUTE_TOOL::doDistributeGaps( bool                                        aIsXAxis,
                                               std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
                                               BOARD_COMMIT& aCommit ) const
@@ -563,6 +574,9 @@ void ALIGN_DISTRIBUTE_TOOL::doDistributeGaps( bool                              
 
     // Get the deltas needed to distribute the items evenly
     const std::vector<int> deltas = GetDeltasForDistributeByGaps( itemSpans );
+
+    if( reportLockedItemsToMove( aItems, deltas ) )
+        return;
 
     // Apply the deltas to the items
     for( size_t i = 1; i < aItems.size() - 1; ++i )
@@ -603,6 +617,9 @@ void ALIGN_DISTRIBUTE_TOOL::doDistributeCenters( bool aIsXAxis,
     }
 
     const std::vector<int> deltas = GetDeltasForDistributeByPoints( itemCenters );
+
+    if( reportLockedItemsToMove( aItems, deltas ) )
+        return;
 
     // Apply the deltas to the items
     for( size_t i = 1; i < aItems.size() - 1; ++i )
