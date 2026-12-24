@@ -35,6 +35,7 @@
 // strings to translate
 #include <i18n_utility.h>       // _HKI definition
 
+class wxKeyEvent;
 class TOOL_ACTION;
 class TOOL_MANAGER;
 class EDA_BASE_FRAME;
@@ -62,6 +63,18 @@ int KeyCodeFromKeyName( const wxString& keyname );
  * @return the key name in a wxString.
  */
 wxString KeyNameFromKeyCode( int aKeycode, bool* aIsFound = nullptr );
+
+/**
+ * Return the key code a hotkey is stored with when Shift is held on a key with two characters.
+ *
+ * Such hotkeys are named by the shifted character, e.g. Ctrl+< and not Ctrl+Shift+comma, but
+ * wxEVT_CHAR_HOOK can report the unshifted one, and with Ctrl held no wxEVT_CHAR may follow.
+ *
+ * @param aEvent is the key event.
+ * @param aKeycode is the key code of \a aEvent without modifiers.
+ * @return the shifted character, or \a aKeycode if there is none or Shift is not held.
+ */
+int ShiftedKeyCode( const wxKeyEvent& aEvent, int aKeycode );
 
 /**
  * In menus we can add a hot key, or an accelerator, or sometimes just a comment.

@@ -38,6 +38,10 @@
 #include <tool/tool_action.h>
 #include <tool/tool_event.h>
 
+#ifdef __WXMSW__
+#include <wx/msw/wrapwin.h>
+#endif
+
 
 /*
  * class to handle the printable name and the keycode
@@ -235,6 +239,40 @@ wxString KeyNameFromKeyCode( int aKeycode, bool* aIsFound )
 
     fullkeyname = modifier + keyname;
     return fullkeyname;
+}
+
+
+int ShiftedKeyCode( const wxKeyEvent& aEvent, int aKeycode )
+{
+    if( aEvent.GetEventType() != wxEVT_CHAR_HOOK || !aEvent.ShiftDown() )
+        return aKeycode;
+
+    // Only keys with two characters: neither letters nor special keys
+    if( aKeycode <= ' ' || aKeycode >= 0x7F || wxIsalpha( aKeycode ) )
+        return aKeycode;
+
+    int shifted = 0;
+
+#if defined( __WXGTK__ )
+    // The raw key code is the GDK key value, which is the character for Latin-1
+    shifted = aEvent.GetRawKeyCode();
+#elif defined( __WXMSW__ )
+    // The raw key code is the virtual key.  Translate it with only Shift down, as Ctrl gives control
+    // characters.  Flag 4 leaves the state of dead keys alone.
+    BYTE  keyState[256] = {};
+    WCHAR chars[4] = {};
+    UINT  scanCode = ( aEvent.GetRawKeyFlags() >> 16 ) & 0xFF;
+
+    keyState[VK_SHIFT] = 0x80;
+
+    if( ToUnicodeEx( aEvent.GetRawKeyCode(), scanCode, keyState, chars, 4, 4, GetKeyboardLayout( 0 ) ) == 1 )
+        shifted = chars[0];
+#endif
+
+    if( ( shifted > ' ' && shifted < 0x7F ) || ( shifted > 0xA0 && shifted <= 0xFF ) )
+        return shifted;
+
+    return aKeycode;
 }
 
 

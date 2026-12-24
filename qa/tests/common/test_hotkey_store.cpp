@@ -23,6 +23,9 @@
 #include <hotkeys_basic.h>
 #include <tool/tool_action.h>
 #include <tool/tool_event.h>
+#include <tool/tool_dispatcher.h>
+#include <tool/tool_manager.h>
+#include <widgets/widget_hotkey_list.h>
 
 BOOST_AUTO_TEST_SUITE( HotkeyStore )
 
@@ -74,6 +77,57 @@ BOOST_AUTO_TEST_CASE( KeycodeSerialization )
     int round = KeyCodeFromKeyName( name );
     BOOST_CHECK_EQUAL( code, round );
 }
+
+#ifdef __WXGTK__
+/**
+ * With Ctrl and Shift, keys with two characters must give the shifted one, both when a hotkey is
+ * assigned and when it is used, although wxEVT_CHAR_HOOK can report the unshifted one.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/15181
+ */
+BOOST_AUTO_TEST_CASE( ShiftedPunctuation )
+{
+    struct KEYPRESS
+    {
+        int         m_KeyCode;
+        int         m_RawCode; // GDK key value
+        int         m_Modifiers;
+        const char* m_Name;
+    };
+
+    const KEYPRESS keypresses[] = {
+        { ',', '<', wxMOD_CONTROL | wxMOD_SHIFT, "Ctrl+<" },
+        { '9', '(', wxMOD_ALT | wxMOD_SHIFT, "Alt+(" },
+        { '9', '9', wxMOD_CONTROL, "Ctrl+9" },
+        { 'P', 'P', wxMOD_CONTROL | wxMOD_SHIFT, "Ctrl+Shift+P" },
+        { WXK_F3, 0xFFC0, wxMOD_CONTROL | wxMOD_SHIFT, "Ctrl+Shift+F3" },
+    };
+
+    TOOL_MANAGER    mgr;
+    TOOL_DISPATCHER dispatcher( &mgr );
+
+    for( const KEYPRESS& keypress : keypresses )
+    {
+        BOOST_TEST_CONTEXT( keypress.m_Name )
+        {
+            wxKeyEvent event( wxEVT_CHAR_HOOK );
+            event.m_keyCode = keypress.m_KeyCode;
+            event.m_rawCode = keypress.m_RawCode;
+            event.SetControlDown( keypress.m_Modifiers & wxMOD_CONTROL );
+            event.SetShiftDown( keypress.m_Modifiers & wxMOD_SHIFT );
+            event.SetAltDown( keypress.m_Modifiers & wxMOD_ALT );
+
+            long hotkey = WIDGET_HOTKEY_LIST::MapKeypressToKeycode( event );
+            BOOST_CHECK_EQUAL( KeyNameFromKeyCode( hotkey ), wxString( keypress.m_Name ) );
+
+            bool                      special = false;
+            std::optional<TOOL_EVENT> toolEvent = dispatcher.GetToolEvent( &event, &special );
+
+            BOOST_REQUIRE( toolEvent );
+            BOOST_CHECK_EQUAL( toolEvent->KeyCode(), hotkey & ~MD_MODIFIER_MASK );
+        }
+    }
+}
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()
 
