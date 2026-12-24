@@ -372,6 +372,10 @@ PAD& PAD::operator=( const PAD &aOther )
     SetSubRatsnest( aOther.GetSubRatsnest() );
     m_effectiveBoundingRadius = aOther.m_effectiveBoundingRadius;
 
+    // The zone filler copies board pads while its other threads set their overrides
+    std::unique_lock<std::mutex> otherLock( aOther.m_dataMutex );
+    m_zoneLayerOverrides = aOther.m_zoneLayerOverrides;
+
     return *this;
 }
 
