@@ -164,6 +164,7 @@ set( QA_PCBNEW_SRCS
     test_step_export_degenerate_bspline.cpp
     test_board_netlist_updater_fpid_change.cpp
     test_board_netlist_updater_nested_groups.cpp
+    test_board_netlist_updater_no_connect_netclass.cpp
     test_netlist_group_instances.cpp
     test_step_export_modified_board.cpp
     test_pdf_output_path.cpp
@@ -183,7 +184,10 @@ set( QA_PCBNEW_SRCS
     test_multichannel.cpp
     test_pns_tuning_path_through_pad.cpp
     test_pns_diff_pair_tuning_width.cpp
+    test_pns_meander_spacing.cpp
     test_pns_via_layer_span.cpp
+    test_pns_end_on_other_layer.cpp
+    test_pns_via_on_via.cpp
     test_pns_rule_sizes.cpp
     test_variant.cpp
     test_text_variable_resolution.cpp

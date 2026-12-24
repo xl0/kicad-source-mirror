@@ -105,10 +105,16 @@ void SCH_IO_HTTP_LIB::backgroundRefreshWorker()
 
     while( m_refreshRunning.load() )
     {
-        long long maxAge = 0;
+        long long            maxAge = 0;
+        HTTP_LIB_CONNECTION* conn = nullptr;
 
+        // Don't hold m_cacheMutex during the requests below: they can take minutes, and readers on
+        // the UI thread would wait for them.  The connection stays valid without the lock because
+        // connect() never replaces an established one, and this thread is joined before it is destroyed.
         {
             std::shared_lock lock( m_cacheMutex );
+
+            conn = m_conn.get();
 
             if( m_settings )
                 maxAge = std::max( m_settings->m_Source.timeout_categories, m_settings->m_Source.timeout_parts );
@@ -117,11 +123,7 @@ void SCH_IO_HTTP_LIB::backgroundRefreshWorker()
         if( maxAge <= 0 )
             maxAge = 1;
 
-        // Hold a shared lock on m_cacheMutex while accessing m_conn so connect() (which takes a
-        // unique lock to reset/replace m_conn) can't destroy the object out from under us.
-        std::shared_lock connGuard( m_cacheMutex );
-
-        if( m_conn && m_cachePopulated.load() )
+        if( conn && m_cachePopulated.load() )
         {
             wxLogTrace( traceHTTPLib, wxT( "Initiating background refresh" ) );
 
@@ -130,11 +132,11 @@ void SCH_IO_HTTP_LIB::backgroundRefreshWorker()
                 std::map<std::string, HTTP_LIB_CATEGORY> categoryData;
                 bool                                     fetchSuccess = true;
 
-                for( const HTTP_LIB_CATEGORY& category : m_conn->getCategories() )
+                for( const HTTP_LIB_CATEGORY& category : conn->getCategories() )
                 {
                     std::vector<HTTP_LIB_PART> foundParts;
 
-                    if( !fetchCategoryParts( *m_conn, category, foundParts ) )
+                    if( !fetchCategoryParts( *conn, category, foundParts ) )
                     {
                         wxLogTrace( traceHTTPLib, wxT( "Background refresh: fetch failed for category %s" ),
                                     category.name );
@@ -153,8 +155,7 @@ void SCH_IO_HTTP_LIB::backgroundRefreshWorker()
                     bool   dataChanged = false;
 
                     {
-                        connGuard.unlock();
-                        std::unique_lock lock( m_cacheMutex );
+                        std::shared_lock lock( m_cacheMutex );
 
                         if( signature != m_cacheSignature )
                             dataChanged = true;

@@ -1471,7 +1471,10 @@ bool LINE_PLACER::Move( const VECTOR2I& aP, ITEM* aEndItem )
 
     VECTOR2I splitPoint = current.PointCount() ? current.CLine().CLastPoint() : m_p_start;
 
-    if( reachesEnd && aEndItem && current.SegmentCount() && aEndItem->OfKind( ITEM::SEGMENT_T ) )
+    // An end item on the same layer makes the connection itself where the trace runs along it.
+    // One on another layer (when placing a via) doesn't.
+    if( reachesEnd && aEndItem && current.SegmentCount() && aEndItem->OfKind( ITEM::SEGMENT_T )
+        && aEndItem->Layer() == current.Layer() )
     {
         const SEG lastSeg = current.CLine().CSegment( current.SegmentCount() - 1 );
         const SEG targetSeg = static_cast<SEGMENT*>( aEndItem )->Seg();
@@ -1581,7 +1584,7 @@ bool LINE_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinis
         {
             auto newVia = Clone( pl.Via() );
             newVia->ResetUid();
-            m_lastNode->Add( std::move( newVia ) );
+            m_lastNode->Add( std::move( newVia ), false );
             m_shove->AddLockedSpringbackNode( m_lastNode );
         }
 
@@ -1668,7 +1671,7 @@ bool LINE_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinis
     {
         auto newVia = Clone( pl.Via() );
         newVia->ResetUid();
-        m_lastNode->Add( std::move( newVia ) );
+        m_lastNode->Add( std::move( newVia ), false );
     }
 
 

@@ -94,14 +94,11 @@ public:
 
     std::vector<HTTP_LIB_CATEGORY> getCategories() const
     {
-        std::lock_guard lock( m_queryMutex );
         return m_categories;
     }
 
     std::string getCategoryDescription( const std::string& aCategoryName ) const
     {
-        std::lock_guard lock( m_queryMutex );
-
         if( m_categoryDescriptions.contains( aCategoryName ) )
             return m_categoryDescriptions.at( aCategoryName );
 
@@ -174,6 +171,7 @@ private:
     wxString httpErrorCodeDescription( uint16_t aHttpCode );
 
 private:
+    /// Serializes requests and protects the part caches and m_lastError.  Held while waiting for the server.
     mutable std::mutex m_queryMutex;
 
     HTTP_LIB_SOURCE m_source;
@@ -181,6 +179,8 @@ private:
     bool            m_endpointValid = false;
     std::string     m_lastError;
 
+    /// The categories are only written by the constructor, so reading them needs no lock (and must not
+    /// take m_queryMutex: the UI thread would wait for a running request).
     std::vector<HTTP_LIB_CATEGORY>     m_categories;
     std::map<std::string, std::string> m_categoryDescriptions;
     std::map<std::string, std::string> m_parts;

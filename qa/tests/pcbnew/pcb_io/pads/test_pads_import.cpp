@@ -2135,6 +2135,7 @@ BOOST_AUTO_TEST_CASE( Issue25616_BoardDesignRules )
     BOOST_CHECK_EQUAL( bds.m_TrackMinWidth, 150000 );
     BOOST_CHECK_EQUAL( bds.m_HoleToHoleMin, 152400 );
     BOOST_CHECK_EQUAL( bds.m_CopperEdgeClearance, 152400 );
+    BOOST_CHECK( board->m_LegacyCopperEdgeClearanceLoaded );
 
     // The file declares no minimum via rules so KiCad's own values must stand
     BOARD defaults;

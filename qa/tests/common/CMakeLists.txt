@@ -41,6 +41,7 @@ set( QA_COMMON_SRCS
     test_collector.cpp
     test_color4d.cpp
     test_commit.cpp
+    test_common_tools.cpp
     test_compatibility_report.cpp
     test_coroutine.cpp
     test_filter_kruskal.cpp
@@ -70,6 +71,7 @@ set( QA_COMMON_SRCS
     test_drawing_sheet_reactive.cpp
     test_file_history.cpp
     test_filename_resolver.cpp
+    test_font_cache.cpp
     test_frame_close_block.cpp
     test_hashtables.cpp
     test_hotkey_store.cpp

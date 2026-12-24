@@ -64,6 +64,8 @@ struct REFDES_CHANGE
     ACTION_CODE  Action;            // Used to skip (if #, etc)
     wxString     Suffix;            // Sheet suffix kept after the new number
     KIID         Representative;    // Footprint whose new base this one takes
+    KIID_PATH    Path;              // Symbol of the footprint
+    LIB_ID       FPID;              // Tells the footprints of one symbol's variants from duplicates
 };
 
 struct REFDES_INFO
@@ -77,8 +79,9 @@ struct REFDES_INFO
     ACTION_CODE Action;             // Used to skip (if #, etc)
     LIB_ID      FPID;
     wxString    Suffix;             // Sheet suffix of a copy on a reused sheet
-    KIID        Representative;     // Copy whose placement numbers the base this one shares
-    bool        Shared;             // One of the copies on reused sheets that share a base
+    KIID        Representative;     // Footprint whose placement numbers the base this one shares
+    KIID_PATH   Path;               // Symbol of the footprint
+    bool        Shared;             // One of the reused sheet copies or variant footprints that share a base
     bool        Held;               // Locked or explicitly excluded, so copies sharing its base keep theirs too
 };
 

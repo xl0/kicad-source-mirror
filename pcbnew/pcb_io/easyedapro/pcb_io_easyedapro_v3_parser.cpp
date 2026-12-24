@@ -1077,6 +1077,7 @@ void PCB_IO_EASYEDAPRO_V3_PARSER::ParseBoard( BOARD* aBoard, const nlohmann::jso
                     {
                         bds.m_CopperEdgeClearance = PCB_IO_EASYEDAPRO_PARSER::ScaleSize( minEdgeClearance );
                         aBoard->m_LegacyDesignSettingsLoaded = true;
+                        aBoard->m_LegacyCopperEdgeClearanceLoaded = true;
                     }
                 }
             }

@@ -359,8 +359,9 @@ BOOST_AUTO_TEST_CASE( HeadlessCommitPublishesCompletedCleanup )
             BOOST_REQUIRE( wire->IsEndPoint( position ) && upper->IsEndPoint( position )
                            && lower->IsEndPoint( position ) );
             BOOST_REQUIRE_EQUAL( screen->GetBusesAndWires( position, false ).size(), 3u );
-            const std::set<int> directions{ wire->GetAngleFrom( position ), upper->GetAngleFrom( position ),
-                                            lower->GetAngleFrom( position ) };
+            const std::set<std::pair<int, int>> directions{ wire->GetDirectionFrom( position ),
+                                                            upper->GetDirectionFrom( position ),
+                                                            lower->GetDirectionFrom( position ) };
             BOOST_REQUIRE_EQUAL( directions.size(), 3u );
             const VECTOR2I start = upper->GetStartPoint();
             const VECTOR2I end = lower->GetEndPoint();
@@ -382,7 +383,7 @@ BOOST_AUTO_TEST_CASE( HeadlessCommitPublishesCompletedCleanup )
             wire->Move( VECTOR2I( 10000000, 10000000 ) );
             BOOST_REQUIRE( !wire->IsEndPoint( position ) );
             BOOST_REQUIRE( upper->IsEndPoint( position ) && lower->IsEndPoint( position ) );
-            BOOST_REQUIRE_NE( upper->GetAngleFrom( position ), lower->GetAngleFrom( position ) );
+            BOOST_REQUIRE( upper->GetDirectionFrom( position ) != lower->GetDirectionFrom( position ) );
             BOOST_REQUIRE_EQUAL( screen->GetBusesAndWires( position, false ).size(), 2u );
             move.Push( "Disconnect native junction", SKIP_UNDO );
             BOOST_CHECK( !screen->GetConnectivityItem( junction ) );

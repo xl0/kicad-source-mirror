@@ -2065,6 +2065,17 @@ void FOOTPRINT::ClearAllNets()
                     bci->SetNetCode( NETINFO_LIST::ORPHANED, /* aNoAssert */ true );
             },
             RECURSE_MODE::RECURSE );
+
+    // Custom pad primitives are not children, but become footprint shapes when the pad is exploded
+    for( PAD* pad : m_pads )
+    {
+        pad->Padstack().ForEachUniqueLayer(
+                [&]( PCB_LAYER_ID aLayer )
+                {
+                    for( const std::shared_ptr<PCB_SHAPE>& primitive : pad->GetPrimitives( aLayer ) )
+                        primitive->SetNetCode( NETINFO_LIST::ORPHANED, /* aNoAssert */ true );
+                } );
+    }
 }
 
 

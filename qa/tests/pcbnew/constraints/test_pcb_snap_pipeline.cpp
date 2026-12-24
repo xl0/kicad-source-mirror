@@ -884,4 +884,43 @@ BOOST_FIXTURE_TEST_CASE( AngleBranchRetentionEndsWithItsOrigin, PCB_SNAP_FIXTURE
 }
 
 
+// https://gitlab.com/kicad/code/kicad/-/issues/20672
+BOOST_FIXTURE_TEST_CASE( FilledShapeKeepsRoutingPointUnderCursor, PCB_SNAP_FIXTURE )
+{
+    // A C shape, whose center (30, 30) is in its opening
+    PCB_SHAPE cShape( &board, SHAPE_T::POLY );
+    cShape.SetLayer( F_Cu );
+    cShape.SetFilled( true );
+    cShape.SetWidth( 0 );
+    cShape.SetPolyPoints( { { 0, 0 }, { 60 * MM, 0 }, { 60 * MM, 60 * MM }, { 0, 60 * MM }, { 0, 50 * MM },
+                            { 40 * MM + MM / 4, 50 * MM }, { 40 * MM + MM / 4, 10 * MM }, { 0, 10 * MM } } );
+
+    auto align =
+            [&]( const PCB_SHAPE& aShape, double aX, double aY )
+            {
+                return helper->AlignToFilledShape( VECTOR2I( KiROUND( aX * MM ), KiROUND( aY * MM ) ), aShape,
+                                                   GRID_WIRES );
+            };
+
+    // Inside: the grid point
+    BOOST_CHECK_EQUAL( align( cShape, 50.2, 24.9 ), VECTOR2I( 50 * MM, 25 * MM ) );
+
+    // Inside, with the grid point outside
+    BOOST_CHECK_EQUAL( align( cShape, 40.4, 25 ), VECTOR2I( KiROUND( 40.4 * MM ), 25 * MM ) );
+
+    // Outside, but near enough to be picked: the edge
+    BOOST_CHECK_EQUAL( align( cShape, 40.1, 25 ), VECTOR2I( 40 * MM + MM / 4, 25 * MM ) );
+
+    // A dot smaller than the grid and off it is still hit in its center
+    PCB_SHAPE dot( &board, SHAPE_T::CIRCLE );
+    dot.SetLayer( F_Cu );
+    dot.SetFilled( true );
+    dot.SetWidth( 0 );
+    dot.SetStart( { 5 * MM / 2, 5 * MM / 2 } );
+    dot.SetEnd( { 5 * MM / 2 + MM / 4, 5 * MM / 2 } );
+
+    BOOST_CHECK_EQUAL( align( dot, 2.6, 2.4 ), dot.GetCenter() );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -28,11 +28,13 @@
 
 #include <board.h>
 #include <board_commit.h>
+#include <board_design_settings.h>
 #include <footprint.h>
 #include <layer_ids.h>
 #include <locale_io.h>
 #include <pcb_shape.h>
 #include <pcb_track.h>
+#include <project/net_settings.h>
 #include <zone.h>
 #include <pcbnew_utils/board_file_utils.h>
 #include <pcbnew_utils/board_test_utils.h>
@@ -326,6 +328,59 @@ BOOST_AUTO_TEST_CASE( SpecctraImportSkipsInvalidWireLayer )
     // The session replaces all unlocked traces; only the valid wire survives, the bogus wire and
     // the unresolved placement are dropped rather than throwing.
     BOOST_CHECK_EQUAL( countTraces( board.get() ), 1 );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25958
+//
+// A via keeps the drill of its session padstack, also when that is the drill of the Default
+// netclass and the via's net belongs to another netclass.
+BOOST_AUTO_TEST_CASE( SpecctraImportKeepsViaDrill )
+{
+    LOCALE_IO toggle;
+    BOARD     board;
+
+    board.GetDesignSettings().m_NetSettings->GetDefaultNetclass()->SetViaDrill( pcbIUScale.mmToIU( 0.3 ) );
+
+    std::shared_ptr<NETCLASS> wide = std::make_shared<NETCLASS>( wxT( "Wide" ) );
+    wide->SetViaDrill( pcbIUScale.mmToIU( 0.4 ) );
+
+    NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "GND" ) );
+    board.Add( net );
+    net->SetNetClass( wide );
+
+    TEMP_FILE ses( wxT( "kicad_specctra_25958_" ) );
+
+    std::ofstream out( ses.Path() );
+    out << "(session test.ses\n"
+        << "  (base_design test.dsn)\n"
+        << "  (routes\n"
+        << "    (resolution um 10)\n"
+        << "    (library_out\n"
+        << "      (padstack \"Via[0-1]_600:300_um\"\n"
+        << "        (shape (circle F.Cu 6000 0 0))\n"
+        << "        (shape (circle B.Cu 6000 0 0))\n"
+        << "        (attach off)\n"
+        << "      )\n"
+        << "    )\n"
+        << "    (network_out\n"
+        << "      (net GND\n"
+        << "        (via \"Via[0-1]_600:300_um\" 1100000 -1000000)\n"
+        << "      )\n"
+        << "    )\n"
+        << "  )\n"
+        << ")\n";
+    out.close();
+
+    BOOST_REQUIRE_NO_THROW( importSession( &board, ses.Str() ) );
+
+    BOOST_REQUIRE_EQUAL( board.Tracks().size(), 1 );
+    BOOST_REQUIRE_EQUAL( board.Tracks().front()->Type(), PCB_VIA_T );
+
+    PCB_VIA* via = static_cast<PCB_VIA*>( board.Tracks().front() );
+
+    BOOST_CHECK_EQUAL( via->GetEffectiveNetClass(), wide.get() );
+    BOOST_CHECK_EQUAL( via->GetDrillValue(), pcbIUScale.mmToIU( 0.3 ) );
 }
 
 

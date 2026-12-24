@@ -29,6 +29,12 @@
 #include <tool/tool_interactive.h>
 
 class EDA_DRAW_FRAME;
+class SELECTION;
+
+namespace KIGFX
+{
+struct VC_SETTINGS;
+}
 
 /**
  * Handles action that are shared between different applications.
@@ -72,6 +78,18 @@ public:
 
     // Cursor control
     int CursorControl( const TOOL_EVENT& aEvent );
+
+    /**
+     * Return the position an arrow key steps from.
+     *
+     * With a reference point in the selection (items being moved) this must not be the raw cursor,
+     * which follows the mouse pointer and would carry the items off the grid.
+     *
+     * @param aCursor is the current, unsnapped cursor position.
+     */
+    static VECTOR2D GetArrowKeyOrigin( const KIGFX::VC_SETTINGS& aSettings, const SELECTION& aSelection,
+                                       const VECTOR2D& aCursor );
+
     int ToggleCursor( const TOOL_EVENT& aEvent );
     int CursorSmallCrosshairs( const TOOL_EVENT& aEvent );
     int CursorFullCrosshairs( const TOOL_EVENT& aEvent );
