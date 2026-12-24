@@ -1100,7 +1100,7 @@ void KICAD_MANAGER_FRAME::OpenJobsFile( const wxFileName& aFileName, bool aCreat
 
         if( !jobsFile->LoadFromFile() && aFileName.FileExists() )
         {
-            DisplayErrorMessage( this, _( "Error opening jobs file" ) );
+            DisplayErrorMessage( this, _( "Error opening jobs file" ), jobsFile->GetParseError() );
             return;
         }
 

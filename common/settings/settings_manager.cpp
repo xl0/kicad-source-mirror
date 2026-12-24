@@ -144,6 +144,17 @@ void SETTINGS_MANAGER::ClearFileHistory()
 }
 
 
+static void reportParseError( const JSON_SETTINGS* aSettings )
+{
+    if( !aSettings->GetParseError().IsEmpty() )
+    {
+        wxLogError( _( "Settings will not be saved. %s\nDefault settings are in use. Repair or move the file, "
+                       "then open the project or start KiCad again." ),
+                    aSettings->GetParseError() );
+    }
+}
+
+
 JSON_SETTINGS* SETTINGS_MANAGER::registerSettings( JSON_SETTINGS* aSettings, bool aLoadNow )
 {
     std::unique_ptr<JSON_SETTINGS> ptr( aSettings );
@@ -154,7 +165,10 @@ JSON_SETTINGS* SETTINGS_MANAGER::registerSettings( JSON_SETTINGS* aSettings, boo
                 ptr->GetFullFilename() );
 
     if( aLoadNow )
+    {
         ptr->LoadFromFile( GetPathForSettingsFile( ptr.get() ) );
+        reportParseError( ptr.get() );
+    }
 
     m_settings.push_back( std::move( ptr ) );
     return m_settings.back().get();
@@ -180,6 +194,7 @@ static void reloadFromFile( JSON_SETTINGS* aSettings, const wxString& aPath )
         aSettings->SaveToFile( aPath );
 
     aSettings->LoadFromFile( aPath );
+    reportParseError( aSettings );
 }
 
 
@@ -1458,6 +1473,10 @@ void SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
     project->SetFilename( fn.GetName() );
     project->SaveToFile( fn.GetPath(), true );
 
+    // A broken file is not saved, so give the new project a copy to repair
+    if( !project->GetParseError().IsEmpty() && !project->IsReadOnly() )
+        wxCopyFile( oldName, newName, false );
+
     aProject->GetLocalSettings().SetFilename( fn.GetName() );
     aProject->GetLocalSettings().SaveToFile( fn.GetPath() );
 
@@ -1515,6 +1534,7 @@ bool SETTINGS_MANAGER::loadProjectFile( PROJECT& aProject )
     wxString path( fullFn.GetPath() );
 
     bool success = file->LoadFromFile( path );
+    reportParseError( file );
 
     SyncGlobalFieldNameTemplatesToProjects();
 
@@ -1549,8 +1569,8 @@ bool SETTINGS_MANAGER::unloadProjectFile( PROJECT* aProject, bool aSave )
         wxString projectPath = aProject->GetProjectPath();
 
         // The project stays loaded when its file cannot be saved, so this has to be settled before
-        // the local settings it still points at are released
-        if( aSave )
+        // the local settings it still points at are released.  A broken file is never saved.
+        if( aSave && file->GetParseError().IsEmpty() )
         {
             ( *it )->SaveToFile( projectPath );
 

@@ -41,6 +41,7 @@
 #include <kiway.h>
 #include <lockfile.h>
 #include <project.h>
+#include <project/project_file.h>
 
 #include <wx/filename.h>
 
@@ -91,6 +92,18 @@ struct SETTINGS_MANAGER_FIXTURE
     wxString Path( const std::string& aName ) const
     {
         return wxString( ( m_tempDir / aName ).string() );
+    }
+
+    static void WriteFile( const fs::path& aPath, const std::string& aContents )
+    {
+        std::ofstream out( aPath, std::ios::binary );
+        out << aContents;
+    }
+
+    static std::string ReadFile( const fs::path& aPath )
+    {
+        std::ifstream in( aPath, std::ios::binary );
+        return std::string( std::istreambuf_iterator<char>( in ), std::istreambuf_iterator<char>() );
     }
 
     fs::path m_originalDir;
@@ -150,6 +163,101 @@ BOOST_AUTO_TEST_CASE( LoadDoesNotFlushNeverSyncedSettings )
     FLUSH_TEST_SETTINGS fresh( Path( "cold" ) );
     fresh.LoadFromFile();
     BOOST_CHECK_EQUAL( fresh.m_value, 7 );
+}
+
+
+// A file that cannot be parsed or read must not be replaced by defaults, neither on load nor by a later save.
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23141
+BOOST_AUTO_TEST_CASE( BrokenFileNotOverwritten )
+{
+    // The QA environment suppresses the write that used to destroy the file
+    KI_TEST::SCOPED_PROCESS_ENV_VAR allowWrites( wxS( "KICAD_INHIBIT_SETTINGS_WRITES" ), std::nullopt );
+
+    const std::string   malformed = R"({ "meta": { "version": 1 }, "test": { "value": 42, } })";
+    const std::string   repaired = R"({ "meta": { "version": 1 }, "test": { "value": 42 } })";
+    const fs::path      path = m_tempDir / "broken.json";
+    FLUSH_TEST_SETTINGS cfg( Path( "broken" ) );
+
+    WriteFile( path, malformed );
+
+    BOOST_CHECK( !cfg.LoadFromFile() );
+    BOOST_CHECK( !cfg.GetParseError().IsEmpty() );
+    BOOST_CHECK( !cfg.SaveToFile( wxEmptyString, true ) );
+    BOOST_CHECK( cfg.LastSaveFailed() );
+    BOOST_CHECK_EQUAL( ReadFile( path ), malformed );
+
+    // A directory stands for a file with a read error.  The file is readable again when it is saved.
+    fs::remove( path );
+    fs::create_directory( path );
+
+    BOOST_CHECK( !cfg.LoadFromFile() );
+
+    fs::remove( path );
+    WriteFile( path, repaired );
+
+    BOOST_CHECK( !cfg.SaveToFile( wxEmptyString, true ) );
+    BOOST_CHECK_EQUAL( ReadFile( path ), repaired );
+
+    // Saving works again after a successful load
+    BOOST_CHECK( cfg.LoadFromFile() );
+    BOOST_CHECK_EQUAL( cfg.m_value, 42 );
+
+    cfg.m_value = 7;
+
+    BOOST_CHECK( cfg.SaveToFile() );
+    BOOST_CHECK( !cfg.LastSaveFailed() );
+}
+
+
+// Git conflict markers in a project's files survive saving, saving as and closing the project
+BOOST_AUTO_TEST_CASE( BrokenProjectNotOverwritten )
+{
+    KI_TEST::SCOPED_PROCESS_ENV_VAR allowWrites( wxS( "KICAD_INHIBIT_SETTINGS_WRITES" ), std::nullopt );
+
+    const std::string conflict = "{\n<<<<<<< HEAD\n}\n";
+    const fs::path    pro = m_tempDir / "conflict.kicad_pro";
+    const fs::path    prl = m_tempDir / "conflict.kicad_prl";
+
+    WriteFile( pro, conflict );
+    WriteFile( prl, conflict );
+
+    SETTINGS_MANAGER mgr;
+
+    BOOST_CHECK( !mgr.LoadProject( Path( "conflict.kicad_pro" ) ) );
+
+    PROJECT* project = mgr.GetProject( Path( "conflict.kicad_pro" ) );
+    BOOST_REQUIRE( project );
+
+    BOOST_CHECK( !mgr.SaveProject() );
+
+    // The local history must not get the defaults either
+    BOOST_CHECK( project->GetProjectFile().SerializeToString().empty() );
+
+    mgr.SaveProjectAs( Path( "copy.kicad_pro" ) );
+
+    BOOST_CHECK( mgr.UnloadProject( project ) );
+    BOOST_CHECK_EQUAL( ReadFile( pro ), conflict );
+    BOOST_CHECK_EQUAL( ReadFile( prl ), conflict );
+    BOOST_CHECK_EQUAL( ReadFile( m_tempDir / "copy.kicad_pro" ), conflict );
+}
+
+
+// An empty file, such as a project started with "touch", is not a broken one
+BOOST_AUTO_TEST_CASE( EmptyProjectIsFilledOnSave )
+{
+    KI_TEST::SCOPED_PROCESS_ENV_VAR allowWrites( wxS( "KICAD_INHIBIT_SETTINGS_WRITES" ), std::nullopt );
+
+    WriteFile( m_tempDir / "empty.kicad_pro", "" );
+
+    SETTINGS_MANAGER mgr;
+
+    BOOST_CHECK( mgr.LoadProject( Path( "empty.kicad_pro" ) ) );
+
+    mgr.GetProject( Path( "empty.kicad_pro" ) )->GetTextVars()[wxS( "REVISION" )] = wxS( "B" );
+
+    BOOST_CHECK( mgr.SaveProject() );
+    BOOST_CHECK( !ReadFile( m_tempDir / "empty.kicad_pro" ).empty() );
 }
 
 

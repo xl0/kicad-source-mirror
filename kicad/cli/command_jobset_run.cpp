@@ -90,6 +90,10 @@ int CLI::JOBSET_RUN_COMMAND::doPerform( KIWAY& aKiway )
     if( !jobFile.LoadFromFile() )
     {
         reporter.Report( wxString::Format( _( "Failed to load jobset file '%s'" ), jobsFilePath ), RPT_SEVERITY_ERROR );
+
+        if( !jobFile.GetParseError().IsEmpty() )
+            reporter.Report( jobFile.GetParseError(), RPT_SEVERITY_ERROR );
+
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
     }
 
