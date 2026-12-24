@@ -221,6 +221,26 @@ EESCHEMA_JOBS_HANDLER::EESCHEMA_JOBS_HANDLER( KIWAY* aKiway ) :
               {
                   return true;
               } );
+
+    // Special jobs are run by the project manager, which has no document to take the title block from
+    for( const char* type : { "special_execute", "special_copyfiles", "special_archive" } )
+    {
+        Register( type,
+                  [this]( JOB* aJob ) -> int
+                  {
+                      SCHEMATIC* sch = getSchematic( wxEmptyString );
+
+                      if( !sch )
+                          return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+
+                      aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
+                      return CLI::EXIT_CODES::SUCCESS;
+                  },
+                  []( JOB* aJob, wxWindow* aParent ) -> bool
+                  {
+                      return true;
+                  } );
+    }
 }
 
 

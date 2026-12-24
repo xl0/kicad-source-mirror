@@ -948,7 +948,7 @@ void PANEL_JOBSET::EnsureFramesOpenForJobs( const std::vector<JOBSET_JOB>& aJobs
 
     for( const JOBSET_JOB& job : aJobs )
     {
-        KIWAY::FACE_T face = JOB_REGISTRY::GetKifaceType( job.m_type );
+        KIWAY::FACE_T face = JOBS_RUNNER::GetRequiredFace( job, &m_frame->Kiway().Prj() );
 
         needPcb |= ( face == KIWAY::FACE_PCB );
         needSch |= ( face == KIWAY::FACE_SCH );

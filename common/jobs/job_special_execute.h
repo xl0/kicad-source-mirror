@@ -57,12 +57,14 @@ KICOMMON_API std::map<wxString, wxString> GetExecuteBuiltinVariables( const PROJ
 KICOMMON_API std::map<wxString, wxString> GetExecuteBuiltinVariableHelp();
 
 /**
- * Expand an Execute Command string, including the built-in variables.
+ * Expand an Execute Command string, including the built-in variables and, when aTitleBlock is given, those of
+ * the title block.
  *
  * A variable the user already defined, as an environment variable or a project text variable, wins
  * over the built-in of the same name so a portable jobset can still be overridden on one machine.
  */
-KICOMMON_API wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject );
+KICOMMON_API wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject,
+                                            const TITLE_BLOCK* aTitleBlock = nullptr );
 
 class KICOMMON_API JOB_SPECIAL_EXECUTE : public JOB
 {

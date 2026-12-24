@@ -165,13 +165,28 @@ std::map<wxString, wxString> GetExecuteBuiltinVariableHelp()
 }
 
 
-wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject )
+wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject, const TITLE_BLOCK* aTitleBlock )
 {
+    std::map<wxString, wxString> builtins = GetExecuteBuiltinVariables( aProject );
+
+    if( aTitleBlock )
+    {
+        wxArrayString names;
+        TITLE_BLOCK::GetContextualTextVars( &names );
+
+        for( const wxString& name : names )
+        {
+            wxString value = name;
+            aTitleBlock->TextVarResolver( &value, aProject, INTERNAL );
+            builtins[name] = value;
+        }
+    }
+
     wxString command = ExpandEnvVarSubstitutions( aCommand, aProject );
 
     // Text substitution because other threads expand variables, so the environment stays untouched
     // Done last so a user variable can refer to a built-in
-    for( const auto& [name, value] : GetExecuteBuiltinVariables( aProject ) )
+    for( const auto& [name, value] : builtins )
     {
         wxString existing = name;
 

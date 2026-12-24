@@ -29,8 +29,11 @@
 #include <kiway.h>
 #include <kiway_mail.h>
 #include <paths.h>
+#include <project.h>
 #include <project/project_archiver.h>
 #include <reporter.h>
+#include <title_block.h>
+#include <wildcards_and_files_ext.h>
 #include <optional>
 #include <wx/process.h>
 #include <wx/txtstrm.h>
@@ -62,10 +65,53 @@ bool JOBS_RUNNER::RunJobsAllDestinations( bool aBail )
 }
 
 
+KIWAY::FACE_T JOBS_RUNNER::GetRequiredFace( const JOBSET_JOB& aJob, const PROJECT* aProject )
+{
+    KIWAY::FACE_T face = JOB_REGISTRY::GetKifaceType( aJob.m_type );
+
+    if( face < KIWAY::KIWAY_FACE_COUNT || !aProject )
+        return face;
+
+    wxString texts = aJob.m_job->GetConfiguredOutputPath();
+
+    if( const JOB_SPECIAL_EXECUTE* execute = dynamic_cast<const JOB_SPECIAL_EXECUTE*>( aJob.m_job.get() ) )
+        texts << wxS( "\n" ) << execute->m_command;
+    else if( const JOB_SPECIAL_COPYFILES* copy = dynamic_cast<const JOB_SPECIAL_COPYFILES*>( aJob.m_job.get() ) )
+        texts << wxS( "\n" ) << copy->m_source << wxS( "\n" ) << copy->m_dest;
+
+    // A project variable can refer to a title block variable
+    texts += wxS( "\n" ) + ExpandEnvVarSubstitutions( texts, aProject );
+
+    wxArrayString names;
+    TITLE_BLOCK::GetContextualTextVars( &names );
+
+    for( const wxString& name : names )
+    {
+        // The date and time are known without a document
+        if( name.StartsWith( wxS( "CURRENT_" ) ) )
+            continue;
+
+        if( texts.Contains( wxS( "${" ) + name + wxS( "}" ) ) || texts.Contains( wxS( "$(" ) + name + wxS( ")" ) ) )
+        {
+            wxFileName document( aProject->GetProjectFullName() );
+            document.SetExt( FILEEXT::KiCadSchematicFileExtension );
+
+            if( document.FileExists() )
+                return KIWAY::FACE_SCH;
+
+            document.SetExt( FILEEXT::KiCadPcbFileExtension );
+            return document.FileExists() ? KIWAY::FACE_PCB : face;
+        }
+    }
+
+    return face;
+}
+
+
 int JOBS_RUNNER::runSpecialExecute( const JOBSET_JOB* aJob, REPORTER* aReporter, PROJECT* aProject )
 {
     JOB_SPECIAL_EXECUTE* specialJob = static_cast<JOB_SPECIAL_EXECUTE*>( aJob->m_job.get() );
-    wxString             cmd = ExpandExecuteCommand( specialJob->m_command, m_project );
+    wxString             cmd = ExpandExecuteCommand( specialJob->m_command, m_project, &specialJob->GetTitleBlock() );
 
     aReporter->Report( cmd, RPT_SEVERITY_INFO );
     aReporter->Report( wxEmptyString, RPT_SEVERITY_INFO );
@@ -164,7 +210,18 @@ int JOBS_RUNNER::runSpecialExecute( const JOBSET_JOB* aJob, REPORTER* aReporter,
 int JOBS_RUNNER::runSpecialCopyFiles( const JOB_SPECIAL_COPYFILES* aJob, PROJECT* aProject,
                                       std::vector<wxString>& aPathsWritten )
 {
-    wxString source = ResolveProjectPath( aJob->m_source, aProject );
+    // An environment or project variable wins over the title block, as in commands
+    std::function<bool( wxString* )> textResolver =
+            [&]( wxString* aToken ) -> bool
+            {
+                if( aProject && aProject->TextVarResolver( aToken ) )
+                    return true;
+
+                return !wxGetEnv( *aToken, nullptr )
+                       && aJob->GetTitleBlock().TextVarResolver( aToken, aProject, INTERNAL );
+            };
+
+    wxString source = ResolveProjectPath( aJob->m_source, aProject, &textResolver );
 
     if( source.IsEmpty() )
         return CLI::EXIT_CODES::ERR_ARGS;
@@ -174,7 +231,7 @@ int JOBS_RUNNER::runSpecialCopyFiles( const JOB_SPECIAL_COPYFILES* aJob, PROJECT
     wxFileName destFn( aJob->GetFullOutputPath( aProject ) );
 
     if( !aJob->m_dest.IsEmpty() )
-        destFn.AppendDir( ExpandPathVariables( aJob->m_dest, aProject ) );
+        destFn.AppendDir( ExpandPathVariables( aJob->m_dest, aProject, &textResolver ) );
 
     wxString errors;
     bool     success = CopyFilesOrDirectory( sourceFn.GetFullPath(), destFn.GetFullPath(), aJob->m_overwriteDest,
@@ -305,7 +362,7 @@ bool JOBS_RUNNER::RunJobsForDestination( JOBSET_DESTINATION* aDestination, bool 
 
         jobNum++;
 
-        KIWAY::FACE_T iface = JOB_REGISTRY::GetKifaceType( job.m_type );
+        KIWAY::FACE_T iface = GetRequiredFace( job, m_project );
 
         job.m_job->SetTempOutputDirectory( tempDirPath );
 
@@ -323,11 +380,14 @@ bool JOBS_RUNNER::RunJobsForDestination( JOBSET_DESTINATION* aDestination, bool 
         REDIRECT_REPORTER isolatedReporter( targetReporter );
         int               result = CLI::EXIT_CODES::SUCCESS;
 
+        // The editor only gives a special job its title block
         if( iface < KIWAY::KIWAY_FACE_COUNT )
         {
             result = m_kiway->ProcessJob( iface, job.m_job.get(), &isolatedReporter, m_progressReporter );
         }
-        else
+
+        if( result == CLI::EXIT_CODES::SUCCESS
+            && JOB_REGISTRY::GetKifaceType( job.m_type ) == KIWAY::KIWAY_FACE_COUNT )
         {
             // special jobs
             if( job.m_job->GetType() == "special_execute" )
