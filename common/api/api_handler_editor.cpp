@@ -134,6 +134,7 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
         commit->Revert();
         m_commits.erase( aCtx.ClientName );
         m_activeClients.erase( aCtx.ClientName );
+        onCommitReverted();
         break;
     }
 
@@ -167,10 +168,11 @@ void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
     if( it == m_commits.end() || m_activeClients.count( aClientName ) )
         return;
 
-    // Called from the handler's catch: an exception here would end KiCad
+    // Handle() doesn't catch what is thrown here: it would end KiCad
     try
     {
         it->second.second->Revert();
+        onCommitReverted();
     }
     catch( const std::exception& )
     {
@@ -534,6 +536,9 @@ API_HANDLER_EDITOR::handleSetTitleBlockInfo( const HANDLER_CONTEXT<SetTitleBlock
     if( !documentValidation )
         return tl::unexpected( documentValidation.error() );
 
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
     if( !aCtx.Request.has_title_block() )
     {
         ApiResponseStatus e;
@@ -617,6 +622,9 @@ HANDLER_RESULT<types::PageSettings> API_HANDLER_EDITOR::handleSetPageSettings(
 
     if( !documentValidation )
         return tl::unexpected( documentValidation.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
 
     if( !aCtx.Request.has_page_settings() )
     {

@@ -839,6 +839,14 @@ public:
     SCH_SHEET* GetSheet( unsigned int aIndex ) const;
 
     /**
+     * Find a file that a save would write from two different screens, at least one of them edited, so
+     * that the last one overwrites the other.
+     *
+     * @return the file's name, or an empty string if there is none.
+     */
+    wxString FindFileWrittenTwice() const;
+
+    /**
      * Clear the annotation for the symbols inside new sheetpaths
      * when a complex hierarchy is modified and new sheetpaths added
      * when a screen shares more than one sheet path, missing alternate references are added

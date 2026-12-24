@@ -241,7 +241,9 @@ bool PCB_TABLE::Deserialize( const google::protobuf::Any& aContainer )
     if( table.has_separators_stroke() )
         kiapi::common::UnpackStroke( m_separatorsStroke, table.separators_stroke() );
 
-    Normalize();
+    // Turned cells from older files are polygons, which Normalize() would misplace
+    if( std::ranges::none_of( m_cells, []( const PCB_TABLECELL* aCell ) { return aCell->GetShape() == SHAPE_T::POLY; } ) )
+        Normalize();
 
     return true;
 }

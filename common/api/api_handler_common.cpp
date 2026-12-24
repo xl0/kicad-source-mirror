@@ -26,6 +26,7 @@
 #include <api/api_handler_common.h>
 #include <api/api_task_scheduler.h>
 #include <build_version.h>
+#include <confirm.h>
 #include <eda_base_frame.h>
 #include <eda_shape.h>
 #include <eda_text.h>
@@ -198,6 +199,9 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetNetClasses( const HANDLER_CON
     if( tl::expected<bool, ApiResponseStatus> result = validateProject( aCtx.Request.project(), true ); !result )
         return tl::unexpected( result.error() );
 
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
+
     std::shared_ptr<NET_SETTINGS>& netSettings = Pgm().GetSettingsManager().Prj().GetProjectFile().m_NetSettings;
 
     std::map<wxString, std::shared_ptr<NETCLASS>> netClasses;
@@ -278,6 +282,9 @@ API_HANDLER_COMMON::handleSetNetClassAssignments( const HANDLER_CONTEXT<SetNetCl
 {
     if( tl::expected<bool, ApiResponseStatus> result = validateProject( aCtx.Request.project() ); !result )
         return tl::unexpected( result.error() );
+
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
 
     std::shared_ptr<NET_SETTINGS>& netSettings = Pgm().GetSettingsManager().Prj().GetProjectFile().m_NetSettings;
 
@@ -622,6 +629,9 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetTextVariables(
         return tl::unexpected( e );
     }
 
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
+
     const project::TextVariables& newVars = aCtx.Request.variables();
     std::map<wxString, wxString>& vars = project.GetTextVars();
 
@@ -893,6 +903,11 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleCloseEditor( const HANDLER_CONTE
 
     KIWAY&        kiway = ( *manager )->Kiway();
     KIWAY_PLAYER* player = kiway.Player( editor->frame, false );
+
+    std::optional<DISCARD_UNSAVED_CHANGES> discard;
+
+    if( aCtx.Request.force() )
+        discard.emplace();
 
     // False when the user kept the editor open (the save prompt was cancelled)
     if( !kiway.PlayerClose( editor->frame, aCtx.Request.force() ) )

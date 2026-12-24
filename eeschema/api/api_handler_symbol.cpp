@@ -213,6 +213,9 @@ API_HANDLER_SYMBOL::handleOpenLibraryItem( const HANDLER_CONTEXT<commands::OpenL
         return tl::unexpected( e );
     }
 
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
     LIB_ID libId = UnpackLibId( aCtx.Request.identifier() );
 
     if( !libId.IsValid() )

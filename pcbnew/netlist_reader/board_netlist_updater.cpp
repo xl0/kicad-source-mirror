@@ -67,7 +67,7 @@ BOARD_NETLIST_UPDATER::BOARD_NETLIST_UPDATER( PCB_EDIT_FRAME* aFrame, BOARD* aBo
 BOARD_NETLIST_UPDATER::BOARD_NETLIST_UPDATER( TOOL_MANAGER* aToolManager, BOARD* aBoard ) :
     m_frame( nullptr ),
     m_settings( GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) ),
-    m_commit( aToolManager ),
+    m_commit( aToolManager, true, false ),
     m_board( aBoard ),
     m_reporter( &NULL_REPORTER::GetInstance() )
 {

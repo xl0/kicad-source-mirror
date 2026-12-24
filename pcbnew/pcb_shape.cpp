@@ -76,13 +76,20 @@ static void transformPolyVertices( SHAPE_POLY_SET& aPoly, const TRANSFORM_TRS& a
     {
         SHAPE_LINE_CHAIN mapped;
 
+        // Repeated points stay, the closing one too, as the file parser keeps them: closing the chain
+        // afterwards would merge it
+        const bool points = aChain.ArcCount() == 0;
+
+        if( points )
+            mapped.SetClosed( aChain.IsClosed() );
+
         for( int i = 0; i < aChain.PointCount(); i++ )
         {
             int arcIndex = aChain.ArcIndex( i );
 
             if( arcIndex < 0 )
             {
-                mapped.Append( map( aChain.CPoint( i ) ) );
+                mapped.Append( map( aChain.CPoint( i ) ), points );
                 continue;
             }
 
@@ -99,7 +106,9 @@ static void transformPolyVertices( SHAPE_POLY_SET& aPoly, const TRANSFORM_TRS& a
                 i++;
         }
 
-        mapped.SetClosed( aChain.IsClosed() );
+        if( !points )
+            mapped.SetClosed( aChain.IsClosed() );
+
         aChain = mapped;
     };
 
@@ -1428,6 +1437,13 @@ SHAPE_POLY_SET PCB_SHAPE::GetLibraryPolyShape() const
         const TRANSFORM_TRS& xform = fp->GetTransform();
 
         transformPolyVertices( poly, xform, true );
+
+        // To compare with: a board saved by an older version lacks the repeated closing point its library has
+        for( int ii = 0; ii < poly.OutlineCount(); ++ii )
+        {
+            for( SHAPE_LINE_CHAIN& chain : poly.Polygon( ii ) )
+                chain.SetClosed( chain.IsClosed() );   // merges it
+        }
     }
 
     return poly;

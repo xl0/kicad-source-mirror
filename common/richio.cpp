@@ -707,13 +707,14 @@ PRETTIFIED_FILE_OUTPUTFORMATTER::PRETTIFIED_FILE_OUTPUTFORMATTER( const wxString
 PRETTIFIED_FILE_OUTPUTFORMATTER::~PRETTIFIED_FILE_OUTPUTFORMATTER() = default;
 
 
-bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
+void PRETTIFIED_FILE_OUTPUTFORMATTER::Write()
 {
-    if( m_tempFile->File() )
+    if( m_tempFile->File() && !m_buf.empty() )
     {
         KICAD_FORMAT::Prettify( m_buf, m_mode );
 
-        if( !m_buf.empty() && fwrite( m_buf.c_str(), m_buf.length(), 1, m_tempFile->File() ) != 1 )
+        if( fwrite( m_buf.c_str(), m_buf.length(), 1, m_tempFile->File() ) != 1
+            || fflush( m_tempFile->File() ) != 0 )
         {
             int err = errno;
 
@@ -724,8 +725,15 @@ bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
             THROW_IO_ERRORF( _( "Write failed to '%s': %s" ), m_tempFile->Path(),
                              wxString::FromUTF8( strerror( err ) ) );
         }
-    }
 
+        m_buf.clear();
+    }
+}
+
+
+bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
+{
+    Write();
     return m_tempFile->Commit();
 }
 

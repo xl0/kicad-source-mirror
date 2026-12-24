@@ -102,7 +102,7 @@ public:
         return false;
     }
 
-    /// Called when a request of aClientName's ended in an exception: undo what it left half done
+    /// Called when a request of aClientName's ended in an error or an exception: undo what it left half done
     virtual void onRequestFailed( const std::string& aClientName ) {}
 
     void requestNetSettingsNotification() { m_notifyNetSettings = true; }
@@ -114,6 +114,13 @@ public:
         m_notifyNetSettings = false;
         return pending;
     }
+
+    /**
+     * For requests that write to what no single editor owns: the project's settings, library tables, libraries.
+     * Those that write to an editor's document use API_HANDLER_EDITOR::checkForBusy().
+     * @return an error while a dialog is open, which may show or point to what the request would change
+     */
+    static std::optional<ApiResponseStatus> CheckForDialog();
 
     /// Set by KICAD_API_SERVER::RegisterHandler; null when the handler is not registered.
     void setApiServer( KICAD_API_SERVER* aServer ) { m_apiServer = aServer; }

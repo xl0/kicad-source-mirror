@@ -19,6 +19,8 @@
  */
 
 #include <api/api_handler.h>
+#include <pgm_base.h>
+#include <wx/evtloop.h>
 #include <wx/wx.h>
 #include <fmt/format.h>
 
@@ -26,6 +28,20 @@ using kiapi::common::ApiRequest, kiapi::common::ApiResponse, kiapi::common::ApiR
 
 
 const wxString API_HANDLER::m_defaultCommitMessage = _( "Modification from API" );
+
+
+std::optional<ApiResponseStatus> API_HANDLER::CheckForDialog()
+{
+    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+
+    if( !Pgm().IsGUI() || !loop || loop == wxTheApp->GetMainLoop() )
+        return std::nullopt;
+
+    ApiResponseStatus e;
+    e.set_status( ApiStatusCode::AS_BUSY );
+    e.set_error_message( "KiCad has a dialog open and cannot respond to API requests right now" );
+    return e;
+}
 
 
 API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
@@ -57,7 +73,12 @@ API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
         // An exception must end the request with an error, not the program
         try
         {
-            return handler( aMsg );
+            API_RESULT result = handler( aMsg );
+
+            if( !result )
+                onRequestFailed( aMsg.header().client_name() );
+
+            return result;
         }
         catch( const std::exception& ex )
         {

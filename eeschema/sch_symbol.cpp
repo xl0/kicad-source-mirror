@@ -1075,7 +1075,8 @@ bool SCH_SYMBOL::Deserialize( const kiapi::schematic::types::SchematicSymbolInst
     {
         m_pins.clear();
 
-        for( SCH_PIN* pin : GetAllLibPins() )
+        // Of the body style shown only: UpdatePins matches by number, which the other styles use too
+        for( SCH_PIN* pin : m_part->GetGraphicalPins( ALL_UNITS, m_bodyStyle ) )
         {
             m_pins.emplace_back( std::make_unique<SCH_PIN>( *pin ) );
             m_pins.back()->SetParent( this );
