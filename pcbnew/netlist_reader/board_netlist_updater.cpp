@@ -256,10 +256,8 @@ FOOTPRINT* BOARD_NETLIST_UPDATER::addNewFootprint( COMPONENT* aComponent, const 
         footprint->SetParent( m_board );
         footprint->SetPosition( estimateFootprintInsertionPosition() );
 
-        // This flag is used to prevent connectivity from considering the footprint during its
-        // initial build after the footprint is committed, because we're going to immediately start
-        // a move operation on the footprint and don't want its pads to drive nets onto vias/tracks
-        // it happens to land on at the initial position.
+        // We're going to immediately start a move operation on the footprint and don't want its pads
+        // to drive nets onto vias/tracks it happens to land on at the initial position.
         if( m_willDrag )
             footprint->SetAttributes( footprint->GetAttributes() | FP_JUST_ADDED );
 

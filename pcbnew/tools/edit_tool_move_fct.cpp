@@ -1045,12 +1045,21 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
 
             for( PAD* pad : footprint->Pads() )
                 sel_items.push_back( pad );
-
-            // Clear this flag here; it will be set by the netlist updater if the footprint is new
-            // so that it was skipped in the initial connectivity update in OnNetlistChanged
-            footprint->SetAttributes( footprint->GetAttributes() & ~FP_JUST_ADDED );
         }
     }
+
+    // The netlist updater sets this flag on new footprints so that their pads don't drive nets onto
+    // vias/tracks at the initial position.  Placing them there by a click without a move counts too, so
+    // clear it here, but only after the item is staged: cancelling or undoing the move then restores it.
+    const auto clearJustAdded =
+            []( BOARD_ITEM* aItem )
+            {
+                if( aItem->Type() == PCB_FOOTPRINT_T )
+                {
+                    FOOTPRINT* footprint = static_cast<FOOTPRINT*>( aItem );
+                    footprint->SetAttributes( footprint->GetAttributes() & ~FP_JUST_ADDED );
+                }
+            };
 
     // Selection stays stable for whole drag so gather constrainable items once here and reuse them
     // each tick and for final settle solve hover moves clear selection before returning so capture now
@@ -1577,6 +1586,8 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
                                 },
                                 RECURSE_MODE::RECURSE );
                     }
+
+                    clearJustAdded( item );
                 }
 
                 // Set up the courtyard collision and creepage checks.  This must happen
@@ -1790,6 +1801,7 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
 
                     // Pick up new item
                     aCommit->Modify( nextItem, nullptr, RECURSE_MODE::RECURSE );
+                    clearJustAdded( nextItem );
                     nextItem->Move( controls->GetCursorPosition( true ) - nextItem->GetPosition() );
 
                     // Images are on non-cached layers and will not be updated automatically in the overlay, so
