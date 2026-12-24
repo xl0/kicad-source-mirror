@@ -6,6 +6,7 @@ For KiCad's demo pic_programmer, as the clicks are where its parts are in a new 
         gui_check.py demos/pic_programmer/pic_programmer.kicad_pro OUT_DIR
 """
 import difflib
+import os
 import sys
 import time
 
@@ -18,6 +19,7 @@ from kipy.proto.board import board_routing_pb2 as pb
 import routing
 
 project, out = sys.argv[1:]
+os.makedirs(out, exist_ok=True)
 bed = Bed.up(project, 'route')
 try:
     kicad = KiCad(socket_path=f'ipc://{bed.dir}/tmp/kicad/api.sock', client_name='gui-check', timeout_ms=60000)

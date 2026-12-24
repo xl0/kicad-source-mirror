@@ -107,6 +107,19 @@ static PCB_LAYER_ID copperLayer( const BOARD& aBoard, BoardLayer aInput, std::st
 }
 
 
+/// How long a request may take.  Sets aError if the client asks for nonsense.
+template <typename REQUEST>
+static double maxSeconds( const REQUEST& aRequest, std::string& aError )
+{
+    const double seconds = aRequest.has_max_seconds() ? aRequest.max_seconds() : 20;
+
+    if( !( seconds > 0 && seconds <= 3600 ) )
+        aError = "max_seconds is from 0 to 3600";
+
+    return seconds;
+}
+
+
 std::vector<const BOARD_COMMIT*> API_HANDLER_PCB::commitsOfOthers( const std::string& aClientName ) const
 {
     std::vector<const BOARD_COMMIT*> commits;
@@ -312,13 +325,7 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
     connection.vias = !request.no_vias();
     connection.ripUp = request.rip_up();
 
-    if( request.has_max_seconds() )
-    {
-        connection.maxSeconds = request.max_seconds();
-
-        if( !( connection.maxSeconds > 0 && connection.maxSeconds <= 3600 ) )
-            error = "max_seconds is from 0 to 3600";
-    }
+    connection.maxSeconds = maxSeconds( request, error );
 
     if( !error.empty() )
         return tl::unexpected( badRequest( error ) );
@@ -436,12 +443,14 @@ HANDLER_RESULT<ShortenTracksResponse> API_HANDLER_PCB::handleShortenTracks( cons
     if( aCtx.Request.layers().empty() )
         layers = LSET( { F_Cu, B_Cu } );
 
+    const double seconds = maxSeconds( aCtx.Request, error );
+
     if( !error.empty() )
         return tl::unexpected( badRequest( error ) );
 
     BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
 
-    tl::expected<API_ROUTER::RESULT, wxString> result = API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode ).Shorten( nets, layers );
+    tl::expected<API_ROUTER::RESULT, wxString> result = API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode ).Shorten( nets, layers, seconds );
 
     if( !result )
         return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
