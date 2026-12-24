@@ -1453,9 +1453,11 @@ HANDLER_RESULT<std::unique_ptr<EDA_ITEM>> API_HANDLER_SCH::createItemForType( KI
 }
 
 
-/// @return true if aWanted is aScreen or below it, counting aStagedSheets, which open commits have yet to add
+/// @return true if aWanted is aScreen or below it, counting aStagedSheets, which open commits have yet to add, but not
+///         aRemovedSheets
 static bool containsScreen( SCH_SCREEN* aScreen, const SCH_SCREEN* aWanted,
-                            const std::vector<SCH_SHEET*>& aStagedSheets )
+                            const std::vector<SCH_SHEET*>& aStagedSheets,
+                            const std::set<const SCH_SHEET*>& aRemovedSheets )
 {
     std::set<SCH_SCREEN*>    seen;
     std::vector<SCH_SCREEN*> pending = { aScreen };
@@ -1472,7 +1474,12 @@ static bool containsScreen( SCH_SCREEN* aScreen, const SCH_SCREEN* aWanted,
             continue;
 
         for( SCH_ITEM* item : screen->Items().OfType( SCH_SHEET_T ) )
-            pending.push_back( static_cast<SCH_SHEET*>( item )->GetScreen() );
+        {
+            SCH_SHEET* sheet = static_cast<SCH_SHEET*>( item );
+
+            if( !aRemovedSheets.contains( sheet ) )
+                pending.push_back( sheet->GetScreen() );
+        }
 
         for( SCH_SHEET* sheet : aStagedSheets )
         {
@@ -1904,8 +1911,32 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                     }
                 }
 
+                // Those this commit deletes are gone with its push, no matter what becomes of the others
+                std::set<const SCH_SHEET*> removedSheets;
+
+                for( const auto& [stagedItem, changeType] : commit->StagedItems() )
+                {
+                    if( stagedItem->Type() == SCH_SHEET_T && ( changeType & CHT_TYPE ) == CHT_REMOVE )
+                        removedSheets.insert( static_cast<SCH_SHEET*>( stagedItem ) );
+                }
+
+                for( SCH_SHEET_LIST* sheets : { &schematicSheets, &loadedSheets } )
+                {
+                    std::erase_if( *sheets,
+                                   [&]( const SCH_SHEET_PATH& aPath )
+                                   {
+                                       for( size_t jj = 0; jj < aPath.size(); ++jj )
+                                       {
+                                           if( removedSheets.contains( aPath.at( jj ) ) )
+                                               return true;
+                                       }
+
+                                       return false;
+                                   } );
+                }
+
                 if( schematicSheets.TestForRecursion( loadedSheets, destFilePath )
-                    || containsScreen( sheet->GetScreen(), parentPath.LastScreen(), stagedSheets ) )
+                    || containsScreen( sheet->GetScreen(), parentPath.LastScreen(), stagedSheets, removedSheets ) )
                 {
                     status.set_code( ItemStatusCode::ISC_INVALID_DATA );
                     status.set_error_message( "sheet update would create recursive hierarchy" );
@@ -1921,8 +1952,11 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
         if( item->Type() == SCH_GROUP_T )
         {
             // As this commit has them: the items it adds are not on a sheet yet, those it deletes still are
+            SCH_GROUP* group = static_cast<SCH_GROUP*>( aCreate ? item.get() : existingItem );
+
             kiapi::schematic::types::Group proto;
             std::vector<EDA_ITEM*>         members;
+            std::vector<std::string>       leftOut;
 
             anyItem.UnpackTo( &proto );
 
@@ -1942,16 +1976,23 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
 
                 if( member && ( commit->GetStatus( member, targetScreen ) & CHT_TYPE ) != CHT_REMOVE )
                     members.push_back( member );
+                else
+                    leftOut.push_back( memberId.value() );
+            }
+
+            if( !checkGroupMembers( group, members, leftOut, status ) )
+            {
+                aItemHandler( status, anyItem );
+                continue;
             }
 
             if( aCreate )
             {
-                static_cast<SCH_GROUP*>( item.get() )->ReplaceItems( members, *commit, targetScreen );
+                group->ReplaceItems( members, *commit, targetScreen );
             }
             else
             {
                 // In place: its members, its own group and the undo list point at it
-                SCH_GROUP* group = static_cast<SCH_GROUP*>( existingItem );
                 SCH_GROUP* incoming = static_cast<SCH_GROUP*>( item.get() );
 
                 commit->Modify( group, targetScreen );
@@ -2170,6 +2211,14 @@ void API_HANDLER_SCH::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& a
         {
             status = ItemDeletionStatus::IDS_IMMUTABLE;
             continue;
+        }
+
+        // Out of its group first: a group that is given back its members must not have its own among them
+        if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item->GetParentGroup() );
+            group && ( commit->GetStatus( group, path.LastScreen() ) & CHT_TYPE ) != CHT_REMOVE )
+        {
+            commit->Modify( group, path.LastScreen() );
+            group->RemoveItem( item );
         }
 
         // To the commit removing its own addition is to forget it, so take it off the sheet here
