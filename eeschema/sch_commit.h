@@ -75,6 +75,14 @@ public:
 
     EDA_ITEM* ResolveItem( KIID& aID ) override;
 
+    /**
+     * Put back what \a aItem was before this commit modified it, if it did.
+     *
+     * To be called before the item is removed: staging the removal discards the modification's image, and
+     * undo or Revert() would bring the item back as edited.
+     */
+    void RestoreItem( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
+
     /** Retain the pre-edit state of an item already removed from its screen by cleanup. */
     void RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
 

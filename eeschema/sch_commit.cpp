@@ -134,6 +134,22 @@ COMMIT& SCH_COMMIT::Stage( std::vector<EDA_ITEM*> &container, CHANGE_TYPE aChang
 }
 
 
+void SCH_COMMIT::RestoreItem( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
+{
+    COMMIT_LINE* entry = findEntry( aItem, aScreen );
+
+    if( !entry || ( entry->m_type & CHT_TYPE ) != CHT_MODIFY )
+        return;
+
+    SCH_COMMIT modification( m_toolMgr, m_isLibEditor );
+    modification.Modified( aItem, entry->m_copy, aScreen );
+    entry->m_copy = nullptr;   // now the other's
+
+    Unmodify( aItem, aScreen );
+    modification.Revert();
+}
+
+
 void SCH_COMMIT::RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
 {
     wxASSERT( !aScreen->CheckIfOnDrawList( aItem ) );
@@ -321,8 +337,13 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
 
                     wxCHECK2( schItem, continue );
 
-                    if( changeType == CHT_REMOVE && schItem->GetParentGroup() )
-                        removedItemGroups.emplace_back( schItem->GetParentGroup(), entry.m_screen );
+                    // A modification of a group that goes too would cancel its removal
+                    if( EDA_GROUP* group = schItem->GetParentGroup();
+                        group && changeType == CHT_REMOVE
+                        && ( GetStatus( group->AsEdaItem(), entry.m_screen ) & CHT_TYPE ) != CHT_REMOVE )
+                    {
+                        removedItemGroups.emplace_back( group, entry.m_screen );
+                    }
                 }
 
                 for( const auto& [group, screen] : removedItemGroups )
@@ -466,6 +487,10 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
 
             if( EDA_GROUP* group = schItem->GetParentGroup() )
                 group->RemoveItem( schItem );
+
+            // Members that stay must not point at a group that is freed one day; undo links them again
+            if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( schItem ) )
+                group->RemoveAll();
 
             if( !( changeFlags & CHT_DONE ) )
             {
@@ -783,10 +808,11 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
         return;
     }
 
-    SCHEMATIC*             schematic = nullptr;
-    std::vector<SCH_ITEM*> bulkAddedItems;
-    std::vector<SCH_ITEM*> bulkRemovedItems;
-    std::vector<SCH_ITEM*> itemsChanged;
+    SCHEMATIC*              schematic = nullptr;
+    std::vector<SCH_ITEM*>  bulkAddedItems;
+    std::vector<SCH_ITEM*>  bulkRemovedItems;
+    std::vector<SCH_ITEM*>  itemsChanged;
+    std::vector<SCH_GROUP*> groups;
 
     std::unordered_set<const EDA_ITEM*> addedItems;
 
@@ -815,6 +841,9 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
         if( !schematic )
             schematic = item->Schematic();
+
+        if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item ); group && changeType != CHT_ADD )
+            groups.push_back( group );
 
         switch( changeType )
         {
@@ -858,6 +887,10 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
             bool unselect = !item->IsSelected();
 
             item->SwapItemData( copy );
+
+            // Members the commit had added
+            if( SCH_GROUP* image = dynamic_cast<SCH_GROUP*>( copy ) )
+                image->RemoveAll();
 
             if( unselect )
             {
@@ -949,6 +982,13 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
     if( frame && !addedItems.empty() )
         frame->ForgetItems( addedItems );
+
+    // Whatever the order of the entries, a member belongs to the group that lists it now
+    for( SCH_GROUP* group : groups )
+    {
+        for( EDA_ITEM* member : group->GetItems() )
+            member->SetParentGroup( group );
+    }
 
     if( schematic )
     {

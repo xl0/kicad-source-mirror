@@ -1557,6 +1557,13 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
 
         existingItem = targetPath.ResolveItem( item->m_Uuid );
 
+        // Deleted earlier in this commit: staging a modification would cancel that
+        if( !aCreate && existingItem
+            && ( commit->GetStatus( existingItem, targetScreen ) & CHT_TYPE ) == CHT_REMOVE )
+        {
+            existingItem = nullptr;
+        }
+
         if( existingItem )
             existingPath = targetPath;
 
@@ -1754,7 +1761,47 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
         }
 
         if( item->Type() == SCH_GROUP_T )
-            static_cast<SCH_GROUP*>( item.get() )->FinalizeGroupDeserialization();
+        {
+            // As this commit has them: the items it adds are not on a sheet yet, those it deletes still are
+            kiapi::schematic::types::Group proto;
+            std::vector<EDA_ITEM*>         members;
+
+            anyItem.UnpackTo( &proto );
+
+            for( const types::KIID& memberId : proto.items() )
+            {
+                KIID      kiid( memberId.value() );
+                EDA_ITEM* member = targetPath.ResolveItem( kiid );
+
+                if( !member )
+                    member = commit->ResolveItem( kiid );
+
+                if( member && ( commit->GetStatus( member, targetScreen ) & CHT_TYPE ) != CHT_REMOVE )
+                    members.push_back( member );
+            }
+
+            if( aCreate )
+            {
+                static_cast<SCH_GROUP*>( item.get() )->ReplaceItems( members, *commit, targetScreen );
+            }
+            else
+            {
+                // In place: its members, its own group and the undo list point at it
+                SCH_GROUP* group = static_cast<SCH_GROUP*>( existingItem );
+                SCH_GROUP* incoming = static_cast<SCH_GROUP*>( item.get() );
+
+                commit->Modify( group, targetScreen );
+                group->SetName( incoming->GetName() );
+                group->SetLocked( incoming->IsLocked() );
+                group->SetCustomProperties( incoming->GetCustomProperties() );
+                group->ReplaceItems( members, *commit, targetScreen );
+
+                google::protobuf::Any updated;
+                group->Serialize( updated );
+                aItemHandler( status, updated );
+                continue;
+            }
+        }
 
         if( aCreate )
         {
@@ -1948,9 +1995,15 @@ void API_HANDLER_SCH::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& a
 
         // To the commit removing its own addition is to forget it, so take it off the sheet here
         if( ( commit->GetStatus( item, path.LastScreen() ) & ( CHT_TYPE | CHT_DONE ) ) == ( CHT_ADD | CHT_DONE ) )
+        {
             SCH_WIRING_EDIT( *commit, path.LastScreen(), frame() ).Remove( item );
+        }
         else
+        {
+            // Restoring a symbol or a sheet frees the children it has, not itself
+            commit->RestoreItem( item, path.LastScreen() );
             commit->Remove( item, path.LastScreen() );
+        }
 
         status = ItemDeletionStatus::IDS_OK;
     }
