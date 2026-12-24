@@ -726,9 +726,9 @@ PRETTIFIED_FILE_OUTPUTFORMATTER::PRETTIFIED_FILE_OUTPUTFORMATTER( const wxString
 PRETTIFIED_FILE_OUTPUTFORMATTER::~PRETTIFIED_FILE_OUTPUTFORMATTER() = default;
 
 
-bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
+void PRETTIFIED_FILE_OUTPUTFORMATTER::Write()
 {
-    if( m_tempFile->File() )
+    if( m_tempFile->File() && !m_buf.empty() )
     {
         KICAD_FORMAT::Prettify( m_buf, m_mode );
 
@@ -737,10 +737,12 @@ bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
         if( TRACKED_FILES::Instance().IsUnedited( m_tempFile->TargetPath(), m_buf ) )
         {
             m_tempFile->Abandon();
-            return true;
+            m_unedited = true;
+            return;
         }
 
-        if( !m_buf.empty() && fwrite( m_buf.c_str(), m_buf.length(), 1, m_tempFile->File() ) != 1 )
+        if( fwrite( m_buf.c_str(), m_buf.length(), 1, m_tempFile->File() ) != 1
+            || fflush( m_tempFile->File() ) != 0 )
         {
             int err = errno;
 
@@ -752,6 +754,15 @@ bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
                              wxString::FromUTF8( strerror( err ) ) );
         }
     }
+}
+
+
+bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
+{
+    Write();
+
+    if( m_unedited )
+        return true;
 
 #ifdef _WIN32
     // In text mode the file differs from the buffer
