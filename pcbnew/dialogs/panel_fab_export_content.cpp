@@ -178,7 +178,7 @@ PANEL_FAB_EXPORT_CONTENT::PANEL_FAB_EXPORT_CONTENT( wxWindow* aParent, wxWindowI
 }
 
 
-void PANEL_FAB_EXPORT_CONTENT::Configure( FAB_CONTENT_FORMAT aFormat, BOARD* aBoard )
+void PANEL_FAB_EXPORT_CONTENT::Configure( FAB_CONTENT_FORMAT aFormat, BOARD* aBoard, bool aForJob )
 {
     m_format = aFormat;
     m_board = aBoard;
@@ -214,7 +214,7 @@ void PANEL_FAB_EXPORT_CONTENT::Configure( FAB_CONTENT_FORMAT aFormat, BOARD* aBo
     if( current.IsEmpty() )
         current = GetDefaultVariantName();
 
-    m_choiceVariant->Append( wxString::Format( _( "Current (%s)" ), current ) );
+    m_choiceVariant->Append( aForJob ? GetDefaultVariantName() : wxString::Format( _( "Current (%s)" ), current ) );
 
     if( aBoard )
     {

@@ -119,7 +119,7 @@ void DIALOG_EXPORT_ODBPP::setupControls()
                          {
                              updatePrecisionRange();
                          } );
-    m_contentPanel->Configure( FAB_CONTENT_FORMAT::ODBPP, m_parent->GetBoard() );
+    m_contentPanel->Configure( FAB_CONTENT_FORMAT::ODBPP, m_parent->GetBoard(), m_job != nullptr );
     m_contentPanel->SetContentChanged(
             [this]
             {

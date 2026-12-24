@@ -492,6 +492,7 @@ void SCH_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
         break;
 
     case MAIL_SCH_GET_NETLIST:
+    case MAIL_SCH_GET_DEFAULT_VARIANT_NETLIST:
     {
         if( !payload.empty() )
         {
@@ -513,7 +514,16 @@ void SCH_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
 
         PrepareForNetlist();
 
+        // The current variant decides which symbols are on the board
+        const wxString shownVariant = Schematic().GetCurrentVariant();
+
+        if( mail.Command() == MAIL_SCH_GET_DEFAULT_VARIANT_NETLIST )
+            Schematic().SetCurrentVariant( wxEmptyString );
+
         FormatSchematicNetlist( Schematic(), &Kiway(), payload );
+
+        if( mail.Command() == MAIL_SCH_GET_DEFAULT_VARIANT_NETLIST )
+            Schematic().SetCurrentVariant( shownVariant );
 
         RefreshConnectivity( true );
         break;
