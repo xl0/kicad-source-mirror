@@ -1,0 +1,11 @@
+* Models with braces inside of braced expressions.
+
+.subckt PMOS_SUB 20 10 30 params: vt={-3.6*{1+{0.5}}}
+M1 20 10 30 30 DMOS L=1u W=1u
+.model DMOS PMOS (VTO={vt*{-0.00088*TEMP+1.022}} KP={19.5*{-0.00028*TEMP+1.007}}
++ THETA=0.0424 VMAX=1.5E5 LEVEL=3)
+.ends
+
+.model D_NESTED D(BV={150*{0.00075*TEMP+0.98125}}  M=0.48)
+
+.model D_AFTER D(BV={150} M=0.5)
