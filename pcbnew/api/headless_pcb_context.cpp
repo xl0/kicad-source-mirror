@@ -39,7 +39,6 @@
 #include <project.h>
 #include <reporter.h>
 #include <settings/settings_manager.h>
-#include <spread_footprints.h>
 #include <tool/tool_manager.h>
 #include <tools/drc_tool.h>
 #include <tracked_files.h>
@@ -357,9 +356,6 @@ void HEADLESS_PCB_CONTEXT::OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bo
             }
         }
     }
-
-    std::vector<FOOTPRINT*> newFootprints = aUpdater.GetAddedFootprints();
-    SpreadFootprints( &newFootprints, { 0, 0 }, true );
 
     board->CompileRatsnest();
 

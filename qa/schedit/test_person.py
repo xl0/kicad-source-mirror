@@ -19,8 +19,8 @@ import traceback
 
 import test_undo
 from sch_api import *  # noqa: F403
-from test_schedit import (FREE_ENDS, check_free_end, connections, copy_of, draggable, ended, free_corner, junctions, near, place_fields,
-                          refuse, set_value, two_pin)
+from test_schedit import (FREE_ENDS, check_free_end, connections, copy_of, draggable, ended, free_corner, junctions, near, new_sheet,
+                          place_fields, refuse, set_value, two_pin)
 from test_undo import BED, bed
 
 test_undo.NAME = NAME = os.environ.get('NAME', 'schedit-person')
@@ -877,7 +877,7 @@ def joined(nets):
 def by_hand_and_api(s, sheet, ident, motion):
     """One drag made both ways: ((connections, junctions) before, the same by hand, and through the API, the offset).
 
-    None if the hand moved nothing."""
+    None if the hand moved nothing, or dropped it into a sheet, as KiCad does with what nothing is connected to."""
     def state():
         return joined(connections(s)), set(junctions(s, sheet))
 
@@ -887,6 +887,11 @@ def by_hand_and_api(s, sheet, ident, motion):
     settles(lambda: s.content(sheet) != before, True, 2)
     play('Escape', 'Escape')
     if s.content(sheet) == before:
+        return None
+    if ident not in s.content(sheet):
+        assert any(ident in s.content(i.path) for i in s.sheets()), f'{ident} is on no sheet after a drag by hand'
+        play('ctrl+z')
+        assert settles(lambda: s.content(sheet), before), 'undo of a drop into a sheet'
         return None
     x, y = position(s, sheet, ident)
     hand = state()
@@ -946,6 +951,78 @@ def test_as_by_hand(s, sheet):
             assert hand == api, f'{ident}, {motion}: {len(hand - api)} connections by hand only, {len(api - hand)} by the API only'
     assert dragged
     return f'{dragged} drags, {changed} changed nets'
+
+
+def test_drop_into_sheet(s, sheet):
+    """The person drops a part into a sheet, and then a sheet into another. All keep their references and units, each placement
+    its own; where one part gets onto two sheets, the second is left to be annotated. Undo and redo lead back and forth."""
+    x, y = free_corner(s, sheet)
+
+    def placed(*names):
+        return next(i.path for i in s.sheets() if i.path.path_human_readable.strip('/').split('/')[-len(names):] == list(names))
+
+    def references(ident):
+        """{sheet: (reference, unit)} wherever it is"""
+        return {i.path.path_human_readable: (p.reference_field.text.text, p.unit.unit)
+                for i in s.sheets() for p in s.symbols(i.path) if p.id.value == ident}
+
+    def drop(on, ident, what):
+        """Its middle is in a sheet already, so that it drops wherever a small motion ends"""
+        before = [s.content(i.path) for i in s.sheets()]
+        s.send(editor.FocusOnItems(document=s.document(on), items=[kiid(ident)]))
+        time.sleep(1)
+        select(s, on, ident)
+        play('g', (2, 2, 4), 'Return')
+        assert settles(lambda: ident not in s.content(on), True), f'{what} was not dropped into the sheet'
+        after = [s.content(i.path) for i in s.sheets()]
+        yield
+        for key, want in ('ctrl+z', before), ('ctrl+y', after):
+            play(key)
+            assert settles(lambda: [s.content(i.path) for i in s.sheets()], want), f'{what}: {key}'
+            yield
+
+    source = next((p for i in s.sheets() for p in s.symbols(i.path) if p.unit.unit == 2), two_pin(s))
+
+    def new_part(x, y, reference):
+        part = copy_of(source, x, y, reference)
+        place_fields(part, x, y)
+        return part
+
+    for n, name in enumerate(('twice', 'again')):
+        new_sheet(s, sheet, name, 'drop-a.kicad_sch', x + 76.2 * n, y, 63.5)
+    first, second = placed('twice'), placed('again')
+    new_sheet(s, first, 'inner', 'drop-b.kicad_sch', 50.8, 50.8, 63.5)
+    made, = s.create(new_part(81.28, 81.28, 'U801'), sheet=first)
+    made.reference_field.text.text = 'U802'
+    s.update(made, sheet=second)
+    part = made.id.value
+    want = {i.path_human_readable: (r, source.unit.unit) for i, r in ((first, 'U801'), (second, 'U802'))}
+    assert references(part) == want, references(part)
+
+    inside = {path.rstrip('/') + '/inner/': value for path, value in want.items()}
+    for now in drop(first, part, 'a part'), :
+        for expected in inside, want, inside:
+            next(now)
+            assert references(part) == expected, (references(part), expected)
+
+    part, = [r.id.value for r in s.create(new_part(x + 30.48, y + 30.48, 'U803'), sheet=sheet)]
+    root = sheet.path_human_readable
+    one, rest = [i.path_human_readable for i in (first, second)]
+    unannotated = re.sub('[0-9]+$', '?', 'U803')
+    for expected, _ in zip(({one: ('U803', source.unit.unit), rest: (unannotated, source.unit.unit)},
+                            {root: ('U803', source.unit.unit)},
+                            {one: ('U803', source.unit.unit), rest: (unannotated, source.unit.unit)}),
+                           drop(sheet, part, 'a part for two sheets')):
+        assert references(part) == expected, (references(part), expected)
+
+    new_sheet(s, sheet, 'around', 'drop-c.kicad_sch', x + 63.5, y - 12.7, 101.6)
+    moved = second.path[-1].value
+    parts = [p.id.value for p in s.symbols(placed('again', 'inner'))]
+    here = [references(p) for p in parts]
+    there = [{path.replace('/again/', '/around/again/'): value for path, value in r.items()} for r in here]
+    for expected, _ in zip((there, here, there), drop(sheet, moved, 'a sheet')):
+        assert [references(p) for p in parts] == expected, ([references(p) for p in parts], expected)
+    return f'unit {source.unit.unit}'
 
 
 def test_random_input(s, sheet):

@@ -93,7 +93,8 @@ public:
 
     /**
      * Return the minimum height needed to contain the textbox's wrapped text content
-     * plus margins. Width is unconstrained (returns 0) so text freely rewraps.
+     * plus the margin on the side it is aligned to (none if centered).
+     * Width is unconstrained (returns 0) so text freely rewraps.
      * The constrained axis depends on rotation: y-axis for 0/180, x-axis for 90/270.
      */
     VECTOR2I GetMinSize() const;

@@ -64,6 +64,7 @@
 #include <sch_symbol.h>
 #include <sch_wiring_edit.h>
 #include <schematic.h>
+#include <scoped_set_reset.h>
 #include <variant_proxy_undo_item.h>
 #include <tool/actions.h>
 #include <tool/common_tools.h>
@@ -114,6 +115,10 @@ HANDLER_RESULT<types::RunJobResponse> ExecuteSchematicJob( KIWAY* aKiway, JOB& a
 {
     types::RunJobResponse response;
     WX_STRING_REPORTER reporter;
+
+    // Jobs put their overrides, such as VARIANT, into the project, which is the open one
+    SCOPED_SET_RESET textVarsScope( aKiway->Prj().GetTextVars() );
+
     int exitCode = aKiway->ProcessJob( KIWAY::FACE_SCH, &aJob, &reporter );
 
     for( const JOB_OUTPUT& output : aJob.GetOutputs() )
@@ -1339,6 +1344,14 @@ API_HANDLER_SCH::handleAddToSelection( const HANDLER_CONTEXT<AddToSelection>& aC
     }
 
     tool->AddItemsToSel( &toAdd );
+
+    // Without its ends a line stays where it is when the selection is dragged
+    for( EDA_ITEM* item : toAdd )
+    {
+        if( item->Type() == SCH_LINE_T )
+            item->SetFlags( STARTPOINT | ENDPOINT );
+    }
+
     frame()->Refresh();
 
     SelectionResponse response;
@@ -2144,6 +2157,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                     continue;
                 }
 
+                AddOtherPlacements( symbol, targetPath, *schematic() );
                 AutoplaceCreatedItem( *commit, symbol, targetScreen );
 
                 if( PackSymbol( &packed, symbol, targetPath, schematic() ) )
@@ -2165,17 +2179,30 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
 
                 if( sharesScreen )
                 {
-                    // The symbols and sheets below get an instance here, not annotated yet
-                    SCH_SHEET_LIST sheetHierarchy( sheet );
-
-                    sheetHierarchy.AddNewSymbolInstances( targetPath, schematic()->Project().GetProjectName() );
-                    sheetHierarchy.AddNewSheetInstances( targetPath, hierarchy.GetLastVirtualPageNumber() );
+                    // The symbols and sheets below get an instance here, not annotated yet.  They still have one if
+                    // the client puts back a sheet that was deleted, and then keep their references.
+                    SCH_SHEET_LIST                                      sheetHierarchy( sheet );
+                    std::vector<std::pair<SCH_SYMBOL*, SCH_SHEET_PATH>> added;
 
                     for( const SCH_SHEET_PATH& below : sheetHierarchy )
                     {
                         SCH_SHEET_PATH newPath = SCH_SHEET_PATH( targetPath ) + below;
-                        newPath.LastScreen()->ClearAnnotation( &newPath, false );
+
+                        for( SCH_ITEM* symbolItem : newPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+                        {
+                            SCH_SYMBOL*         symbol = static_cast<SCH_SYMBOL*>( symbolItem );
+                            SCH_SYMBOL_INSTANCE existing;
+
+                            if( !symbol->GetInstance( existing, newPath.Path() ) )
+                                added.emplace_back( symbol, newPath );
+                        }
                     }
+
+                    sheetHierarchy.AddNewSymbolInstances( targetPath, schematic()->Project().GetProjectName() );
+                    sheetHierarchy.AddNewSheetInstances( targetPath, hierarchy.GetLastVirtualPageNumber() );
+
+                    for( const auto& [symbol, newPath] : added )
+                        symbol->ClearAnnotation( &newPath, false );
                 }
 
                 AutoplaceCreatedItem( *commit, sheet, targetScreen );
@@ -4069,19 +4096,15 @@ HANDLER_RESULT<PlaceFromLibraryResponse> API_HANDLER_SCH::handlePlaceSymbolFromL
         {
             existingRefs.SortByReferenceOnly();
 
-            // Suffix mode numbers every instance of the sheet file together, so they share one base
-            std::vector<SCH_SHEET_PATH> paths = { targetPath };
-
-            if( schematic()->Settings().m_AnnotateReusedSheetSuffixes )
-            {
-                SCH_SHEET_LIST screenPaths = hierarchy.FindAllSheetsForScreen( targetPath.LastScreen() );
-                screenPaths.SortByPageNumbers();
-                paths.assign( screenPaths.begin(), screenPaths.end() );
-            }
+            // Every instance of the sheet file gets its number, as when placed by hand
+            SCH_SHEET_LIST paths = hierarchy.FindAllSheetsForScreen( targetPath.LastScreen() );
+            paths.SortByPageNumbers();
 
             AnnotateNewSymbol( symbol.get(), paths, existingRefs, schematic()->Settings(), &hierarchy );
         }
     }
+
+    AddOtherPlacements( symbol.get(), targetPath, *schematic() );
 
     SCH_COMMIT* commit = static_cast<SCH_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
     SCH_SYMBOL* placed = symbol.release();

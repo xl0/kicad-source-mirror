@@ -1031,6 +1031,65 @@ void SCH_LABEL_BASE::cacheShownText()
 }
 
 
+/**
+ * A bus name cannot contain bare spaces, but the text variables in it can expand to some. Escape
+ * them, so that the names of the bus members still match labels which use the same variables.
+ *
+ * @param aSource is the label text with its variables.
+ * @param aResolver resolves the variables.
+ * @param aText is the expanded text, which is not a bus.
+ * @return the escaped text if that makes it a bus, otherwise \a aText.
+ */
+static wxString escapeBusNameSpaces( const wxString& aSource, const std::function<bool( wxString* )>& aResolver,
+                                     const wxString& aText )
+{
+    // Private use character which stands for a space that comes from a variable
+    const wxString marker( wxUniChar( 0xE000 ) );
+
+    std::function<bool( wxString* )> markingResolver =
+            [&]( wxString* token ) -> bool
+            {
+                if( !aResolver( token ) )
+                    return false;
+
+                wxString marked = *token;
+                marked.Replace( wxS( " " ), marker );
+
+                // A value with bus syntax of its own is not just a part of the name
+                if( !SCH_CONNECTION::IsBusLabel( marked ) )
+                    *token = marked;
+
+                return true;
+            };
+
+    int      depth = 0;
+    wxString marked = ResolveTextVars( aSource, &markingResolver, depth );
+    FinalizeTextVarExpansion( marked, FOR_NETNAME );
+
+    auto unmark =
+            [&]( wxString aMarked ) -> wxString
+            {
+                aMarked.Replace( marker, wxS( " " ) );
+                return aMarked;
+            };
+
+    // The markers can change the result of an expression
+    if( unmark( marked ) != aText )
+        return aText;
+
+    // Spaces between the members are separators: stop as soon as the name is valid
+    while( marked.Replace( marker, wxS( "\\ " ), false ) )
+    {
+        wxString text = unmark( marked );
+
+        if( SCH_CONNECTION::IsBusLabel( text ) )
+            return text;
+    }
+
+    return aText;
+}
+
+
 wxString SCH_LABEL_BASE::GetShownText( const SCH_SHEET_PATH* aPath, RESOLUTION_CONTEXT aContext, int aDepth ) const
 {
     // ResolveTextVars counts expansion passes over this one string; aDepth counts re-entries
@@ -1047,8 +1106,16 @@ wxString SCH_LABEL_BASE::GetShownText( const SCH_SHEET_PATH* aPath, RESOLUTION_C
 
     if( HasTextVars() && aContext != RAW_VALUE )
     {
+        const wxString source = text;
+
         text = ResolveTextVars( text, &textResolver, depth );
         FinalizeTextVarExpansion( text, aContext );
+
+        if( aContext == FOR_NETNAME && text.Contains( wxS( " " ) ) && SCH_CONNECTION::MightBeBusLabel( text )
+            && !SCH_CONNECTION::IsBusLabel( text ) )
+        {
+            text = escapeBusNameSpaces( source, textResolver, text );
+        }
     }
 
     return text;

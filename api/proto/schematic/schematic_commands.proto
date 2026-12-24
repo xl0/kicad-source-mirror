@@ -82,5 +82,8 @@ message PlaceSymbolFromLibrary
 
   // If unspecified, KiCad will either leave the symbol unannotated or automatically annotate it
   // depending on the user's current auto-annotation preference.
+  //
+  // On a sheet that is used more than once the symbol shows on all of its sheet paths.  When KiCad annotates it, each
+  // of them gets its reference; otherwise see SchematicSymbolInstance.reference_field for the other ones.
   optional string reference = 6;
 }

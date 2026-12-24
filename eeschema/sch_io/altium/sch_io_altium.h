@@ -168,7 +168,15 @@ private:
     void PostProcessBusLabels();
     void EnsureSheetSymbolNames();
     wxFileName ResolveSheetFileName( const wxString& aParentPath, const wxString& aSheetFileName ) const;
-    void NormalizeRepeatedSheetInstances();
+
+    /**
+     * Give the channels, which are sheets of one file, page numbers and reference suffixes.
+     *
+     * @param aDesignatorFormat is the project's channel designator format.
+     * @param aAnnotatedSuffixes are suffixes by channel name which take precedence over the format.
+     */
+    void NormalizeRepeatedSheetInstances( const wxString& aDesignatorFormat,
+                                          const std::map<wxString, wxString>& aAnnotatedSuffixes );
 
     /**
      * Name power nets after their net labels, as Altium does unless Power Port Names Take
@@ -182,6 +190,14 @@ private:
      * which a local label cannot do.
      */
     void ApplyNetIdentifierScope( ALTIUM_NET_SCOPE aScope );
+
+    /**
+     * Give a text the face, style and size of a font in the current sheet's font table.
+     *
+     * @param aFontId is the 1-based index in the table, or 0 for the sheet's system font.
+     */
+    void applyFont( EDA_TEXT* aText, int aFontId ) const;
+
     void AddTextBox( const ASCH_TEXT_FRAME* aElem );
     void AddLibTextBox( const ASCH_TEXT_FRAME* aElem, std::vector<LIB_SYMBOL*>& aSymbol = nullsym,
                         std::vector<int>& aFontSize = nullint );

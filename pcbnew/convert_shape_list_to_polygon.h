@@ -79,12 +79,15 @@ bool ConvertOutlineToPolygon( std::vector<PCB_SHAPE*>& aShapeList, SHAPE_POLY_SE
  * @param aAllowUseArcsInPolygons is an option to allow adding arcs in #SHAPE_LINE_CHAIN
  *                                polylines/polygons when building outlines from aShapeList
  *                                This is mainly for export to STEP files.
+ * @param aOpenShapes if given, shapes which form no closed contour are left out of the outlines and
+ *                    returned here, instead of making the build fail.
  * @return true if success, false if a contour is not valid.
  */
 extern bool BuildBoardPolygonOutlines( BOARD* aBoard, SHAPE_POLY_SET& aOutlines,
                                        int aErrorMax, int aChainingEpsilon, bool aInferOutlineIfNecessary,
                                        OUTLINE_ERROR_HANDLER* aErrorHandler = nullptr,
-                                       bool aAllowUseArcsInPolygons = false );
+                                       bool aAllowUseArcsInPolygons = false,
+                                       std::set<const BOARD_ITEM*>* aOpenShapes = nullptr );
 
 
 /**

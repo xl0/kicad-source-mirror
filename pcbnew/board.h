@@ -1083,11 +1083,14 @@ public:
      * @param aIncludeNPTHAsOutlines = an optional option to include NPTH pad holes
      * in board outlines. These holes can be seen like holes created by closed shapes
      * drawn on edge cut layer inside the board main outline.
+     * @param aOpenShapes if given, shapes which form no closed contour are left out of the outlines
+     *                    and returned here, instead of making the build fail.
      * @return true if success, false if a contour is not valid
      */
     bool GetBoardPolygonOutlines( SHAPE_POLY_SET& aOutlines, bool aInferOutlineIfNecessary,
                                   OUTLINE_ERROR_HANDLER* aErrorHandler = nullptr,
-                                  bool aAllowUseArcsInPolygons = false, bool aIncludeNPTHAsOutlines = false );
+                                  bool aAllowUseArcsInPolygons = false, bool aIncludeNPTHAsOutlines = false,
+                                  std::set<const BOARD_ITEM*>* aOpenShapes = nullptr );
 
     /**
      * @return a epsilon value that is the max distance between 2 points to see them
@@ -2035,12 +2038,8 @@ public:
 
     ~SCOPED_BOARD_VARIANT() { m_board.SetCurrentVariant( m_previous ); }
 
-    /// An empty name keeps the variant the board shows
-    void Select( const wxString& aVariant )
-    {
-        if( !aVariant.IsEmpty() )
-            m_board.SetCurrentVariant( aVariant );
-    }
+    /// An empty name selects the default variant, whatever variant the editor shows
+    void Select( const wxString& aVariant ) { m_board.SetCurrentVariant( aVariant ); }
 
     SCOPED_BOARD_VARIANT( const SCOPED_BOARD_VARIANT& ) = delete;
     SCOPED_BOARD_VARIANT& operator=( const SCOPED_BOARD_VARIANT& ) = delete;

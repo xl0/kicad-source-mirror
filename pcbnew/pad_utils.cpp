@@ -69,6 +69,21 @@ void PAD_UTILS::RemoveAllDrillsFromPadstack( PADSTACK& aPadstack )
 }
 
 
+void PAD_UTILS::CopyIn1ShapeToInnerLayers( PADSTACK& aPadstack )
+{
+    wxCHECK( aPadstack.Mode() == PADSTACK::MODE::CUSTOM, /* void */ );
+
+    for( PCB_LAYER_ID layer : aPadstack.UniqueLayers() )
+    {
+        if( !IsInnerCopperLayer( layer ) || layer == In1_Cu )
+            continue;
+
+        aPadstack.CopperLayer( layer ).shape = aPadstack.CopperLayer( In1_Cu ).shape;
+        aPadstack.ReplacePrimitives( aPadstack.CopperLayer( In1_Cu ).custom_shapes, layer );
+    }
+}
+
+
 wxString PAD_UTILS::GetPadAttributeString( PAD_ATTRIB aAttrib )
 {
     switch( aAttrib )

@@ -80,4 +80,50 @@ BOOST_AUTO_TEST_CASE( VECTOR2IUnitFormat )
 }
 
 
+
+/**
+ * The text of a value is read including its exponent, not only up to it.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22335
+ */
+BOOST_AUTO_TEST_CASE( ValueFromStringExponent )
+{
+    using namespace EDA_UNIT_UTILS::UI;
+
+    struct CASE
+    {
+        wxString text;
+        double   mm;
+    };
+
+    const std::vector<CASE> cases = {
+        { "100e-3", 0.1 },
+        { "2.5E-2 mm", 0.025 },
+        { "2,5e+1", 25.0 },
+        { "1e3mil", 25.4 },
+        { "-1e-1in", -2.54 },
+        // Unchanged
+        { "100", 100.0 },
+        { "-1.5 in", -38.1 },
+        { "10e", 10.0 },
+        { "10e-", 10.0 },
+        { "", 0.0 },
+    };
+
+    for( const CASE& c : cases )
+    {
+        BOOST_TEST_CONTEXT( c.text )
+        {
+            BOOST_CHECK_EQUAL( ValueFromString( pcbIUScale, EDA_UNITS::MM, c.text ), pcbIUScale.mmToIU( c.mm ) );
+        }
+    }
+
+    BOOST_CHECK_CLOSE( DoubleValueFromString( wxString( "25e-2" ) ), 0.25, 1e-9 );
+
+    double iu = 0.0;
+    BOOST_CHECK( DoubleValueFromString( pcbIUScale, "100e-3 mm", iu ) );
+    BOOST_CHECK_CLOSE( iu, pcbIUScale.mmToIU( 0.1 ), 1e-9 );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

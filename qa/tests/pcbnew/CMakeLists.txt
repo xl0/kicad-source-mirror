@@ -149,12 +149,14 @@ set( QA_PCBNEW_SRCS
     test_plot_pad_mask.cpp
     test_plot_footprint_scaled_text.cpp
     test_pcb_text.cpp
+    test_plot_pdf_popup_position.cpp
     test_pcb_textbox.cpp
     test_pcb_table.cpp
     test_prettifier.cpp
     test_pcb_render_settings.cpp
     test_libeval_compiler.cpp
     test_reference_image_load.cpp
+    test_router_drag_grid.cpp
     test_complex_padstack_export.cpp
     test_padstack_clone.cpp
     test_padstack_equality.cpp
@@ -163,6 +165,7 @@ set( QA_PCBNEW_SRCS
     test_d356_export.cpp
     test_specctra_export.cpp
     test_step_model_color_transfer.cpp
+    test_step_model_leading_comment.cpp
     test_step_export_embedded_alternates.cpp
     test_step_export_degenerate_bspline.cpp
     test_board_netlist_updater_copper_nets.cpp
@@ -291,6 +294,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_npth_slot_clearance_issue24799.cpp
     drc/test_drc_issue24264.cpp
     drc/test_drc_exclusion_severity.cpp
+    drc/test_drc_issue24280.cpp
     drc/test_drc_issue23868.cpp
     drc/test_drc_issue24211.cpp
     drc/test_drc_physical_clearance.cpp
@@ -668,3 +672,20 @@ set( PCBNEW_EXCLUDED_FROM_OTHER
 :!ConstraintSolver*" )
 
 add_pcbnew_test_group( other "${PCBNEW_EXCLUDED_FROM_OTHER}" )
+
+# Drives the footprint editor itself, so it needs xvfb-run and xdotool.  Skipped without them.
+if( UNIX AND NOT APPLE )
+    add_test(
+        NAME qa_pcbnew_footprint_name_whitespace_e2e
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/footprint_name_whitespace_e2e.sh
+                $<TARGET_FILE:pcbnew>
+                $<TARGET_FILE:kicad-cli>
+    )
+
+    set_tests_properties( qa_pcbnew_footprint_name_whitespace_e2e PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 300
+    )
+
+    setup_qa_env( qa_pcbnew_footprint_name_whitespace_e2e )
+endif()

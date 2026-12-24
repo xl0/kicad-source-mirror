@@ -33,6 +33,7 @@
 #include <tools/ee_grid_helper.h>
 #include <tools/sch_drag_net_collision.h>
 #include <tools/sch_selection_tool.h>
+#include <tools/sch_tool_utils.h>
 #include <tools/sch_line_wire_bus_tool.h>
 #include <tools/sch_move_tool.h>
 
@@ -1000,7 +1001,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
                     JUNCTION_HELPERS::PreviewJunctions( m_frame->GetScreen(), previewItems );
 
             if( netCollisionMonitor )
-                netCollisionMonitor->Update( previewJunctions, selection );
+                netCollisionMonitor->Update( previewJunctions, selection, previewItems );
 
             for( SCH_JUNCTION* jct : previewJunctions )
                 m_view->AddToPreview( jct, true );
@@ -1415,6 +1416,13 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
                                           GRID_HELPER_GRIDS&              aSnapLayer )
 {
     EE_GRID_HELPER grid( m_screen ? nullptr : m_toolMgr );
+    SCH_ITEM*      topLeftItem = static_cast<SCH_ITEM*>( aSelection.GetTopLeftItem() );
+
+    // The selection tool uses the position of the top left item as reference point.  Next to a group that
+    // is not good enough: the position of a group is the centre of its bounding box, which is off the grid,
+    // as can be that of a graphic item, and turning the group around it takes its connections off the grid.
+    if( aSelection.HasType( SCH_GROUP_T ) && !topLeftItem->IsConnectable() && !topLeftItem->IsNew() )
+        aSelection.ClearReferencePoint();
 
     //------------------------------------------------------------------------
     // Setup a drag or a move
@@ -2385,6 +2393,8 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET* 
             offset += VECTOR2I( step, step );
     } while( overlap );
 
+    const SCH_SHEET_LIST hierarchy = m_frame->Schematic().Hierarchy();
+
     for( EDA_ITEM* item : aSelection )
     {
         SCH_ITEM* schItem = static_cast<SCH_ITEM*>( item );
@@ -2435,6 +2445,7 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET* 
 
         for( SCH_ITEM* copy : copies )
         {
+            MoveInstancesIntoSheet( copy, aTargetSheet, m_frame->GetCurrentSheet(), hierarchy, *aCommit );
             destScreen->Append( copy );
             aCommit->Stage( copy, CHT_ADD | CHT_DONE, destScreen );
         }
@@ -2804,6 +2815,20 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
                 break;
 
             SCH_LINE* line = static_cast<SCH_LINE*>( test );
+
+            // Drag labels off corners, and bus entries off buses, the same way as off the middle of a line.
+            // Align to grid is no drag: there the corner goes to the grid together with the label.
+            if( ( m_inMoveTool || m_screen ) && LineEndStaysInDrag( screen(), line, aPoint, aSelectedItem ) )
+            {
+                if( !newWire )
+                {
+                    newWire = makeNewWire( aCommit, line, aSelectedItem, aPoint, aPoint );
+                    newWire->SetFlags( SELECTED_BY_DRAG | STARTPOINT );
+                    aList.push_back( newWire );
+                }
+
+                break;
+            }
 
             // A line that is itself a member of a selected group is already moving with that
             // group; do not add it as a drag attachment or it will move twice.

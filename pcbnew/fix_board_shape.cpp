@@ -74,6 +74,45 @@ using KDTree = nanoflann::KDTreeSingleIndexAdaptor<nanoflann::L2_Simple_Adaptor<
                                                    2 /* dim */ >;
 
 
+static bool isChainable( const PCB_SHAPE* aShape )
+{
+    return aShape->GetShape() == SHAPE_T::SEGMENT || aShape->GetShape() == SHAPE_T::ARC
+           || aShape->GetShape() == SHAPE_T::BEZIER;
+}
+
+
+/**
+ * Check if an end point has a better partner than \a aShape: an end point of a third shape which
+ * is closer to it than \a aDistSq, and not closer to the other end of the shape it belongs to.
+ * @param aShape The shape that looks for a partner.
+ * @param aIndex The index of the end point in the adaptor.
+ * @param aDistSq The squared distance from the end of \a aShape to that end point.
+ */
+static bool hasCloserPartner( const PCB_SHAPE* aShape, size_t aIndex, double aDistSq, const KDTree& kdTree,
+                              const PCB_SHAPE_ENDPOINTS_ADAPTOR& adaptor )
+{
+    const auto& [point, owner] = adaptor.endpoints[aIndex];
+    const VECTOR2I& otherEnd = adaptor.endpoints[aIndex ^ 1].first; // start and end are stored in pairs
+    const double    query_pt[2] = { static_cast<double>( point.x ), static_cast<double>( point.y ) };
+
+    std::vector<nanoflann::ResultItem<uint32_t, double>> matches;
+    kdTree.radiusSearch( query_pt, aDistSq, matches );
+
+    for( const auto& [index, distSq] : matches )
+    {
+        const auto& [partnerPoint, partner] = adaptor.endpoints[index];
+
+        if( partner != aShape && partner != owner && isChainable( partner )
+            && distSq <= ( partnerPoint - otherEnd ).SquaredEuclideanNorm() )
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
 /**
  * Searches for a PCB_SHAPE matching a given end point or start point in a list.
  * @param aShape The starting shape.
@@ -82,7 +121,7 @@ using KDTree = nanoflann::KDTreeSingleIndexAdaptor<nanoflann::L2_Simple_Adaptor<
  * @param adaptor The adaptor containing the endpoints data.
  * @param aChainingEpsilon is the distance from \a aPoint that still constitutes a valid find.
  * @return PCB_SHAPE* - The first PCB_SHAPE that has a start or end point matching
- *   aPoint, otherwise NULL if none.
+ *   aPoint and not belonging to a closer shape, otherwise NULL if none.
  */
 static PCB_SHAPE* findNext( PCB_SHAPE* aShape, const VECTOR2I& aPoint, const KDTree& kdTree,
                             const PCB_SHAPE_ENDPOINTS_ADAPTOR& adaptor, double aChainingEpsilon )
@@ -113,7 +152,9 @@ static PCB_SHAPE* findNext( PCB_SHAPE* aShape, const VECTOR2I& aPoint, const KDT
         if( candidate->GetFlags() & SKIP_STRUCT )
             continue;
 
-        if( distances[i] < closest_dist_sq )
+        // Moving an end that belongs to another shape would open the corner between those two
+        if( distances[i] < closest_dist_sq
+            && !hasCloserPartner( aShape, indices[i], distances[i], kdTree, adaptor ) )
         {
             closest_dist_sq = distances[i];
             closest_graphic = candidate;
@@ -398,8 +439,7 @@ void ConnectBoardShapes( std::vector<PCB_SHAPE*>& aShapeList, int aChainingEpsil
     std::set<PCB_SHAPE*> startCandidates;
     for( PCB_SHAPE* shape : aShapeList )
     {
-        if( shape->GetShape() == SHAPE_T::SEGMENT || shape->GetShape() == SHAPE_T::ARC
-            || shape->GetShape() == SHAPE_T::BEZIER )
+        if( isChainable( shape ) )
         {
             shape->ClearFlags( SKIP_STRUCT );
             startCandidates.emplace( shape );

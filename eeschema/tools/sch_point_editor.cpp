@@ -464,6 +464,10 @@ public:
             aRect.SetPosition( topLeft );
             aRect.SetEnd( botRight );
         }
+        else if( isModified( aEditedPoint, aPoints.Point( RECT_CENTER ) ) )
+        {
+            aRect.Move( aPoints.Point( RECT_CENTER ).GetPosition() - aRect.GetCenter() );
+        }
         else if( isModified( aEditedPoint, aPoints.Line( RECT_TOP ) ) )
         {
             aRect.SetStartY( topLeft.y );

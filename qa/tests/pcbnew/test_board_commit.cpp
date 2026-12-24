@@ -18,6 +18,17 @@
  */
 
 #include <boost/test/unit_test.hpp>
+#include <fstream>
+#include <footprint_library_adapter.h>
+#include <libraries/library_manager.h>
+#include <netlist_reader/board_netlist_updater.h>
+#include <netlist_reader/pcb_netlist.h>
+#include <pgm_base.h>
+#include <project.h>
+#include <project_pcb.h>
+#include <qa_utils/file_utils.h>
+#include <qa_utils/wx_utils/unit_test_utils.h>
+#include <settings/settings_manager.h>
 #include <tool/tool_manager.h>
 #include <pcbnew_utils/board_test_utils.h>
 #include <board.h>
@@ -28,12 +39,14 @@
 #include <pad.h>
 #include <pcb_shape.h>
 #include <pcb_text.h>
+#include <pcb_track.h>
 #include <pcb_group.h>
 #include <pcb_board_outline.h>
 #include <lset.h>
 #include <generators/pcb_via_stack.h>
 #include <pcb_view.h>
 #include <tools/pcb_selection_tool.h>
+#include <undo_connectivity.h>
 
 BOOST_AUTO_TEST_SUITE( BoardCommit )
 
@@ -402,6 +415,303 @@ BOOST_AUTO_TEST_CASE( RevertedCommitStagesTheSameItemAgain )
 }
 
 
+// Regression test for a fault seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/21091
+// The pads of a footprint new from the netlist (FP_JUST_ADDED) must not drive their nets onto a via under
+// the initial position until the footprint is placed, also not after a cancelled move.  They do count as
+// unconnected all the while, and every way of moving the footprint places it.
+BOOST_AUTO_TEST_CASE( NewFootprintKeepsViaNetUntilPlaced )
+{
+    BOARD        board;
+    TOOL_MANAGER mgr;
+    mgr.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+    KI_TEST::DUMMY_TOOL* dummyTool = new KI_TEST::DUMMY_TOOL();
+    mgr.RegisterTool( dummyTool );
+
+    board.Add( new NETINFO_ITEM( &board, wxT( "GND" ), 1 ) );
+    board.Add( new NETINFO_ITEM( &board, wxT( "N2" ), 2 ) );
+
+    const VECTOR2I target( pcbIUScale.mmToIU( 50 ), 0 );
+
+    auto addVia =
+            [&]( const VECTOR2I& aPos, int aNet )
+            {
+                PCB_VIA* via = new PCB_VIA( &board );
+                via->SetPosition( aPos );
+                via->SetWidth( PADSTACK::ALL_LAYERS, pcbIUScale.mmToIU( 0.6 ) );
+                via->SetNetCode( aNet );
+                board.Add( via );
+                return via;
+            };
+
+    auto addFootprint =
+            [&]( const VECTOR2I& aPos, int aAttributes )
+            {
+                FOOTPRINT* fp = new FOOTPRINT( &board );
+                PAD*       pad = new PAD( fp );
+                pad->SetAttribute( PAD_ATTRIB::PTH );
+                pad->SetLayerSet( PAD::PTHMask() );
+                pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( pcbIUScale.mmToIU( 2 ), pcbIUScale.mmToIU( 2 ) ) );
+                fp->Add( pad );
+                fp->SetPosition( aPos );
+                fp->SetAttributes( FP_THROUGH_HOLE | aAttributes );
+                board.Add( fp );
+                pad->SetNetCode( 2 );
+                return fp;
+            };
+
+    PCB_VIA*   via = addVia( VECTOR2I( 0, 0 ), 1 );
+    PCB_VIA*   targetVia = addVia( target, 0 );
+    FOOTPRINT* fp = addFootprint( VECTOR2I( 0, 0 ), FP_JUST_ADDED );
+
+    addFootprint( VECTOR2I( 0, pcbIUScale.mmToIU( 50 ) ), 0 );
+
+    auto checkNotPlaced =
+            [&]()
+            {
+                board.BuildConnectivity();
+                BOOST_CHECK( fp->GetAttributes() & FP_JUST_ADDED );
+                BOOST_CHECK_EQUAL( via->GetNetCode(), 1 );
+                BOOST_CHECK_EQUAL( targetVia->GetNetCode(), 0 );
+                BOOST_CHECK_EQUAL( board.GetConnectivity()->GetUnconnectedCount( false ), 1u );
+            };
+
+    checkNotPlaced();
+
+    const std::vector<std::pair<std::string, std::function<void()>>> placements = {
+        { "move", [&]() { fp->Move( target ); } },
+        { "set position", [&]() { fp->SetPosition( target ); } },
+        { "rotate", [&]() { fp->Rotate( fp->GetPosition(), ANGLE_90 ); } },
+        { "flip", [&]() { fp->Flip( fp->GetPosition(), FLIP_DIRECTION::LEFT_RIGHT ); } }
+    };
+
+    BOARD_COMMIT commit( dummyTool );
+
+    for( const auto& [name, place] : placements )
+    {
+        BOOST_TEST_CONTEXT( name )
+        {
+            commit.Modify( fp, nullptr, RECURSE_MODE::RECURSE );
+            place();
+            BOOST_CHECK( !( fp->GetAttributes() & FP_JUST_ADDED ) );
+            commit.Revert();
+            checkNotPlaced();
+        }
+    }
+
+    // An edit that doesn't move the footprint doesn't place it
+    commit.Modify( fp, nullptr, RECURSE_MODE::RECURSE );
+    fp->SetPosition( fp->GetPosition() );
+    fp->SetOrientation( fp->GetOrientation() );
+    fp->SetValue( wxT( "new" ) );
+    commit.Push( wxT( "Edit" ) );
+    checkNotPlaced();
+
+    // Neither does replacing it with a fresh copy from the library
+    FOOTPRINT* fresh = static_cast<FOOTPRINT*>( fp->Clone() );
+    fresh->SetAttributes( FP_THROUGH_HOLE );
+    board.ExchangeFootprint( fp, fresh, commit, FLIP_DIRECTION::LEFT_RIGHT, false );
+    commit.Push( wxT( "Update Footprint" ) );
+    fp = fresh;
+    checkNotPlaced();
+
+    // Once placed it drives its net like any other footprint
+    commit.Modify( fp, nullptr, RECURSE_MODE::RECURSE );
+    fp->Move( target );
+    commit.Push( wxT( "Move" ) );
+    board.BuildConnectivity();
+
+    BOOST_CHECK_EQUAL( via->GetNetCode(), 1 );
+    BOOST_CHECK_EQUAL( targetVia->GetNetCode(), 2 );
+    BOOST_CHECK_EQUAL( board.GetConnectivity()->GetUnconnectedCount( false ), 1u );
+}
+
+
+// Regression test for a fault seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/21091
+// A caller without a drag adds footprints from a netlist and places them after the commit.  Neither
+// that nor undo and redo may change the net of the copper under the initial position.
+BOOST_AUTO_TEST_CASE( NetlistFootprintsPlacedWithoutDragKeepNets )
+{
+    KI_TEST::SCOPED_TEMP_DIR projectDir( wxS( "netlist_placed_without_drag" ) );
+    const wxString           libPath = wxString::FromUTF8( KI_TEST::GetTestDataRootDir() )
+                                       + wxS( "/libraries/Resistor_SMD.pretty" );
+
+    std::ofstream( projectDir.Path() / "fp-lib-table" )
+            << "(fp_lib_table (version 7) (lib (name \"Resistor_SMD\") (type \"KiCad\") (uri \""
+            << libPath.ToStdString( wxConvUTF8 ) << "\") (options \"\") (descr \"\")))";
+
+    SETTINGS_MANAGER& settingsManager = Pgm().GetSettingsManager();
+    settingsManager.LoadProject( FromFsPath( projectDir.Path() / "placed.kicad_pro" ) );
+    PROJECT& project = settingsManager.Prj();
+
+    Pgm().GetLibraryManager().LoadProjectTables( project.GetProjectDirectory() );
+    PROJECT_PCB::FootprintLibAdapter( &project )->LoadOne( wxS( "Resistor_SMD" ) );
+
+    BOARD        board;
+    TOOL_MANAGER mgr;
+    board.SetProject( &project );
+    mgr.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+    mgr.RegisterTool( new KI_TEST::DUMMY_TOOL() );
+
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxT( "GND" ), 1 );
+    board.Add( gnd );
+
+    // The new footprints land on the origin.  The via is under pad 1 of both, and the track goes from
+    // under pad 2 to where pad 2 of R2 is placed.  They don't touch: GND of R2 must not hold the via.
+    const VECTOR2I pad1( pcbIUScale.mmToIU( -0.825 ), 0 );
+    const VECTOR2I pad2( pcbIUScale.mmToIU( 0.825 ), 0 );
+    const VECTOR2I r1Pos( pcbIUScale.mmToIU( 20 ), 0 );
+    const VECTOR2I r2Pos( 0, pcbIUScale.mmToIU( 20 ) );
+
+    std::vector<PCB_TRACK*> copper;
+
+    PCB_VIA* via = new PCB_VIA( &board );
+    via->SetPosition( pad1 );
+    via->SetWidth( PADSTACK::ALL_LAYERS, pcbIUScale.mmToIU( 0.6 ) );
+    copper.push_back( via );
+
+    PCB_TRACK* track = new PCB_TRACK( &board );
+    track->SetStart( pad2 );
+    track->SetEnd( r2Pos + pad2 );
+    track->SetWidth( pcbIUScale.mmToIU( 0.2 ) );
+    track->SetLayer( F_Cu );
+    copper.push_back( track );
+
+    for( PCB_TRACK* item : copper )
+    {
+        item->SetNet( gnd );
+        board.Add( item );
+    }
+
+    board.BuildConnectivity();
+
+    auto checkCopper =
+            [&]()
+            {
+                for( PCB_TRACK* item : copper )
+                    BOOST_CHECK( item->GetNet() == gnd );
+            };
+
+    NETLIST netlist;
+
+    auto addComponent =
+            [&]( const wxString& aRef, const wxString& aNet1, const wxString& aNet2 )
+            {
+                COMPONENT* component = new COMPONENT( LIB_ID( wxS( "Resistor_SMD" ), wxS( "R_0603_1608Metric" ) ),
+                                                      aRef, aRef, KIID_PATH(), std::vector<KIID>{ KIID() } );
+                component->AddNet( wxT( "1" ), aNet1, wxEmptyString, wxT( "passive" ) );
+                component->AddNet( wxT( "2" ), aNet2, wxEmptyString, wxT( "passive" ) );
+                netlist.AddComponent( component );
+            };
+
+    addComponent( wxT( "R1" ), wxT( "N1" ), wxT( "N2" ) );
+    addComponent( wxT( "R2" ), wxT( "N1" ), wxT( "GND" ) );
+
+    BOARD_NETLIST_UPDATER updater( &mgr, &board );
+    updater.SetIsDryRun( false );
+    updater.SetWillDrag( true );
+    updater.SetLookupByTimestamp( false );
+    updater.SetReplaceFootprints( false );
+    updater.SetDeleteUnusedFootprints( false );
+
+    BOOST_REQUIRE( updater.UpdateNetlist( netlist ) );
+    BOOST_REQUIRE_EQUAL( updater.GetErrorCount(), 0 );
+
+    const std::vector<FOOTPRINT*> added = updater.GetAddedFootprints();
+    BOOST_REQUIRE_EQUAL( added.size(), 2 );
+
+    FOOTPRINT* r1 = added[0];
+    FOOTPRINT* r2 = added[1];
+    BOOST_REQUIRE( r1->GetReference() == wxT( "R1" ) );
+    BOOST_REQUIRE( r1->FindPadByNumber( wxT( "1" ) )->GetPosition() == pad1 );
+    BOOST_REQUIRE( r2->FindPadByNumber( wxT( "2" ) )->GetPosition() == pad2 );
+
+    // The push does this in the board editor
+    board.CompileRatsnest();
+    checkCopper();
+
+    r1->SetPosition( r1Pos );
+    r2->SetPosition( r2Pos );
+
+    for( FOOTPRINT* footprint : added )
+    {
+        footprint->SetAttributes( footprint->GetAttributes() & ~FP_JUST_ADDED );
+        board.GetConnectivity()->Update( footprint );
+    }
+
+    board.CompileRatsnest();
+
+    auto checkPlaced =
+            [&]()
+            {
+                checkCopper();
+
+                // R2 is placed on the end of the track
+                const std::vector<BOARD_CONNECTED_ITEM*> connected =
+                        board.GetConnectivity()->GetConnectedItems( r2->FindPadByNumber( wxT( "2" ) ) );
+
+                BOOST_CHECK_EQUAL( std::count( connected.begin(), connected.end(), track ), 1 );
+            };
+
+    checkPlaced();
+
+    // One airline is N1 from R1 to R2, the other GND from the via to the track.  Not checked after redo, which doesn't restore pads on nets
+    // that were new in the commit.
+    BOOST_CHECK_EQUAL( board.GetConnectivity()->GetUnconnectedCount( false ), 2u );
+
+    // Undo and redo as PCB_BASE_EDIT_FRAME::PutDataInPreviousState() does, which needs a frame
+    std::vector<BOARD_ITEM*> newItems( added.begin(), added.end() );
+
+    for( const wxString& name : { wxT( "N1" ), wxT( "N2" ) } )
+    {
+        BOOST_REQUIRE( board.FindNet( name ) );
+        newItems.push_back( board.FindNet( name ) );
+    }
+
+    auto undoRedo =
+            [&]( bool aUndo )
+            {
+                UNDO_CONNECTIVITY connectivityUpdate;
+
+                for( BOARD_ITEM* item : newItems )
+                {
+                    connectivityUpdate.NoteItem( item );
+
+                    if( aUndo )
+                        board.Remove( item, REMOVE_MODE::BULK );
+                    else
+                        board.Add( item, ADD_MODE::BULK_APPEND );
+                }
+
+                board.SanitizeNetcodes();
+                connectivityUpdate.Update( board );
+                std::reverse( newItems.begin(), newItems.end() );
+            };
+
+    auto checkUndone =
+            [&]()
+            {
+                checkCopper();
+                BOOST_CHECK( board.Footprints().empty() );
+                BOOST_CHECK_EQUAL( board.GetConnectivity()->GetUnconnectedCount( false ), 1u );
+            };
+
+    std::reverse( newItems.begin(), newItems.end() );
+
+    undoRedo( true );
+    checkUndone();
+
+    undoRedo( false );
+    checkPlaced();
+
+    undoRedo( true );
+    checkUndone();
+
+    // The footprints go first, their pads refer to the nets
+    for( BOARD_ITEM* item : newItems )
+        delete item;
+}
+
+
 // Rolling back to a checkpoint must leave the earlier changes staged and drop the later ones.
 // An item still staged after its change was dropped is skipped on the next edit, so that edit
 // gets no undo entry.
@@ -435,6 +745,56 @@ BOOST_AUTO_TEST_CASE( RevertToCheckpointKeepsEarlierItemsStaged )
 
     commit.Modify( rolledBack );
     BOOST_CHECK_EQUAL( commit.GetStatus( rolledBack ), CHT_MODIFY );
+}
+
+
+// Locked items of an appended board must follow the cursor until they are placed, and be held by
+// their locks from then on.
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25449
+BOOST_AUTO_TEST_CASE( LockHoldsAppendedItemsOnlyOncePlaced )
+{
+    BOARD        board;
+    TOOL_MANAGER mgr;
+    mgr.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+    mgr.RegisterTool( new KI_TEST::DUMMY_TOOL );
+
+    auto addShape =
+            [&]()
+            {
+                PCB_SHAPE* shape = new PCB_SHAPE( &board, SHAPE_T::SEGMENT );
+                shape->SetLayer( Dwgs_User );
+                shape->SetEnd( VECTOR2I( 1000000, 0 ) );
+                shape->SetLocked( true );
+                board.Add( shape );
+                return shape;
+            };
+
+    PCB_SHAPE* existing = addShape();
+    PCB_SHAPE* appended = addShape();
+    PCB_SHAPE* member = addShape();
+    PCB_GROUP* group = new PCB_GROUP( &board );
+    group->AddItem( member );
+    board.Add( group );
+
+    BOARD_COMMIT commit( &mgr, true, false );
+
+    for( BOARD_ITEM* item : std::initializer_list<BOARD_ITEM*>{ appended, member, group } )
+    {
+        item->SetFlags( IS_PASTED );
+        commit.Added( item );
+    }
+
+    BOOST_CHECK( PCB_SELECTION_TOOL::IsLockedForEdit( *existing ) );
+    BOOST_CHECK( !PCB_SELECTION_TOOL::IsLockedForEdit( *appended ) );
+    BOOST_CHECK( !PCB_SELECTION_TOOL::IsLockedForEdit( *group ) );
+
+    commit.Push( wxT( "Append Board" ), SKIP_UNDO );
+
+    BOOST_CHECK( appended->IsLocked() );
+    BOOST_CHECK( member->IsLocked() );
+    BOOST_CHECK( PCB_SELECTION_TOOL::IsLockedForEdit( *existing ) );
+    BOOST_CHECK( PCB_SELECTION_TOOL::IsLockedForEdit( *appended ) );
+    BOOST_CHECK( PCB_SELECTION_TOOL::IsLockedForEdit( *group ) );
 }
 
 

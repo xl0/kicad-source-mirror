@@ -93,7 +93,14 @@ public:
      */
     int MapLineWidth( double aLineWidth );
 
-    STROKE_PARAMS MapStrokeParams( const IMPORTED_STROKE& aStroke );
+    /**
+     * Convert an imported stroke to a board stroke.
+     *
+     * @param aStroke is the imported stroke, with a width of -1 meaning no stroke.
+     * @param aFilled is true for a filled shape. Any other shape gets the default line width
+     *                in place of a zero one.
+     */
+    STROKE_PARAMS MapStrokeParams( const IMPORTED_STROKE& aStroke, bool aFilled );
 
 protected:
     /// Target layer for the imported shapes.

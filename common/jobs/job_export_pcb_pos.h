@@ -23,6 +23,7 @@
 
 #include <kicommon.h>
 #include <layer_ids.h>
+#include <optional>
 #include "job.h"
 
 class KICOMMON_API JOB_EXPORT_PCB_POS : public JOB
@@ -80,7 +81,11 @@ public:
     bool     m_excludeBOM;
     bool     m_negateBottomX;
     bool     m_singleFile;
-    bool     m_nakedFilename;
+
+    /// Write a single file under exactly the output name (true) or with side and type appended (false).
+    /// Unset, as in jobsets: a name that was given is kept, one made from the board name is appended to.
+    std::optional<bool> m_nakedFilename;
+
     SIDE     m_side;
     UNITS    m_units;
     FORMAT   m_format;
