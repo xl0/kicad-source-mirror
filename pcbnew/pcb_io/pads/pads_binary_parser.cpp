@@ -660,6 +660,7 @@ void BINARY_PARSER::parsePadStacks()
                 {
                     layer.sizeB = layer.sizeA;
                     layer.thermal_outer_diameter = std::max( sizeB, 0 );
+                    layer.thermal_spoke_orientation = toBasicAngle( geometryRec.I32( layerRecordSize - 4 ) );
                 }
                 else
                 {
