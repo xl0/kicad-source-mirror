@@ -105,6 +105,8 @@ public:
      */
     const ITEM_SET Traces() override;
 
+    void SetMode( PNS::DRAG_MODE aDragMode ) override { m_freeAngle = ( aDragMode & DM_FREE_ANGLE ) != 0; }
+
     virtual PNS::DRAG_MODE Mode() const override
     {
         return PNS::DM_COMPONENT;
@@ -129,6 +131,7 @@ private:
     std::set<ITEM*>                 m_fixedItems;   // Items being moved along with pads
     std::vector<DRAGGED_CONNECTION> m_conns;        // Lines being dragged with pads
 
+    bool     m_freeAngle;    // The connected tracks are not kept at 45 degrees
     bool     m_dragStatus;
     ITEM_SET m_draggedItems;
     ITEM_SET m_initialDraggedItems;

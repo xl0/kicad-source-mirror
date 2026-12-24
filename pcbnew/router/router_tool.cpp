@@ -3400,7 +3400,11 @@ int ROUTER_TOOL::InlineDrag( const TOOL_EVENT& aEvent )
 
     int dragMode = aEvent.Parameter<int> ();
 
-    if( !footprints.empty() || !freePads.empty() )
+    // Tracks connected to footprints and pads stay at 45 degrees unless the user routes at a free angle
+    const PNS::ROUTING_SETTINGS& settings = m_router->Settings();
+    const bool freeAngleRouting = settings.GetFreeAngleMode() && settings.Mode() == PNS::RM_MarkObstacles;
+
+    if( ( !footprints.empty() || !freePads.empty() ) && !freeAngleRouting )
         dragMode &= ~PNS::DM_FREE_ANGLE;
 
     if( blockDrag )
