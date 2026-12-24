@@ -381,7 +381,7 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
             foundLine->SetFlags( IS_NEW );
             foundLine->SetLastResolvedState( line );
             cloneWireConnection( foundLine, line, m_frame );
-            m_frame->AddToScreen( foundLine, m_frame->GetScreen() );
+            addToScreen( foundLine );
             m_newDragLines.insert( foundLine );
 
             // We just broke off of the existing items, so replace all of them with our new
@@ -407,7 +407,7 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
 
             if( !foundLine->HasFlag( IS_CHANGED ) && !foundLine->HasFlag( IS_NEW ) )
             {
-                aCommit->Modify( (SCH_ITEM*) foundLine, m_frame->GetScreen() );
+                aCommit->Modify( (SCH_ITEM*) foundLine, screen() );
 
                 if( !foundLine->IsSelected() )
                     m_changedDragLines.insert( foundLine );
@@ -460,8 +460,8 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
                 m_lineConnectionCache[bendLine].clear();
                 m_lineConnectionCache[foundLine].clear();
 
-                m_frame->RemoveFromScreen( bendLine, m_frame->GetScreen() );
-                m_frame->RemoveFromScreen( foundLine, m_frame->GetScreen() );
+                removeFromScreen( bendLine );
+                removeFromScreen( foundLine );
 
                 m_newDragLines.erase( bendLine );
                 m_newDragLines.erase( foundLine );
@@ -516,7 +516,7 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
             a->SetConnectivityDirty( true );
             a->SetLastResolvedState( line );
             cloneWireConnection( a, line, m_frame );
-            m_frame->AddToScreen( a, m_frame->GetScreen() );
+            addToScreen( a );
             m_newDragLines.insert( a );
 
             SCH_LINE* b = new SCH_LINE( a->GetStartPoint(), line->GetLayer() );
@@ -526,7 +526,7 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
             b->SetConnectivityDirty( true );
             b->SetLastResolvedState( line );
             cloneWireConnection( b, line, m_frame );
-            m_frame->AddToScreen( b, m_frame->GetScreen() );
+            addToScreen( b );
             m_newDragLines.insert( b );
             m_dragBends[line] = { line, b, a };
 
@@ -1325,7 +1325,7 @@ void SCH_MOVE_TOOL::setupItemsForDrag( SCH_SELECTION& aSelection, SCH_COMMIT* aC
     for( EDA_ITEM* item : connectedDragItems )
     {
         m_dragAdditions.push_back( item->m_Uuid );
-        m_selectionTool->AddItemToSel( item, QUIET_MODE );
+        addToSelection( aSelection, item );
     }
 
     // Pre-cache all connections of our selected objects so we can keep track of what they
@@ -1477,7 +1477,7 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
                                           std::vector<DANGLING_END_ITEM>& aInternalPoints,
                                           GRID_HELPER_GRIDS&              aSnapLayer )
 {
-    EE_GRID_HELPER grid( m_toolMgr );
+    EE_GRID_HELPER grid( m_screen ? nullptr : m_toolMgr );
     SCH_ITEM*      topLeftItem = static_cast<SCH_ITEM*>( aSelection.GetTopLeftItem() );
 
     // The reference point is still the position of the top left item.  For a group or a graphic item that can
@@ -1497,7 +1497,7 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
     m_freeLineEnds.clear();
     clearNewDragLines();
 
-    for( SCH_ITEM* it : m_frame->GetScreen()->Items() )
+    for( SCH_ITEM* it : screen()->Items() )
     {
         it->ClearFlags( SELECTED_BY_DRAG );
 
@@ -1534,7 +1534,7 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
 
             // While SCH_COMMIT::Push() will add any new items to the entered group, we need
             // to do it earlier so that the previews while moving are correct.
-            if( SCH_GROUP* enteredGroup = m_selectionTool->GetEnteredGroup() )
+            if( SCH_GROUP* enteredGroup = m_screen ? nullptr : m_selectionTool->GetEnteredGroup() )
             {
                 if( schItem->IsGroupableType() && !schItem->GetParentGroup() )
                 {
@@ -1549,7 +1549,7 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
         }
         else
         {
-            aCommit->Modify( schItem, m_frame->GetScreen(), RECURSE_MODE::RECURSE );
+            aCommit->Modify( schItem, screen(), RECURSE_MODE::RECURSE );
         }
 
         schItem->SetFlags( IS_MOVING );
@@ -1859,7 +1859,9 @@ void SCH_MOVE_TOOL::performItemMove( SCH_SELECTION& aSelection, const VECTOR2I& 
             SCH_LINE* line = dynamic_cast<SCH_LINE*>( item );
             bool      isLineModeConstrained = false;
 
-            if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ) )
+            if( m_screen )
+                isLineModeConstrained = true;
+            else if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ) )
                 isLineModeConstrained = cfg->m_Drawing.line_mode != LINE_MODE::LINE_MODE_FREE;
 
             // Only partially selected drag lines in orthogonal line mode need special handling.
@@ -2266,7 +2268,7 @@ void SCH_MOVE_TOOL::recordRedundantJunctions( SCH_SELECTION& aSelection )
 
         for( const VECTOR2I& pt : line->GetConnectionPoints() )
         {
-            SCH_JUNCTION* jct = static_cast<SCH_JUNCTION*>( m_frame->GetScreen()->GetItem( pt, 0, SCH_JUNCTION_T ) );
+            SCH_JUNCTION* jct = static_cast<SCH_JUNCTION*>( screen()->GetItem( pt, 0, SCH_JUNCTION_T ) );
 
             if( jct && !jct->IsSelected()
                 && std::none_of( m_hiddenJunctions.begin(), m_hiddenJunctions.end(),
@@ -2276,12 +2278,14 @@ void SCH_MOVE_TOOL::recordRedundantJunctions( SCH_SELECTION& aSelection )
                                  } ) )
             {
                 JUNCTION_HELPERS::POINT_INFO info =
-                        JUNCTION_HELPERS::AnalyzePoint( m_frame->GetScreen()->Items(), pt, false );
+                        JUNCTION_HELPERS::AnalyzePoint( screen()->Items(), pt, false );
 
                 if( !info.isJunction )
                 {
                     m_hiddenJunctions.push_back( { jct, line->m_Uuid, pt == line->GetStartPoint() } );
-                    m_view->Hide( jct, true );
+
+                    if( m_view )
+                        m_view->Hide( jct, true );
                 }
             }
         }
@@ -2294,13 +2298,14 @@ void SCH_MOVE_TOOL::recordRedundantJunctions( SCH_SELECTION& aSelection )
 
 void SCH_MOVE_TOOL::migrateHiddenJunctions( SCH_COMMIT* aCommit )
 {
-    SCH_SCREEN* screen = m_frame->GetScreen();
+    SCH_SCREEN* screen = this->screen();
 
     for( const HIDDEN_JUNCTION& hidden : m_hiddenJunctions )
     {
-        m_view->Hide( hidden.m_junction, false );
+        if( m_view )
+            m_view->Hide( hidden.m_junction, false );
 
-        SCH_LINE* line = dynamic_cast<SCH_LINE*>( m_frame->Schematic().ResolveItem( hidden.m_lineId, nullptr, true ) );
+        SCH_LINE* line = dynamic_cast<SCH_LINE*>( screen->Schematic()->ResolveItem( hidden.m_lineId, nullptr, true ) );
 
         if( !line )
             continue;
@@ -2313,7 +2318,7 @@ void SCH_MOVE_TOOL::migrateHiddenJunctions( SCH_COMMIT* aCommit )
         {
             aCommit->Modify( hidden.m_junction, screen );
             hidden.m_junction->SetPosition( newPos );
-            m_frame->UpdateItem( hidden.m_junction, false, true );
+            updateItem( hidden.m_junction, true );
         }
     }
 }
@@ -2601,14 +2606,15 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET* 
 void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit, const std::set<VECTOR2I>& aFreeLineEnds )
 {
     // Need a local cleanup first to ensure we remove unneeded junctions
-    m_frame->Schematic().CleanUp( aCommit, m_frame->GetScreen() );
+    screen()->Schematic()->CleanUp( aCommit, screen() );
 
     std::set<SCH_ITEM*> danglers;
 
     std::function<void( SCH_ITEM* )> changeHandler =
             [&]( SCH_ITEM* aChangedItem ) -> void
             {
-                m_toolMgr->GetView()->Update( aChangedItem, KIGFX::REPAINT );
+                if( m_view )
+                    m_view->Update( aChangedItem, KIGFX::REPAINT );
 
                 if( aChangedItem->IsSelected() )
                     return;
@@ -2637,22 +2643,22 @@ void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit, const std::set<VECTO
                 }
             };
 
-    m_frame->GetScreen()->TestDanglingEnds( nullptr, &changeHandler );
+    screen()->TestDanglingEnds( nullptr, &changeHandler );
 
     for( SCH_ITEM* line : danglers )
     {
         line->SetFlags( STRUCT_DELETED );
         updateItem( line, false ); // Update any cached visuals before commit processes
-        m_frame->RemoveFromScreen( line, m_frame->GetScreen() );
+        removeFromScreen( line );
         // Keeps the pre-drag geometry so undo restores the line
-        aCommit->RemovedForCleanup( line, m_frame->GetScreen() );
+        aCommit->RemovedForCleanup( line, screen() );
     }
 }
 
 
 void SCH_MOVE_TOOL::getConnectedItems( SCH_ITEM* aOriginalItem, const VECTOR2I& aPoint, EDA_ITEMS& aList )
 {
-    EE_RTREE&         items = m_frame->GetScreen()->Items();
+    EE_RTREE&         items = screen()->Items();
     EE_RTREE::EE_TYPE itemsOverlapping = items.Overlapping( aOriginalItem->GetBoundingBox() );
     SCH_ITEM*         foundJunction = nullptr;
     SCH_ITEM*         foundSymbol   = nullptr;
@@ -2791,7 +2797,7 @@ void SCH_MOVE_TOOL::getConnectedItems( SCH_ITEM* aOriginalItem, const VECTOR2I& 
 void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelectedItem, const VECTOR2I& aPoint,
                                            EDA_ITEMS& aList )
 {
-    EE_RTREE&              items = m_frame->GetScreen()->Items();
+    EE_RTREE&              items = screen()->Items();
     std::set<SCH_ITEM*>    connectableCandidates;
     std::vector<SCH_ITEM*> itemsConnectable;
     bool                   ptHasUnselectedJunction = false;
@@ -2850,8 +2856,8 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
                 }
 
                 newWire->SetEndPoint( end );
-                m_frame->AddToScreen( newWire, m_frame->GetScreen() );
-                commit->Added( newWire, m_frame->GetScreen() );
+                addToScreen( newWire );
+                commit->Added( newWire, screen() );
 
                 return newWire;
             };
@@ -2867,8 +2873,8 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
                 if( line->IsBus() )
                     junction->SetLayer( LAYER_BUS_JUNCTION );
 
-                m_frame->AddToScreen( junction, m_frame->GetScreen() );
-                commit->Added( junction, m_frame->GetScreen() );
+                addToScreen( junction );
+                commit->Added( junction, screen() );
 
                 return junction;
             };
@@ -3014,7 +3020,7 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
                         if( aPoint != line->GetStartPoint() && aPoint != line->GetEndPoint() )
                         {
                             // Split line in half
-                            aCommit->Modify( line, m_frame->GetScreen() );
+                            aCommit->Modify( line, screen() );
 
                             VECTOR2I oldEnd = line->GetEndPoint();
                             line->SetEndPoint( aPoint );
@@ -3399,7 +3405,7 @@ void SCH_MOVE_TOOL::clearNewDragLines()
     // Remove new bend lines added during the drag
     for( SCH_LINE* newLine : m_newDragLines )
     {
-        m_frame->RemoveFromScreen( newLine, m_frame->GetScreen() );
+        removeFromScreen( newLine );
         delete newLine;
     }
 

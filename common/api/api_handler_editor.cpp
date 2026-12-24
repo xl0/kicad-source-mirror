@@ -212,7 +212,7 @@ void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
     m_commits.erase( it );
     m_activeClients.erase( aClientName );
 
-    commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage );
+    commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, commitFlags() );
 }
 
 

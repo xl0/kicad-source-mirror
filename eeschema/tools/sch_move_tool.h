@@ -88,7 +88,31 @@ public:
      */
     int AlignToGrid( const TOOL_EVENT& aEvent );
 
+    /**
+     * Move or drag items of any sheet by an offset, without the user's part in it and without needing a window.
+     *
+     * The user's selection stays as it is.  See sch_move_items.cpp.
+     *
+     * @param aCommit records the changes, which are applied to the screen at once.
+     * @param aItems are items on the screen itself, not pins or fields.
+     * @param aMode is MOVE or DRAG, the latter with wires at right angles whatever the user's line mode is.
+     */
+    static void MoveItems( TOOL_MANAGER* aToolMgr, SCH_COMMIT* aCommit, SCH_SCREEN* aScreen,
+                           const std::vector<SCH_ITEM*>& aItems, const VECTOR2I& aOffset, MOVE_MODE aMode );
+
 private:
+    void moveItems( SCH_COMMIT* aCommit, const std::vector<SCH_ITEM*>& aItems, const VECTOR2I& aOffset );
+
+    /// The sheet that is worked on, not necessarily shown during MoveItems()
+    SCH_SCREEN* screen() const;
+
+    void addToScreen( SCH_ITEM* aItem );
+    void removeFromScreen( SCH_ITEM* aItem );
+    void addToSelection( SCH_SELECTION& aSelection, EDA_ITEM* aItem );
+
+    /// Hides that of the base class, which knows only the sheet shown
+    void updateItem( EDA_ITEM* aItem, bool aUpdateRTree ) const;
+
     bool doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aCommit );
 
     void moveItem( EDA_ITEM* aItem, const VECTOR2I& aDelta );
@@ -182,6 +206,9 @@ private:
                                 const std::vector<DANGLING_END_ITEM>& aInternalPoints );
 
 private:
+    /// Set during MoveItems(), when m_frame can be null and m_view and m_selectionTool are
+    SCH_SCREEN*           m_screen = nullptr;
+
     /// Re-entrancy guard
     bool                  m_inMoveTool;
 

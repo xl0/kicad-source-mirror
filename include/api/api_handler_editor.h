@@ -103,6 +103,9 @@ protected:
 
     virtual void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage );
 
+    /// Flags for COMMIT::Push() when a client's commit ends
+    virtual int commitFlags() const { return 0; }
+
     HANDLER_RESULT<commands::CreateItemsResponse> handleCreateItems(
         const HANDLER_CONTEXT<commands::CreateItems>& aCtx );
 

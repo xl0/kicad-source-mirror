@@ -32,6 +32,7 @@
 #include <api/common/commands/variant_commands.pb.h>
 #include <api/common/tasks.pb.h>
 #include <api/schematic/schematic_commands.pb.h>
+#include <api/schematic/schematic_editing.pb.h>
 #include <api/schematic/schematic_jobs.pb.h>
 #include <api/schematic/schematic_tasks.pb.h>
 #include <kiid.h>
@@ -68,6 +69,8 @@ protected:
     }
 
     const EDA_IU_SCALE& getIuScale() const override { return schIUScale; }
+
+    int commitFlags() const override;
 
     tl::expected<bool, ApiResponseStatus> validateDocumentInternal( const DocumentSpecifier& aDocument ) const override;
 
@@ -221,6 +224,41 @@ private:
 
     HANDLER_RESULT<kiapi::schematic::tasks::ErcTaskResult> handleGetErcTaskResult(
             const HANDLER_CONTEXT<kiapi::schematic::tasks::GetErcTaskResult>& aCtx );
+
+    // The requests that edit and look at what is drawn are in api_handler_sch_edit.cpp
+
+    void registerEditHandlers();
+
+    HANDLER_RESULT<kiapi::schematic::commands::MoveItemsResponse>
+    handleMoveItems( const HANDLER_CONTEXT<kiapi::schematic::commands::MoveItems>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::AutoplaceFieldsResponse>
+    handleAutoplaceFields( const HANDLER_CONTEXT<kiapi::schematic::commands::AutoplaceFields>& aCtx );
+
+    HANDLER_RESULT<commands::GetBoundingBoxResponse>
+    handleGetBoundingBox( const HANDLER_CONTEXT<commands::GetBoundingBox>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::ItemBoundsResponse>
+    handleGetItemBounds( const HANDLER_CONTEXT<kiapi::schematic::commands::GetItemBounds>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::TextOverlapsResponse>
+    handleGetTextOverlaps( const HANDLER_CONTEXT<kiapi::schematic::commands::GetTextOverlaps>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::ItemNetsResponse>
+    handleGetItemNets( const HANDLER_CONTEXT<kiapi::schematic::commands::GetItemNets>& aCtx );
+
+    /// Why a request cannot be made on this document now, if so.
+    std::optional<ApiResponseStatus> checkEditRequest( const DocumentSpecifier& aDocument );
+
+    /// The items of a sheet with these ids, or why there are none.
+    HANDLER_RESULT<std::vector<SCH_ITEM*>>
+    findOnSheet( const SCH_SHEET_PATH& aSheet, const google::protobuf::RepeatedPtrField<types::KIID>& aIds ) const;
+
+    /// The sheet a request is about, as resolveScreenFromDocument().
+    SCH_SHEET_PATH requestedSheet( const DocumentSpecifier& aDocument ) const;
+
+    /// Brings the connectivity up to date, or says why it can't.
+    std::optional<ApiResponseStatus> rebuildConnectivity();
 
     class ERC_TASK;
 
