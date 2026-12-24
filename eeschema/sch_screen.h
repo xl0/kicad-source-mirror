@@ -430,6 +430,17 @@ public:
     SPIN_STYLE GetLabelOrientationForPoint( const VECTOR2I&       aPosition,
                                             SPIN_STYLE            aDefaultOrientation,
                                             const SCH_SHEET_PATH* aSheet ) const;
+
+    /**
+     * Return the orientation for the label that replaces \a aLabel when its type is changed.
+     *
+     * The text of a local label sits on top of its wire, while global and hierarchical labels hang
+     * off the wire's end.  The orientation is therefore reversed when a local label lying on its
+     * wire becomes a global or hierarchical one, and when one of those becomes a local label and
+     * the wire is long enough to carry the text.  In all other cases it is kept.
+     */
+    SPIN_STYLE GetConvertedLabelOrientation( const SCH_LABEL_BASE& aLabel, KICAD_T aNewType ) const;
+
     /**
      * Indicate that a junction dot may be placed at the given location.
      *
@@ -702,7 +713,8 @@ public:
      */
     wxString GroupsSanityCheckInternal( bool repair );
 
-    std::set<wxString> GetVariantNames() const;
+    /// The variants of all instance data, or only of that belonging to the project of \a aOwner if given
+    std::set<wxString> GetVariantNames( const SCHEMATIC* aOwner = nullptr ) const;
 
     void DeleteVariant( const wxString& aVariantName, SCH_COMMIT* aCommit = nullptr );
 
@@ -839,6 +851,14 @@ public:
     SCH_SHEET* GetSheet( unsigned int aIndex ) const;
 
     /**
+     * Find a file that a save would write from two different screens, at least one of them edited, so
+     * that the last one overwrites the other.
+     *
+     * @return the file's name, or an empty string if there is none.
+     */
+    wxString FindFileWrittenTwice() const;
+
+    /**
      * Clear the annotation for the symbols inside new sheetpaths
      * when a complex hierarchy is modified and new sheetpaths added
      * when a screen shares more than one sheet path, missing alternate references are added
@@ -970,7 +990,8 @@ public:
 
     bool HasSymbolFieldNamesWithWhiteSpace() const;
 
-    std::set<wxString> GetVariantNames() const;
+    /// The variants of all instance data, or only of that belonging to the project of \a aOwner if given
+    std::set<wxString> GetVariantNames( const SCHEMATIC* aOwner = nullptr ) const;
 
     void DeleteVariant( const wxString& aVariantName, SCH_COMMIT* aCommit = nullptr );
 

@@ -19,12 +19,16 @@
  */
 
 #include "eeschema_jobs_handler.h"
+#include <api/sch_context.h>
 #include <diff_merge/merge_dispatch.h>
 #include <algorithm>
+#include <fstream>
+#include <ranges>
 #include <common.h>
 #include <pgm_base.h>
 #include <kiface_base.h>
 #include <kiway_player.h>
+#include <kiplatform/io.h>
 #include <cli/exit_codes.h>
 #include <sch_plotter.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
@@ -81,6 +85,7 @@
 #include <drawing_sheet/ds_data_model.h>
 #include <paths.h>
 #include <reporter.h>
+#include <richio.h>
 #include <widgets/wx_progress_reporters.h>
 #include <scoped_set_reset.h>
 #include <string_utils.h>
@@ -235,11 +240,58 @@ void EESCHEMA_JOBS_HANDLER::ClearCachedSchematic()
 }
 
 
+SCHEMATIC* EESCHEMA_JOBS_HANDLER::OpenSchematic( const wxString& aPath ) const
+{
+    std::shared_ptr<SCH_CONTEXT> open = m_openSchematic.lock();
+
+    if( !open || !open->GetSchematic() )
+        return nullptr;
+
+    if( !aPath.IsEmpty() && !wxFileName( aPath ).SameAs( wxFileName( open->GetCurrentFileName() ) ) )
+        return nullptr;
+
+    return open->GetSchematic();
+}
+
+
+/// Puts the schematic's variant back when a job ends: it may be the open one, not a copy
+class SCOPED_SCHEMATIC_VARIANT
+{
+public:
+    explicit SCOPED_SCHEMATIC_VARIANT( SCHEMATIC& aSchematic ) :
+            m_schematic( aSchematic ),
+            m_previous( aSchematic.GetCurrentVariant() )
+    {
+    }
+
+    ~SCOPED_SCHEMATIC_VARIANT()
+    {
+        if( m_schematic.GetCurrentVariant() != m_previous )
+            m_schematic.SetCurrentVariant( m_previous );
+    }
+
+    SCOPED_SCHEMATIC_VARIANT( const SCOPED_SCHEMATIC_VARIANT& ) = delete;
+    SCOPED_SCHEMATIC_VARIANT& operator=( const SCOPED_SCHEMATIC_VARIANT& ) = delete;
+
+private:
+    SCHEMATIC& m_schematic;
+    wxString   m_previous;
+};
+
+
 SCHEMATIC* EESCHEMA_JOBS_HANDLER::getSchematic( const wxString& aPath, bool aRequireRoot )
 {
-    SCHEMATIC* sch = nullptr;
+    SCHEMATIC*      sch = nullptr;
+    SCH_EDIT_FRAME* openFrame = nullptr;
 
-    if( !Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpenNotDummy() )
+    if( Pgm().IsGUI() )
+        openFrame = static_cast<SCH_EDIT_FRAME*>( m_kiway->Player( FRAME_SCH, false ) );
+
+    if( SCHEMATIC* open = OpenSchematic( aPath ); open && !openFrame )
+    {
+        sch = open;
+    }
+    else if( !Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpenNotDummy() )
     {
         PROJECT& project = Pgm().GetSettingsManager().Prj();
         wxString schPath = aPath;
@@ -266,10 +318,8 @@ SCHEMATIC* EESCHEMA_JOBS_HANDLER::getSchematic( const wxString& aPath, bool aReq
     }
     else if( Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpen() )
     {
-        SCH_EDIT_FRAME* editFrame = static_cast<SCH_EDIT_FRAME*>( m_kiway->Player( FRAME_SCH, false ) );
-
-        if( editFrame )
-            sch = &editFrame->Schematic();
+        if( openFrame )
+            sch = &openFrame->Schematic();
     }
     else if( !aPath.IsEmpty() )
     {
@@ -354,6 +404,8 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+
+    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
 
     // Determine the variant to use.  The dialog edit path writes m_variant (the scalar),
     // while the CLI path populates m_variantNames directly.  Prefer the scalar so a
@@ -464,7 +516,7 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
 
     plotOpts.m_theme = aPlotJob->m_theme;
     plotOpts.m_useBackgroundColor = aPlotJob->m_useBackgroundColor;
-    plotOpts.m_plotHopOver = aPlotJob->m_show_hop_over;
+    plotOpts.m_plotHopOver = aPlotJob->m_show_hop_over && sch->Settings().GetHopOverScale() > 0.0;
 
     if( !variantName.IsEmpty() )
         plotOpts.m_variant = variantName;
@@ -504,6 +556,8 @@ int EESCHEMA_JOBS_HANDLER::JobExportNetlist( JOB* aJob )
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+
+    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
 
     // Apply variant if specified
     if( !aNetJob->m_variantNames.empty() )
@@ -632,6 +686,8 @@ int EESCHEMA_JOBS_HANDLER::JobExportBom( JOB* aJob )
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+
+    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
 
     wxString currentVariant = aBomJob->GetSelectedVariant();
 
@@ -1571,6 +1627,31 @@ int EESCHEMA_JOBS_HANDLER::JobSchErc( JOB* aJob )
 }
 
 
+/// Removes the temporary files that interrupted runs left beside aFileName.  Only those that hold nothing the file does
+/// not have: a longer or different one may be from an editor that crashed while it saved.
+static void removeUnfinishedSaves( const wxString& aFileName )
+{
+    auto readFile =
+            []( const wxString& aPath )
+            {
+                std::ifstream file( aPath.fn_str(), std::ios::binary );
+                return std::string( std::istreambuf_iterator<char>( file ), {} );
+            };
+
+    const wxFileName  target( KIPLATFORM::IO::ResolveSymlinkTarget( aFileName ) );
+    const std::string saved = readFile( target.GetFullPath() );
+    wxArrayString     leftovers;
+
+    wxDir::GetAllFiles( target.GetPath(), &leftovers, target.GetFullName() + wxT( ".kicad-save-*" ), wxDIR_FILES );
+
+    for( const wxString& leftover : leftovers )
+    {
+        if( saved.starts_with( readFile( leftover ) ) )
+            wxRemoveFile( leftover );
+    }
+}
+
+
 int EESCHEMA_JOBS_HANDLER::JobUpgrade( JOB* aJob )
 {
     JOB_SCH_UPGRADE* aUpgradeJob = dynamic_cast<JOB_SCH_UPGRADE*>( aJob );
@@ -1593,15 +1674,15 @@ int EESCHEMA_JOBS_HANDLER::JobUpgrade( JOB* aJob )
     try
     {
         // Read again: the loaded schematic had its connections cleaned up, which an upgrade must not do
-        IO_RELEASER<SCH_IO>        pi( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
-        std::unique_ptr<SCH_SHEET> loadedSheet( pi->LoadSchematicFile( path, sch ) );
+        SCH_IO_KICAD_SEXPR         pi;
+        std::unique_ptr<SCH_SHEET> loadedSheet( pi.LoadSchematicFile( path, sch ) );
 
         // A sheet below the root that fails to load does not throw: it is left half read, and saving it
         // would cut the file off where the error was
-        if( !pi->GetError().IsEmpty() )
+        if( !pi.GetError().IsEmpty() )
         {
             m_reporter->Report( wxString::Format( _( "Error loading schematic '%s'; nothing was saved.\n%s\n" ),
-                                                  path, pi->GetError() ),
+                                                  path, pi.GetError() ),
                                 RPT_SEVERITY_ERROR );
             return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
         }
@@ -1642,7 +1723,10 @@ int EESCHEMA_JOBS_HANDLER::JobUpgrade( JOB* aJob )
         }
 
         // Every sheet's file, as the editor saves them: the root's may hold instance data of the others. A
-        // sheet used twice appears once.
+        // sheet used twice appears once. All are written before any replaces the old one: upgraded in part, a
+        // schematic loses the instance data that older versions keep in the root.
+        std::vector<std::pair<wxString, std::unique_ptr<PRETTIFIED_FILE_OUTPUTFORMATTER>>> files;
+
         for( size_t i = 0; i < screens.GetCount(); i++ )
         {
             path = screens.GetScreen( i )->GetFileName();
@@ -1650,7 +1734,33 @@ int EESCHEMA_JOBS_HANDLER::JobUpgrade( JOB* aJob )
             if( path.IsEmpty() )
                 continue;
 
-            pi->SaveSchematicFile( path, screens.GetSheet( i ), sch );
+            files.emplace_back( path, std::make_unique<PRETTIFIED_FILE_OUTPUTFORMATTER>( path ) );
+            pi.FormatSchematicToFormatter( files.back().second.get(), screens.GetSheet( i ), sch );
+            files.back().second->Write();
+        }
+
+        // Older versions keep the bus aliases in the sheets, this one in the project
+        if( !sch->HasProjectBusAliases() && !sch->GetAllBusAliases().empty() )
+        {
+            path = sch->Project().GetProjectFullName();
+
+            if( !wxFileExists( path ) || !Pgm().GetSettingsManager().SaveProject( path, &sch->Project() ) )
+            {
+                m_reporter->Report( wxString::Format( _( "The schematic has bus aliases, which must be saved to the "
+                                                         "project file '%s', and that failed; nothing was saved.\n" ),
+                                                      path ),
+                                    RPT_SEVERITY_ERROR );
+                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+            }
+        }
+
+        // The root goes last: interrupted before that, the schematic still loads as one of the old version, with
+        // the instance data in the root, and can be upgraded again
+        for( auto& [fileName, formatter] : std::views::reverse( files ) )
+        {
+            path = fileName;
+            formatter->Finish();
+            removeUnfinishedSaves( path );
             saved++;
         }
     }
@@ -2676,9 +2786,12 @@ int EESCHEMA_JOBS_HANDLER::JobImport( JOB* aJob )
 
         {
             SCH_COMMIT dummyCommit( toolManager.get() );
-            schematic->RecalculateConnections( &dummyCommit, GLOBAL_CLEANUP, toolManager.get() );
+            schematic->CleanUpConnections( &dummyCommit, GLOBAL_CLEANUP );
             dummyCommit.Push( _( "Schematic Cleanup" ), SKIP_UNDO | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
         }
+
+        // Not before the clean-up, which deletes the wires that it merges
+        schematic->RebuildConnectivity();
 
         schematic->SetSheetNumberAndCount();
 
@@ -3439,6 +3552,19 @@ int EESCHEMA_JOBS_HANDLER::RunMerge( KICAD_DIFF::DOC_KIND aKind, const wxString&
         return runSymLibMerge( aAncestor, aOurs, aTheirs, aOutput, aInteractive );
 
     return runSchMerge( aAncestor, aOurs, aTheirs, aOutput, aInteractive );
+}
+
+
+std::optional<TITLE_BLOCK> EESCHEMA_JOBS_HANDLER::GetProjectTitleBlock( REPORTER* aReporter )
+{
+    SCOPED_SET_RESET<REPORTER*> reporterGuard( m_reporter, aReporter ? aReporter : m_reporter );
+
+    SCHEMATIC* sch = getSchematic( wxEmptyString );
+
+    if( !sch )
+        return std::nullopt;
+
+    return sch->RootScreen()->GetTitleBlock();
 }
 
 

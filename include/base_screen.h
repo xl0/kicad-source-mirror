@@ -52,8 +52,16 @@ public:
 
     void InitDataPoints( const VECTOR2I& aPageSizeInternalUnits );
 
-    void SetContentModified( bool aModified = true )    { m_flagModified = aModified; }
+    void SetContentModified( bool aModified = true )
+    {
+        m_flagModified = aModified;
+        m_timesUnmodified += !aModified;
+    }
+
     bool IsContentModified() const                      { return m_flagModified; }
+
+    /// How often the content was declared unmodified, which tells if it was saved in between
+    unsigned GetTimesUnmodified() const                 { return m_timesUnmodified; }
 
     /**
      * Return the class name.
@@ -126,6 +134,7 @@ protected:
 
 private:
     bool        m_flagModified;     ///< Indicates current drawing has been modified.
+    unsigned    m_timesUnmodified = 0;
 };
 
 #endif  // BASE_SCREEN_H

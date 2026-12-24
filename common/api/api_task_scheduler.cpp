@@ -21,6 +21,7 @@
 
 #include <wx/log.h>
 
+#include <api/api_change_scope.h>
 #include <api/api_utils.h>
 #include <api/common/tasks.pb.h>
 #include <kiid.h>
@@ -189,6 +190,7 @@ void API_TASK_SCHEDULER::runTask( const std::string& aToken )
 
     try
     {
+        API_CHANGE_SCOPE changeScope;
         entry->task->Run();
     }
     catch( const std::exception& aError )

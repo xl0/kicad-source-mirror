@@ -883,11 +883,9 @@ void PCB_IO_PADS::loadFootprints()
                                                 pad->Padstack().ThermalGap( layer ) = scaledGap;
                                         }
 
-                                        if( layer_def.thermal_spoke_orientation != 0.0 )
-                                        {
-                                            EDA_ANGLE orientation( layer_def.thermal_spoke_orientation, DEGREES_T );
-                                            pad->Padstack().ThermalSpokeAngle( layer ) = orientation;
-                                        }
+                                        // 0 must be set too: a new padstack has 45 degrees
+                                        EDA_ANGLE orientation( layer_def.thermal_spoke_orientation, DEGREES_T );
+                                        pad->Padstack().SetThermalSpokeAngle( orientation, layer );
                                     } );
 
                             continue;
@@ -2115,7 +2113,15 @@ void PCB_IO_PADS::loadGraphicLines()
         PCB_LAYER_ID graphicLayer = getMappedLayer( graphic.layer );
 
         if( graphicLayer == UNDEFINED_LAYER )
+        {
+            if( m_reporter )
+            {
+                m_reporter->Report( wxString::Format( _( "Skipping graphic on unmapped layer %d" ), graphic.layer ),
+                                    RPT_SEVERITY_WARNING );
+            }
+
             continue;
+        }
 
         if( pts.size() == 1 && pts[0].is_arc && std::abs( pts[0].arc.delta_angle - 360.0 ) < 0.1 )
         {
@@ -2305,7 +2311,11 @@ void PCB_IO_PADS::loadBoardSetup()
     apply( FIELD::SILK_CLEARANCE, designRules.silk_clearance, [&]( int v ) { bds.m_SilkClearance = v; } );
     apply( FIELD::MASK_CLEARANCE, designRules.mask_clearance, [&]( int v ) { bds.m_SolderMaskExpansion = v; } );
     apply( FIELD::COPPER_EDGE_CLEARANCE, designRules.copper_edge_clearance,
-           [&]( int v ) { bds.m_CopperEdgeClearance = v; } );
+           [&]( int v )
+           {
+               bds.m_CopperEdgeClearance = v;
+               m_loadBoard->m_LegacyCopperEdgeClearanceLoaded = true;
+           } );
 
     // Do not set the default zone clearance from the PADS design rules.  In PADS,
     // zone (copper pour) clearance is resolved through the net/netclass clearance

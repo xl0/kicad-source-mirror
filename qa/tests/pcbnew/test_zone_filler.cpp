@@ -33,6 +33,7 @@
 #include <board_design_settings.h>
 #include <drc/drc_engine.h>
 #include <pad.h>
+#include <pcb_shape.h>
 #include <pcb_track.h>
 #include <footprint.h>
 #include <zone.h>
@@ -4989,4 +4990,129 @@ BOOST_FIXTURE_TEST_CASE( CopperFieldGetsZoneClearance, ZONE_FILL_TEST_FIXTURE )
     BOOST_CHECK_MESSAGE( overlap.IsEmpty(),
                          wxString::Format( "Fill covers the user field by %.4f mm^2.",
                                            overlap.Area() / ( pcbIUScale.IU_PER_MM * (double) pcbIUScale.IU_PER_MM ) ) );
+}
+
+
+// Cutouts moved onto each other stay separate holes of the zone outline. They must fill exactly like
+// one merged cutout, with and without corner smoothing.
+// https://gitlab.com/kicad/code/kicad/-/issues/19303
+BOOST_FIXTURE_TEST_CASE( RegressionOverlappingCutouts, ZONE_FILL_TEST_FIXTURE )
+{
+    auto chain =
+            []( const std::vector<VECTOR2D>& aPointsMM )
+            {
+                SHAPE_LINE_CHAIN line;
+
+                for( const VECTOR2D& pt : aPointsMM )
+                    line.Append( pcbIUScale.mmToIU( pt.x ), pcbIUScale.mmToIU( pt.y ) );
+
+                line.SetClosed( true );
+                return line;
+            };
+
+    // The corners of each cutout lie on the edges of the other, their overlap is a triangle
+    const SHAPE_LINE_CHAIN square = chain( { { 15, 15 }, { 25, 15 }, { 25, 24 }, { 15, 24 } } );
+    const SHAPE_LINE_CHAIN slot = chain( { { 18, 15 }, { 15, 18 }, { 7, 10 }, { 10, 7 } } );
+    const VECTOR2I         inBothCutouts( pcbIUScale.mmToIU( 16 ), pcbIUScale.mmToIU( 16 ) );
+
+    SHAPE_POLY_SET separate;
+    separate.AddOutline( chain( { { 0, 0 }, { 30, 0 }, { 30, 30 }, { 0, 30 } } ) );
+
+    SHAPE_POLY_SET merged = separate;
+    merged.BooleanSubtract( SHAPE_POLY_SET( square ) );
+    merged.BooleanSubtract( SHAPE_POLY_SET( slot ) );
+
+    separate.AddHole( square );
+    separate.AddHole( slot );
+
+    auto fillZone =
+            [&]( const SHAPE_POLY_SET& aOutline, ZONE_SETTINGS::CORNER_SMOOTHING aSmoothing,
+                 bool aKeepExternalFillets, bool aBoardEdge, PCB_LAYER_ID aLayer )
+            {
+                m_board = std::make_unique<BOARD>();
+
+                BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+
+                bds.m_ZoneKeepExternalFillets = aKeepExternalFillets;
+                bds.m_DRCEngine = std::make_shared<DRC_ENGINE>( m_board.get(), &bds );
+                bds.m_DRCEngine->InitEngine( wxFileName() );
+
+                if( aBoardEdge )
+                {
+                    PCB_SHAPE* edge = new PCB_SHAPE( m_board.get(), SHAPE_T::RECTANGLE );
+                    edge->SetStart( VECTOR2I( pcbIUScale.mmToIU( -5 ), pcbIUScale.mmToIU( -5 ) ) );
+                    edge->SetEnd( VECTOR2I( pcbIUScale.mmToIU( 35 ), pcbIUScale.mmToIU( 35 ) ) );
+                    edge->SetLayer( Edge_Cuts );
+                    m_board->Add( edge );
+                }
+
+                ZONE* zone = new ZONE( m_board.get() );
+                zone->SetLayer( aLayer );
+                zone->SetOutline( new SHAPE_POLY_SET( aOutline ) );
+                zone->SetCornerSmoothingType( aSmoothing );
+                zone->SetCornerRadius( pcbIUScale.mmToIU( 2 ) );
+                zone->SetIslandRemovalMode( ISLAND_REMOVAL_MODE::NEVER );
+                m_board->Add( zone );
+
+                KI_TEST::FillZones( m_board.get() );
+
+                return SHAPE_POLY_SET( *zone->GetFilledPolysList( aLayer ) );
+            };
+
+    auto checkSameArea =
+            []( const SHAPE_POLY_SET& aExpected, const SHAPE_POLY_SET& aActual )
+            {
+                SHAPE_POLY_SET difference;
+                difference.BooleanXor( aExpected, aActual );
+
+                BOOST_CHECK_LT( difference.Area() / pcbIUScale.IU_PER_MM / pcbIUScale.IU_PER_MM, 0.001 );
+            };
+
+    for( ZONE_SETTINGS::CORNER_SMOOTHING smoothing : { ZONE_SETTINGS::CORNER_SMOOTHING::NO_SMOOTHING,
+                                                       ZONE_SETTINGS::CORNER_SMOOTHING::CHAMFER,
+                                                       ZONE_SETTINGS::CORNER_SMOOTHING::FILLET } )
+    {
+        for( bool keepExternalFillets : { false, true } )
+        {
+            for( bool boardEdge : { false, true } )
+            {
+                for( PCB_LAYER_ID layer : { F_Cu, F_SilkS } )
+                {
+                    BOOST_TEST_CONTEXT( "smoothing " << static_cast<int>( smoothing ) << ", external fillets "
+                                                     << keepExternalFillets << ", board edge " << boardEdge
+                                                     << ", layer " << layer )
+                    {
+                        SHAPE_POLY_SET expected =
+                                fillZone( merged, smoothing, keepExternalFillets, boardEdge, layer );
+                        SHAPE_POLY_SET fill =
+                                fillZone( separate, smoothing, keepExternalFillets, boardEdge, layer );
+
+                        BOOST_REQUIRE( !expected.IsEmpty() );
+                        BOOST_CHECK( !fill.Contains( inBothCutouts ) );
+                        checkSameArea( expected, fill );
+                    }
+                }
+            }
+        }
+    }
+
+    // The overlap of the cutouts is not part of a rule area or of a higher-priority zone either
+    ZONE zone( m_board.get() );
+    zone.SetLayer( F_Cu );
+    zone.SetOutline( new SHAPE_POLY_SET( separate ) );
+    checkSameArea( merged, zone.GetMergedBoardOutline() );
+
+    zone.SetIsRuleArea( true );
+
+    SHAPE_POLY_SET ruleArea;
+    BOOST_REQUIRE( zone.BuildSmoothedPoly( ruleArea, F_Cu, nullptr ) );
+    checkSameArea( merged, ruleArea );
+
+    // The part of a cutout beyond the zone border does not become solid
+    const SHAPE_LINE_CHAIN crossing = chain( { { 28, 5 }, { 35, 5 }, { 35, 10 }, { 28, 10 } } );
+
+    zone.Outline()->AddHole( crossing );
+    merged.BooleanSubtract( SHAPE_POLY_SET( crossing ) );
+    BOOST_REQUIRE( zone.BuildSmoothedPoly( ruleArea, F_Cu, nullptr ) );
+    checkSameArea( merged, ruleArea );
 }

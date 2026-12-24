@@ -20,7 +20,9 @@
 #include "eeschema_helpers.h"
 
 #include <algorithm>
+#include <optional>
 
+#include <borrowed_settings.h>
 #include <connection_graph.h>
 #include <locale_io.h>
 #include <libraries/legacy_symbol_library.h>
@@ -130,8 +132,16 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
     }
 
     // Board cannot be loaded without a project, so create the default project
+    std::optional<BORROWED_SETTINGS> borrowedSettings;
+
     if( !project || aForceDefaultProject )
+    {
         project = &mgr.Prj();
+
+        // The file is not part of this project, so nothing in it may reach an open schematic's settings
+        if( project->GetProjectFile().m_SchematicSettings )
+            borrowedSettings.emplace( project->GetProjectFile() );
+    }
 
     IO_RELEASER<SCH_IO> pi( SCH_IO_MGR::FindPlugin( aFormat ) );
     pi->SetProgressReporter( aProgressReporter );

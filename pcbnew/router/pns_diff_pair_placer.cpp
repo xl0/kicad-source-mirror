@@ -982,7 +982,13 @@ bool DIFF_PAIR_PLACER::routeHead( const VECTOR2I& aP )
     const DP_GATEWAYS::FIT_RESULT* bestFits[2] = { nullptr, nullptr };
     const DP_GATEWAYS::FIT_RESULT* bestestFit = nullptr;
 
-    for( bool rejectNonObtuseAngles : { true, false } )
+    // The clearance between the primitives' own nets can be lower than the gap, so a fit may still come closer than
+    // the gap. Such a fit is only good when there's no other, e.g. when the primitives themselves are closer.
+    DP_DIMENSIONS keepGapDims( dims );
+    keepGapDims.SetMinClearance( dims.Gap() );
+
+    for( const auto& [rejectNonObtuseAngles, keepGap] :
+         { std::pair( true, true ), std::pair( true, false ), std::pair( false, true ), std::pair( false, false ) } )
     {
         bestestFit = nullptr;
         bestFits[0] = bestFits[1] = nullptr;
@@ -1006,8 +1012,16 @@ bool DIFF_PAIR_PLACER::routeHead( const VECTOR2I& aP )
             drawSingleGateway( Dbg(), f.target, wxString::Format( "target=%s", f.target.GetName() ) );
 
             DIFF_PAIR dp( m_sizes.DiffPairGap() );
-            dp.SetDimensions( dims );
+            dp.SetDimensions( keepGapDims );
             dp.SetShape( f.p, f.n );
+
+            if( keepGap && !dp.CoupledLength( f.p, f.n ).second )
+            {
+                PNS_DBG( Dbg(), Message, wxT( " reject gap" ) );
+                PNS_DBGN( Dbg(), EndGroup );
+                current_id++;
+                continue;
+            }
 
             if( rejectNonObtuseAngles )
             {
@@ -1106,7 +1120,8 @@ bool DIFF_PAIR_PLACER::routeHead( const VECTOR2I& aP )
         m_currentTraceOk = true;
         m_currentTrace.SetShape( bestestFit->p, bestestFit->n );
         m_currentTrace.SetNets( m_netP, m_netN );
-        m_currentTrace.SetDimensions( dims );
+        // The optimizer drops a shortcut that gets below the minimum clearance of these
+        m_currentTrace.SetDimensions( keepGapDims );
 
         if( m_placingVia )
         {
@@ -1278,8 +1293,8 @@ bool DIFF_PAIR_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForce
 
     if( m_currentTrace.EndsWithVias() )
     {
-        m_lastNode->Add( Clone( m_currentTrace.PLine().Via() ) );
-        m_lastNode->Add( Clone( m_currentTrace.NLine().Via() ) );
+        m_lastNode->Add( Clone( m_currentTrace.PLine().Via() ), false );
+        m_lastNode->Add( Clone( m_currentTrace.NLine().Via() ), false );
         m_chainedPlacement = false;
     }
     else
@@ -1350,7 +1365,8 @@ bool DIFF_PAIR_PLACER::AbortPlacement()
 
 bool DIFF_PAIR_PLACER::HasPlacedAnything() const
 {
-     return m_currentTrace.CP().SegmentCount() > 0 || m_currentTrace.CN().SegmentCount() > 0;
+     // Fixing clears the current trace
+     return m_hasFixedAnything || m_currentTrace.CP().SegmentCount() > 0 || m_currentTrace.CN().SegmentCount() > 0;
 }
 
 

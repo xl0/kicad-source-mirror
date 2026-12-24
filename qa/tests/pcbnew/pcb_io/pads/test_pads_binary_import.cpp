@@ -3236,7 +3236,11 @@ BOOST_AUTO_TEST_CASE( ThermalReliefRowsReachBinaryPads )
                     for( PAD* pad : footprint->Pads() )
                     {
                         if( pad->GetLocalZoneConnection( PADSTACK::ALL_LAYERS ) == ZONE_CONNECTION::THERMAL )
-                            keys.insert( footprint->GetReference().ToStdString() + "." + pad->GetNumber().ToStdString() );
+                        {
+                            keys.insert( footprint->GetReference().ToStdString() + "." + pad->GetNumber().ToStdString()
+                                         + " spokes at "
+                                         + std::to_string( pad->GetThermalSpokeAngle( F_Cu ).AsDegrees() ) );
+                        }
                     }
                 }
 
@@ -3320,4 +3324,37 @@ BOOST_AUTO_TEST_CASE( AsciiCodePageNetclassNamesSurvive )
                          "the CP1252 net class name was lost" );
     BOOST_CHECK_MESSAGE( netSettings->HasNetclass( wxString::FromUTF8( "DiffPair_PAIRE_DIFFÉ" ) ),
                          "the CP1252 differential pair name was lost" );
+}
+
+
+/**
+ * Relief rows with spokes at 0 degrees must not get KiCad's default of 45 degrees.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26035
+ */
+BOOST_AUTO_TEST_CASE( Issue26035_ThermalSpokeAngleBinary )
+{
+    const wxString path = KI_TEST::GetPcbnewTestDataDir() + "plugins/pads/issue26035.pcb";
+
+    std::shared_ptr<BOARD> board = LoadBinaryPath( path, "issue26035" );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    int thermalPads = 0;
+
+    for( FOOTPRINT* footprint : board->Footprints() )
+    {
+        for( PAD* pad : footprint->Pads() )
+        {
+            if( pad->GetLocalZoneConnection( F_Cu ) != ZONE_CONNECTION::THERMAL )
+                continue;
+
+            thermalPads++;
+
+            for( PCB_LAYER_ID layer : { F_Cu, B_Cu } )
+                BOOST_CHECK_EQUAL( pad->GetThermalSpokeAngle( layer ).AsDegrees(), 0.0 );
+        }
+    }
+
+    BOOST_CHECK_EQUAL( thermalPads, 8 );
 }

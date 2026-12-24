@@ -29,6 +29,8 @@ struct ANNOTATION_RESULT
     int warningCount = 0;
     int changeCount = 0;
     int newFootprintCount = 0;
+    int copperNetChangedCount = 0;  ///< Tracks, vias, shapes and zones on another net than before
+    int copperNetLostCount = 0;     ///< Those of them left without a net
 };
 
 class API_ANNOTATION_REPORTER : public WX_STRING_REPORTER

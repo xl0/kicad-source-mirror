@@ -2106,6 +2106,7 @@ void BOARD::DeleteMARKERs()
         delete marker;
 
     m_markers.clear();
+    m_drcState = RC_RUN_STATE::NOT_RUN;
     IncrementTimeStamp();
 }
 
@@ -2130,6 +2131,7 @@ void BOARD::DeleteMARKERs( bool aWarningsAndErrors, bool aExclusions )
     }
 
     m_markers = std::move( remaining );
+    m_drcState = RC_RUN_STATE::NOT_RUN;
     IncrementTimeStamp();
 }
 
@@ -3265,6 +3267,56 @@ void BOARD::ApplyNetChainNetclasses()
 }
 
 
+/**
+ * Find the nets BOARD_NETLIST_UPDATER made to keep the pads of a no-connect pin apart. The first pad
+ * is on the schematic net, the others on that name plus "_1", "_2" and so on.
+ *
+ * @return the schematic net name for each of those nets.
+ */
+static std::map<wxString, wxString> findNoConnectNetSources( const BOARD& aBoard )
+{
+    std::map<wxString, wxString> sources;
+
+    for( const FOOTPRINT* footprint : aBoard.Footprints() )
+    {
+        std::map<wxString, std::set<wxString>> padNumbersByNet;
+
+        for( const PAD* pad : footprint->Pads() )
+        {
+            if( pad->IsNoConnectPad() && !pad->GetNetname().IsEmpty() )
+                padNumbersByNet[pad->GetNetname()].insert( pad->GetNumber() );
+        }
+
+        for( const auto& [netName, padNumbers] : padNumbersByNet )
+        {
+            wxString suffix;
+            wxString source = netName.BeforeLast( '_', &suffix );
+            auto     it = padNumbersByNet.find( source );
+
+            if( it == padNumbersByNet.end() || suffix.IsEmpty()
+                || suffix.find_first_not_of( wxS( "0123456789" ) ) != wxString::npos )
+            {
+                continue;
+            }
+
+            // Stacked pins share a net under different pad numbers. With a user-given name that
+            // looks the same as two pins on nets SIG and SIG_1, so leave those alone.
+            if( source.StartsWith( wxS( "unconnected-(" ) )
+                || std::ranges::any_of( padNumbers,
+                                        [&]( const wxString& aNumber )
+                                        {
+                                            return it->second.contains( aNumber );
+                                        } ) )
+            {
+                sources[netName] = source;
+            }
+        }
+    }
+
+    return sources;
+}
+
+
 void BOARD::SynchronizeNetsAndNetClasses( bool aResetTrackAndViaSizes )
 {
     if( !m_project )
@@ -3275,7 +3327,8 @@ void BOARD::SynchronizeNetsAndNetClasses( bool aResetTrackAndViaSizes )
 
     ApplyNetChainNetclasses();
 
-    bds.m_NetSettings->ClearAllCaches();
+    // This also clears the effective netclass caches
+    bds.m_NetSettings->SetNoConnectNetSources( findNoConnectNetSources( *this ) );
 
     for( NETINFO_ITEM* net : m_NetInfo )
         net->SetNetClass( bds.m_NetSettings->GetEffectiveNetClass( net->GetNetname() ) );
@@ -3545,6 +3598,79 @@ BOARD_STACKUP BOARD::GetStackupOrDefault() const
     BOARD_STACKUP stackup;
     stackup.BuildDefaultStackupList( &GetDesignSettings(), GetCopperLayerCount() );
     return stackup;
+}
+
+
+std::vector<wxString> BOARD::GetTuningProfilesOutdatedByStackup( const BOARD_STACKUP& aOldStackup ) const
+{
+    if( !m_project )
+        return {};
+
+    auto itemsOfTypes =
+            []( const BOARD_STACKUP& aStackup, std::initializer_list<BOARD_STACKUP_ITEM_TYPE> aTypes )
+            {
+                std::vector<const BOARD_STACKUP_ITEM*> items;
+
+                for( const BOARD_STACKUP_ITEM* item : aStackup.GetList() )
+                {
+                    if( item->IsEnabled() && alg::contains( aTypes, item->GetType() ) )
+                        items.push_back( item );
+                }
+
+                return items;
+            };
+
+    auto sameElectrically =
+            []( const BOARD_STACKUP_ITEM* aA, const BOARD_STACKUP_ITEM* aB )
+            {
+                if( aA->GetType() != aB->GetType() || aA->GetBrdLayerId() != aB->GetBrdLayerId()
+                    || aA->GetSublayersCount() != aB->GetSublayersCount() )
+                {
+                    return false;
+                }
+
+                for( int i = 0; i < aA->GetSublayersCount(); ++i )
+                {
+                    if( aA->GetThickness( i ) != aB->GetThickness( i )
+                        || aA->GetEpsilonR( i ) != aB->GetEpsilonR( i )
+                        || aA->GetLossTangent( i ) != aB->GetLossTangent( i )
+                        || aA->GetSpecFreq( i ) != aB->GetSpecFreq( i )
+                        || aA->GetDielectricModel( i ) != aB->GetDielectricModel( i ) )
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            };
+
+    const BOARD_STACKUP newStackup = GetStackupOrDefault();
+
+    auto hasChanged =
+            [&]( std::initializer_list<BOARD_STACKUP_ITEM_TYPE> aTypes )
+            {
+                return !std::ranges::equal( itemsOfTypes( aOldStackup, aTypes ), itemsOfTypes( newStackup, aTypes ),
+                                            sameElectrically );
+            };
+
+    const bool coreChanged = hasChanged( { BS_ITEM_TYPE_COPPER, BS_ITEM_TYPE_DIELECTRIC } );
+    const bool maskChanged = hasChanged( { BS_ITEM_TYPE_SOLDERMASK } );
+
+    std::vector<wxString> names;
+
+    for( const TUNING_PROFILE& profile : m_project->GetProjectFile().TuningProfileParameters()->GetTuningProfiles() )
+    {
+        const bool hasValues = std::ranges::any_of( profile.m_TrackPropagationEntries,
+                                                    []( const DELAY_PROFILE_TRACK_PROPAGATION_ENTRY& aEntry )
+                                                    {
+                                                        return aEntry.GetWidth() > 0 || aEntry.GetDelay( true ) > 0;
+                                                    } );
+
+        if( hasValues && ( coreChanged || ( maskChanged && profile.m_ModelSolderMask ) ) )
+            names.push_back( profile.m_ProfileName );
+    }
+
+    return names;
 }
 
 

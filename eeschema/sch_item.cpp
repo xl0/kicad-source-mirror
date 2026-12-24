@@ -478,33 +478,46 @@ wxString SCH_ITEM::ResolveText( const wxString& aText, const SCH_SHEET_PATH* aPa
     // Use aDepth to track recursion across nested GetShownText/ResolveText calls
     int depth = aDepth;
 
-    std::function<bool( wxString* )> libSymbolResolver =
+    std::function<bool( wxString* )> resolver =
+            [&]( wxString* token ) -> bool
+            {
+                return ResolveSingleTextVar( token, aPath, depth, aVariantName );
+            };
+
+    return ResolveTextVars( aText, &resolver, depth );
+}
+
+
+bool SCH_ITEM::ResolveSingleTextVar( wxString* aToken, const SCH_SHEET_PATH* aPath, int aDepth,
+                                     const wxString& aVariantName ) const
+{
+    auto libSymbolResolver =
             [&]( wxString* token ) -> bool
             {
                 LIB_SYMBOL* symbol = static_cast<LIB_SYMBOL*>( m_parent );
-                return symbol->ResolveTextVar( token, depth + 1 );
+                return symbol->ResolveTextVar( token, aDepth + 1 );
             };
 
-    std::function<bool( wxString* )> symbolResolver =
+    auto symbolResolver =
             [&]( wxString* token ) -> bool
             {
                 SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( m_parent );
-                return symbol->ResolveTextVar( aPath, token, aVariantName, depth + 1 );
+                return symbol->ResolveTextVar( aPath, token, aVariantName, aDepth + 1 );
             };
 
-    std::function<bool( wxString* )> schematicResolver =
+    auto schematicResolver =
             [&]( wxString* token ) -> bool
             {
                 if( !aPath )
                     return false;
 
                 if( SCHEMATIC* schematic = Schematic() )
-                    return schematic->ResolveTextVar( aPath, token, depth + 1 );
+                    return schematic->ResolveTextVar( aPath, token, aDepth + 1 );
 
                 return false;
             };
 
-    std::function<bool( wxString* )> sheetResolver =
+    auto sheetResolver =
             [&]( wxString* token ) -> bool
             {
                 if( !aPath )
@@ -517,20 +530,20 @@ wxString SCH_ITEM::ResolveText( const wxString& aText, const SCH_SHEET_PATH* aPa
                     path.push_back( sheet );
 
                 // Sheet resolver will recurse to ancestors, including the schematic itself
-                return sheet->ResolveTextVar( &path, token, depth + 1 );
+                return sheet->ResolveTextVar( &path, token, aDepth + 1 );
             };
 
-    std::function<bool( wxString* )> labelResolver =
+    auto labelResolver =
             [&]( wxString* token ) -> bool
             {
                 if( !aPath )
                     return false;
 
                 SCH_LABEL_BASE* label = static_cast<SCH_LABEL_BASE*>( m_parent );
-                return label->ResolveTextVar( aPath, token, depth + 1 );
+                return label->ResolveTextVar( aPath, token, aDepth + 1 );
             };
 
-    std::function<bool( wxString* )> fieldPropertyResolver =
+    auto fieldPropertyResolver =
             [&]( wxString* token ) -> bool
             {
                 if( Type() != SCH_FIELD_T || !token->StartsWith( wxS( "PROPERTY." ) ) )
@@ -559,33 +572,27 @@ wxString SCH_ITEM::ResolveText( const wxString& aText, const SCH_SHEET_PATH* aPa
                 return false;
             };
 
-    // Create a unified resolver that delegates to the appropriate resolver based on parent type
-    std::function<bool( wxString* )> fieldResolver =
-            [&]( wxString* token ) -> bool
-            {
-                bool resolved = false;
+    // Delegate to the appropriate resolver based on parent type
+    bool resolved = false;
 
-                if( fieldPropertyResolver( token ) )
-                    resolved = true;
-                else if( m_parent && m_parent->Type() == LIB_SYMBOL_T )
-                    resolved = libSymbolResolver( token );
-                else if( m_parent && m_parent->Type() == SCH_SYMBOL_T )
-                    resolved = symbolResolver( token );
-                else if( m_parent && m_parent->Type() == SCH_SHEET_T )
-                    resolved = sheetResolver( token );
-                else if( m_parent && m_parent->IsType( labelTypes ) )
-                    resolved = labelResolver( token );
-                else if( Schematic() )
-                {
-                    // Project-level and schematic-level variables
-                    resolved = Schematic()->Project().TextVarResolver( token );
-                    resolved |= schematicResolver( token );
-                }
+    if( fieldPropertyResolver( aToken ) )
+        resolved = true;
+    else if( m_parent && m_parent->Type() == LIB_SYMBOL_T )
+        resolved = libSymbolResolver( aToken );
+    else if( m_parent && m_parent->Type() == SCH_SYMBOL_T )
+        resolved = symbolResolver( aToken );
+    else if( m_parent && m_parent->Type() == SCH_SHEET_T )
+        resolved = sheetResolver( aToken );
+    else if( m_parent && m_parent->IsType( labelTypes ) )
+        resolved = labelResolver( aToken );
+    else if( Schematic() )
+    {
+        // Project-level and schematic-level variables
+        resolved = Schematic()->Project().TextVarResolver( aToken );
+        resolved |= schematicResolver( aToken );
+    }
 
-                return resolved;
-            };
-
-    return ResolveTextVars( aText, &fieldResolver, depth );
+    return resolved;
 }
 
 

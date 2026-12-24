@@ -1075,7 +1075,8 @@ bool SCH_SYMBOL::Deserialize( const kiapi::schematic::types::SchematicSymbolInst
     {
         m_pins.clear();
 
-        for( SCH_PIN* pin : GetAllLibPins() )
+        // Of the body style shown only: UpdatePins matches by number, which the other styles use too
+        for( SCH_PIN* pin : m_part->GetGraphicalPins( ALL_UNITS, m_bodyStyle ) )
         {
             m_pins.emplace_back( std::make_unique<SCH_PIN>( *pin ) );
             m_pins.back()->SetParent( this );
@@ -3225,16 +3226,16 @@ bool SCH_SYMBOL::ResolveTextVar( const SCH_SHEET_PATH* aPath, wxString* token, c
     {
         wxString fieldName = field.IsMandatory() ? field.GetUntranslatedName() : field.GetName();
 
-        wxString textToken = field.GetText();
-        textToken.Replace( " ", wxEmptyString );
-        wxString tokenString = "${" + fieldName + "}";
-
-        // If the field data is just a reference to the field, don't resolve
-        if( textToken.IsSameAs( tokenString, false ) )
-            return true;
-
         if( token->IsSameAs( fieldName, false ) )
         {
+            wxString textToken = field.GetText();
+            textToken.Replace( " ", wxEmptyString );
+            wxString tokenString = "${" + fieldName + "}";
+
+            // If the field data is just a reference to the field, don't resolve
+            if( textToken.IsSameAs( tokenString, false ) )
+                return true;
+
             if( field.GetId() == FIELD_T::REFERENCE )
                 *token = GetRef( aPath, true );
             else

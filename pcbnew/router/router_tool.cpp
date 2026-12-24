@@ -1080,7 +1080,6 @@ void ROUTER_TOOL::switchLayerOnViaPlacement()
         newLayer = m_router->Sizes().GetLayerTop();
 
     m_router->SwitchLayer( *newLayer );
-    m_lastTargetLayer = m_iface->GetBoardLayerFromPNSLayer( *newLayer );
 
     updateSizesAfterRouterEvent( *newLayer, m_endSnapPoint );
     UpdateMessagePanel();
@@ -1092,9 +1091,21 @@ void ROUTER_TOOL::updateSizesAfterRouterEvent( int aTargetLayer, const VECTOR2I&
 {
     const std::vector<PNS::NET_HANDLE> nets = m_router->GetCurrentNets();
 
-    PNS::SIZES_SETTINGS sizes( m_router->Sizes() );
+    PNS::SIZES_SETTINGS  sizes( m_router->Sizes() );
+    PNS::PLACEMENT_ALGO* placer = m_router->Placer();
+    PNS::ITEM*           startItem = nullptr;
+    VECTOR2I             pos = aPos;
 
-    m_iface->ImportSizes( sizes, nullptr, aTargetLayer, nets.empty() ? nullptr : nets[0], aPos );
+    // Until something is fixed the whole route is redrawn from its start item, so the width
+    // still comes from the track connected there.
+    if( board()->GetDesignSettings().m_UseConnectedTrackWidth && placer && !placer->HasPlacedAnything()
+        && m_startItem )
+    {
+        startItem = m_startItem;
+        pos = m_routeStartPosition;
+    }
+
+    m_iface->ImportSizes( sizes, startItem, aTargetLayer, nets.empty() ? nullptr : nets[0], pos );
 
     m_router->UpdateSizes( sizes );
 }
@@ -1294,7 +1305,10 @@ int ROUTER_TOOL::onViaStackCommand( const TOOL_EVENT& aEvent )
     m_router->UpdateSizes( sizes );
 
     if( !m_router->IsPlacingVia() )
+    {
+        m_lastTargetLayer = currentLayer;
         m_router->ToggleViaPlacement();
+    }
 
     if( m_router->RoutingInProgress() )
     {
@@ -1362,6 +1376,11 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
     PCB_LAYER_ID currentLayer = m_iface->GetBoardLayerFromPNSLayer( m_router->GetCurrentLayer() );
     PCB_LAYER_ID targetLayer  = UNDEFINED_LAYER;
 
+    // The router stays on its layer until a pending via is fixed, while the frame already shows the
+    // layer picked for after it.  Relative layer commands must step from that one.
+    if( !m_router->IsPlacingVia() )
+        m_lastTargetLayer = currentLayer;
+
     if( aEvent.IsAction( &PCB_ACTIONS::layerNext ) )
     {
         size_t idx = 0;
@@ -1369,7 +1388,7 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
 
         for( size_t i = 0; i < layers.size(); i++ )
         {
-            if( layers[i] == currentLayer )
+            if( layers[i] == m_lastTargetLayer )
             {
                 idx = i;
                 break;
@@ -1407,7 +1426,7 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
 
         for( size_t i = 0; i < layers.size(); i++ )
         {
-            if( layers[i] == currentLayer )
+            if( layers[i] == m_lastTargetLayer )
             {
                 idx = i;
                 break;
@@ -1440,7 +1459,7 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
     {
         PCB_SCREEN* screen = frame()->GetScreen();
 
-        if( currentLayer == screen->m_Route_Layer_TOP )
+        if( m_lastTargetLayer == screen->m_Route_Layer_TOP )
             targetLayer = screen->m_Route_Layer_BOTTOM;
         else
             targetLayer = screen->m_Route_Layer_TOP;
@@ -1455,8 +1474,20 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
 
     if( targetLayer != UNDEFINED_LAYER )
     {
+        m_lastTargetLayer = targetLayer;
+
         if( targetLayer == currentLayer )
+        {
+            // Back on the router's own layer: a pending via would take the route to another one
+            if( m_router->IsPlacingVia() )
+            {
+                m_router->ToggleViaPlacement();
+                updateEndItem( aEvent );
+                m_router->Move( m_endSnapPoint, m_endItem );
+            }
+
             return 0;
+        }
 
         if( !aForceVia && m_router && m_router->SwitchLayer( m_iface->GetPNSLayerFromBoardLayer( targetLayer ) ) )
         {
@@ -1714,7 +1745,8 @@ bool ROUTER_TOOL::prepareInteractive( VECTOR2D aStartPosition )
 
     frame()->GetBoard()->GetDesignSettings().m_TempOverrideTrackWidth = false;
     sizes.SetViaType( VIATYPE::THROUGH );
-    m_iface->ImportSizes( sizes, m_startItem, pnsLayer, nullptr, aStartPosition );
+    m_routeStartPosition = aStartPosition;
+    m_iface->ImportSizes( sizes, m_startItem, pnsLayer, nullptr, m_routeStartPosition );
     sizes.AddLayerPair( m_iface->GetPNSLayerFromBoardLayer( frame()->GetScreen()->m_Route_Layer_TOP ),
                         m_iface->GetPNSLayerFromBoardLayer( frame()->GetScreen()->m_Route_Layer_BOTTOM ) );
 
@@ -1841,6 +1873,9 @@ void ROUTER_TOOL::performRouting( VECTOR2D aStartPosition )
 
                 editFrame->SetActiveLayer( pcbLayer );
 
+                // A rejected click leaves the via pending, but the frame returns to the router's layer.
+                m_lastTargetLayer = pcbLayer;
+
                 if( !getView()->IsLayerVisible( pcbLayer ) )
                 {
                     editFrame->GetAppearancePanel()->SetLayerVisible( pcbLayer, true );
@@ -1931,6 +1966,7 @@ void ROUTER_TOOL::performRouting( VECTOR2D aStartPosition )
             {
                 syncRouterAndFrameLayer();
                 m_startSnapPoint = m_router->Placer()->CurrentStart();
+                m_routeStartPosition = m_startSnapPoint;
                 updateEndItem( *evt );
 
                 // Warp the mouse to wherever we actually ended up routing to
@@ -1976,7 +2012,10 @@ void ROUTER_TOOL::performRouting( VECTOR2D aStartPosition )
 
             updateEndItem( *evt );
             m_router->Move( m_endSnapPoint, m_endItem );
-            m_startItem = nullptr;
+
+            // A rejected click fixes nothing, the route still begins at the start item
+            if( m_router->Placer()->HasPlacedAnything() )
+                m_startItem = nullptr;
         }
         else if( evt->IsAction( &ACT_PlaceViaStack ) )
         {

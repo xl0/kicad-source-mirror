@@ -584,7 +584,7 @@ public:
             wxRemoveFile( m_tempPath );
     }
 
-    /// The open temp file to write to. Null once Commit() or Abandon() has run.
+    /// The open temp file to write to. Null once Close(), Commit() or Abandon() has run.
     FILE* File() { return m_fp; }
 
     /// The temp file's path on disk.
@@ -617,22 +617,14 @@ public:
     }
 
     /**
-     * Flush, close and atomically rename the temp file over the target. A failure before
-     * the rename leaves the target untouched and the destructor discards the temp file.
-     * The one exception is a directory-flush failure after the rename has already landed:
-     * it throws although the target already holds the new contents, since only their
-     * durability is in doubt.
+     * Flushes the temp file to disk and closes it, for a later Commit(): many files that are
+     * to be committed together need not be open at the same time.
      *
-     * Commit() must be called at most once. Calling it again (whether the first call
-     * succeeded or failed) is a programming error, because the temp file is already
-     * gone in that case.
-     *
-     * @return true on a successful commit.
-     * @throw IO_ERROR if fsync, close, rename, or the directory flush fails.
+     * @throw IO_ERROR if fsync or close fails.
      */
-    bool Commit()
+    void Close()
     {
-        wxCHECK_MSG( m_fp, false, wxT( "Commit() called on an already-used temp file (committed or abandoned)" ) );
+        wxCHECK_RET( m_fp, wxT( "Close() called on an already-used temp file (closed, committed or abandoned)" ) );
 
         if( !KIPLATFORM::IO::FlushToDisk( m_fp ) )
         {
@@ -652,6 +644,34 @@ public:
             THROW_IO_ERRORF( _( "Cannot close '%s': %s" ), m_tempPath, wxString::FromUTF8( strerror( err ) ) );
         }
 
+        m_closed = true;
+    }
+
+    /**
+     * Close the temp file if Close() hasn't, and atomically rename it over the target. A failure before
+     * the rename leaves the target untouched and the destructor discards the temp file.
+     * The one exception is a directory-flush failure after the rename has already landed:
+     * it throws although the target already holds the new contents, since only their
+     * durability is in doubt.
+     *
+     * Commit() must be called at most once. Calling it again (whether the first call
+     * succeeded or failed) is a programming error, because the temp file is already
+     * gone in that case.
+     *
+     * @return true on a successful commit.
+     * @throw IO_ERROR if fsync, close, rename, or the directory flush fails.
+     */
+    bool Commit()
+    {
+        wxCHECK_MSG( !m_committed && ( m_fp || m_closed ), false,
+                     wxT( "Commit() called on an already-used temp file (committed or abandoned)" ) );
+
+        if( !m_closed )
+            Close();
+
+        // Whatever comes of it, there is no second try
+        m_closed = false;
+
         wxString commitError;
 
         if( !KIPLATFORM::IO::CommitTempFile( m_tempPath, m_targetPath, &commitError ) )
@@ -665,6 +685,7 @@ private:
     wxString m_targetPath;
     wxString m_tempPath;
     FILE*    m_fp = nullptr;
+    bool     m_closed = false;      ///< Complete on disk, to be committed
     bool     m_committed = false;
 };
 
@@ -707,13 +728,14 @@ PRETTIFIED_FILE_OUTPUTFORMATTER::PRETTIFIED_FILE_OUTPUTFORMATTER( const wxString
 PRETTIFIED_FILE_OUTPUTFORMATTER::~PRETTIFIED_FILE_OUTPUTFORMATTER() = default;
 
 
-bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
+void PRETTIFIED_FILE_OUTPUTFORMATTER::Write()
 {
-    if( m_tempFile->File() )
+    if( m_tempFile->File() && !m_buf.empty() )
     {
         KICAD_FORMAT::Prettify( m_buf, m_mode );
 
-        if( !m_buf.empty() && fwrite( m_buf.c_str(), m_buf.length(), 1, m_tempFile->File() ) != 1 )
+        if( fwrite( m_buf.c_str(), m_buf.length(), 1, m_tempFile->File() ) != 1
+            || fflush( m_tempFile->File() ) != 0 )
         {
             int err = errno;
 
@@ -724,8 +746,16 @@ bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
             THROW_IO_ERRORF( _( "Write failed to '%s': %s" ), m_tempFile->Path(),
                              wxString::FromUTF8( strerror( err ) ) );
         }
-    }
 
+        m_buf.clear();
+        m_tempFile->Close();
+    }
+}
+
+
+bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
+{
+    Write();
     return m_tempFile->Commit();
 }
 

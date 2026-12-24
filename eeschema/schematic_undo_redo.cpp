@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_handler_sch.h>
 #include <sch_actions.h>
 #include <advanced_config.h>
 #include <sch_edit_frame.h>
@@ -86,6 +87,9 @@ void SCH_EDIT_FRAME::SaveCopyInUndoList( SCH_SCREEN* aScreen, SCH_ITEM* aItem, U
 
     wxCHECK( aItem, /* void */ );
 
+    if( m_apiHandler )
+        m_apiHandler->EndCommitsWith( { aItem } );
+
     PICKED_ITEMS_LIST* lastUndo = PopCommandFromUndoList();
 
     // If the last stack was empty, use that one instead of creating a new stack
@@ -144,6 +148,16 @@ void SCH_EDIT_FRAME::SaveCopyInUndoList( const PICKED_ITEMS_LIST& aItemsList, UN
 
     if( !aItemsList.GetCount() )
         return;
+
+    if( m_apiHandler )
+    {
+        std::vector<const EDA_ITEM*> items;
+
+        for( unsigned ii = 0; ii < aItemsList.GetCount(); ++ii )
+            items.push_back( aItemsList.GetPickedItem( ii ) );
+
+        m_apiHandler->EndCommitsWith( items );
+    }
 
     PICKED_ITEMS_LIST* lastUndo = PopCommandFromUndoList();
 
@@ -256,6 +270,40 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
     SCH_CLEANUP_FLAGS      connectivityCleanUp = NO_CLEANUP;
     SCH_SHEET_LIST         sheets= m_schematic->Hierarchy();
     bool                   clearedRepeatItems = false;
+
+    // Parent group and members of each changed item as they are now, for the reverse operation
+    std::vector<std::pair<KIID, std::vector<KIID>>> groupStates( aList->GetCount() );
+
+    for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
+    {
+        const ITEM_PICKER& wrapper = aList->GetItemWrapper( ii );
+        EDA_ITEM*          item = wrapper.GetItem();
+
+        if( wrapper.GetStatus() != UNDO_REDO::CHANGED )
+            continue;
+
+        groupStates[ii].first = item->GetParentGroupId();
+
+        if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item ) )
+            groupStates[ii].second = group->GetGroupMemberIds();
+    }
+
+    // The members are rebuilt from the list below.  Until then no group has any: swapped one at a time, two groups
+    // could contain each other for a moment.
+    for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
+    {
+        SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( aList->GetPickedItem( ii ) );
+        SCH_GROUP* image = dynamic_cast<SCH_GROUP*>( aList->GetPickedItemLink( ii ) );
+
+        // What an image or a deleted group lists may be gone, so don't use RemoveAll() on them
+        if( image )
+            image->GetItems().clear();
+
+        if( group && aList->GetPickedItemStatus( ii ) == UNDO_REDO::DELETED )
+            group->GetItems().clear();
+        else if( group )
+            group->RemoveAll();
+    }
 
     // Undo in the reverse order of list creation: (this can allow stacked changes like the
     // same item can be changed and deleted in the same complex command).
@@ -521,9 +569,22 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
             }
         }
 
-        // And prepare for a redo by updating group info based on current image
-        if( EDA_ITEM* item = wrapper.GetLink() )
-            wrapper.SetLink( item );
+        // And prepare for a redo
+        if( wrapper.GetStatus() == UNDO_REDO::CHANGED )
+            wrapper.SetGroupState( groupStates[ii].first, groupStates[ii].second );
+    }
+
+    // The groups had no members, and so no extent, when they were put on their screens
+    for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
+    {
+        SCH_GROUP*  group = dynamic_cast<SCH_GROUP*>( aList->GetPickedItem( ii ) );
+        SCH_SCREEN* screen = dynamic_cast<SCH_SCREEN*>( aList->GetScreenForItem( ii ) );
+
+        if( group && screen )
+        {
+            screen->UpdateDisplayBounds( group );
+            GetCanvas()->GetView()->Update( group );
+        }
     }
 
     GetCanvas()->GetView()->ClearHiddenFlags();
@@ -610,6 +671,22 @@ void SCH_EDIT_FRAME::RollbackSchematicFromUndo()
     }
 
     GetCanvas()->Refresh();
+}
+
+
+bool SCH_EDIT_FRAME::ReadyForUndo()
+{
+    if( !m_apiHandler || m_apiHandler->ReadyForUndo() )
+        return true;
+
+    ShowInfoBarMsg( _( "Another program is changing the schematic.  Undo and redo work again when it is done." ), true );
+    return false;
+}
+
+
+bool SCH_EDIT_FRAME::ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped )
+{
+    return !m_apiHandler || m_apiHandler->ReadyToEdit( aItems, aDropped );
 }
 
 

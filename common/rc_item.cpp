@@ -501,7 +501,7 @@ void RC_TREE_MODEL::GetValue( wxVariant& aVariant, wxDataViewItem const& aItem,
 
             if( severity == RPT_SEVERITY_EXCLUSION )
             {
-                if( m_editFrame->GetSeverity( rcItem->GetErrorCode() ) == RPT_SEVERITY_WARNING )
+                if( marker->GetUnexcludedSeverity() == RPT_SEVERITY_WARNING )
                     msg = _( "Excluded warning: " );
                 else
                     msg = _( "Excluded error: " );

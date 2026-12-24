@@ -23,6 +23,8 @@
 
 #include <tools/sch_tool_base.h>
 #include <sch_base_frame.h>
+#include <map>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -85,7 +87,31 @@ public:
      */
     int AlignToGrid( const TOOL_EVENT& aEvent );
 
+    /**
+     * Move or drag items of any sheet by an offset, without the user's part in it and without needing a window.
+     *
+     * The user's selection stays as it is.  See sch_move_items.cpp.
+     *
+     * @param aCommit records the changes, which are applied to the screen at once.
+     * @param aItems are items on the screen itself, not pins or fields.
+     * @param aMode is MOVE or DRAG, the latter with wires at right angles whatever the user's line mode is.
+     */
+    static void MoveItems( TOOL_MANAGER* aToolMgr, SCH_COMMIT* aCommit, SCH_SCREEN* aScreen,
+                           const std::vector<SCH_ITEM*>& aItems, const VECTOR2I& aOffset, MOVE_MODE aMode );
+
 private:
+    void moveItems( SCH_COMMIT* aCommit, const std::vector<SCH_ITEM*>& aItems, const VECTOR2I& aOffset );
+
+    /// The sheet that is worked on, not necessarily shown during MoveItems()
+    SCH_SCREEN* screen() const;
+
+    void addToScreen( SCH_ITEM* aItem );
+    void removeFromScreen( SCH_ITEM* aItem );
+    void addToSelection( SCH_SELECTION& aSelection, EDA_ITEM* aItem );
+
+    /// Hides that of the base class, which knows only the sheet shown
+    void updateItem( EDA_ITEM* aItem, bool aUpdateRTree ) const;
+
     bool doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aCommit );
 
     void moveItem( EDA_ITEM* aItem, const VECTOR2I& aDelta );
@@ -108,8 +134,11 @@ private:
     /// Set up handlers for various events.
     void setTransitions() override;
 
-    /// Cleanup dangling lines left after a drag
-    void trimDanglingLines( SCH_COMMIT* aCommit );
+    /// Where the m_freeLineEnds were and are now.  To be asked before lines get merged and split at the end of a drag.
+    std::set<VECTOR2I> freeLineEndPositions() const;
+
+    /// Cleanup dangling lines left after a drag, except those ending at \a aFreeLineEnds
+    void trimDanglingLines( SCH_COMMIT* aCommit, const std::set<VECTOR2I>& aFreeLineEnds );
 
     /// Break or slice the current selection before initiating a move, if required
     void preprocessBreakOrSliceSelection( SCH_COMMIT* aCommit, const TOOL_EVENT& aEvent );
@@ -179,6 +208,9 @@ private:
                                 const std::vector<DANGLING_END_ITEM>& aInternalPoints );
 
 private:
+    /// Set during MoveItems(), when m_frame can be null and m_view and m_selectionTool are
+    SCH_SCREEN*           m_screen = nullptr;
+
     /// Re-entrancy guard
     bool                  m_inMoveTool;
 
@@ -207,6 +239,10 @@ private:
     };
 
     std::vector<HIDDEN_JUNCTION> m_hiddenJunctions;
+
+    /// Ends (STARTPOINT or ENDPOINT) of lines that were unconnected before the move, and where they were.
+    /// The lines are only for comparison, they may be gone.
+    std::map<std::pair<const SCH_LINE*, EDA_ITEM_FLAGS>, VECTOR2I> m_freeLineEnds;
 
     VECTOR2I              m_moveOffset;
 

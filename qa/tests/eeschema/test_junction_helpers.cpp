@@ -109,6 +109,47 @@ BOOST_AUTO_TEST_CASE( WireTee )
     BOOST_CHECK( !info.hasBusEntryToMultipleWires );
 }
 
+/**
+ * Wires that leave a point in almost the same direction are still separate wires.
+ * https://gitlab.com/kicad/code/kicad/-/issues/26084
+ */
+BOOST_AUTO_TEST_CASE( WireTeeNearlyCollinear )
+{
+    /*
+     *  -----O==____    a short stub on the axis and a long wire a few nm off it
+     */
+    items.insert( make_wire( { 0, 0 }, { -100000, 0 } ) );
+    items.insert( make_wire( { 0, 0 }, { 800, 0 } ) );
+    items.insert( make_wire( { 0, 0 }, { 121810, 1 } ) );
+
+    BOOST_CHECK( AnalyzePoint( items, { 0, 0 }, false ).isJunction );
+    BOOST_CHECK( AnalyzePoint( items, { 0, 0 }, true ).isJunction );
+}
+
+/**
+ * The same with buses, one of which passes through the point.
+ */
+BOOST_AUTO_TEST_CASE( BusEndOnNearlyCollinearBus )
+{
+    items.insert( make_bus( { -100000, 0 }, { 800, 0 } ) );
+    items.insert( make_bus( { 0, 0 }, { 121810, 1 } ) );
+
+    BOOST_CHECK( AnalyzePoint( items, { 0, 0 }, false ).isJunction );
+}
+
+/**
+ * Exactly collinear wires of different lengths leave in one direction only.
+ */
+BOOST_AUTO_TEST_CASE( OverlappingCollinearWires )
+{
+    items.insert( make_wire( { 0, 0 }, { -300, -100 } ) );
+    items.insert( make_wire( { 0, 0 }, { 300, 100 } ) );
+    items.insert( make_wire( { 0, 0 }, { 121809, 40603 } ) );
+
+    BOOST_CHECK( !AnalyzePoint( items, { 0, 0 }, false ).isJunction );
+    BOOST_CHECK( !AnalyzePoint( items, { 0, 0 }, true ).isJunction );
+}
+
 BOOST_AUTO_TEST_CASE( WireFourWayStubCross )
 {
     /*

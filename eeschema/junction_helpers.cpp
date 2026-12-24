@@ -25,6 +25,7 @@
 #include <sch_item.h>
 #include <trigo.h>
 
+#include <set>
 #include <unordered_set>
 
 using namespace JUNCTION_HELPERS;
@@ -46,9 +47,10 @@ POINT_INFO JUNCTION_HELPERS::AnalyzePoint( const EE_RTREE& aItems, const VECTOR2
     info.hasBusEntryToMultipleBuses = false;
     info.hasBusAtPoint = false;
 
-    bool                         breakLines[2] = { false };
-    std::unordered_set<int>      exitAngles[2];
-    std::vector<const SCH_LINE*> midPointLines[2];
+    // Exact directions: rounded angles would make one exit of nearly collinear lines
+    bool                          breakLines[2] = { false };
+    std::set<std::pair<int, int>> exitAngles[2];
+    std::vector<const SCH_LINE*>  midPointLines[2];
 
     // Synthetic bus angles injected by entries, subtracted later to find genuine bus directions
     int busEntryBusAngles = 0;
@@ -111,8 +113,8 @@ POINT_INFO JUNCTION_HELPERS::AnalyzePoint( const EE_RTREE& aItems, const VECTOR2
     // Merging would turn an N-way stub junction (e.g. LTspice four-wire cross:
     // two opposite stubs on each axis) into an unmarked mid-segment crossing
     // and hide the needed junction.
-    std::unordered_set<int> preMergeWireExits;
-    std::unordered_set<int> preMergeBusExits;
+    std::set<std::pair<int, int>> preMergeWireExits;
+    std::set<std::pair<int, int>> preMergeBusExits;
 
     for( const auto& line : mergedLines )
     {
@@ -123,9 +125,9 @@ POINT_INFO JUNCTION_HELPERS::AnalyzePoint( const EE_RTREE& aItems, const VECTOR2
             continue;
 
         if( line->GetLayer() == LAYER_WIRE )
-            preMergeWireExits.insert( line->GetAngleFrom( aPosition ) );
+            preMergeWireExits.insert( line->GetDirectionFrom( aPosition ) );
         else if( line->GetLayer() == LAYER_BUS )
-            preMergeBusExits.insert( line->GetAngleFrom( aPosition ) );
+            preMergeBusExits.insert( line->GetDirectionFrom( aPosition ) );
     }
 
     const bool keepStubJunction = preMergeWireExits.size() >= 3 || preMergeBusExits.size() >= 3;
@@ -159,7 +161,8 @@ POINT_INFO JUNCTION_HELPERS::AnalyzePoint( const EE_RTREE& aItems, const VECTOR2
         filtered.push_back( line.get() );
 
 
-    // A pin at 90° still shouldn't match a line at 90° so just give pins unique numbers
+    // A pin at 90° still shouldn't match a line at 90° so just give pins unique directions.
+    // { 0, n } with n > 1 has a common factor, so no line returns it.
     int uniqueAngle = 10000;
 
     for( const SCH_ITEM* item : filtered )
@@ -192,7 +195,7 @@ POINT_INFO JUNCTION_HELPERS::AnalyzePoint( const EE_RTREE& aItems, const VECTOR2
             if( line->IsConnected( aPosition ) )
             {
                 breakLines[layer] = true;
-                exitAngles[layer].insert( line->GetAngleFrom( aPosition ) );
+                exitAngles[layer].insert( line->GetDirectionFrom( aPosition ) );
 
                 if( layer == BUSES )
                     busEndpointSegments++;
@@ -215,10 +218,10 @@ POINT_INFO JUNCTION_HELPERS::AnalyzePoint( const EE_RTREE& aItems, const VECTOR2
             if( item->IsConnected( aPosition ) )
             {
                 breakLines[BUSES] = true;
-                exitAngles[BUSES].insert( uniqueAngle++ );
+                exitAngles[BUSES].insert( { 0, uniqueAngle++ } );
                 busEntryBusAngles++;
                 breakLines[WIRES] = true;
-                exitAngles[WIRES].insert( uniqueAngle++ );
+                exitAngles[WIRES].insert( { 0, uniqueAngle++ } );
                 info.hasBusEntry = true;
             }
 
@@ -229,7 +232,7 @@ POINT_INFO JUNCTION_HELPERS::AnalyzePoint( const EE_RTREE& aItems, const VECTOR2
             if( item->IsConnected( aPosition ) )
             {
                 breakLines[WIRES] = true;
-                exitAngles[WIRES].insert( uniqueAngle++ );
+                exitAngles[WIRES].insert( { 0, uniqueAngle++ } );
             }
 
             break;
@@ -263,8 +266,8 @@ POINT_INFO JUNCTION_HELPERS::AnalyzePoint( const EE_RTREE& aItems, const VECTOR2
         {
             for( const SCH_LINE* line : midPointLines[layer] )
             {
-                exitAngles[layer].insert( line->GetAngleFrom( aPosition ) );
-                exitAngles[layer].insert( line->GetReverseAngleFrom( aPosition ) );
+                exitAngles[layer].insert( line->GetDirectionFrom( aPosition ) );
+                exitAngles[layer].insert( line->GetReverseDirectionFrom( aPosition ) );
             }
         }
     }

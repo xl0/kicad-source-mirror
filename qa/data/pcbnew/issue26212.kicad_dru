@@ -1,0 +1,16 @@
+(version 1)
+
+(rule "All clearance"
+    (constraint clearance (min 0.5mm)))
+
+(rule "Differential pair clearance"
+    (condition "A.inDiffPair('*') && !AB.isCoupledDiffPair()")
+    (constraint clearance (min 1.0mm)))
+
+(rule "Differential pair inter-clearance"
+    (condition "AB.isCoupledDiffPair()")
+    (constraint clearance (min 0.2mm)))
+
+(rule "Physical clearance"
+    (condition "A.NetName == '/PHYSICAL'")
+    (constraint physical_clearance (min 0.3mm)))

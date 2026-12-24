@@ -4740,8 +4740,12 @@ bool PCB_IO_KICAD_SEXPR_PARSER::parsePCB_TEXT_effects( PCB_TEXT* aText, PCB_TEXT
             pt.x = parseBoardUnits( "X coordinate" );
             pt.y = parseBoardUnits( "Y coordinate" );
 
-            if( parentFP && m_requiredVersion >= FIRST_FP_AFFINE_TRANSFORM )
+            // A dimension's text is in the board's frame, as the rest of the dimension
+            if( parentFP && !dynamic_cast<PCB_DIMENSION_BASE*>( aBaseText )
+                && m_requiredVersion >= FIRST_FP_AFFINE_TRANSFORM )
+            {
                 aText->SetLibTextPos( pt );
+            }
             else
                 aText->SetTextPos( pt );
             token = NextTok();
@@ -7955,7 +7959,11 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
         case T_keep_end_layers:
         {
             bool keep = parseMaybeAbsentBool( true );
-            pad->SetKeepTopBottom( keep );
+
+            // SetKeepTopBottom( false ) means REMOVE_ALL, so use it only to undo an earlier "yes"
+            if( keep || pad->GetKeepTopBottom() )
+                pad->SetKeepTopBottom( keep );
+
             break;
         }
 
@@ -8285,6 +8293,7 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
             // Reset layer properties to default that are omitted when default in the formatter
             aPad->SetLibOffset( curLayer, VECTOR2I( 0, 0 ) );
             aPad->SetDelta( curLayer, VECTOR2I( 0, 0 ) );
+            padstack.CopperLayer( curLayer ).thermal_spoke_angle.reset();
 
             for( token = NextTok(); token != T_RIGHT; token = NextTok() )
             {
@@ -8435,8 +8444,8 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
                     break;
 
                 case T_thermal_bridge_angle:
-                    padstack.ThermalSpokeAngle( curLayer ) =
-                            EDA_ANGLE( parseDouble( "thermal spoke angle" ), DEGREES_T );
+                    padstack.SetThermalSpokeAngle( EDA_ANGLE( parseDouble( "thermal spoke angle" ), DEGREES_T ),
+                                                   curLayer );
                     NeedRIGHT();
                     break;
 
@@ -8474,6 +8483,10 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
                     continue;
                 }
             }
+
+            // The default depends on the shape and the anchor, which are known only now
+            if( !padstack.CopperLayer( curLayer ).thermal_spoke_angle )
+                padstack.SetThermalSpokeAngle( padstack.DefaultThermalSpokeAngleForShape( curLayer ), curLayer );
 
             break;
         }
@@ -9308,21 +9321,32 @@ PCB_VIA* PCB_IO_KICAD_SEXPR_PARSER::parsePCB_VIA()
             parseNet( via.get() );
             break;
 
+        // These three flags share one enum, so a "no" may only undo an earlier "yes" of its own flag
         case T_remove_unused_layers:
-            if( parseMaybeAbsentBool( true ) )
-                via->SetRemoveUnconnected( true );
+        {
+            bool remove = parseMaybeAbsentBool( true );
+
+            if( remove || via->Padstack().UnconnectedLayerMode() != UNCONNECTED_LAYER_MODE::START_END_ONLY )
+                via->SetRemoveUnconnected( remove );
 
             break;
+        }
 
         case T_keep_end_layers:
-            if( parseMaybeAbsentBool( true ) )
-                via->SetKeepStartEnd( true );
+        {
+            bool keep = parseMaybeAbsentBool( true );
+
+            if( keep || via->GetKeepStartEnd() )
+                via->SetKeepStartEnd( keep );
 
             break;
+        }
 
         case T_start_end_only:
             if( parseMaybeAbsentBool( true ) )
                 via->Padstack().SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::START_END_ONLY );
+            else if( via->Padstack().UnconnectedLayerMode() == UNCONNECTED_LAYER_MODE::START_END_ONLY )
+                via->Padstack().SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::KEEP_ALL );
 
             break;
 

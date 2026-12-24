@@ -35,6 +35,7 @@
 class EDIT_POINTS;
 class BOARD;
 class BOARD_ITEM;
+class COMMIT;
 class ZONE;
 class PCB_BASE_EDIT_FRAME;
 class GENERATOR_TOOL;
@@ -62,6 +63,12 @@ public:
     virtual void EditCancel( GENERATOR_TOOL* aTool, BOARD* aBoard, BOARD_COMMIT* aCommit ) = 0;
 
     virtual void Remove( GENERATOR_TOOL* aTool, BOARD* aBoard, BOARD_COMMIT* aCommit ) = 0;
+
+    /**
+     * Stage the removal of the generators which only exist through their members, such as tuning
+     * patterns, and which lose all of them by the removals already staged in \a aCommit.
+     */
+    static void RemoveEmptied( const BOARD& aBoard, COMMIT& aCommit );
 
     /**
      * @return true if individual children of this generator can individually selected

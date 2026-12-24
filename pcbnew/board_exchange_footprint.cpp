@@ -10,6 +10,7 @@
  */
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <set>
 #include <type_traits>
@@ -24,6 +25,7 @@
 #include <core/mirror.h>
 #include <eda_group.h>
 #include <embedded_files.h>
+#include <embedded_model_extractor.h>
 #include <footprint.h>
 #include <footprint_utils.h>
 #include <math/util.h>
@@ -174,6 +176,27 @@ static std::vector<std::pair<T*, T*>> matchItemsBySimilarity( const std::vector<
 }
 
 
+// Fonts are left out, since saving adds and removes them
+static bool sameEmbeddedFiles( const EMBEDDED_FILES& aFirst, const EMBEDDED_FILES& aSecond )
+{
+    auto hashes =
+            []( const EMBEDDED_FILES& aFiles )
+            {
+                std::map<wxString, std::string> result;
+
+                for( const auto& [name, file] : aFiles.EmbeddedFileMap() )
+                {
+                    if( file->type != EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE::FONT )
+                        result[name] = file->data_hash;
+                }
+
+                return result;
+            };
+
+    return hashes( aFirst ) == hashes( aSecond );
+}
+
+
 void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMMIT& aCommit,
                                FLIP_DIRECTION aFlipDirection,
                                bool aMatchPadPositions,
@@ -290,9 +313,16 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
                     [&]( PCB_LAYER_ID layer )
                     {
                         newPad->Padstack().ZoneConnection( layer ) = oldPad->Padstack().ZoneConnection( layer );
-                        newPad->Padstack().ThermalSpokeAngle( layer ) = oldPad->Padstack().ThermalSpokeAngle( layer );
                         newPad->Padstack().ThermalSpokeWidth( layer ) = oldPad->Padstack().ThermalSpokeWidth( layer );
                         newPad->Padstack().ThermalGap( layer ) = oldPad->Padstack().ThermalGap( layer );
+
+                        // The default angle depends on the pad shape, which may differ in the new footprint
+                        EDA_ANGLE spokeAngle = oldPad->Padstack().ThermalSpokeAngle( layer );
+
+                        if( spokeAngle == oldPad->Padstack().DefaultThermalSpokeAngleForShape( layer ) )
+                            spokeAngle = newPad->Padstack().DefaultThermalSpokeAngleForShape( layer );
+
+                        newPad->Padstack().SetThermalSpokeAngle( spokeAngle, layer );
                     } );
         }
 
@@ -559,7 +589,8 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
                      aExisting->GetValue() == aExisting->GetFPID().GetLibItemName().wx_str(),
                      aResetTextLayers, aResetTextEffects, aResetTextPositions, aUpdated );
 
-    std::set<PCB_FIELD*> handledFields;
+    std::set<PCB_FIELD*>            handledFields;
+    EMBEDDED_MODEL_EXTRACTOR::LINKS keptFieldLinks;
 
     // Copy fields in accordance with the reset* flags
     for( PCB_FIELD* oldField : aExisting->GetFields() )
@@ -576,6 +607,9 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
 
         if( fieldMatchIt != oldToNewFields.end() )
             newField = fieldMatchIt->second;
+
+        if( newField ? !aResetTextContent : !aDeleteExtraTexts )
+            EMBEDDED_MODEL_EXTRACTOR::CollectTextLink( oldField->GetText(), GetProject(), keptFieldLinks );
 
         if( newField )
         {
@@ -649,11 +683,25 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
         aNew->SetAllowSolderMaskBridges( aExisting->AllowSolderMaskBridges() );
     }
 
+    // Variants are always kept
+    for( const auto& [variantName, variant] : aExisting->GetVariants() )
+    {
+        for( const auto& [fieldName, value] : variant.GetFields() )
+            EMBEDDED_MODEL_EXTRACTOR::CollectTextLink( value, GetProject(), keptFieldLinks );
+    }
+
+    // Preserve the files behind kept links, unless the new footprint has its own version
+    for( const auto& [name, file] : aExisting->GetEmbeddedFiles()->EmbeddedFileMap() )
+    {
+        if( keptFieldLinks.Needs( name ) )
+            aNew->GetEmbeddedFiles()->AddFile( file );
+    }
+
     if( aReset3DModels )
     {
         // We've replaced the existing footprint with the library one, so the 3D models are
         // already reset.  Just set the aUpdated flag if appropriate.
-        if( aNew->Models().size() != aExisting->Models().size() )
+        if( aNew->Models().size() != aExisting->Models().size() || !sameEmbeddedFiles( *aNew, *aExisting ) )
         {
             *aUpdated = true;
         }
@@ -680,7 +728,14 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
 
         for( const auto& [name, file] : aExisting->GetEmbeddedFiles()->EmbeddedFileMap() )
         {
-            if( file->type != EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE::MODEL )
+            // Not all model formats are embedded as type MODEL
+            bool isLinked = std::any_of( aExisting->Models().begin(), aExisting->Models().end(),
+                    [link = file->GetLink()]( const FP_3DMODEL& aModel )
+                    {
+                        return aModel.m_Filename == link;
+                    } );
+
+            if( file->type != EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE::MODEL && !isLinked )
                 continue;
 
             aNew->GetEmbeddedFiles()->RemoveFile( name, true );

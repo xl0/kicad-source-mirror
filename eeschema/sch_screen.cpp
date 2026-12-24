@@ -25,6 +25,7 @@
 #include <stack>
 #include <vector>
 #include <wx/filefn.h>
+#include <wx/filename.h>
 #include <wx/log.h>
 
 #include <eda_item.h>
@@ -681,6 +682,80 @@ SPIN_STYLE SCH_SCREEN::GetLabelOrientationForPoint( const VECTOR2I&       aPosit
     }
 
     return ret;
+}
+
+
+SPIN_STYLE SCH_SCREEN::GetConvertedLabelOrientation( const SCH_LABEL_BASE& aLabel, KICAD_T aNewType ) const
+{
+    auto hangsOffWire =
+            []( KICAD_T aType )
+            {
+                return aType == SCH_GLOBAL_LABEL_T || aType == SCH_HIER_LABEL_T;
+            };
+
+    SPIN_STYLE spin = aLabel.GetSpinStyle();
+    bool       toHanging = aLabel.Type() == SCH_LABEL_T && hangsOffWire( aNewType );
+    bool       toLocal = hangsOffWire( aLabel.Type() ) && aNewType == SCH_LABEL_T;
+
+    if( !toHanging && !toLocal )
+        return spin;
+
+    VECTOR2I textDir;
+
+    switch( spin )
+    {
+    case SPIN_STYLE::LEFT:   textDir = VECTOR2I( -1, 0 ); break;
+    case SPIN_STYLE::UP:     textDir = VECTOR2I( 0, -1 ); break;
+    case SPIN_STYLE::RIGHT:  textDir = VECTOR2I( 1, 0 );  break;
+    case SPIN_STYLE::BOTTOM: textDir = VECTOR2I( 0, 1 );  break;
+    }
+
+    // How far a straight run of wires or buses, possibly split by junctions, extends from the label
+    auto wireLength =
+            [&]( const VECTOR2I& aDir )
+            {
+                VECTOR2I end = aLabel.GetPosition();
+                bool     extended = true;
+
+                while( extended )
+                {
+                    extended = false;
+
+                    for( SCH_ITEM* item : Items().Overlapping( SCH_LINE_T, end ) )
+                    {
+                        SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+                        if( !line->IsWire() && !line->IsBus() )
+                            continue;
+
+                        VECTOR2I a = line->GetStartPoint() - end;
+                        VECTOR2I b = line->GetEndPoint() - end;
+
+                        if( a.Dot( aDir ) > b.Dot( aDir ) )
+                            std::swap( a, b );
+
+                        if( a.Cross( aDir ) == 0 && b.Cross( aDir ) == 0 && a.Dot( aDir ) <= 0 && b.Dot( aDir ) > 0 )
+                        {
+                            end += b;
+                            extended = true;
+                            break;
+                        }
+                    }
+                }
+
+                return ( end - aLabel.GetPosition() ).EuclideanNorm();
+            };
+
+    double alongText = wireLength( textDir );
+    double behindText = wireLength( -textDir );
+    bool   reverse;
+
+    if( toHanging )
+        reverse = alongText > 0 && behindText == 0;
+    else
+        reverse = alongText == 0 && behindText >= aLabel.GetTextBox( nullptr ).GetWidth();
+
+    return reverse ? spin.MirrorX().MirrorY() : spin;
 }
 
 
@@ -2019,7 +2094,7 @@ bool SCH_SCREEN::InProjectPath() const
 }
 
 
-std::set<wxString> SCH_SCREEN::GetVariantNames() const
+std::set<wxString> SCH_SCREEN::GetVariantNames( const SCHEMATIC* aOwner ) const
 {
     std::set<wxString> variantNames;
 
@@ -2033,6 +2108,9 @@ std::set<wxString> SCH_SCREEN::GetVariantNames() const
 
         for( const SCH_SYMBOL_INSTANCE& instance : symbolInstances )
         {
+            if( aOwner && aOwner->IsForeignInstance( instance.m_Path, instance.m_ProjectName ) )
+                continue;
+
             for( const auto& [name, variant] : instance.m_Variants )
                 variantNames.emplace( name );
         }
@@ -2048,6 +2126,9 @@ std::set<wxString> SCH_SCREEN::GetVariantNames() const
 
         for( const SCH_SHEET_INSTANCE& instance : sheetInstances )
         {
+            if( aOwner && aOwner->IsForeignInstance( instance.m_Path, instance.m_ProjectName ) )
+                continue;
+
             for( const auto& [name, variant] : instance.m_Variants )
                 variantNames.emplace( name );
         }
@@ -2059,6 +2140,9 @@ std::set<wxString> SCH_SCREEN::GetVariantNames() const
 
         for( const SCH_RULE_AREA_INSTANCE& instance : ruleArea->GetInstances() )
         {
+            if( aOwner && aOwner->IsForeignInstance( instance.m_Path, instance.m_ProjectName ) )
+                continue;
+
             for( const auto& [name, variant] : instance.m_Variants )
                 variantNames.emplace( name );
         }
@@ -2293,6 +2377,29 @@ SCH_SCREEN* SCH_SCREENS::GetNext()
 }
 
 
+wxString SCH_SCREENS::FindFileWrittenTwice() const
+{
+    for( size_t i = 0; i < m_screens.size(); i++ )
+    {
+        const wxString& fileName = m_screens[i]->GetFileName();
+
+        if( fileName.IsEmpty() )
+            continue;
+
+        for( size_t j = i + 1; j < m_screens.size(); j++ )
+        {
+            if( !m_screens[i]->IsContentModified() && !m_screens[j]->IsContentModified() )
+                continue;
+
+            if( !m_screens[j]->GetFileName().IsEmpty() && wxFileName( fileName ).SameAs( m_screens[j]->GetFileName() ) )
+                return fileName;
+        }
+    }
+
+    return wxEmptyString;
+}
+
+
 SCH_SCREEN* SCH_SCREENS::GetScreen( unsigned int aIndex ) const
 {
     if( aIndex < m_screens.size() )
@@ -2495,6 +2602,9 @@ void SCH_SCREENS::DeleteAllMarkers( enum MARKER_BASE::MARKER_T aMarkerType,
                                     bool aIncludeExclusions )
 {
     DeleteMarkers( aMarkerType, ERCE_UNSPECIFIED, aIncludeExclusions );
+
+    if( aMarkerType == MARKER_BASE::MARKER_ERC && GetFirst() && GetFirst()->Schematic() )
+        GetFirst()->Schematic()->SetErcState( RC_RUN_STATE::NOT_RUN );
 }
 
 
@@ -2723,13 +2833,13 @@ bool SCH_SCREENS::HasSymbolFieldNamesWithWhiteSpace() const
 }
 
 
-std::set<wxString> SCH_SCREENS::GetVariantNames() const
+std::set<wxString> SCH_SCREENS::GetVariantNames( const SCHEMATIC* aOwner ) const
 {
     std::set<wxString> variantNames;
 
     for( const SCH_SCREEN* screen : m_screens )
     {
-        for( const wxString& variantName : screen->GetVariantNames() )
+        for( const wxString& variantName : screen->GetVariantNames( aOwner ) )
             variantNames.emplace( variantName );
     }
 

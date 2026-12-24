@@ -49,6 +49,7 @@ set( KIAPI_PROTO_SRCS
 
     schematic/schematic_types.proto
     schematic/schematic_commands.proto
+    schematic/schematic_editing.proto
     schematic/schematic_jobs.proto
     schematic/schematic_rules.proto
     schematic/schematic_tasks.proto

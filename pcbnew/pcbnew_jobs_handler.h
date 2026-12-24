@@ -21,12 +21,17 @@
 #ifndef PCBNEW_JOBS_HANDLER_H
 #define PCBNEW_JOBS_HANDLER_H
 
+#include <memory>
+
 #include <jobs/job_dispatcher.h>
 #include <pcb_plot_params.h>
 #include <diff_merge/diff_doc_kind.h>
+#include <optional>
+#include <title_block.h>
 
 class KIWAY;
 class BOARD;
+class PCB_CONTEXT;
 class DS_PROXY_VIEW_ITEM;
 class FOOTPRINT;
 class JOB_EXPORT_PCB_GERBER;
@@ -92,6 +97,9 @@ public:
                         const wxString& aLabelA, const wxString& aLabelB, wxWindow* aParent,
                         REPORTER* aReporter );
 
+    /// The title block jobs of the open project resolve their text variables with
+    std::optional<TITLE_BLOCK> GetProjectTitleBlock( REPORTER* aReporter );
+
     /// Diff two boards for a window outside the kiface, drawing the first on aBefore and the
     /// second on aAfter. The result keeps both loaded while the canvases show them.
     KICAD_DIFF::DIFF_CANVAS_CONTEXT* AttachDiffCanvases( KICAD_DIFF::DOC_KIND aKind, const wxString& aFileA,
@@ -113,8 +121,19 @@ public:
      */
     void ClearCachedBoard();
 
+    /**
+     * Name the board that is open without an editor window.  Jobs on its file then work on the board
+     * as it stands, unsaved edits included.  Not kept alive by this.
+     */
+    void SetOpenBoard( const std::shared_ptr<PCB_CONTEXT>& aContext ) { m_openBoard = aContext; }
+
 private:
+    /// @return the board open in the editor or without a window, else the one read from \a aPath
     BOARD* getBoard( const wxString& aPath = wxEmptyString );
+
+    /// @return the context of the board open without a window, if \a aPath is empty or its file
+    std::shared_ptr<PCB_CONTEXT> openBoard( const wxString& aPath ) const;
+
     bool fillAllZones( TOOL_MANAGER* aToolManager );
     bool refillFabZones( const JOB_EXPORT_PCB_FAB& aJob, BOARD* aBoard );
     LSEQ convertLayerArg( wxString& aLayerString, BOARD* aBoard ) const;
@@ -139,6 +158,7 @@ private:
 
     std::unique_ptr<BOARD> m_cliBoard;
     std::unique_ptr<TOOL_MANAGER> m_toolManager;
+    std::weak_ptr<PCB_CONTEXT> m_openBoard;
 };
 
 #endif

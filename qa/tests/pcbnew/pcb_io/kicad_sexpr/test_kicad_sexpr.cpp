@@ -768,6 +768,44 @@ BOOST_AUTO_TEST_CASE( FootprintSave_OmitsNetsOnAllBoardConnectedItems )
 
 
 /**
+ * Custom pad primitives given a board net must lose it in ClearAllNets(), as exploding the pad in
+ * the footprint editor turns them into footprint shapes that can outlive the board.
+ * https://gitlab.com/kicad/code/kicad/-/issues/24513
+ */
+BOOST_AUTO_TEST_CASE( ClearAllNets_CustomPadPrimitives )
+{
+    BOARD         board;
+    NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "TestNet" ), 1 );
+    board.Add( net );
+
+    FOOTPRINT* fp = new FOOTPRINT( &board );
+    board.Add( fp );
+
+    PAD* pad = new PAD( fp );
+    pad->SetLayerSet( PAD::SMDMask() );
+    pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CUSTOM );
+    pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( pcbIUScale.mmToIU( 1 ), pcbIUScale.mmToIU( 1 ) ) );
+    fp->Add( pad );
+
+    PCB_SHAPE* primitive = new PCB_SHAPE( nullptr, SHAPE_T::SEGMENT );
+    primitive->SetLayer( F_Cu );
+    primitive->SetEnd( VECTOR2I( pcbIUScale.mmToIU( 2 ), 0 ) );
+    primitive->SetNet( net );
+    pad->AddPrimitive( PADSTACK::ALL_LAYERS, primitive );
+
+    fp->ClearAllNets();
+
+    std::vector<PCB_SHAPE*> exploded = pad->Explode( ARC_HIGH_DEF );
+
+    BOOST_REQUIRE_EQUAL( exploded.size(), 1 );
+    BOOST_CHECK_EQUAL( exploded[0]->GetNet(), NETINFO_LIST::OrphanedItem() );
+
+    for( PCB_SHAPE* shape : exploded )
+        delete shape;
+}
+
+
+/**
  * Verify that a copper-thieving zone round-trips through the kicad_sexpr writer
  * and parser, preserving every THIEVING_SETTINGS field plus the netless invariant.
  *
@@ -1341,6 +1379,85 @@ BOOST_AUTO_TEST_CASE( Issue25820_PadRepeatedNetAssignment )
     // The last field wins, and it names the same net as the pad that declares it alone
     BOOST_CHECK_EQUAL( first->GetNetname(), wxS( "new" ) );
     BOOST_CHECK_EQUAL( first->GetNetCode(), second->GetNetCode() );
+}
+
+
+/**
+ * An explicit "no" for an unused-layer flag must undo an earlier "yes" for the same flag, and must
+ * not do anything else. All flags are stored in one enum. The via parser ignored every "no", and the
+ * pad parser took (keep_end_layers no) for an order to remove all unused layers.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25793
+ */
+BOOST_AUTO_TEST_CASE( Issue25793_ExplicitFalseResetsUnusedLayerFlags )
+{
+    struct TEST_CASE
+    {
+        wxString               m_flags;
+        UNCONNECTED_LAYER_MODE m_expected;
+        bool                   m_viaOnly;    // start_end_only does not exist for pads
+    };
+
+    const std::vector<TEST_CASE> cases = {
+        { "", UNCONNECTED_LAYER_MODE::KEEP_ALL, false },
+        { "(remove_unused_layers yes) (remove_unused_layers no)", UNCONNECTED_LAYER_MODE::KEEP_ALL, false },
+        { "(remove_unused_layers yes) (keep_end_layers yes) (remove_unused_layers no)",
+          UNCONNECTED_LAYER_MODE::KEEP_ALL, false },
+        { "(remove_unused_layers yes) (keep_end_layers yes) (keep_end_layers no)",
+          UNCONNECTED_LAYER_MODE::REMOVE_ALL, false },
+        { "(remove_unused_layers no) (keep_end_layers no)", UNCONNECTED_LAYER_MODE::KEEP_ALL, false },
+        { "(keep_end_layers no)", UNCONNECTED_LAYER_MODE::KEEP_ALL, false },
+        { "(remove_unused_layers yes) (keep_end_layers no)", UNCONNECTED_LAYER_MODE::REMOVE_ALL, false },
+        { "(remove_unused_layers) (keep_end_layers)", UNCONNECTED_LAYER_MODE::REMOVE_EXCEPT_START_AND_END, false },
+        { "(start_end_only yes) (start_end_only no)", UNCONNECTED_LAYER_MODE::KEEP_ALL, true },
+        { "(remove_unused_layers yes) (keep_end_layers yes) (start_end_only no)",
+          UNCONNECTED_LAYER_MODE::REMOVE_EXCEPT_START_AND_END, true },
+        { "(start_end_only yes) (remove_unused_layers no) (keep_end_layers no)",
+          UNCONNECTED_LAYER_MODE::START_END_ONLY, true }
+    };
+
+    for( const TEST_CASE& testCase : cases )
+    {
+        BOOST_TEST_CONTEXT( "Flags: " << testCase.m_flags )
+        {
+            const wxString padFlags = testCase.m_viaOnly ? wxString() : testCase.m_flags;
+            const wxString input = R"((kicad_pcb (version 20241229) (generator "pcbnew")
+                (general (thickness 1.6))
+                (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+                (setup (pad_to_mask_clearance 0))
+                (footprint "flags-test" (layer "F.Cu") (at 20 20)
+                    (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers "*.Cu") )"
+                    + padFlags + R"())
+                (via (at 10 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") )"
+                    + testCase.m_flags + "))";
+
+            std::unique_ptr<BOARD_ITEM> item( kicadPlugin.Parse( input ) );
+            BOARD*                      board = dynamic_cast<BOARD*>( item.get() );
+
+            BOOST_REQUIRE( board );
+            BOOST_REQUIRE_EQUAL( board->Tracks().size(), 1u );
+            BOOST_REQUIRE_EQUAL( board->Footprints().size(), 1u );
+
+            PCB_VIA* via = dynamic_cast<PCB_VIA*>( board->Tracks().front() );
+            PAD*     pad = board->Footprints().front()->FindPadByNumber( wxS( "1" ) );
+
+            BOOST_REQUIRE( via );
+            BOOST_REQUIRE( pad );
+
+            BOOST_TEST_CONTEXT( "Via" )
+            {
+                CHECK_ENUM_CLASS_EQUAL( via->Padstack().UnconnectedLayerMode(), testCase.m_expected );
+            }
+
+            if( !testCase.m_viaOnly )
+            {
+                BOOST_TEST_CONTEXT( "Pad" )
+                {
+                    CHECK_ENUM_CLASS_EQUAL( pad->GetUnconnectedLayerMode(), testCase.m_expected );
+                }
+            }
+        }
+    }
 }
 
 

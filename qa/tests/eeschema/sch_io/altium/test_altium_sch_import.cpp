@@ -42,6 +42,7 @@
 #include <settings/settings_manager.h>
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <vector>
@@ -698,6 +699,94 @@ BOOST_AUTO_TEST_CASE( ReusedImporterLeavesPreviousRootAlone )
 
     m_schematic.Reset();
     second.Reset();
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26132
+// Symbols and sheets take their uuids from the Altium unique ids, as the board's footprint paths do
+// (Issue26132_FootprintPathsFollowSchematic in the board importer's tests)
+BOOST_AUTO_TEST_CASE( Issue26132_SymbolPathsFollowAltiumIds )
+{
+    auto symbolPaths = [&]()
+    {
+        std::set<wxString> paths;
+
+        for( const SCH_SHEET_PATH& sheetPath : m_schematic.Hierarchy() )
+        {
+            for( SCH_ITEM* item : sheetPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+                paths.insert( sheetPath.PathAsString() + item->m_Uuid.AsString() );
+        }
+
+        return paths;
+    };
+
+    auto id = []( const wxString& aUniqueId )
+    {
+        return wxT( "/" ) + AltiumUniqueIdToKiid( aUniqueId ).AsString();
+    };
+
+    {
+        SCH_IO_ALTIUM plugin;
+        plugin.SetReporter( &NULL_REPORTER::GetInstance() );
+
+        std::map<std::string, UTF8> properties;
+        properties.emplace( "project_file", UTF8( eDPAdapterDataFile( wxT( "eDP_adapter_dvt1.PrjPcb" ) ) ) );
+        properties.emplace( "sch0", UTF8( eDPAdapterDataFile( wxT( "it6251_core.SchDoc" ) ) ) );
+        properties.emplace( "sch1", UTF8( eDPAdapterDataFile( wxT( "power.SchDoc" ) ) ) );
+
+        BOOST_REQUIRE( plugin.LoadSchematicFile( wxEmptyString, &m_schematic, nullptr, &properties ) );
+        m_schematic.RefreshHierarchy();
+
+        // C13P in power.SchDoc and U10C in it6251_core.SchDoc
+        BOOST_CHECK( symbolPaths().contains( id( wxT( "RKDRJMCU" ) ) ) );
+        BOOST_CHECK( symbolPaths().contains( id( wxT( "GRKVCHXY" ) ) ) );
+    }
+
+    m_schematic.Reset();
+
+    SCH_IO_ALTIUM plugin;
+    plugin.SetReporter( &NULL_REPORTER::GetInstance() );
+
+    std::map<std::string, UTF8> properties;
+    properties.emplace( "project_file", UTF8( issue24861DataFile( wxT( "Repeated_Schematic.PrjPcb" ) ) ) );
+    properties.emplace( "sch0", UTF8( issue24861DataFile( wxT( "Repeated_Schematic.SchDoc" ) ) ) );
+    properties.emplace( "sch1", UTF8( issue24861DataFile( wxT( "Channel.SchDoc" ) ) ) );
+
+    BOOST_REQUIRE( plugin.LoadSchematicFile( wxEmptyString, &m_schematic, nullptr, &properties ) );
+    m_schematic.RefreshHierarchy();
+
+    for( const wxString& sheetId : { wxT( "UHSCBQFU" ), wxT( "RFGNRNPF" ), wxT( "AUGXWFRH" ) } )
+        BOOST_CHECK( symbolPaths().contains( id( sheetId ) + id( wxT( "STJEYYZL" ) ) ) );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26132
+// Appending a file the schematic already holds repeats its unique ids, but uuids must stay unique
+BOOST_AUTO_TEST_CASE( Issue26132_RepeatedAltiumIdsGiveDistinctUuids )
+{
+    SCH_IO_ALTIUM  plugin;
+    const wxString file = issue24861DataFile( wxT( "Channel.SchDoc" ) );
+    plugin.SetReporter( &NULL_REPORTER::GetInstance() );
+
+    BOOST_REQUIRE( plugin.LoadSchematicFile( file, &m_schematic ) );
+
+    std::unique_ptr<SCH_SHEET> appended = std::make_unique<SCH_SHEET>( &m_schematic );
+    BOOST_REQUIRE( plugin.LoadSchematicFile( file, &m_schematic, appended.get() ) );
+
+    std::set<KIID> uuids;
+    size_t         count = 0;
+
+    for( SCH_SCREEN* screen : { m_schematic.GetTopLevelSheets().front()->GetScreen(), appended->GetScreen() } )
+    {
+        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            uuids.insert( item->m_Uuid );
+            count++;
+        }
+    }
+
+    BOOST_CHECK_GT( count, 2 );
+    BOOST_CHECK_EQUAL( uuids.size(), count );
 }
 
 

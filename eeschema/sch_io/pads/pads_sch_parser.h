@@ -152,6 +152,10 @@ struct SYMBOL_PIN
     bool        inverted = false;
     bool        clock = false;
 
+    // Where the pin decal draws its line from the connection point, before rotation and side
+    POINT       direction{ 1.0, 0.0 };
+
+    // Mirroring of the pin decal after its rotation: bit 0 flips X, bit 1 flips Y
     int         side = 0;
 
     // T line groups place the pin number (pn) and the pin label (pl); sizes come from the decal header
@@ -229,6 +233,7 @@ struct SYMBOL_DEF
 {
     std::string                 name;
     std::string                 timestamp;
+    int                         sheet_number = 0; ///< each sheet carries its own copy of a decal
     int                         gate_count = 1;
     int                         current_gate = 1;
     std::vector<SYMBOL_PIN>     pins;
@@ -529,6 +534,12 @@ public:
 
     const std::vector<SYMBOL_DEF>& GetSymbolDefs() const { return m_symbolDefs; }
     const SYMBOL_DEF* GetSymbolDef( const std::string& aName ) const;
+
+    /**
+     * Return the decals a sheet draws with, one per name. Sheets may define different decals under
+     * one name; the sheet's own definition wins over that of any other sheet.
+     */
+    std::vector<SYMBOL_DEF> GetSymbolDefsForSheet( int aSheetNumber ) const;
 
     const std::vector<PART_PLACEMENT>& GetPartPlacements() const { return m_partPlacements; }
     const PART_PLACEMENT* GetPartPlacement( const std::string& aReference ) const;

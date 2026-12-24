@@ -256,6 +256,14 @@ public:
 
     void HandleRemoteNetHighlight( const wxString& aNetName );
 
+    /// The first of the nets that the schematic has
+    std::vector<wxString> FindNetsToHighlight( const std::vector<wxString>& aNetNames ) override;
+
+    void HighlightNets( const std::vector<wxString>& aNetNames ) override
+    {
+        HandleRemoteNetHighlight( aNetNames.empty() ? wxString() : aNetNames.front() );
+    }
+
     void KiwayMailIn( KIWAY_MAIL_EVENT& aEvent ) override;
 
     /**
@@ -850,6 +858,16 @@ public:
     void RollbackSchematicFromUndo();
 
     /**
+     * Check that no client of the API is in the middle of a commit, and tell the user if one is.
+     *
+     * @see API_HANDLER_EDITOR::ReadyForUndo().
+     */
+    bool ReadyForUndo();
+
+    /// @see API_HANDLER_EDITOR::ReadyToEdit().
+    bool ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped );
+
+    /**
      * Create a library \a aFileName that contains all symbols used in the current schematic.
      *
      * @param aFileName The full path and file name of the archive library.
@@ -1146,7 +1164,7 @@ private:
     void broadcastSchematicChanged();
 
     /**
-     * Make the symbol fields table let go of the schematic before it is freed.
+     * Make the symbol fields table and open commits of the API let go of the schematic before it is freed.
      *
      * The table is destroyed with any unsaved edits, as on a project change.
      */

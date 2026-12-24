@@ -1,0 +1,27 @@
+{
+  "jobs": [
+    {
+      "description": "",
+      "id": "0b0f4a5c-3a56-4b2c-8f7e-25861a000001",
+      "settings": {
+        "format": "svg",
+        "plot_drawing_sheet": false,
+        "show_hop_over": false
+      },
+      "type": "sch_export_plot_svg"
+    }
+  ],
+  "meta": {
+    "version": 1
+  },
+  "outputs": [
+    {
+      "description": "",
+      "id": "0b0f4a5c-3a56-4b2c-8f7e-25861a000002",
+      "settings": {
+        "output_path": "out/"
+      },
+      "type": "folder"
+    }
+  ]
+}

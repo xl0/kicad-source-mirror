@@ -359,10 +359,6 @@ std::vector<nlohmann::json> EASYEDAPRO::ParseJsonLines( wxInputStream&  aInput, 
                 nlohmann::json js = nlohmann::json::parse( line );
                 lines.emplace_back( js );
             }
-            else
-            {
-                lines.emplace_back( nlohmann::json() );
-            }
         }
         catch( nlohmann::json::exception& e )
         {

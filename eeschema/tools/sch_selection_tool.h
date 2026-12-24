@@ -127,6 +127,23 @@ public:
                                      bool aPromoteGroups = false );
 
     /**
+     * RequestSelection() and ReadyToEdit(), for a tool that will change the items.
+     */
+    SCH_SELECTION& RequestSelectionToEdit( const std::vector<KICAD_T>& aScanTypes = { SCH_LOCATE_ANY_T },
+                                           bool aPromoteCellSelections = false,
+                                           bool aPromoteGroups = false );
+
+    /**
+     * Take back what open commits of the API have done to the selected items, before a tool takes hold of them.
+     *
+     * An item that is gone with that leaves the selection, which may be empty then.
+     *
+     * @param aDrag if the items will take along those that are connected to them.
+     * @see API_HANDLER_EDITOR::ReadyToEdit().
+     */
+    void ReadyToEdit( bool aDrag );
+
+    /**
      * In general we don't want to select both a parent and any of it's children.  This includes
      * both symbols and their items, and groups and their members.
      */

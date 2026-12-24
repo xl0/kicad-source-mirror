@@ -129,4 +129,26 @@ BOOST_AUTO_TEST_CASE( SetAttributeClearsAllDrilling )
     BOOST_CHECK_EQUAL( pad->Padstack().FrontPostMachining().size, 0 );
 }
 
+
+// Related to https://gitlab.com/kicad/code/kicad/-/issues/26035: copying the settings of a pad includes
+// its thermal spoke angles, and an angle which is not set stays that way.
+BOOST_AUTO_TEST_CASE( ImportSettingsCopiesThermalSpokeAngle )
+{
+    BOARD     board;
+    FOOTPRINT footprint( &board );
+    PAD       master( &footprint );
+    PAD       pad( &footprint );
+
+    master.SetPadstackMode( PADSTACK::MODE::FRONT_INNER_BACK );
+    master.SetThermalSpokeAngle( F_Cu, EDA_ANGLE( 30.0, DEGREES_T ) );
+    master.SetThermalSpokeAngle( B_Cu, EDA_ANGLE( 60.0, DEGREES_T ) );
+    master.Padstack().CopperLayer( PADSTACK::INNER_LAYERS ).thermal_spoke_angle.reset();
+
+    pad.ImportSettingsFrom( master );
+
+    BOOST_CHECK_EQUAL( pad.GetThermalSpokeAngle( F_Cu ).AsDegrees(), 30.0 );
+    BOOST_CHECK_EQUAL( pad.GetThermalSpokeAngle( B_Cu ).AsDegrees(), 60.0 );
+    BOOST_CHECK( !pad.Padstack().CopperLayer( PADSTACK::INNER_LAYERS ).thermal_spoke_angle );
+}
+
 BOOST_AUTO_TEST_SUITE_END()

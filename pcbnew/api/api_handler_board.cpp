@@ -36,6 +36,7 @@
 #include <pcb_base_edit_frame.h>
 #include <pcb_field.h>
 #include <pcb_group.h>
+#include <generators/pcb_tuning_pattern.h>
 #include <tools/generator_tool.h>
 #include <pcb_track.h>
 #include <board_tables/generated_table_refresh.h>
@@ -131,13 +132,13 @@ BOARD_ITEM_CONTAINER* API_HANDLER_BOARD::getDefaultContainer()
 
 
 void API_HANDLER_BOARD::pushCurrentCommit( const std::string& aClientName,
-                                            const wxString& aMessage )
+                                            const wxString& aMessage, int aCommitFlags )
 {
     // A request whose every item was refused leaves an empty commit, which must not dirty the board
     auto       it = m_commits.find( aClientName );
     const bool changed = it != m_commits.end() && !it->second.second->Empty();
 
-    API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage );
+    API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
 
     if( changed )
         onModified();
@@ -173,11 +174,50 @@ static bool isStagedAdd( BOARD_COMMIT* aCommit, BOARD_ITEM* aItem )
 }
 
 
+static bool isStagedRemoval( BOARD_COMMIT* aCommit, BOARD_ITEM* aItem )
+{
+    return ( aCommit->GetStatus( aItem ) & CHT_TYPE ) == CHT_REMOVE;
+}
+
+
+/// Stages a change of the members of aItem's group.
+/// @return the group; nullptr if there is none or the commit deletes it
+static PCB_GROUP* modifyParentGroup( BOARD_COMMIT* aCommit, BOARD_ITEM* aItem )
+{
+    PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( aItem->GetParentGroup() );
+
+    if( !group || isStagedRemoval( aCommit, group ) )
+        return nullptr;
+
+    aCommit->Modify( group );
+    return group;
+}
+
+
+/// @return true if aItem is a tuning pattern whose tracks aCommit has yet to put on the board.  The router works on
+///         what is there: it can neither replace nor remove them, and would lay others over them.
+static bool isStagedPattern( BOARD_COMMIT* aCommit, BOARD_ITEM* aItem )
+{
+    PCB_TUNING_PATTERN* pattern = dynamic_cast<PCB_TUNING_PATTERN*>( aItem );
+
+    if( !pattern )
+        return false;
+
+    for( BOARD_ITEM* member : pattern->GetBoardItems() )
+    {
+        if( isStagedAdd( aCommit, member ) )
+            return true;
+    }
+
+    return false;
+}
+
+
 std::optional<BOARD_ITEM*> API_HANDLER_BOARD::getItemById( const KIID& aId, BOARD_COMMIT* aCommit ) const
 {
     std::optional<BOARD_ITEM*> item = getItemById( aId );
 
-    if( !item || ( aCommit->GetStatus( *item ) & CHT_TYPE ) != CHT_REMOVE )
+    if( !item || !isStagedRemoval( aCommit, *item ) )
         return item;
 
     BOARD_ITEM* replaced = ( *item )->GetParentFootprint() ? ( *item )->GetParentFootprint() : *item;
@@ -273,7 +313,7 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
                                               const std::string& aClientName )
 {
     BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aClientName ) );
-    std::vector<BOARD_ITEM*> validatedItems;
+    std::vector<KIID> validatedItems;   // no pointers: restoring a footprint frees the children it has
 
     for( std::pair<const KIID, ItemDeletionStatus> pair : aItemsToDelete )
     {
@@ -294,15 +334,13 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
                 continue;
             }
 
-            // Its footprint was replaced in this commit, and may be freed by a further update: an entry for
-            // the child would then point at nothing.  The client can leave it out of the footprint instead.
-            if( item->GetParentFootprint() && isStagedAdd( commit, item ) )
+            if( isStagedPattern( commit, item ) )
             {
                 aItemsToDelete[pair.first] = ItemDeletionStatus::IDS_IMMUTABLE;
                 continue;
             }
 
-            validatedItems.push_back( item );
+            validatedItems.push_back( pair.first );
             aItemsToDelete[pair.first] = ItemDeletionStatus::IDS_OK;
         }
 
@@ -310,8 +348,14 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
         // to add it in the future (and return IDS_IMMUTABLE)
     }
 
-    for( BOARD_ITEM* item : validatedItems )
+    for( const KIID& id : validatedItems )
     {
+        BOARD_ITEM* item = getItemById( id, commit ).value_or( nullptr );
+
+        // A child goes with its footprint
+        if( !item || isStagedRemoval( commit, item ) )
+            continue;
+
         if( item->Type() == PCB_TABLECELL_T )
         {
             // Cells are owned by their table; the commit removal path doesn't handle them.
@@ -319,23 +363,42 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
             commit->Modify( item );
             static_cast<PCB_TABLECELL*>( item )->SetText( wxEmptyString );
         }
-        else if( item->Type() == PCB_GENERATOR_T )
+        else if( item->GetParentFootprint() && thisDocumentType() == types::DocumentType::DOCTYPE_PCB )
         {
-            TOOL_MANAGER* mgr = toolManager();
-
-            if( ensureGeneratorTool() )
-            {
-                mgr->RunSynchronousAction<PCB_GENERATOR*>( PCB_ACTIONS::genRemove, commit,
-                                                           static_cast<PCB_GENERATOR*>( item ) );
-            }
-            else
-            {
-                commit->Remove( item );
-            }
+            commit->RemoveFromFootprint( item );
         }
         else
         {
-            commit->RemoveOrDiscard( item );
+            // Out of its group now, not at the push: a later edit of the group must not meet it
+            if( PCB_GROUP* parentGroup = modifyParentGroup( commit, item ) )
+                parentGroup->RemoveItem( item );
+
+            if( item->Type() == PCB_GENERATOR_T && ensureGeneratorTool() )
+            {
+                PCB_GENERATOR*           generator = static_cast<PCB_GENERATOR*>( item );
+                std::vector<BOARD_ITEM*> made;
+
+                // An update of it in this commit goes first, with the vias that made
+                for( BOARD_ITEM* member : generator->GetBoardItems() )
+                {
+                    if( isStagedAdd( commit, member ) )
+                        made.push_back( member );
+                    else
+                        commit->RestoreItem( member );
+                }
+
+                commit->RestoreItem( generator );
+
+                for( BOARD_ITEM* member : made )
+                    commit->RemoveOrDiscard( member );
+
+                toolManager()->RunSynchronousAction<PCB_GENERATOR*>( PCB_ACTIONS::genRemove, commit, generator );
+            }
+            else
+            {
+                commit->RestoreItem( item );
+                commit->RemoveOrDiscard( item );
+            }
         }
     }
 
@@ -426,13 +489,14 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
 
     BOARD* board = this->board();
     BOARD_ITEM_CONTAINER* container = getDefaultContainer();
+    BOARD_COMMIT*         commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aClientName ) );
 
     if( containerResult->has_value() )
     {
         const KIID& containerId = **containerResult;
-        std::optional<BOARD_ITEM*> optItem = getItemById( containerId );
+        std::optional<BOARD_ITEM*> optItem = getItemById( containerId, commit );
 
-        if( optItem )
+        if( optItem && !isStagedRemoval( commit, *optItem ) )
         {
             container = dynamic_cast<BOARD_ITEM_CONTAINER*>( *optItem );
 
@@ -453,19 +517,27 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
         }
     }
 
-    BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aClientName ) );
-    int           commitCheckpoint = commit->Checkpoint();
+    // All are unpacked before any is staged: what a request staged cannot be taken back out of an open commit
+    // for sure, as staging may discard what the commit had before
+    struct UNPACKED_ITEM
+    {
+        ItemStatus                  status;     ///< Why there is no item
+        std::unique_ptr<FOOTPRINT>  scratch;
+        std::unique_ptr<BOARD_ITEM> item;
+    };
+
+    std::vector<UNPACKED_ITEM> unpackedItems;
 
     for( const google::protobuf::Any& anyItem : aItems )
     {
-        ItemStatus status;
+        UNPACKED_ITEM& unpackedItem = unpackedItems.emplace_back();
+        ItemStatus&    status = unpackedItem.status;
         std::optional<KICAD_T> type = TypeNameFromAny( anyItem );
 
         if( !type )
         {
             status.set_code( ItemStatusCode::ISC_INVALID_TYPE );
             status.set_error_message( fmt::format( "Could not decode a valid type from {}", anyItem.type_url() ) );
-            aItemHandler( status, anyItem );
             continue;
         }
 
@@ -477,7 +549,6 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
             {
                 status.set_code( ItemStatusCode::ISC_INVALID_TYPE );
                 status.set_error_message( "Failed to unpack dimension" );
-                aItemHandler( status, anyItem );
                 continue;
             }
 
@@ -492,7 +563,6 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
             {
                 status.set_code( ItemStatusCode::ISC_INVALID_TYPE );
                 status.set_error_message( "Failed to unpack shape" );
-                aItemHandler( status, anyItem );
                 continue;
             }
 
@@ -501,15 +571,14 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 status.set_code( ItemStatusCode::ISC_INVALID_DATA );
                 status.set_error_message( "pad_custom_shape_options are only valid on shapes inside a pad's "
                                           "padstack custom shapes" );
-                aItemHandler( status, anyItem );
                 continue;
             }
         }
 
         // An update names no container, and these cannot be made outside of a footprint: unpack them in a
         // scratch one to learn which item is meant, they are unpacked again under its real parent below.
-        // Declared before the item, which points at it until then.
-        std::unique_ptr<FOOTPRINT> scratch;
+        // The item points at it until then.
+        std::unique_ptr<FOOTPRINT>& scratch = unpackedItem.scratch;
 
         if( !aCreate && container->Type() != PCB_FOOTPRINT_T
             && ( *type == PCB_FIELD_T || *type == PCB_PAD_T || *type == PCB_3D_BODY_T ) )
@@ -526,24 +595,20 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
 
                         if( !generatorType )
                         {
-                            ItemStatus genStatus;
-                            genStatus.set_code( ItemStatusCode::ISC_INVALID_TYPE );
-                            genStatus.set_error_message( fmt::format( "could not decode a generator from {}",
-                                                                      anyItem.type_url() ) );
-                            aItemHandler( genStatus, anyItem );
-                            return HANDLER_RESULT<std::unique_ptr<BOARD_ITEM>>( std::unique_ptr<BOARD_ITEM>() );
+                            ApiResponseStatus genError;
+                            genError.set_error_message( fmt::format( "could not decode a generator from {}",
+                                                                     anyItem.type_url() ) );
+                            return tl::unexpected( genError );
                         }
 
                         std::unique_ptr<BOARD_ITEM> genItem = CreateGeneratorForType( *generatorType, container );
 
                         if( !genItem )
                         {
-                            ItemStatus genStatus;
-                            genStatus.set_code( ItemStatusCode::ISC_INVALID_TYPE );
-                            genStatus.set_error_message( fmt::format( "generator type {} is not registered",
-                                                                      generatorType->ToStdString() ) );
-                            aItemHandler( genStatus, anyItem );
-                            return HANDLER_RESULT<std::unique_ptr<BOARD_ITEM>>( std::unique_ptr<BOARD_ITEM>() );
+                            ApiResponseStatus genError;
+                            genError.set_error_message( fmt::format( "generator type {} is not registered",
+                                                                     generatorType->ToStdString() ) );
+                            return tl::unexpected( genError );
                         }
 
                         return HANDLER_RESULT<std::unique_ptr<BOARD_ITEM>>( std::move( genItem ) );
@@ -552,19 +617,15 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                     return createItemForType( *type, scratch ? scratch.get() : container );
                 }();
 
-        if( !creationResult || !creationResult.value() )
+        if( !creationResult )
         {
-            if( !creationResult )
-            {
-                status.set_code( ItemStatusCode::ISC_INVALID_TYPE );
-                status.set_error_message( creationResult.error().error_message() );
-                aItemHandler( status, anyItem );
-            }
-
+            status.set_code( ItemStatusCode::ISC_INVALID_TYPE );
+            status.set_error_message( creationResult.error().error_message() );
             continue;
         }
 
-        std::unique_ptr<BOARD_ITEM> item( std::move( *creationResult ) );
+        std::unique_ptr<BOARD_ITEM>& item = unpackedItem.item;
+        item = std::move( *creationResult );
 
         bool unpacked = false;
 
@@ -577,12 +638,23 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
 
         if( !unpacked )
         {
-            commit->RevertToCheckpoint( commitCheckpoint );
-
             e.set_status( ApiStatusCode::AS_BAD_REQUEST );
             e.set_error_message( fmt::format( "could not unpack {} from request",
                                               item->GetClass().ToStdString() ) );
             return tl::unexpected( e );
+        }
+    }
+
+    for( int ii = 0; ii < aItems.size(); ++ii )
+    {
+        const google::protobuf::Any& anyItem = aItems[ii];
+        std::unique_ptr<BOARD_ITEM>  item = std::move( unpackedItems[ii].item );
+        ItemStatus                   status;
+
+        if( !item )
+        {
+            aItemHandler( unpackedItems[ii].status, anyItem );
+            continue;
         }
 
         // The message's cells were written under its old metadata, so they must be regenerated to match the new.
@@ -609,6 +681,10 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
         }
 
         std::optional<BOARD_ITEM*> optItem = getItemById( item->m_Uuid, commit );
+
+        // Deleted earlier in this commit: staging a modification would cancel that
+        if( !aCreate && optItem && isStagedRemoval( commit, *optItem ) )
+            optItem.reset();
 
         if( aCreate && optItem )
         {
@@ -664,20 +740,49 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
 
         if( item->Type() == PCB_GROUP_T )
         {
-            PCB_GROUP* group = static_cast<PCB_GROUP*>( item.get() );
-            group->FinalizeGroupDeserialization();
+            // An update changes the group in place: its members, its own group and the undo list point at it
+            PCB_GROUP*             incoming = static_cast<PCB_GROUP*>( item.get() );
+            PCB_GROUP*             group = aCreate ? incoming : static_cast<PCB_GROUP*>( *optItem );
+            board::types::Group    proto;
+            std::vector<EDA_ITEM*> members;
 
-            // Members were looked up on the board: take the replacements of those updated in this commit
-            for( BOARD_ITEM* member : group->GetBoardItems() )
+            std::vector<std::string> leftOut;
+
+            anyItem.UnpackTo( &proto );
+
+            // As this commit has them: the replacements of those it updated, none it deletes
+            for( const types::KIID& memberId : proto.items() )
             {
-                std::optional<BOARD_ITEM*> current = getItemById( member->m_Uuid, commit );
+                KIID      kiid( memberId.value() );
+                EDA_ITEM* member = getItemById( kiid, commit ).value_or( nullptr );
 
-                if( current && *current != member )
-                {
-                    group->RemoveItem( member );
-                    group->AddItem( *current );
-                }
+                if( !member )
+                    member = commit->ResolveItem( kiid );
+
+                if( member && !isStagedRemoval( commit, static_cast<BOARD_ITEM*>( member ) ) )
+                    members.push_back( member );
+                else
+                    leftOut.push_back( memberId.value() );
             }
+
+            if( !checkGroupMembers( group, members, leftOut, status ) )
+            {
+                aItemHandler( status, anyItem );
+                continue;
+            }
+
+            if( !aCreate )
+            {
+                commit->Modify( group );
+                group->SetName( incoming->GetName() );
+                group->SetLocked( incoming->IsLocked() );
+                group->SetCustomProperties( incoming->GetCustomProperties() );
+
+                if( proto.has_lib_id() )
+                    group->SetDesignBlockLibId( incoming->GetDesignBlockLibId() );
+            }
+
+            group->ReplaceItems( members, *commit );
         }
 
         if( aCreate )
@@ -699,16 +804,42 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 table->AddCell( cell );
                 cell->Serialize( newItem );
             }
+            else if( container->Type() == PCB_FOOTPRINT_T && thisDocumentType() == types::DocumentType::DOCTYPE_PCB )
+            {
+                // On a board a commit knows whole footprints only: an addition to one is its modification
+                if( !isStagedAdd( commit, container ) )
+                    commit->Modify( container );
+
+                BOARD_ITEM* child = item.release();
+                container->Add( child );
+
+                if( KIGFX::VIEW* view = toolManager()->GetView(); view && !isStagedAdd( commit, container ) )
+                    view->Add( child );
+
+                SerializeApiItem( *child, newItem, aActiveCapabilities );
+            }
             else
             {
                 if( item->Type() == PCB_FOOTPRINT_T || BaseType( item->Type() ) == PCB_TABLE_T )
                 {
                     // Ensure children have unique identifiers; in case the API client created
                     // this new item by cloning an existing one and only changing the parent UUID.
+                    std::map<KIID, KIID> newIds;
+
                     item->RunOnChildren(
-                            []( BOARD_ITEM* aChild )
+                            [&]( BOARD_ITEM* aChild )
                             {
+                                KIID id = aChild->m_Uuid;
                                 aChild->ResetUuid();
+                                newIds[id] = aChild->m_Uuid;
+                            },
+                            RECURSE );
+
+                    // Constraints name their members by them
+                    item->RunOnChildren(
+                            [&]( BOARD_ITEM* aChild )
+                            {
+                                aChild->RemapKIIDs( newIds );
                             },
                             RECURSE );
                 }
@@ -733,15 +864,35 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
 
             if( boardItem->Type() == PCB_GENERATOR_T )
             {
-                commit->Modify( boardItem );
-                boardItem->Deserialize( anyItem );
-
-                static_cast<PCB_GROUP*>( boardItem )->FinalizeGroupDeserialization();
-
-                if( GENERATOR_TOOL* genTool = ensureGeneratorTool() )
-                    regenerateGenerators( genTool, commit, { static_cast<PCB_GENERATOR*>( boardItem ) }, {} );
-
                 boardItem->Serialize( newItem );
+
+                // Regenerating replaces its tracks: not for a generator that is sent back as it was read
+                if( newItem.value() != anyItem.value() )
+                {
+                    if( isStagedPattern( commit, boardItem ) )
+                    {
+                        status.set_code( ItemStatusCode::ISC_INVALID_DATA );
+                        status.set_error_message( "the open commit has changed this tuning pattern already: "
+                                                  "push it before changing the pattern again" );
+                        aItemHandler( status, anyItem );
+                        continue;
+                    }
+
+                    PCB_GENERATOR*                  generator = static_cast<PCB_GENERATOR*>( boardItem );
+                    std::unordered_set<BOARD_ITEM*> members = generator->GetBoardItems();
+
+                    commit->Modify( generator );
+                    generator->Deserialize( anyItem );
+
+                    // It replaces the members it had, also those that are not on the board yet
+                    for( BOARD_ITEM* member : members )
+                        generator->AddItem( member );
+
+                    if( GENERATOR_TOOL* genTool = ensureGeneratorTool() )
+                        regenerateGenerators( genTool, commit, { generator }, {} );
+
+                    generator->Serialize( newItem );
+                }
             }
 
             // A client cannot format generated cells, so the live cells hold the only formatting and a copy would
@@ -760,22 +911,28 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
             // doesn't currently know what to do with a footprint that has had its children
             // replaced with other children; which results in things like the view not having its
             // cached geometry for footprint children updated when you move a footprint around.
-            // And also, groups are special because they can contain any item type, so we
-            // can't use CopyFrom on them either.
-            else if( boardItem->Type() == PCB_FOOTPRINT_T  || boardItem->Type() == PCB_GROUP_T )
+            else if( boardItem->Type() == PCB_FOOTPRINT_T )
             {
-                // Save group membership before removal, since Remove() severs the relationship
-                PCB_GROUP* parentGroup = dynamic_cast<PCB_GROUP*>( boardItem->GetParentGroup() );
+                // The new footprint takes the place of the old one in its group now, not at the push: a
+                // later edit of the group must not meet both
+                PCB_GROUP* parentGroup = modifyParentGroup( commit, boardItem );
 
+                if( parentGroup )
+                    parentGroup->RemoveItem( boardItem );
+
+                commit->RestoreItem( boardItem );
                 commit->RemoveOrDiscard( boardItem );
                 SerializeApiItem( *item, newItem, aActiveCapabilities );
 
                 BOARD_ITEM* newBoardItem = item.release();
                 commit->Add( newBoardItem );
 
-                // Restore group membership for the newly added item
                 if( parentGroup )
                     parentGroup->AddItem( newBoardItem );
+            }
+            else if( boardItem->Type() == PCB_GROUP_T )
+            {
+                SerializeApiItem( *boardItem, newItem, aActiveCapabilities );   // changed above
             }
             else
             {
@@ -854,7 +1011,7 @@ HANDLER_RESULT<RunActionResponse> API_HANDLER_BOARD::handleRunAction(
     RunActionResponse response;
     MDW_SILENT_SAVE silent;
 
-    if( toolManager()->RunAction( aCtx.Request.action(), true ) )
+    if( toolManager()->RunAction( aCtx.Request.action() ) )
         response.set_status( RunActionStatus::RAS_OK );
     else
         response.set_status( RunActionStatus::RAS_INVALID );
@@ -1031,6 +1188,7 @@ HANDLER_RESULT<Empty> API_HANDLER_BOARD::handleFocusOnItems( const HANDLER_CONTE
         return tl::unexpected( MakeResponseStatus( AS_BAD_REQUEST, "no items were given to focus on" ) );
 
     std::optional<BOX2I>     bbox;
+    std::optional<BOX2I>     bodies;    // The same without the texts of footprints
     std::vector<std::string> missing;
 
     for( const types::KIID& idMsg : aCtx.Request.items() )
@@ -1043,10 +1201,21 @@ HANDLER_RESULT<Empty> API_HANDLER_BOARD::handleFocusOnItems( const HANDLER_CONTE
             continue;
         }
 
+        const BOX2I itemBox = ( *item )->GetBoundingBox();
+        const BOX2I body = ( *item )->Type() == PCB_FOOTPRINT_T
+                                   ? static_cast<FOOTPRINT*>( *item )->GetBoundingBox( false )
+                                   : itemBox;
+
         if( bbox )
-            bbox->Merge( ( *item )->GetBoundingBox() );
+        {
+            bbox->Merge( itemBox );
+            bodies->Merge( body );
+        }
         else
-            bbox = ( *item )->GetBoundingBox();
+        {
+            bbox = itemBox;
+            bodies = body;
+        }
     }
 
     if( !missing.empty() )
@@ -1055,6 +1224,8 @@ HANDLER_RESULT<Empty> API_HANDLER_BOARD::handleFocusOnItems( const HANDLER_CONTE
                 MakeResponseStatus( AS_BAD_REQUEST, fmt::format( "the items {} are not in the requested document",
                                                                  fmt::join( missing, ", " ) ) ) );
     }
+
+    bbox = CenterBoxOn( *bbox, bodies->Centre() );
 
     if( aCtx.Request.has_margin() )
         bbox->Inflate( UnpackDistance( aCtx.Request.margin() ) );
@@ -1488,7 +1659,7 @@ HANDLER_RESULT<FlipItemsResponse> API_HANDLER_BOARD::handleFlipItems( const HAND
 
         std::optional<BOARD_ITEM*> optItem = getItemById( id, commit );
 
-        if( !optItem )
+        if( !optItem || isStagedRemoval( commit, *optItem ) )
         {
             result->mutable_status()->set_code( ItemStatusCode::ISC_NONEXISTENT );
             result->mutable_status()->set_error_message( fmt::format( "an item with UUID {} does not exist",
@@ -1558,7 +1729,8 @@ HANDLER_RESULT<FlipItemsResponse> API_HANDLER_BOARD::handleFlipItems( const HAND
             continue;
         }
 
-        if( !isStagedAdd( commit, boardItem ) )
+        // The members of a new group may be old; the commit itself leaves out what it added
+        if( boardItem->Type() == PCB_GROUP_T || !isStagedAdd( commit, boardItem ) )
             commit->Modify( boardItem, nullptr, RECURSE_MODE::RECURSE );
 
         boardItem->Flip( boardItem->GetPosition(), flipDirection );
@@ -1703,6 +1875,15 @@ HANDLER_RESULT<Empty> API_HANDLER_BOARD::handleSetVisibleLayers( const HANDLER_C
     editFrame->GetCanvas()->SyncLayersVisibility( board() );
     editFrame->Refresh();
     return Empty();
+}
+
+
+std::string API_HANDLER_BOARD::describeView( EditorViewResponse& aView )
+{
+    const PCB_LAYER_ID layer = static_cast<PCB_BASE_EDIT_FRAME*>( m_frame )->GetActiveLayer();
+
+    aView.set_active_layer( board()->GetLayerName( layer ).utf8_string() );
+    return fmt::format( "Active layer: {}\n", aView.active_layer() );
 }
 
 

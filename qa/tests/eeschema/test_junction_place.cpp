@@ -22,6 +22,7 @@
 #include <sch_line.h>
 #include <sch_junction.h>
 #include <sch_screen.h>
+#include <sch_bus_entry.h>
 #include <schematic.h>
 #include <tool/tool_manager.h>
 #include <sch_commit.h>
@@ -67,7 +68,7 @@ BOOST_AUTO_TEST_CASE( CrossingSegmentsKeepJunction )
     SCHEMATIC schematic( nullptr);
     schematic.CleanUp( &commit, &screen );
 
-    // The wires cross without being split at j1.
+    // The wires crossed without being split at j1.
     // Make sure it's still present
     BOOST_CHECK( screen.GetItem( VECTOR2I( 0, 0 ), 0, SCH_JUNCTION_T ) != nullptr );
 
@@ -94,6 +95,169 @@ BOOST_AUTO_TEST_CASE( CrossingSegmentsKeepJunction )
     // There should be four wires connected at the explicit junction j2, the two
     // original h1, v2 and the two new segments h2, v3 after break.
     BOOST_CHECK_EQUAL( screen.GetBusesAndWires( VECTOR2I( 20, 0 ), false ).size(), 4 );
+}
+
+/**
+ * A wire laid over split wires replaces them, but must be split at the same junctions again.
+ * See: https://gitlab.com/kicad/code/kicad/-/issues/25002
+ */
+BOOST_AUTO_TEST_CASE( JunctionsSplitOverlappingWire )
+{
+    SCH_SCREEN   screen;
+    TOOL_MANAGER mgr;
+    SCHEMATIC    schematic( nullptr );
+
+    auto addWire =
+            [&]( const VECTOR2I& aStart, const VECTOR2I& aEnd )
+            {
+                SCH_LINE* wire = new SCH_LINE( aStart, LAYER_WIRE );
+                wire->SetEndPoint( aEnd );
+                screen.Append( wire );
+                return wire;
+            };
+
+    auto checkWireEnds =
+            [&]( const std::multiset<int>& aExpected )
+            {
+                std::multiset<int> ends;
+
+                for( SCH_ITEM* item : screen.Items().OfType( SCH_LINE_T ) )
+                {
+                    SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+                    if( line->GetStartPoint().y == 0 && line->GetEndPoint().y == 0 )
+                    {
+                        ends.insert( line->GetStartPoint().x );
+                        ends.insert( line->GetEndPoint().x );
+                    }
+                }
+
+                BOOST_CHECK_EQUAL_COLLECTIONS( ends.begin(), ends.end(), aExpected.begin(), aExpected.end() );
+            };
+
+    // An unsplit wire with branches at x = 1000 and x = 2000
+    addWire( VECTOR2I( 0, 0 ), VECTOR2I( 3000, 0 ) );
+
+    for( int x : { 1000, 2000 } )
+    {
+        addWire( VECTOR2I( x, 0 ), VECTOR2I( x, 1000 ) );
+        screen.Append( new SCH_JUNCTION( VECTOR2I( x, 0 ) ) );
+    }
+
+    // Cleanup without an edit, e.g. after loading a file, must not modify the schematic
+    SCH_COMMIT noEdit( &mgr );
+    schematic.CleanUp( &noEdit, &screen );
+    BOOST_CHECK( noEdit.Empty() );
+    checkWireEnds( { 0, 3000 } );
+
+    SCH_COMMIT commit( &mgr );
+    commit.Added( addWire( VECTOR2I( 0, 0 ), VECTOR2I( 4000, 0 ) ), &screen );
+    schematic.CleanUp( &commit, &screen );
+    checkWireEnds( { 0, 1000, 1000, 2000, 2000, 4000 } );
+
+    // Now over wires that are split already
+    SCH_COMMIT commit1( &mgr );
+    commit1.Added( addWire( VECTOR2I( 0, 0 ), VECTOR2I( 4000, 0 ) ), &screen );
+    schematic.CleanUp( &commit1, &screen );
+    checkWireEnds( { 0, 1000, 1000, 2000, 2000, 4000 } );
+
+    // The result is stable
+    SCH_COMMIT commit2( &mgr );
+    schematic.CleanUp( &commit2, &screen );
+    BOOST_CHECK( commit2.Empty() );
+}
+
+/**
+ * Wires and buses are divided where a bus entry touches them, and joined again once it is gone.
+ * See: https://gitlab.com/kicad/code/kicad/-/issues/25373
+ */
+BOOST_AUTO_TEST_CASE( BusEntriesSplitLines )
+{
+    SCH_SCREEN   screen;
+    TOOL_MANAGER mgr;
+    SCHEMATIC    schematic( nullptr );
+
+    // Both entries run from the bus (y = 0) to the wire (y = 100)
+    SCH_LINE* bus = new SCH_LINE( VECTOR2I( -1000, 0 ), LAYER_BUS );
+    bus->SetEndPoint( VECTOR2I( 1000, 0 ) );
+    screen.Append( bus );
+
+    SCH_LINE* wire = new SCH_LINE( VECTOR2I( -1000, 100 ), LAYER_WIRE );
+    wire->SetEndPoint( VECTOR2I( 1000, 100 ) );
+    screen.Append( wire );
+
+    std::vector<SCH_BUS_WIRE_ENTRY*> entries;
+
+    for( int x : { 0, 500 } )
+    {
+        SCH_BUS_WIRE_ENTRY* entry = new SCH_BUS_WIRE_ENTRY( VECTOR2I( x, 0 ) );
+        entry->SetSize( VECTOR2I( 100, 100 ) );
+        screen.Append( entry );
+        entries.push_back( entry );
+    }
+
+    auto checkLines =
+            [&]( const std::set<int>& aBusEnds, const std::set<int>& aWireEnds )
+            {
+                std::map<int, std::multiset<int>> ends;
+                size_t                            count = 0;
+
+                for( SCH_ITEM* item : screen.Items().OfType( SCH_LINE_T ) )
+                {
+                    SCH_LINE* line = static_cast<SCH_LINE*>( item );
+                    ends[line->GetLayer()].insert( line->GetStartPoint().x );
+                    ends[line->GetLayer()].insert( line->GetEndPoint().x );
+                    count++;
+                }
+
+                BOOST_CHECK_EQUAL( count, aBusEnds.size() + aWireEnds.size() - 2 );
+
+                for( const auto& [layer, expected] : { std::pair( LAYER_BUS, aBusEnds ),
+                                                       std::pair( LAYER_WIRE, aWireEnds ) } )
+                {
+                    std::set<int> actual( ends[layer].begin(), ends[layer].end() );
+                    BOOST_CHECK_EQUAL_COLLECTIONS( actual.begin(), actual.end(), expected.begin(), expected.end() );
+                }
+            };
+
+    // Cleanup without an edit, e.g. after loading a file, must not modify the schematic
+    SCH_COMMIT noEdit( &mgr );
+    schematic.CleanUp( &noEdit, &screen );
+    BOOST_CHECK( noEdit.Empty() );
+    checkLines( { -1000, 1000 }, { -1000, 1000 } );
+
+    // Adding an entry splits the lines there, and only there
+    SCH_COMMIT commit( &mgr );
+    commit.Added( entries[0], &screen );
+    schematic.CleanUp( &commit, &screen );
+    checkLines( { -1000, 0, 1000 }, { -1000, 100, 1000 } );
+
+    // So does drawing lines across the entries, here over existing ones
+    SCH_COMMIT commit1( &mgr );
+
+    for( const auto& [y, layer] : { std::pair( 0, LAYER_BUS ), std::pair( 100, LAYER_WIRE ) } )
+    {
+        SCH_LINE* line = new SCH_LINE( VECTOR2I( -500, y ), layer );
+        line->SetEndPoint( VECTOR2I( 1000, y ) );
+        screen.Append( line );
+        commit1.Added( line, &screen );
+    }
+
+    schematic.CleanUp( &commit1, &screen );
+    checkLines( { -1000, 0, 500, 1000 }, { -1000, 100, 600, 1000 } );
+
+    // The result is stable
+    SCH_COMMIT commit2( &mgr );
+    schematic.CleanUp( &commit2, &screen );
+    BOOST_CHECK( commit2.Empty() );
+    checkLines( { -1000, 0, 500, 1000 }, { -1000, 100, 600, 1000 } );
+
+    screen.Remove( entries[0] );
+    delete entries[0];
+
+    SCH_COMMIT commit3( &mgr );
+    schematic.CleanUp( &commit3, &screen );
+    checkLines( { -1000, 500, 1000 }, { -1000, 600, 1000 } );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

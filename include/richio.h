@@ -529,6 +529,15 @@ public:
     ~PRETTIFIED_FILE_OUTPUTFORMATTER();
 
     /**
+     * Does the first half of Finish(), which leaves the target alone: what is buffered goes to the sibling
+     * temp file, which is closed. For files that must be replaced together: write all, then finish all.
+     * Nothing can be added after it.
+     *
+     * @throw IO_ERROR if prettification, the write, fsync or close fails.
+     */
+    void Write();
+
+    /**
      * Runs prettification over the buffered bytes, writes them to the sibling temp file,
      * fsyncs, and atomically renames the temp file over the final target. A crash or
      * power loss anywhere in this sequence leaves the final target byte-identical to its

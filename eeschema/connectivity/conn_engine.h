@@ -75,7 +75,7 @@ struct BUS_NET_CONFLICT
 };
 
 /**
- * Two bus claims on one island that share no member, or a bus vector joined to a bus group. ERC
+ * Two bus claims on one island of which no members align, or a bus vector joined to a bus group. ERC
  * raises ERCE_BUS_TO_BUS_CONFLICT.
  */
 struct BUS_BUS_CONFLICT
@@ -412,7 +412,7 @@ public:
     /** Reported islands whose ERC_ATOMS::kindConflict is set and that hold both a net and a bus item. */
     std::vector<BUS_NET_CONFLICT>        BusNetConflicts() const;
 
-    /** Reported bus islands with mixed bus shapes, or with two claims that share no member. */
+    /** Reported bus islands with mixed bus shapes, or with two claims of which no members align. */
     std::vector<BUS_BUS_CONFLICT>        BusBusConflicts() const;
 
     /** Bus wire entries on reported islands whose net is not a member of the touched bus. */

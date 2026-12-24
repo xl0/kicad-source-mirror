@@ -3361,7 +3361,9 @@ std::vector<std::unique_ptr<BOARD_ITEM>> BOARD_BUILDER::buildPadItems( const BLK
                 padLayer = aBackSide ? m_board.FlipLayer( boardLayer ) : boardLayer;
         }
 
-        if( padLayer == F_Cu )
+        if( copperLayers.size() > 1 && copperLayers.back() )
+            pad->SetLayerSet( PAD::SMDMask() | LSET( { B_Cu, B_Paste, B_Mask } ) );
+        else if( padLayer == F_Cu )
             pad->SetLayerSet( PAD::SMDMask() );
         else if( padLayer == B_Cu )
             pad->SetLayerSet( LSET( { B_Cu, B_Paste, B_Mask } ) );
@@ -3454,11 +3456,41 @@ std::vector<std::unique_ptr<BOARD_ITEM>> BOARD_BUILDER::buildPadItems( const BLK
         apertureDefs.push_back( { techLayer, std::move( *props ) } );
     }
 
-    // If any standalone apertures were made, add them to the pad items here
-    for( std::unique_ptr<PAD>& aperturePad : PAD_UTILS::CombineAperturesIntoPad( *pad, apertureDefs ) )
-        padItems.push_back( std::move( aperturePad ) );
+    std::vector<std::unique_ptr<PAD>> pads;
 
-    padItems.push_back( std::move( pad ) );
+    if( isSmd && copperLayers.size() > 1 && copperLayers.back() )
+    {
+        // A KiCad SMD pad has copper on one side only, so each side with copper gets a pad of its own
+        for( PCB_LAYER_ID side : { F_Cu, B_Cu } )
+        {
+            if( side == F_Cu && !copperLayers.front() )
+                continue;
+
+            PADSTACK sideStack( &aFp );
+            sideStack.SetLayerSet( pad->GetLayerSet() & ( side == F_Cu ? LSET::FrontMask() : LSET::BackMask() ) );
+            sideStack.CopperLayer( PADSTACK::ALL_LAYERS ) = pad->Padstack().CopperLayer( side );
+
+            std::unique_ptr<PAD> sidePad = std::make_unique<PAD>( &aFp );
+            sidePad->SetPadstack( sideStack );
+            sidePad->SetAttribute( PAD_ATTRIB::SMD );
+            sidePad->SetNumber( aPadName );
+            sidePad->SetNetCode( aNetcode );
+            pads.push_back( std::move( sidePad ) );
+        }
+    }
+    else
+    {
+        pads.push_back( std::move( pad ) );
+    }
+
+    for( std::unique_ptr<PAD>& copperPad : pads )
+    {
+        // If any standalone apertures were made, add them to the pad items here
+        for( std::unique_ptr<PAD>& aperturePad : PAD_UTILS::CombineAperturesIntoPad( *copperPad, apertureDefs ) )
+            padItems.push_back( std::move( aperturePad ) );
+
+        padItems.push_back( std::move( copperPad ) );
+    }
 
     return padItems;
 }
@@ -3768,6 +3800,10 @@ std::unique_ptr<FOOTPRINT> BOARD_BUILDER::buildFootprint( const BLK_0x2D_FOOTPRI
     // Pads are in non-flipped local footprint's coordinate system
     TYPED_LL_WALKER<BLK_0x32_PLACED_PAD> padWalker{ aFpInstance.m_FirstPadPtr, aFpInstance.m_Key, m_brdDb,
                                                     MISMATCH_POLICY::THROW, PadGetNextInFootprint };
+
+    // Pins that have a pad. One pin can give several PADs: one per side, or extra ones for apertures
+    int pinCount = 0;
+
     for( const BLK_0x32_PLACED_PAD& placedPadInfo : padWalker )
     {
         const BLK_0x04_NET_ASSIGNMENT* netAssignment =
@@ -3794,9 +3830,14 @@ std::unique_ptr<FOOTPRINT> BOARD_BUILDER::buildFootprint( const BLK_0x2D_FOOTPRI
 
         // 0x0D coordinates and rotation are in the footprint's local space, so they are set
         // as footprint-relative and KiCad applies the instance transform later
+        const size_t padsBefore = fp->Pads().size();
+
         addPadsFromPadstack( *fp, *padStack, m_brdDb.GetString( padInfo->m_NameStrId ), netCode, backSide,
                              scale( VECTOR2I{ padInfo->m_CoordsX, padInfo->m_CoordsY } ),
                              fromMillidegrees( padInfo->m_Rotation ), &padDedup );
+
+        if( fp->Pads().size() > padsBefore )
+            pinCount++;
     }
 
     {
@@ -3906,8 +3947,8 @@ std::unique_ptr<FOOTPRINT> BOARD_BUILDER::buildFootprint( const BLK_0x2D_FOOTPRI
     // like the Altium importer does
     fp->SetAttributes( fp->GetAttributes() | fp->GetLikelyAttribute() );
 
-    // A net tie part has exactly two pads. Anything larger that stacks nets is more likely a source error
-    if( fp->Pads().size() != 2 )
+    // A net tie part has exactly two pins. Anything larger that stacks nets is more likely a source error
+    if( pinCount != 2 )
         return fp;
 
     // Pads of different nets stacked on one point are a net tie, which KiCad only accepts when declared
@@ -5430,6 +5471,127 @@ void BOARD_BUILDER::applyZoneFills()
 }
 
 
+/**
+ * The shapes of a plane layer plotted as negative artwork are solid: Allegro draws the clearances of
+ * the pins and vias only when it plots the film. Such a shape is not the layer's copper, so KiCad has
+ * to fill these zones itself.
+ *
+ * Where the file stores the polarity is not known, but the shapes show it: on a positive layer the
+ * holes of other nets are cleared, on a negative one they are covered.
+ */
+void BOARD_BUILDER::unfillNegativePlanes()
+{
+    std::vector<const BOARD_CONNECTED_ITEM*> holes;
+
+    for( const PCB_TRACK* track : m_board.Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T )
+            holes.push_back( track );
+    }
+
+    for( const FOOTPRINT* fp : m_board.Footprints() )
+    {
+        for( const PAD* pad : fp->Pads() )
+        {
+            if( pad->HasHole() )
+                holes.push_back( pad );
+        }
+    }
+
+    for( int i = 0; i < m_layerMapper->GetEtchLayerCount(); i++ )
+    {
+        const LAYER_INFO layerInfo{ LAYER_INFO::CLASS::ETCH, static_cast<uint8_t>( i ) };
+
+        if( !m_layerMapper->IsPlaneLayer( layerInfo ) )
+            continue;
+
+        const PCB_LAYER_ID layer = getLayer( layerInfo );
+        std::vector<ZONE*> planes;
+
+        for( ZONE* zone : m_board.Zones() )
+        {
+            // Some boards have shapes without a net that lie over the real planes
+            if( !zone->GetIsRuleArea() && !zone->IsTeardropArea() && zone->GetNetCode() > 0
+                && zone->HasFilledPolysForLayer( layer ) && !zone->GetFill( layer )->IsEmpty() )
+            {
+                planes.push_back( zone );
+            }
+        }
+
+        int cleared = 0;
+        int covered = 0;
+
+        for( const BOARD_CONNECTED_ITEM* hole : holes )
+        {
+            // The holes of a layer are nearly all alike, and the test is slow on a detailed fill
+            if( std::abs( covered - cleared ) >= 50 )
+                break;
+
+            if( !hole->IsOnLayer( layer ) )
+                continue;
+
+            const VECTOR2I     pos = hole->GetPosition();
+            std::vector<ZONE*> around;
+
+            for( ZONE* zone : planes )
+            {
+                if( zone->Outline()->Contains( pos ) )
+                    around.push_back( zone );
+            }
+
+            // A hole of the plane's own net has copper round it on either kind of layer
+            if( around.empty()
+                || std::ranges::any_of( around,
+                                        [&]( const ZONE* zone )
+                                        {
+                                            return zone->GetNetCode() == hole->GetNetCode();
+                                        } ) )
+            {
+                continue;
+            }
+
+            if( std::ranges::any_of( around,
+                                     [&]( ZONE* zone )
+                                     {
+                                         return zone->GetFill( layer )->Contains( pos );
+                                     } ) )
+            {
+                covered++;
+            }
+            else
+            {
+                cleared++;
+            }
+        }
+
+        wxLogTrace( traceAllegroBuilder, "Plane layer %s: %d holes of other nets cleared, %d covered",
+                    m_board.GetLayerName( layer ), cleared, covered );
+
+        if( covered <= cleared )
+            continue;
+
+        for( ZONE* zone : planes )
+        {
+            // The zone may be on positive layers too, whose fills are to be kept
+            zone->SetFilledPolysList( layer, SHAPE_POLY_SET() );
+            zone->SetIsFilled( false );
+            zone->SetNeedRefill( true );
+
+            for( PCB_LAYER_ID zoneLayer : zone->GetLayerSet() )
+            {
+                if( zone->HasFilledPolysForLayer( zoneLayer ) && !zone->GetFill( zoneLayer )->IsEmpty() )
+                    zone->SetIsFilled( true );
+            }
+        }
+
+        m_reporter.Report( wxString::Format( "Layer '%s' is a negative plane. Its zones were imported unfilled "
+                                             "on this layer.",
+                                             m_board.GetLayerName( layer ) ),
+                           RPT_SEVERITY_WARNING );
+    }
+}
+
+
 void BOARD_BUILDER::enablePadTeardrops()
 {
     std::unordered_map<int, std::vector<ZONE*>> teardropsByNet;
@@ -5639,6 +5801,9 @@ bool BOARD_BUILDER::BuildBoard()
 
     // the footprints have added their voids by now
     createPlaneVoidAreas();
+
+    // needs the holes of the pads as well as those of the vias
+    unfillNegativePlanes();
 
     enablePadTeardrops();
     wxLogTrace( traceAllegroPerf, wxT( "  enablePadTeardrops: %.3f ms" ), buildTimer.msecs( true ) ); //format:allow

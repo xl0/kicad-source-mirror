@@ -1,0 +1,328 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+syntax = "proto3";
+
+package kiapi.schematic.commands;
+
+import "google/protobuf/any.proto";
+import "common/types/base_types.proto";
+
+// Requests here work on one sheet: that of header.document.sheet_path, or if there is none the one shown in the editor
+// (without a window: the root sheet).  container in the header is not used.
+//
+// Changes are one undo step, or part of the client's open commit.  Created and deleted items of an open commit take their
+// place on the sheet, or leave it, when one of the requests here is made.  Junctions are added then and wires in one line
+// joined, as at the end of the commit, so that what is reported connected is so in the end.  A wire that was joined to
+// another one has no id any more.
+
+enum MoveMode
+{
+  // The same as MM_DRAG
+  MM_UNKNOWN = 0;
+
+  // As the editor's Drag: connected wires follow with right-angled bends, labels stay on their wires, and items that touched
+  // directly get a wire between them.
+  MM_DRAG = 1;
+
+  // As the editor's Move: the items go alone.  Wires that end at them stay behind.
+  MM_MOVE = 2;
+}
+
+enum MoveStatus
+{
+  MS_UNKNOWN = 0;
+  MS_OK = 1;
+
+  // A drag would have changed which pins are connected, for example because a wire would come to lie on a pin.
+  // Nothing was moved.
+  MS_NETS_WOULD_CHANGE = 2;
+}
+
+// Moves symbols, sheets, labels, wires and other items of a sheet by an offset.  Returns MoveItemsResponse
+//
+// Junctions are added and removed as needed, and wires that lie on each other or in one line are joined.  A two-pin symbol that
+// lands on a wire is inserted into it.
+//
+// Fails with AS_BAD_REQUEST if an item is not on the sheet, is locked, or moves only with its parent (pins, fields).
+message MoveItems
+{
+  kiapi.common.types.ItemHeader header = 1;
+
+  repeated kiapi.common.types.KIID items = 2;
+
+  kiapi.common.types.Vector2 offset = 3;
+
+  MoveMode mode = 4;
+
+  // Drag even if that changes nets.  MM_MOVE is not checked.
+  bool allow_net_changes = 5;
+}
+
+// A pin, label or no-connect flag that is, or would be, connected to others than before.  Where nets are joined or one is split,
+// the items of the largest part count as unchanged.
+message NetChange
+{
+  kiapi.common.types.SheetPath path = 1;
+
+  kiapi.common.types.KIID item = 2;
+
+  // For a person, such as "R1 pin 2"
+  string description = 3;
+
+  // Empty if the item was or is in no net
+  string old_net = 4;
+  string new_net = 5;
+}
+
+message MoveItemsResponse
+{
+  MoveStatus status = 1;
+
+  // For a person, empty if status is MS_OK
+  string message = 2;
+
+  // Items that kept their id, as they are now
+  repeated google.protobuf.Any updated_items = 3;
+
+  // New wires and junctions
+  repeated google.protobuf.Any created_items = 4;
+
+  // Wires that became superfluous or were joined to others, and junctions no longer needed
+  repeated kiapi.common.types.KIID removed_items = 5;
+
+  // What changed, or with MS_NETS_WOULD_CHANGE would have.  Items in a net that merely got another name are not listed.
+  repeated NetChange net_changes = 6;
+}
+
+enum ConnectStatus
+{
+  CS_UNKNOWN = 0;
+
+  // Wires were drawn
+  CS_OK = 1;
+
+  // Nothing was drawn, as the two are in the same net already.  On the sheet that may be by labels or power symbols only.
+  CS_ALREADY_CONNECTED = 2;
+
+  // Nothing was drawn, as wires would make the drawing hard to read: put the same label at both.  See PairResult.message
+  CS_USE_LABELS = 3;
+
+  // Nothing was drawn, as the wires would have connected others as well
+  CS_NETS_WOULD_CHANGE = 4;
+}
+
+message PinPair
+{
+  // Pins of symbols (see PinBounds.id) or of sheets, or labels
+  kiapi.common.types.KIID first = 1;
+  kiapi.common.types.KIID second = 2;
+}
+
+// Draws wires between pairs of pins: along the grid with few bends and crossings, round symbols and texts, with junctions where
+// needed.  A wire may end on one that its pin is connected to already.  Returns ConnectPinsResponse
+//
+// The nets of the two are joined, whatever their names; nothing else is connected.  Pairs given together take account of each
+// other, and their order makes no difference.  A pair that can't be drawn doesn't keep the others from it.
+//
+// Fails with AS_BAD_REQUEST if one of a pair is not on the sheet, or is no pin or label, or a bus.
+message ConnectPins
+{
+  kiapi.common.types.ItemHeader header = 1;
+
+  repeated PinPair pairs = 2;
+}
+
+message PairResult
+{
+  ConnectStatus status = 1;
+
+  // For a person: why nothing was drawn
+  string message = 2;
+
+  // The corners of what was drawn, from the first to the second of the pair.  The ends may be on a wire of theirs instead
+  repeated kiapi.common.types.Vector2 path = 3;
+
+  // How many wires it crosses
+  int32 crossings = 4;
+}
+
+message ConnectPinsResponse
+{
+  // In the order of the request
+  repeated PairResult pairs = 1;
+
+  // As in MoveItemsResponse
+  repeated google.protobuf.Any updated_items = 2;
+  repeated google.protobuf.Any created_items = 3;
+  repeated kiapi.common.types.KIID removed_items = 4;
+}
+
+// Places the fields of symbols, sheets and labels as the editor's Autoplace Fields does, those placed by hand too: beside the
+// item, clear of wires and other items where possible.  Returns AutoplaceFieldsResponse
+//
+// Fails with AS_BAD_REQUEST if an item is not on the sheet, is locked or has no fields.
+message AutoplaceFields
+{
+  kiapi.common.types.ItemHeader header = 1;
+
+  repeated kiapi.common.types.KIID items = 2;
+}
+
+message AutoplaceFieldsResponse
+{
+  // The items as they are now, in the order of the request
+  repeated google.protobuf.Any items = 1;
+}
+
+// Where items are.  Returns ItemBoundsResponse
+// Fails with AS_BAD_REQUEST if an item is not on the sheet.
+message GetItemBounds
+{
+  kiapi.common.types.ItemHeader header = 1;
+
+  // If empty, all items of the sheet
+  repeated kiapi.common.types.KIID items = 2;
+}
+
+message FieldBounds
+{
+  string name = 1;
+
+  // As shown, with variables resolved
+  string text = 2;
+
+  // Extent of the drawn text
+  kiapi.common.types.Box2 box = 3;
+}
+
+message PinBounds
+{
+  // Of the pin of the symbol or sheet
+  kiapi.common.types.KIID id = 1;
+
+  // Empty for sheet pins
+  string number = 2;
+
+  string name = 3;
+
+  // Where wires connect
+  kiapi.common.types.Vector2 position = 4;
+
+  // Which way a wire leaves: (1, 0) right, (-1, 0) left, (0, 1) down, (0, -1) up
+  int32 direction_x = 5;
+  int32 direction_y = 6;
+
+  // Not drawn, and not in ItemBounds.full, but a wire that ends or bends here is connected to it all the same
+  bool hidden = 7;
+}
+
+message ItemBounds
+{
+  kiapi.common.types.KIID id = 1;
+
+  // Without fields.  Of a symbol the body, without its pins too; of a label or text the drawn text and its outline
+  kiapi.common.types.Box2 body = 2;
+
+  // With visible pins and fields
+  kiapi.common.types.Box2 full = 3;
+
+  // Visible fields that show some text
+  repeated FieldBounds fields = 4;
+
+  repeated PinBounds pins = 5;
+}
+
+message ItemBoundsResponse
+{
+  // In the order of the request
+  repeated ItemBounds items = 1;
+}
+
+// Finds text that is hard to read since it lies on other text or since a line runs through it.  Text is a text item, a label or
+// a visible field; what it is checked against are also pin names and numbers, wires, pins, symbol bodies, sheets and graphics.
+// Returns TextOverlapsResponse
+message GetTextOverlaps
+{
+  kiapi.common.types.ItemHeader header = 1;
+
+  // If not empty, only overlaps that involve one of these items
+  repeated kiapi.common.types.KIID items = 2;
+}
+
+message TextOverlap
+{
+  // The item that shows the text, or that the field belongs to
+  kiapi.common.types.KIID item = 1;
+
+  // Empty if it is the item's own text
+  string field = 2;
+
+  string text = 3;
+
+  kiapi.common.types.Box2 box = 4;
+
+  // What it lies on
+  kiapi.common.types.KIID other_item = 5;
+
+  // Empty if other_text is the other item's own or a pin's, or if a line of the other item runs through the text
+  string other_field = 6;
+
+  // Empty if a line of the other item runs through the text
+  string other_text = 7;
+}
+
+message TextOverlapsResponse
+{
+  repeated TextOverlap overlaps = 1;
+}
+
+// The nets that wires, labels, pins, sheet pins, junctions and bus entries belong to.  Returns ItemNetsResponse
+//
+// For the reverse, the items of given nets, see GetSchematicNetlist.
+// Fails with AS_BAD_REQUEST if an item does not exist.
+message GetItemNets
+{
+  // If the document has no sheet path, the answer is for all sheets
+  kiapi.common.types.ItemHeader header = 1;
+
+  // Symbols and sheets stand for all their pins.  If empty, all items that can be connected
+  repeated kiapi.common.types.KIID items = 2;
+}
+
+message ItemNet
+{
+  // A sheet used more than once has its items in different nets
+  kiapi.common.types.SheetPath path = 1;
+
+  kiapi.common.types.KIID item = 2;
+
+  // As in the netlist, such as "/power/VIN".  Empty if the item is in no net, as a wire that no pin or label is connected to
+  string net = 3;
+
+  // Without the sheet, such as "VIN"
+  string short_name = 4;
+
+  bool is_bus = 5;
+}
+
+message ItemNetsResponse
+{
+  repeated ItemNet items = 1;
+}

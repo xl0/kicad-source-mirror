@@ -22,9 +22,11 @@
 #pragma once
 
 #include <commit.h>
+#include <functional>
 
 class PICKED_ITEMS_LIST;
 class TOOL_MANAGER;
+class SCHEMATIC;
 class SCH_EDIT_FRAME;
 class SCH_BASE_FRAME;
 class SCH_ITEM;
@@ -41,6 +43,8 @@ class SCH_TOOL_BASE;
 #define SKIP_CONNECTIVITY  0x0008
 // With SKIP_UNDO (implicit headless), transfer ownership of removed items to the commit.
 #define DELETE_REMOVED_ITEMS 0x0010
+// Do what the tools do at the end of an edit: add needed junctions, see also AutoplaceOnPush().
+#define FINISH_EDIT        0x0020
 
 /**
  * Commit for the schematic and symbol editors.
@@ -72,13 +76,52 @@ public:
 
     EDA_ITEM* ResolveItem( KIID& aID ) override;
 
+    /**
+     * Put back what \a aItem was before this commit modified it, if it did.
+     *
+     * To be called before the item is removed: staging the removal discards the modification's image, and
+     * undo or Revert() would bring the item back as edited.
+     */
+    void RestoreItem( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
+
     /** Retain the pre-edit state of an item already removed from its screen by cleanup. */
     void RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
+
+    /**
+     * Put staged additions on their screens and take staged removals off now rather than in Push(), for an operation that
+     * depends on what is on the sheet.  Revert() still undoes them.
+     *
+     * Junctions are added and wires joined as Push() with FINISH_EDIT would do it: what is connected now is so at the end.
+     */
+    void ApplyStaged();
+
+    /// Make the changes of another commit part of this one.  They were made after this one's.
+    void Absorb( SCH_COMMIT& aOther );
+
+    /**
+     * End the commit before somebody else's change of one of its items gets on the undo list: what it has done on the
+     * sheets becomes an undo step as it is, what was only staged is forgotten.  It can only be destroyed then.
+     *
+     * No item comes onto a sheet or leaves it, as somebody else is at work there.
+     *
+     * @return false if it had not done anything on the sheets.
+     */
+    bool HandOver( const wxString& aDescription );
+
+    /// Set a function that is called before the commit takes the image of an item, or adds or removes one.
+    void SetOnNewEntry( std::function<void( const EDA_ITEM* )> aFunction ) { m_onNewEntry = std::move( aFunction ); }
+
+    /// Place the fields of an item of this commit again at a Push() with FINISH_EDIT, when everything
+    /// is on the sheet, unless they were placed by hand in the meantime.
+    void AutoplaceOnPush( const SCH_ITEM* aItem ) { m_autoplaceOnPush.insert( aItem ); }
 
 protected:
     EDA_ITEM* undoLevelItem( EDA_ITEM* aItem ) const override;
 
     EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override;
+
+    void makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy = nullptr,
+                    BASE_SCREEN* aScreen = nullptr ) override;
 
 private:
     void pushLibEdit(  const wxString& aMessage, int aCommitFlags );
@@ -86,7 +129,29 @@ private:
 
     void revertLibEdit();
 
+    /// Stage what FINISH_EDIT asks for, given the entries that were pushed.
+    void finishEdit( const std::vector<COMMIT_LINE>& aPushed, const std::set<const EDA_ITEM*>& aUnmoved );
+
+    /// @return the modified items that connect where they did before.
+    std::set<const EDA_ITEM*> unmovedItems() const;
+
+    /// Stage the groups of items that are removed, which will lose them.
+    void stageRemovedGroups();
+
+    /// Bring the view and the search tree of the screen up to date with an item that may have changed.
+    void updateOnScreen( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
+
+    /// Tell everyone of sheets that were added or removed, and leave the shown one if it is gone.
+    void sheetsChanged( SCHEMATIC* aSchematic );
+
 private:
     TOOL_MANAGER*  m_toolMgr;
     bool           m_isLibEditor;
+
+    std::set<const SCH_ITEM*> m_autoplaceOnPush;
+
+    /// Something was staged since ApplyStaged() has added junctions and joined wires.
+    bool m_unfinished = false;
+
+    std::function<void( const EDA_ITEM* )> m_onNewEntry;
 };

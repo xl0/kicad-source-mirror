@@ -45,6 +45,7 @@
 #include <api/api_handler_common.h>
 #include <api/api_handler_libraries.h>
 #include <api/api_handler_pcb.h>
+#include <api/pcb_ide_tool.h>
 #include <api/api_plugin_manager.h>
 #include <api/api_server.h>
 #include <api/api_utils.h>
@@ -1140,6 +1141,7 @@ void PCB_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new PCB_DESIGN_BLOCK_CONTROL );
     m_toolManager->RegisterTool( new BOARD_EDITOR_CONTROL );
     m_toolManager->RegisterTool( new BOARD_INSPECTION_TOOL );
+    m_toolManager->RegisterTool( new PCB_IDE_TOOL );
     m_toolManager->RegisterTool( new BOARD_REANNOTATE_TOOL );
     m_toolManager->RegisterTool( new ALIGN_DISTRIBUTE_TOOL );
     m_toolManager->RegisterTool( new MICROWAVE_TOOL );
@@ -1938,6 +1940,8 @@ void PCB_EDIT_FRAME::ShowBoardSetupDialog( const wxString& aInitialPage, wxWindo
     // Make sure everything's up-to-date
     GetBoard()->BuildListOfNets();
 
+    const BOARD_STACKUP oldStackup = GetBoard()->GetStackupOrDefault();
+
     DIALOG_BOARD_SETUP dlg( this, aParent );
 
     if( !aInitialPage.IsEmpty() )
@@ -1954,6 +1958,32 @@ void PCB_EDIT_FRAME::ShowBoardSetupDialog( const wxString& aInitialPage, wxWindo
 
         Kiway().CommonSettingsChanged( TEXTVARS_CHANGED );
         RefreshProjectSettings();
+
+        const std::vector<wxString> outdated = GetBoard()->GetTuningProfilesOutdatedByStackup( oldStackup );
+
+        if( !outdated.empty() )
+        {
+            wxString names;
+
+            for( const wxString& name : outdated )
+                names << wxT( "\n" ) << name;
+
+            if( OKOrCancelDialog( this, _( "Board Stackup Changed" ),
+                                  _( "Track widths and delays stored in tuning profiles are not updated when "
+                                     "the board stackup changes. Length tuning and DRC will keep using the "
+                                     "stored values until they are recalculated." ),
+                                  _( "Tuning profiles to check:" ) + names, _( "Open Tuning Profiles" ),
+                                  _( "Keep Values" ) )
+                == wxID_OK )
+            {
+                // Only possible once this dialog is gone
+                CallAfter(
+                        [this]()
+                        {
+                            ShowBoardSetupDialog( _( "Tuning Profiles" ) );
+                        } );
+            }
+        }
     }
 
     GetCanvas()->SetFocus();
@@ -2740,19 +2770,12 @@ int PCB_EDIT_FRAME::TestStandalone()
     if( !frame->IsShownOnScreen() )
     {
         wxEventBlocker blocker( this );
-        wxFileName fn( Prj().GetProjectPath(), Prj().GetProjectName(), FILEEXT::KiCadSchematicFileExtension );
+        wxFileName fn( Prj().GetSchematicFullName() );
 
-        // Maybe the file hasn't been converted to the new s-expression file format so
-        // see if the legacy schematic file is still in play.
         if( !fn.FileExists() )
         {
-            fn.SetExt( FILEEXT::LegacySchematicFileExtension );
-
-            if( !fn.FileExists() )
-            {
-                DisplayErrorMessage( this, _( "The schematic for this board cannot be found." ) );
-                return -2;
-            }
+            DisplayErrorMessage( this, _( "The schematic for this board cannot be found." ) );
+            return -2;
         }
 
         frame->OpenProjectFiles( std::vector<wxString>( 1, fn.GetFullPath() ) );

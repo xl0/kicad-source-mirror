@@ -28,6 +28,7 @@
 #include <connectivity/connectivity_data.h>
 #include <tracks_cleaner.h>
 #include <lset.h>
+#include <generators/pcb_tuning_pattern.h>
 #include <generators/pcb_via_stack.h>
 #include <cleanup_item.h>
 #include <drc/drc_engine.h>
@@ -265,4 +266,99 @@ BOOST_FIXTURE_TEST_CASE( CleanupKeepsAnUnlandedMicroviaStack, TRACK_CLEANER_TEST
     BOOST_CHECK_MESSAGE( stack->GetBoardItems().size() == hops,
                          "cleanup deleted hops of a stack nothing has been routed to yet" );
     BOOST_CHECK_EQUAL( m_board->Tracks().size(), hops );
+}
+
+
+// https://gitlab.com/kicad/code/kicad/-/issues/25681
+// Deleting every track of a tuning pattern left the pattern behind, invisible but selectable.
+BOOST_FIXTURE_TEST_CASE( CleanupRemovesEmptiedTuningPattern, TRACK_CLEANER_TEST_FIXTURE )
+{
+    m_board = std::make_unique<BOARD>();
+
+    auto addPattern =
+            [&]( int aY, bool aLastLocked )
+            {
+                PCB_TUNING_PATTERN* pattern = new PCB_TUNING_PATTERN( m_board.get(), F_Cu );
+                m_board->Add( pattern );
+
+                for( int ii = 0; ii < 3; ++ii )
+                {
+                    PCB_TRACK* track = new PCB_TRACK( m_board.get() );
+                    track->SetStart( VECTOR2I( ii * 1000000, aY + ( ii % 2 ) * 1000000 ) );
+                    track->SetEnd( VECTOR2I( ( ii + 1 ) * 1000000, aY + ( ( ii + 1 ) % 2 ) * 1000000 ) );
+                    track->SetWidth( 200000 );
+                    track->SetLayer( F_Cu );
+                    track->SetLocked( aLastLocked && ii == 2 );
+                    m_board->Add( track );
+                    pattern->AddItem( track );
+                }
+
+                return pattern;
+            };
+
+    PCB_TUNING_PATTERN* emptied = addPattern( 0, false );
+    PCB_TUNING_PATTERN* kept = addPattern( 10000000, true );
+
+    m_board->BuildConnectivity();
+
+    TOOL_MANAGER toolMgr;
+    toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, nullptr );
+
+    KI_TEST::DUMMY_TOOL* dummyTool = new KI_TEST::DUMMY_TOOL();
+    toolMgr.RegisterTool( dummyTool );
+
+    BOARD_COMMIT                               commit( dummyTool );
+    TRACKS_CLEANER                             cleaner( m_board.get(), commit );
+    std::vector<std::shared_ptr<CLEANUP_ITEM>> items;
+
+    cleaner.CleanupBoard( false, &items, false, false, false, true, false, false );
+
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 1u );
+
+    // The undo list is recorded from what is staged, so the pattern must still know its tracks here
+    BOOST_CHECK_EQUAL( commit.GetStatus( emptied ), CHT_REMOVE );
+    BOOST_CHECK_EQUAL( emptied->GetItems().size(), 3u );
+
+    commit.Push( wxT( "Board Cleanup" ) );
+
+    BOOST_REQUIRE_EQUAL( m_board->Generators().size(), 1u );
+    BOOST_CHECK( m_board->Generators().front() == kept );
+    BOOST_CHECK_EQUAL( kept->GetItems().size(), 1u );
+}
+
+
+// The same for removals which are only staged, as Edit > Global Deletions does it
+BOOST_FIXTURE_TEST_CASE( StagedRemovalsRemoveEmptiedViaStack, TRACK_CLEANER_TEST_FIXTURE )
+{
+    m_board = std::make_unique<BOARD>();
+    m_board->SetCopperLayerCount( 4 );
+    m_board->SetEnabledLayers( LSET::AllCuMask( 4 ) | LSET::AllTechMask() );
+
+    PCB_VIA_STACK* stack = new PCB_VIA_STACK( m_board.get(), F_Cu );
+    stack->SetStartLayer( F_Cu );
+    stack->SetEndLayer( In2_Cu );
+    stack->SetViaSize( 300000 );
+    stack->SetViaDrill( 150000 );
+    m_board->Add( stack );
+    stack->Regenerate( m_board.get(), nullptr );
+    BOOST_REQUIRE_EQUAL( m_board->Tracks().size(), 2u );
+
+    TOOL_MANAGER toolMgr;
+    toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, nullptr );
+
+    KI_TEST::DUMMY_TOOL* dummyTool = new KI_TEST::DUMMY_TOOL();
+    toolMgr.RegisterTool( dummyTool );
+
+    BOARD_COMMIT commit( dummyTool );
+
+    commit.Remove( m_board->Tracks().front() );
+    PCB_GENERATOR::RemoveEmptied( *m_board, commit );
+    BOOST_CHECK_EQUAL( commit.GetStatus( stack ), 0 );
+
+    commit.Remove( m_board->Tracks().back() );
+    PCB_GENERATOR::RemoveEmptied( *m_board, commit );
+    commit.Push( wxT( "Global Delete" ) );
+
+    BOOST_CHECK( m_board->Tracks().empty() );
+    BOOST_CHECK( m_board->Generators().empty() );
 }

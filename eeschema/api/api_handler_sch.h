@@ -32,6 +32,7 @@
 #include <api/common/commands/variant_commands.pb.h>
 #include <api/common/tasks.pb.h>
 #include <api/schematic/schematic_commands.pb.h>
+#include <api/schematic/schematic_editing.pb.h>
 #include <api/schematic/schematic_jobs.pb.h>
 #include <api/schematic/schematic_tasks.pb.h>
 #include <kiid.h>
@@ -42,6 +43,7 @@ using namespace kiapi::common;
 
 using google::protobuf::Empty;
 
+class SCH_COMMIT;
 class SCH_EDIT_FRAME;
 class SCH_ITEM;
 class SCH_SHEET;
@@ -55,6 +57,15 @@ public:
 
     bool HandleInternalApiRequest( const std::string& aRequest, std::string& aResponse ) override;
 
+    /**
+     * Somebody is about to add an undo step for these items, or to edit them in another commit: open commits of clients that
+     * have changed one of them end, see SCH_COMMIT::HandOver().  The clients are told at their next edit.
+     *
+     * Else the steps would lie on the undo list in another order than the changes were made in, and with images of each
+     * other's.  A person's tools ask ReadyToEdit() first where they can; this is for the others.
+     */
+    void EndCommitsWith( const std::vector<const EDA_ITEM*>& aItems, const COMMIT* aExcept = nullptr );
+
 protected:
     virtual bool processApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest, std::string& aResponse );
 
@@ -62,12 +73,19 @@ protected:
 
     std::unique_ptr<COMMIT> createCommit() override;
 
+    /// No two open commits have the same item: when this one takes one of another client's, the other one ends.
+    COMMIT* getCurrentCommit( const std::string& aClientName ) override;
+
+    bool commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const override;
+
     kiapi::common::types::DocumentType thisDocumentType() const override
     {
         return kiapi::common::types::DOCTYPE_SCHEMATIC;
     }
 
     const EDA_IU_SCALE& getIuScale() const override { return schIUScale; }
+
+    int commitFlags() const override;
 
     tl::expected<bool, ApiResponseStatus> validateDocumentInternal( const DocumentSpecifier& aDocument ) const override;
 
@@ -100,6 +118,14 @@ protected:
     void setDrawingSheetFileName( const wxString& aFileName ) override;
 
     void onModified() override;
+
+    unsigned timesUnmodified() override;
+
+    void onEditSavedEarly() override;
+
+    bool mayHaveUnsavedChanges() override;
+
+    std::string describeView( commands::EditorViewResponse& aView ) override;
 
     void onNetSettingsChanged() override;
 
@@ -218,6 +244,57 @@ private:
     HANDLER_RESULT<kiapi::schematic::tasks::ErcTaskResult> handleGetErcTaskResult(
             const HANDLER_CONTEXT<kiapi::schematic::tasks::GetErcTaskResult>& aCtx );
 
+    // The requests that edit and look at what is drawn are in api_handler_sch_edit.cpp
+
+    void registerEditHandlers();
+
+    HANDLER_RESULT<kiapi::schematic::commands::MoveItemsResponse>
+    handleMoveItems( const HANDLER_CONTEXT<kiapi::schematic::commands::MoveItems>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::ConnectPinsResponse>
+    handleConnectPins( const HANDLER_CONTEXT<kiapi::schematic::commands::ConnectPins>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::AutoplaceFieldsResponse>
+    handleAutoplaceFields( const HANDLER_CONTEXT<kiapi::schematic::commands::AutoplaceFields>& aCtx );
+
+    HANDLER_RESULT<commands::GetBoundingBoxResponse>
+    handleGetBoundingBox( const HANDLER_CONTEXT<commands::GetBoundingBox>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::ItemBoundsResponse>
+    handleGetItemBounds( const HANDLER_CONTEXT<kiapi::schematic::commands::GetItemBounds>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::TextOverlapsResponse>
+    handleGetTextOverlaps( const HANDLER_CONTEXT<kiapi::schematic::commands::GetTextOverlaps>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::ItemNetsResponse>
+    handleGetItemNets( const HANDLER_CONTEXT<kiapi::schematic::commands::GetItemNets>& aCtx );
+
+    /// Why a request cannot be made on this document now, if so.
+    std::optional<ApiResponseStatus> checkEditRequest( const DocumentSpecifier& aDocument );
+
+    /**
+     * Makes an edit and keeps it only if @p aAccept says so, which is asked when it is done and the connectivity is up to
+     * date.  It becomes an undo step, or a part of the client's open commit.  The person's selection stays as it was.
+     *
+     * @return whether it was kept.
+     */
+    HANDLER_RESULT<bool> tryEdit( const std::string& aClientName, const wxString& aDescription,
+                                  const std::function<void( SCH_COMMIT* )>& aEdit,
+                                  const std::function<bool()>&              aAccept );
+
+    /// The items of a sheet with these ids, or why there are none.
+    HANDLER_RESULT<std::vector<SCH_ITEM*>>
+    findOnSheet( const SCH_SHEET_PATH& aSheet, const google::protobuf::RepeatedPtrField<types::KIID>& aIds ) const;
+
+    /// The sheet a request is about, as resolveScreenFromDocument().
+    SCH_SHEET_PATH requestedSheet( const DocumentSpecifier& aDocument ) const;
+
+    /// Brings what the client's open commit has only noted onto the sheets, see SCH_COMMIT::ApplyStaged().
+    void applyStaged( const std::string& aClientName );
+
+    /// Brings the connectivity up to date, or says why it can't.
+    std::optional<ApiResponseStatus> rebuildConnectivity();
+
     class ERC_TASK;
 
     SCHEMATIC* schematic() const;
@@ -238,6 +315,7 @@ protected:
 private:
 
     std::shared_ptr<SCH_CONTEXT> m_context;
+    bool                         m_endingCommits = false;       ///< EndCommitsWith() is at work
     static std::set<KICAD_T>     s_allowedTypes;
 };
 

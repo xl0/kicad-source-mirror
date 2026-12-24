@@ -38,6 +38,7 @@
 #include <netinfo.h>
 #include <pcb_item_containers.h>
 #include <pcb_plot_params.h>
+#include <rc_run_state.h>
 #include <title_block.h>
 #include <zone_settings.h>
 #include <shared_mutex>
@@ -432,6 +433,10 @@ public:
     void IncrementTimeStamp();
 
     int GetTimeStamp() const { return m_timeStamp.load( std::memory_order_acquire ); }
+
+    /// What the DRC markers are worth
+    RC_RUN_STATE GetDrcState() const { return m_drcState; }
+    void         SetDrcState( RC_RUN_STATE aState ) { m_drcState = aState; }
 
     /**
      * Find out if the board is being used to hold a single footprint for editing/viewing.
@@ -1025,6 +1030,19 @@ public:
     void InitializeClearanceCache();
 
     BOARD_STACKUP GetStackupOrDefault() const;
+
+    /**
+     * Find the tuning profiles whose stored track widths and delays may no longer be right because
+     * the board stackup has changed.
+     *
+     * The stored values are either calculated from the stackup or typed in, and are never updated
+     * on their own.  Only changes of properties the transmission line calculations use count: solder
+     * mask for the profiles which model it, but no colors, materials or silkscreen.
+     *
+     * @param aOldStackup is the stackup before the change.
+     * @return the names of the profiles, empty if there are none or no such property has changed.
+     */
+    std::vector<wxString> GetTuningProfilesOutdatedByStackup( const BOARD_STACKUP& aOldStackup ) const;
 
     const PAGE_INFO& GetPageSettings() const                { return m_paper; }
     void SetPageSettings( const PAGE_INFO& aPageSettings )  { m_paper = aPageSettings; }
@@ -1881,6 +1899,7 @@ private:
     /// What is this board being used for
     BOARD_USE           m_boardUse;
     std::atomic<int>    m_timeStamp;                // actually a modification counter
+    RC_RUN_STATE        m_drcState = RC_RUN_STATE::NOT_RUN;
 
     wxString            m_fileName;
 

@@ -1723,7 +1723,10 @@ void LIBRARY_MANAGER_ADAPTER::CheckTableRow( LIBRARY_TABLE_ROW& aRow )
 
         if( loadedRow->URI() == aRow.URI() && loadedRow->Type() == aRow.Type() )
         {
+            std::optional<LIBRARY_ERROR> error = LibraryError( aRow.Nickname() );
+
             aRow.SetOk( loadedRow->IsOk() );
+            aRow.SetErrorDescription( error ? error->message : wxString() );
             return;
         }
     }
@@ -1742,10 +1745,8 @@ void LIBRARY_MANAGER_ADAPTER::CheckTableRow( LIBRARY_TABLE_ROW& aRow )
 
         if( status.has_value() )
         {
-            aRow.SetOk( status.value().load_status == LOAD_STATUS::LOADED );
-
-            if( status.value().error.has_value() )
-                aRow.SetErrorDescription( status.value().error.value().message );
+            aRow.SetOk( status->load_status == LOAD_STATUS::LOADED );
+            aRow.SetErrorDescription( status->error ? status->error->message : wxString() );
         }
     }
     else if( plugin.error().message == LIBRARY_TABLE_OK().message )
@@ -2133,7 +2134,9 @@ std::vector<KI_ERROR> LIBRARY_MANAGER_ADAPTER::GetLibraryLoadErrors() const
 
     for( const auto& [nickname, status] : GetLibraryStatuses() )
     {
-        if( status.load_status == LOAD_STATUS::LOAD_ERROR && status.error )
+        // A loaded library has an error when some of its items could not be read
+        if( ( status.load_status == LOAD_STATUS::LOAD_ERROR || status.load_status == LOAD_STATUS::LOADED )
+            && status.error )
         {
             wxString title = status.error->message.BeforeFirst( '\n' );
             title.StartsWith( wxS( "IO_ERROR: " ), &title );
@@ -2692,7 +2695,7 @@ bool LIBRARY_MANAGER_ADAPTER::loadQueuedRow( const LOAD_WORK& aWork )
                 if( lib->status.load_status == LOAD_STATUS::LOADED )
                     return true;
 
-                lib->status.load_status = LOAD_STATUS::LOADING;
+                lib->status = { LOAD_STATUS::LOADING };
             }
 
             enumerateLibrary( lib, aWork.uri );

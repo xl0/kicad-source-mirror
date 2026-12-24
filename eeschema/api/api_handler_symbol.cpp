@@ -213,6 +213,9 @@ API_HANDLER_SYMBOL::handleOpenLibraryItem( const HANDLER_CONTEXT<commands::OpenL
         return tl::unexpected( e );
     }
 
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
     LIB_ID libId = UnpackLibId( aCtx.Request.identifier() );
 
     if( !libId.IsValid() )
@@ -771,9 +774,16 @@ void API_HANDLER_SYMBOL::onModified()
 }
 
 
-void API_HANDLER_SYMBOL::pushCurrentCommit( const std::string& aClientName, const wxString& aMessage )
+bool API_HANDLER_SYMBOL::mayHaveUnsavedChanges()
 {
-    API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage );
+    return !m_commits.empty() || context()->IsContentModified();
+}
+
+
+void API_HANDLER_SYMBOL::pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                                            int aCommitFlags )
+{
+    API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
     onModified();
 }
 

@@ -477,8 +477,22 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
                 }
             };
 
+    // From the last one to the first: nets come back before anything is put on them, and go when nothing
+    // is on them any more.  The board would take a net that goes from all that is on it, for good.
+    aList->SortPickers(
+            []( const ITEM_PICKER& aPicker )
+            {
+                if( !aPicker.GetItem() || aPicker.GetItem()->Type() != PCB_NETINFO_T )
+                    return 1;
+
+                return aPicker.GetStatus() == UNDO_REDO::DELETED ? 2 : 0;
+            } );
+
     UNDO_GROUP_STATE  groupState( *GetBoard(), *aList );
     UNDO_CONNECTIVITY connectivityUpdate;
+
+    // Children of footprints, by the ones they took the place of
+    std::unordered_map<const EDA_ITEM*, EDA_ITEM*> replaced;
 
     // Undo in the reverse order of list creation: (this can allow stacked changes
     // like the same item can be changes and deleted in the same complex command
@@ -569,6 +583,9 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
                 if( item->Type() != PCB_MARKER_T )
                     item->SwapItemData( image );
 
+                if( item->Type() == PCB_FOOTPRINT_T )
+                    BOARD_COMMIT::NoteReplacedChildren( item, image, {}, replaced );
+
                 clear_local_ratsnest_flags( item );
                 item->ClearFlags( UR_TRANSIENT );
                 image->SetFlags( UR_TRANSIENT );
@@ -596,9 +613,17 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
                 aList->SetPickedItemStatus( UNDO_REDO::DELETED, ii );
 
                 if( FOOTPRINT* parentFP = boardItem->GetParentFootprint() )
+                {
+                    // BOARD::Remove() does this itself
+                    if( EDA_GROUP* parentGroup = boardItem->GetParentGroup() )
+                        parentGroup->RemoveItem( boardItem );
+
                     parentFP->Remove( boardItem );
+                }
                 else
+                {
                     GetModel()->Remove( boardItem, REMOVE_MODE::BULK );
+                }
 
                 if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( boardItem ) )
                     group->RemoveAll();
@@ -692,6 +717,7 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
     if( not_found )
         wxMessageBox( _( "Incomplete undo/redo operation: some items not found" ) );
 
+    ReplaceInUndoRedoLists( replaced );
     groupState.Restore( *aList );
 
     // An item restored onto a net deleted since would otherwise get an airline from the update below

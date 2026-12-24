@@ -200,4 +200,86 @@ BOOST_FIXTURE_TEST_CASE( FpidChangeKeepsVariantBaseFootprintPlaced, UPDATER_FIXT
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26186
+// R1 uses a second footprint in a variant. Once that variant is removed no symbol asks for the
+// second footprint, so deleting unused footprints must remove it.
+BOOST_FIXTURE_TEST_CASE( RemovedVariantFootprintIsUnused, UPDATER_FIXTURE )
+{
+    const KIID kiid;
+
+    auto update =
+            [&]( const wxString& aFpid, const wxString& aVariantFpid, bool aDeleteUnused, bool aReplace, bool aDryRun )
+            {
+                COMPONENT* component = new COMPONENT( makeFpid( aFpid ), wxS( "R1" ), wxS( "R1" ), KIID_PATH(),
+                                                      std::vector<KIID>{ kiid } );
+                NETLIST    netlist;
+
+                if( !aVariantFpid.IsEmpty() )
+                {
+                    COMPONENT_VARIANT variant( wxS( "Alt" ) );
+                    variant.m_fields[wxS( "Footprint" )] = aVariantFpid;
+                    component->AddVariant( variant );
+                    netlist.AddVariant( wxS( "Alt" ), wxEmptyString );
+                }
+
+                netlist.AddComponent( component );
+
+                BOARD_NETLIST_UPDATER updater( &m_toolMgr, m_board.get() );
+                updater.SetIsDryRun( aDryRun );
+                updater.SetWillDrag( false );
+                updater.SetLookupByTimestamp( true );
+                updater.SetReplaceFootprints( aReplace );
+                updater.SetDeleteUnusedFootprints( aDeleteUnused );
+
+                BOOST_REQUIRE( updater.UpdateNetlist( netlist ) );
+                BOOST_CHECK_EQUAL( updater.GetErrorCount(), 0 );
+            };
+
+    const wxString r0603 = wxS( "TestLib:R_0603" );
+    const wxString r0805 = wxS( "TestLib:R_0805" );
+
+    // The variant's footprint may come first on the board
+    auto reset =
+            [&]()
+            {
+                m_board->DeleteAllFootprints();
+                addBoardFootprint( wxS( "R1" ), r0805 )->SetPath( pathOf( kiid ) );
+                addBoardFootprint( wxS( "R1" ), r0603 )->SetPath( pathOf( kiid ) );
+                update( r0603, r0805, true, false, false );
+                BOOST_REQUIRE_EQUAL( m_board->Footprints().size(), 2 );
+            };
+
+    for( bool replace : { false, true } )
+    {
+        BOOST_TEST_CONTEXT( "replace footprints: " << replace )
+        {
+            reset();
+
+            // A dry run and an update which is not to delete footprints keep it
+            update( r0603, wxEmptyString, true, replace, true );
+            update( r0603, wxEmptyString, false, replace, false );
+            BOOST_REQUIRE_EQUAL( m_board->Footprints().size(), 2 );
+
+            // The variant is gone from the board as well by now
+            update( r0603, wxEmptyString, true, replace, false );
+            BOOST_REQUIRE_EQUAL( m_board->Footprints().size(), 1 );
+            BOOST_CHECK( m_board->Footprints().front()->GetFPID() == makeFpid( r0603 ) );
+
+            // The symbol takes over the footprint of the variant
+            reset();
+            update( r0805, wxEmptyString, true, replace, false );
+            BOOST_REQUIRE_EQUAL( m_board->Footprints().size(), 1 );
+            BOOST_CHECK( m_board->Footprints().front()->GetFPID() == makeFpid( r0805 ) );
+
+            // A second footprint which no variant has put there is the user's
+            m_board->DeleteAllFootprints();
+            addBoardFootprint( wxS( "R1" ), r0603 )->SetPath( pathOf( kiid ) );
+            addBoardFootprint( wxS( "R1" ), r0805 )->SetPath( pathOf( kiid ) );
+            update( r0603, wxEmptyString, true, replace, false );
+            BOOST_CHECK_EQUAL( m_board->Footprints().size(), 2 );
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

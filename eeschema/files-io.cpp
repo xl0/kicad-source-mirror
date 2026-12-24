@@ -272,7 +272,8 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     LOAD_INFO_REPORTER_SCOPE loadReporterScope( &loadReporter );
 
     // A revert reloads the open project, whose first top-level sheet need not share its name
-    bool differentProject = !( aCtl & KICTL_REVERT ) && pro.GetFullPath() != Prj().GetProjectFullName();
+    bool differentProject = !( aCtl & KICTL_REVERT ) && pro.GetFullPath() != Prj().GetProjectFullName()
+                            && !Prj().IsTopLevelSheetFile( fullFileName );
 
     // This is for handling standalone mode schematic changes
     if( differentProject )
@@ -301,7 +302,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     // Crash-recovery: when zip-format autosave is active, look for autosave files newer
     // than the saved schematic and offer to recover them before any sheet is loaded.
     if( !is_new )
-        CheckForAutosaveFiles( wx_filename.GetPath(), { FILEEXT::KiCadSchematicFileExtension }, aCtl );
+        CheckForAutosaveFiles( Prj().GetProjectDirectory(), { FILEEXT::KiCadSchematicFileExtension }, aCtl );
 
     // Start a new schematic object now that we sorted out our project
     std::unique_ptr<SCHEMATIC> newSchematic = std::make_unique<SCHEMATIC>( &Prj() );
@@ -820,8 +821,17 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         progressReporter.Report( _( "Updating connections..." ) );
         progressReporter.KeepRefreshing();
 
-        RecalculateConnections( &dummy, GLOBAL_CLEANUP, &progressReporter );
-        dummy.Push( _( "Schematic Cleanup" ), SKIP_UNDO | SKIP_SET_DIRTY | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
+        // Merging wires deletes items, so the connectivity is built after it: it would answer for none of them
+        auto cleanUpAndConnect =
+                [&]()
+                {
+                    Schematic().CleanUpConnections( &dummy, GLOBAL_CLEANUP );
+                    dummy.Push( _( "Schematic Cleanup" ),
+                                SKIP_UNDO | SKIP_SET_DIRTY | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
+                    RecalculateConnections( &dummy, GLOBAL_CLEANUP, &progressReporter, true );
+                };
+
+        cleanUpAndConnect();
 
         // Migrate conflicting bus definitions, but only for files old enough to store them.
         // The connection graph must be rebuilt first so GetBusesNeedingMigration() can see the
@@ -845,9 +855,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
             progressReporter.Show();
 
             // Relabeling the conflicting buses changes connectivity, so rebuild it.
-            RecalculateConnections( &dummy, GLOBAL_CLEANUP, &progressReporter );
-            dummy.Push( _( "Schematic Cleanup" ),
-                        SKIP_UNDO | SKIP_SET_DIRTY | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
+            cleanUpAndConnect();
         }
 
         if( schematic.HasSymbolFieldNamesWithWhiteSpace() )
@@ -929,6 +937,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     RefreshGitCommitPane();
 
     ShowTeamLibraryNotice( this, Prj() );
+    NoteFileOpened();
     return true;
 }
 
@@ -1708,6 +1717,14 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
     else if( !IsContentModified() )
     {
         return true;
+    }
+
+    if( wxString file = screens.FindFileWrittenTwice(); !aSaveAs && !file.IsEmpty()
+        && !IsOK( this, wxString::Format( _( "Two sheets with different contents are both saved to '%s'.\n\n"
+                                             "Save, and lose what one of them has?" ),
+                                          file ) ) )
+    {
+        return false;
     }
 
     if( filenameMap.empty() || !saveCopy )

@@ -60,8 +60,26 @@ bool AskOverrideLock( wxWindow* aParent, const wxString& aMessage )
 }
 
 
+static bool g_discardUnsavedChanges = false;
+
+
+DISCARD_UNSAVED_CHANGES::DISCARD_UNSAVED_CHANGES()
+{
+    g_discardUnsavedChanges = true;
+}
+
+
+DISCARD_UNSAVED_CHANGES::~DISCARD_UNSAVED_CHANGES()
+{
+    g_discardUnsavedChanges = false;
+}
+
+
 int UnsavedChangesDialog( wxWindow* parent, const wxString& aMessage, bool* aApplyToAll )
 {
+    if( g_discardUnsavedChanges )
+        return wxID_NO;
+
     static bool s_apply_to_all = false;
 
     KICAD_RICH_MESSAGE_DIALOG_BASE dlg( parent, aMessage, _( "Save Changes?" ),
@@ -89,6 +107,9 @@ int UnsavedChangesDialog( wxWindow* parent, const wxString& aMessage, bool* aApp
 
 int UnsavedChangesDialog( wxWindow* parent, const wxString& aMessage )
 {
+    if( g_discardUnsavedChanges )
+        return wxID_NO;
+
 #ifdef __APPLE__
     // wxMessageDialog gets the button order (and spacing) wrong on Mac so we have to use
     // wxRichMessageDialog.

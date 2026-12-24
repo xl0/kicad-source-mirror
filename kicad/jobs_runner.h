@@ -20,16 +20,19 @@
 
 #pragma once
 
+#include <optional>
+#include <kiway.h>
 #include <widgets/wx_progress_reporters.h>
 
+class JOB;
 class JOBSET;
 struct JOBSET_DESTINATION;
 class JOB_SPECIAL_COPYFILES;
 struct JOBSET_JOB;
-class KIWAY;
 class REPORTER;
 class PROGRESS_REPORTER;
 class PROJECT;
+class TITLE_BLOCK;
 
 class JOBS_PROGRESS_REPORTER : public WX_PROGRESS_REPORTER
 {
@@ -67,9 +70,20 @@ public:
     bool RunJobsAllDestinations( bool aBail = false );
     bool RunJobsForDestination( JOBSET_DESTINATION* aDestination, bool aBail = false );
 
+    /**
+     * Find where a special job gets its title block variables, such as ${REVISION}, from.
+     *
+     * Special jobs have no document of their own, so they use the project's schematic, or its board
+     * when there is no schematic.
+     *
+     * @return nothing when the job uses no such variable or the project has neither document.
+     */
+    static std::optional<KIWAY::FACE_T> GetTitleBlockFace( const JOB& aJob, const PROJECT* aProject );
+
 private:
-    int runSpecialExecute( const JOBSET_JOB* aJob, REPORTER* aReporter, PROJECT* aProject );
-    int runSpecialCopyFiles( const JOB_SPECIAL_COPYFILES* aJob, PROJECT* aProject,
+    int runSpecialExecute( const JOBSET_JOB* aJob, REPORTER* aReporter, PROJECT* aProject,
+                           const TITLE_BLOCK* aTitleBlock );
+    int runSpecialCopyFiles( const JOB_SPECIAL_COPYFILES* aJob, PROJECT* aProject, const TITLE_BLOCK* aTitleBlock,
                              std::vector<wxString>& aPathsWritten );
     int runSpecialArchive( const JOBSET_JOB* aJob, REPORTER* aReporter, PROJECT* aProject );
 
