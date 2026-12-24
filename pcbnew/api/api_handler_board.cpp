@@ -956,7 +956,12 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 if( !isStagedAdd( commit, boardItem ) )
                     commit->Modify( boardItem );
 
+                // It may be selected, and hidden in the view for that
+                const EDA_ITEM_FLAGS flags = boardItem->GetFlags();
+
                 boardItem->CopyFrom( item.get() );
+                boardItem->ClearFlags();
+                boardItem->SetFlags( flags );
 
                 if( parentGroup )
                     boardItem->SetParentGroup( parentGroup );

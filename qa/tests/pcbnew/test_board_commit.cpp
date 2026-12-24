@@ -45,6 +45,7 @@
 #include <lset.h>
 #include <generators/pcb_via_stack.h>
 #include <pcb_view.h>
+#include <tools/generator_tool.h>
 #include <tools/pcb_selection_tool.h>
 #include <undo_connectivity.h>
 
@@ -412,6 +413,77 @@ BOOST_AUTO_TEST_CASE( RevertedCommitStagesTheSameItemAgain )
     commit.Modify( shape );
     BOOST_CHECK( !commit.Empty() );
     BOOST_CHECK_EQUAL( commit.GetStatus( shape ), CHT_MODIFY );
+}
+
+
+// Regenerating a tuning pattern replaces tracks, its neighbors too.  Reverting must bring them back as
+// they were before the commit: also those it had changed, or staged unchanged as the properties panel
+// does with the members.
+BOOST_AUTO_TEST_CASE( RevertRestoresTracksReplacedByTuningPattern )
+{
+    SETTINGS_MANAGER       settingsManager;
+    std::unique_ptr<BOARD> board;
+    KI_TEST::LoadBoard( settingsManager, "tuning_generators_load_save", board );
+    BOOST_REQUIRE_EQUAL( board->Generators().size(), 1 );
+
+    TOOL_MANAGER mgr;
+    mgr.SetEnvironment( board.get(), nullptr, nullptr, nullptr, nullptr );
+    GENERATOR_TOOL* tool = new GENERATOR_TOOL;
+    mgr.RegisterTool( tool );
+    mgr.ResetTools( TOOL_BASE::RUN );
+
+    PCB_GENERATOR* pattern = board->Generators().front();
+
+    auto state = [&]()
+    {
+        std::map<KIID, std::tuple<VECTOR2I, VECTOR2I, int, bool>> tracks;
+
+        for( PCB_TRACK* track : board->Tracks() )
+        {
+            tracks[track->m_Uuid] = { track->GetStart(), track->GetEnd(), track->GetWidth(),
+                                      track->GetParentGroup() == pattern };
+        }
+
+        return tracks;
+    };
+
+    const auto   before = state();
+    BOARD_COMMIT commit( tool );
+
+    for( const char* staged : { "nothing", "members", "widened" } )
+    {
+        BOOST_TEST_CONTEXT( "Staged before: " << staged )
+        {
+            if( staged == std::string( "members" ) )
+                commit.Modify( pattern, nullptr, RECURSE_MODE::RECURSE );
+
+            if( staged == std::string( "widened" ) )
+            {
+                for( PCB_TRACK* track : board->Tracks() )
+                {
+                    commit.Modify( track );
+                    track->SetWidth( track->GetWidth() + 100000 );
+                }
+            }
+
+            pattern->EditStart( tool, board.get(), &commit );
+            BOOST_CHECK( pattern->Update( tool, board.get(), &commit ) );
+            pattern->EditFinish( tool, board.get(), &commit );
+
+            int removed = 0;
+
+            for( PCB_TRACK* track : board->Tracks() )
+            {
+                if( ( commit.GetStatus( track ) & CHT_TYPE ) == CHT_REMOVE )
+                    removed++;
+            }
+
+            BOOST_CHECK_GT( removed, 0 );
+
+            commit.Revert();
+            BOOST_CHECK( state() == before );
+        }
+    }
 }
 
 
