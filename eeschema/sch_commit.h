@@ -88,8 +88,16 @@ public:
     void RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
 
     /**
-     * Put staged additions on their screens and take staged removals off now rather than in Push(), for an operation that
-     * depends on what is on the sheet.  Revert() still undoes them.
+     * Put staged additions on their screens and take staged removals off now rather than in Push(), without adding
+     * junctions or joining wires.  Revert() still undoes them.
+     *
+     * To be called after a change of what is in a group: that shows at once, so nobody may find a group or a member there
+     * that is not on the sheet, or that goes when HandOver() forgets what was only staged.
+     */
+    void PutOnScreens();
+
+    /**
+     * PutOnScreens(), for an operation that depends on what is on the sheet.
      *
      * Junctions are added and wires joined as Push() with FINISH_EDIT would do it: what is connected now is so at the end.
      */
@@ -108,7 +116,8 @@ public:
      */
     bool HandOver( const wxString& aDescription );
 
-    /// Set a function that is called before the commit takes the image of an item, or adds or removes one.
+    /// Set a function that is called before the commit takes the image of an item, or adds or removes one.  It may be
+    /// called twice for one.
     void SetOnNewEntry( std::function<void( const EDA_ITEM* )> aFunction ) { m_onNewEntry = std::move( aFunction ); }
 
     /// Place the fields of an item of this commit again at a Push() with FINISH_EDIT, when everything
