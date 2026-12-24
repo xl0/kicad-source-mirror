@@ -29,7 +29,6 @@ using namespace std::placeholders;
 #include <footprint.h>
 #include <pcb_generator.h>
 #include <pcb_track.h>
-#include <generators/pcb_tuning_pattern.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_actions.h>
 #include <tools/global_edit_tool.h>
@@ -271,14 +270,7 @@ void DIALOG_GLOBAL_DELETION::DoGlobalDeletions()
             }
         }
 
-        for( PCB_GENERATOR* generator : board->Generators() )
-        {
-            if( PCB_TUNING_PATTERN* pattern = dynamic_cast<PCB_TUNING_PATTERN*>( generator ) )
-            {
-                if( pattern->GetBoardItems().empty() )
-                    commit.Remove( pattern );
-            }
-        }
+        PCB_GENERATOR::RemoveEmptied( *board, commit );
     }
 
     commit.Push( _( "Global Delete" ) );
