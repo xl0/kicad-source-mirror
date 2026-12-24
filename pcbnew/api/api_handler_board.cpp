@@ -459,6 +459,17 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
             }
         }
 
+        // An update names no container, and these cannot be made outside of a footprint: unpack them in a
+        // scratch one to learn which item is meant, they are unpacked again under its real parent below.
+        // Declared before the item, which points at it until then.
+        std::unique_ptr<FOOTPRINT> scratch;
+
+        if( !aCreate && container->Type() != PCB_FOOTPRINT_T
+            && ( *type == PCB_FIELD_T || *type == PCB_PAD_T || *type == PCB_3D_BODY_T ) )
+        {
+            scratch = std::make_unique<FOOTPRINT>( board );
+        }
+
         HANDLER_RESULT<std::unique_ptr<BOARD_ITEM>> creationResult =
                 [&]() -> HANDLER_RESULT<std::unique_ptr<BOARD_ITEM>>
                 {
@@ -491,7 +502,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                         return HANDLER_RESULT<std::unique_ptr<BOARD_ITEM>>( std::move( genItem ) );
                     }
 
-                    return createItemForType( *type, container );
+                    return createItemForType( *type, scratch ? scratch.get() : container );
                 }();
 
         if( !creationResult || !creationResult.value() )
