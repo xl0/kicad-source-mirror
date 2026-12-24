@@ -50,7 +50,13 @@ public:
 
     bool IsContentModified() const override { return m_contentModified; }
 
-    void SetContentModified( bool aModified = true ) override { m_contentModified = aModified; }
+    void SetContentModified( bool aModified = true ) override
+    {
+        m_contentModified = aModified;
+        m_timesUnmodified += !aModified;
+    }
+
+    unsigned GetTimesUnmodified() const override { return m_timesUnmodified; }
 
     PROJECT& Prj() const override;
 
@@ -77,6 +83,7 @@ private:
     PROJECT*                      m_project;
     KIWAY*                        m_kiway;
     bool                          m_contentModified = false;
+    unsigned                      m_timesUnmodified = 0;
     std::unique_ptr<TOOL_MANAGER> m_toolManager;
 };
 

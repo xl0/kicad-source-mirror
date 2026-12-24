@@ -264,6 +264,8 @@ protected:
 
     void onModified() override;
 
+    unsigned timesUnmodified() override { return pcbContext()->GetTimesUnmodified(); }
+
     bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
 
     void onNetSettingsChanged() override;

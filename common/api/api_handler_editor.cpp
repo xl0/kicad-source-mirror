@@ -26,7 +26,8 @@
 #include <api/api_enums.h>
 #include <api/api_server.h>
 #include <api/api_utils.h>
-#include <eda_base_frame.h>
+#include <base_screen.h>
+#include <eda_draw_frame.h>
 #include <eda_item.h>
 #include <title_block.h>
 #include <wx/wx.h>
@@ -84,8 +85,12 @@ HANDLER_RESULT<BeginCommitResponse> API_HANDLER_EDITOR::handleBeginCommit(
 
     BeginCommitResponse response;
 
+    if( m_frame )
+        m_frame->NoteChangesSoFar();
+
     KIID id;
     m_commits[aCtx.ClientName] = std::make_pair( id, createCommit() );
+    m_commitTimesUnmodified[aCtx.ClientName] = timesUnmodified();
     response.mutable_id()->set_value( id.AsStdString() );
 
     m_activeClients.insert( aCtx.ClientName );
@@ -125,7 +130,6 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
 
     const std::pair<KIID, std::unique_ptr<COMMIT>>& pair = m_commits.at( aCtx.ClientName );
     const KIID& id = pair.first;
-    const std::unique_ptr<COMMIT>& commit = pair.second;
 
     EndCommitResponse response;
 
@@ -134,10 +138,8 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
     {
     case kiapi::common::commands::CMA_DROP:
     {
-        commit->Revert();
-        m_commits.erase( aCtx.ClientName );
         m_activeClients.erase( aCtx.ClientName );
-        onCommitReverted();
+        dropCommit( aCtx.ClientName );
         break;
     }
 
@@ -215,14 +217,54 @@ void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
     // Handle() doesn't catch what is thrown here: it would end KiCad
     try
     {
-        it->second.second->Revert();
-        onCommitReverted();
+        dropCommit( aClientName );
     }
     catch( const std::exception& )
     {
+        m_commits.erase( aClientName );
+    }
+}
+
+
+void API_HANDLER_EDITOR::dropCommit( const std::string& aClientName )
+{
+    COMMIT*    commit = m_commits.at( aClientName ).second.get();
+    const bool edited = !commit->Empty();
+
+    commit->Revert();
+    m_commits.erase( aClientName );
+    onCommitReverted();
+
+    // One for a single request has no entry; nobody can have saved in between
+    auto begun = m_commitTimesUnmodified.find( aClientName );
+
+    if( begun == m_commitTimesUnmodified.end() )
+        return;
+
+    if( edited && begun->second != timesUnmodified() )
+    {
+        API_CHANGE_SCOPE changeScope;
+        onSavedEditDropped();
     }
 
-    m_commits.erase( it );
+    m_commitTimesUnmodified.erase( begun );
+}
+
+
+unsigned API_HANDLER_EDITOR::timesUnmodified()
+{
+    const EDA_DRAW_FRAME* frame = dynamic_cast<const EDA_DRAW_FRAME*>( m_frame );
+
+    return frame && frame->GetScreen() ? frame->GetScreen()->GetTimesUnmodified() : 0;
+}
+
+
+void API_HANDLER_EDITOR::onSavedEditDropped()
+{
+    if( m_frame )
+        m_frame->OnModify();
+    else
+        onModified();
 }
 
 
@@ -230,6 +272,9 @@ COMMIT* API_HANDLER_EDITOR::getCurrentCommit( const std::string& aClientName )
 {
     if( !m_commits.count( aClientName ) )
     {
+        if( m_frame )
+            m_frame->NoteChangesSoFar();
+
         KIID id;
         m_commits[aClientName] = std::make_pair( id, createCommit() );
     }
@@ -251,6 +296,7 @@ void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
     API_CHANGE_SCOPE        changeScope( it->second.first );
     std::unique_ptr<COMMIT> commit = std::move( it->second.second );
     m_commits.erase( it );
+    m_commitTimesUnmodified.erase( aClientName );
     m_activeClients.erase( aClientName );
 
     commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, aCommitFlags | commitFlags() );

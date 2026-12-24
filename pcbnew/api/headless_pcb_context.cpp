@@ -99,6 +99,7 @@ wxString HEADLESS_PCB_CONTEXT::GetCurrentFileName() const
 void HEADLESS_PCB_CONTEXT::SetContentModified( bool aModified )
 {
     m_contentModified = aModified;
+    m_timesUnmodified += !aModified;
 
     // The editor does this from OnModify
     if( aModified && m_board )
@@ -120,7 +121,7 @@ bool HEADLESS_PCB_CONTEXT::SaveBoard()
 
     if( success )
     {
-        m_contentModified = false;
+        SetContentModified( false );
 
         wxFileName pro = fileName;
         pro.SetExt( FILEEXT::ProjectFileExtension );
@@ -153,7 +154,7 @@ bool HEADLESS_PCB_CONTEXT::SaveBoardAs( const wxString& aFileName )
         return false;
 
     m_board->SetFileName( outPath );
-    m_contentModified = false;
+    SetContentModified( false );
 
     wxFileName pro( boardPath );
     pro.SetExt( FILEEXT::ProjectFileExtension );
@@ -305,7 +306,7 @@ bool HEADLESS_PCB_CONTEXT::RevertToSaved()
     m_board->SetProject( m_project );
     m_toolManager->SetEnvironment( m_board.get(), nullptr, nullptr, GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ),
                                    nullptr );
-    m_contentModified = false;
+    SetContentModified( false );
 
     return true;
 }
