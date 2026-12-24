@@ -24,6 +24,7 @@
 #include <magic_enum.hpp>
 
 #include <common.h>
+#include <api/api_change_scope.h>
 #include <api/api_handler_board.h>
 #include <api/api_pcb_utils.h>
 #include <api/api_enums.h>
@@ -98,7 +99,7 @@ API_HANDLER_BOARD::API_HANDLER_BOARD( std::shared_ptr<BOARD_CONTEXT> aContext,
             &API_HANDLER_BOARD::handleExpandTextVariables );
 
     registerHandler<InteractiveMoveItems, Empty>( &API_HANDLER_BOARD::handleInteractiveMoveItems );
-    registerHandler<FlipItems, FlipItemsResponse>( &API_HANDLER_BOARD::handleFlipItems );
+    registerHandler<FlipItems, FlipItemsResponse>( &API_HANDLER_BOARD::handleFlipItems, false, true );
 
     registerHandler<SaveDocumentToString, SavedDocumentResponse>(
             &API_HANDLER_BOARD::handleSaveDocumentToString );
@@ -139,10 +140,63 @@ void API_HANDLER_BOARD::pushCurrentCommit( const std::string& aClientName,
     auto       it = m_commits.find( aClientName );
     const bool changed = it != m_commits.end() && !it->second.second->Empty();
 
+    PCB_SELECTION_TOOL* selectionTool = toolManager()->GetTool<PCB_SELECTION_TOOL>();
+    std::vector<KIID>   selected;
+
+    if( selectionTool )
+    {
+        for( const EDA_ITEM* item : selectionTool->GetSelection() )
+            selected.push_back( item->m_Uuid );
+    }
+
     API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
+
+    // An update puts a new footprint in the place of the old one.  What the user had selected of that is selected in the new one
+    bool replaced = false;
+
+    for( const KIID& id : selected )
+    {
+        if( BOARD_ITEM* item = board()->ResolveItem( id, true ); item && !selectionTool->GetSelection().Contains( item ) )
+        {
+            selectionTool->AddItemToSel( item, true );
+            replaced = true;
+        }
+    }
+
+    if( replaced )
+        toolManager()->PostEvent( EVENTS::SelectedEvent );   // After what the push has posted
 
     if( changed )
         onModified();
+}
+
+
+std::string API_HANDLER_BOARD::problemForRouter( const BOARD_ITEM* aItem ) const
+{
+    GENERATOR_TOOL* tool = dynamic_cast<const PCB_TUNING_PATTERN*>( aItem ) ? ensureGeneratorTool() : nullptr;
+
+    if( !tool )
+        return {};
+
+    tool->Router()->SyncWorld();
+    return API_CHANGE_SCOPE::TakeProblem().utf8_string();
+}
+
+
+std::string API_HANDLER_BOARD::problemIn( const google::protobuf::Any& aResponse ) const
+{
+    FlipItemsResponse flipped;
+
+    if( !aResponse.UnpackTo( &flipped ) )
+        return API_HANDLER_EDITOR::problemIn( aResponse );
+
+    for( const ItemFlipResult& result : flipped.flipped_items() )
+    {
+        if( result.status().code() != ItemStatusCode::ISC_OK )
+            return result.status().error_message();
+    }
+
+    return {};
 }
 
 
@@ -218,7 +272,18 @@ std::optional<BOARD_ITEM*> API_HANDLER_BOARD::getItemById( const KIID& aId, BOAR
 {
     std::optional<BOARD_ITEM*> item = getItemById( aId );
 
-    if( !item || !isStagedRemoval( aCommit, *item ) )
+    // Added in this commit: it comes to the board with the push
+    if( !item )
+    {
+        KIID id( aId );
+
+        if( EDA_ITEM* added = aCommit->ResolveItem( id ) )
+            item = static_cast<BOARD_ITEM*>( added );
+
+        return item;
+    }
+
+    if( !isStagedRemoval( aCommit, *item ) )
         return item;
 
     BOARD_ITEM* replaced = ( *item )->GetParentFootprint() ? ( *item )->GetParentFootprint() : *item;
@@ -868,6 +933,13 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
 
                 SerializeApiItem( *child, newItem, aActiveCapabilities );
             }
+            else if( std::string problem = problemForRouter( item.get() ); !problem.empty() )
+            {
+                status.set_code( ItemStatusCode::ISC_INVALID_DATA );
+                status.set_error_message( problem );
+                aItemHandler( status, anyItem );
+                continue;
+            }
             else
             {
                 if( item->Type() == PCB_FOOTPRINT_T || BaseType( item->Type() ) == PCB_TABLE_T )
@@ -924,6 +996,14 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                         status.set_code( ItemStatusCode::ISC_INVALID_DATA );
                         status.set_error_message( "the open commit has changed this tuning pattern already: "
                                                   "push it before changing the pattern again" );
+                        aItemHandler( status, anyItem );
+                        continue;
+                    }
+
+                    if( std::string problem = problemForRouter( boardItem ); !problem.empty() )
+                    {
+                        status.set_code( ItemStatusCode::ISC_INVALID_DATA );
+                        status.set_error_message( problem );
                         aItemHandler( status, anyItem );
                         continue;
                     }

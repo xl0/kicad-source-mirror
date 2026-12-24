@@ -22,6 +22,7 @@
 #define KICAD_API_HANDLER_EDITOR_H
 
 #include <chrono>
+#include <deque>
 
 #include <api/api_handler.h>
 #include <api/common/commands/editor_commands.pb.h>
@@ -134,6 +135,33 @@ protected:
 
     HANDLER_RESULT<commands::EndCommitResponse> handleEndCommit(
         const HANDLER_CONTEXT<commands::EndCommit>& aCtx );
+
+    /// Opens a commit for a client that has none
+    void beginCommit( const std::string& aClientName, const KIID& aId );
+
+    HANDLER_RESULT<commands::ApplyEditsResponse> handleApplyEdits(
+        const HANDLER_CONTEXT<commands::ApplyEdits>& aCtx );
+
+    /// @return those of the items that are different now or gone
+    HANDLER_RESULT<std::vector<commands::ItemChange>> changedSince(
+        const commands::ItemsAsRead& aAsRead, const HANDLER_CONTEXT<commands::ApplyEdits>& aCtx );
+
+    /**
+     * To be known for each request that ApplyEdits allows, as some succeed in part.
+     *
+     * @return why the response to an edit is not a full success, empty if it is
+     */
+    virtual std::string problemIn( const google::protobuf::Any& aResponse ) const;
+
+    /// @return what differs after every change of the document, see ApplyEdits.unchanged_since; empty if the editor has no such
+    virtual std::string documentRevision() const { return {}; }
+
+    /// @return the names of the nets that these edits would add to the document by naming them
+    virtual std::set<std::string> unknownNets(
+        const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits ) const { return {}; }
+
+    /// Remove the nets of these names, as far as they exist.  Nothing uses them any more
+    virtual void removeNets( const std::set<std::string>& aNames ) {}
 
     /// Throws if the client's commit has ended without them, until they begin another or end it, too, so that the rest
     /// of it isn't taken for edits of their own.
@@ -300,7 +328,7 @@ protected:
     bool isLastCommand( const KIID& aId ) const;
 
     /// Take back what the client's open commit did so far, and forget the commit
-    void dropCommit( const std::string& aClientName );
+    virtual void dropCommit( const std::string& aClientName );
 
     /// The connection of the request being handled, 0 without a server
     std::uint32_t connection() const;
@@ -332,6 +360,9 @@ protected:
     /// Clients whose commit has ended without them, the connections over which they began it, and why it ended.  Until they
     /// begin another over that connection or end it, too.
     std::map<std::pair<std::string, std::uint32_t>, std::string> m_endedCommits;
+
+    /// The last ApplyEdits that were carried out, with their responses.  Without one while it is still under way
+    std::deque<std::pair<KIID, std::optional<commands::ApplyEditsResponse>>> m_appliedEdits;
 
     EDA_BASE_FRAME* m_frame;
 };

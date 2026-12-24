@@ -1679,6 +1679,7 @@ void BOARD::Add( BOARD_ITEM* aBoardItem, ADD_MODE aMode, bool aSkipConnectivity 
     if( aMode != ADD_MODE::BULK_INSERT && aMode != ADD_MODE::BULK_APPEND )
         InvokeListeners( &BOARD_LISTENER::OnBoardItemAdded, *this, aBoardItem );
 
+    NoteChange();
     noteDrillModelChange( aBoardItem );
 }
 
@@ -1831,6 +1832,7 @@ void BOARD::Remove( BOARD_ITEM* aBoardItem, REMOVE_MODE aRemoveMode )
     if( aRemoveMode != REMOVE_MODE::BULK )
         InvokeListeners( &BOARD_LISTENER::OnBoardItemRemoved, *this, aBoardItem );
 
+    NoteChange();
     noteDrillModelChange( aBoardItem );
 }
 
@@ -3319,6 +3321,8 @@ static std::map<wxString, wxString> findNoConnectNetSources( const BOARD& aBoard
 
 void BOARD::SynchronizeNetsAndNetClasses( bool aResetTrackAndViaSizes )
 {
+    NoteChange();
+
     if( !m_project )
         return;
 
@@ -4046,6 +4050,7 @@ void BOARD::OnItemChanged( BOARD_ITEM* aItem )
     if( affectsDrillModel( aItem ) )
         BumpDrillModelGeneration();
 
+    NoteChange();
     InvokeListeners( &BOARD_LISTENER::OnBoardItemChanged, *this, aItem );
 }
 
@@ -4054,6 +4059,7 @@ void BOARD::OnItemsChanged( std::vector<BOARD_ITEM*>& aItems )
 {
     bumpDrillModelFor( aItems );
 
+    NoteChange();
     InvokeListeners( &BOARD_LISTENER::OnBoardItemsChanged, *this, aItems );
 }
 
@@ -4071,6 +4077,7 @@ void BOARD::OnItemsCompositeUpdate( std::vector<BOARD_ITEM*>& aAddedItems, std::
     bumpDrillModelFor( aRemovedItems );
     bumpDrillModelFor( aChangedItems );
 
+    NoteChange();
     InvokeListeners( &BOARD_LISTENER::OnBoardCompositeUpdate, *this, aAddedItems, aRemovedItems, aChangedItems );
 }
 

@@ -271,6 +271,13 @@ protected:
 
     bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
 
+    std::string documentRevision() const override;
+
+    std::set<std::string>
+    unknownNets( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits ) const override;
+
+    void removeNets( const std::set<std::string>& aNames ) override;
+
     void onNetSettingsChanged() override;
 
     void onCommitReverted() override;

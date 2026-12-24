@@ -216,7 +216,7 @@ API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
     registerHandler<ExpandTextVariables, ExpandTextVariablesResponse>(
             &API_HANDLER_SCH::handleExpandTextVariables );
     registerHandler<PlaceSymbolFromLibrary, PlaceFromLibraryResponse>(
-            &API_HANDLER_SCH::handlePlaceSymbolFromLibrary );
+            &API_HANDLER_SCH::handlePlaceSymbolFromLibrary, false, true );
     registerEditHandlers();
 }
 
@@ -520,6 +520,77 @@ bool API_HANDLER_SCH::packSchItem( google::protobuf::Any& aOut, SCH_ITEM* aItem,
     }
 
     return true;
+}
+
+
+static void forEachItemOn( SCH_SCREEN* aScreen, const std::function<void( SCH_ITEM* )>& aFunction )
+{
+    for( SCH_ITEM* item : aScreen->Items() )
+    {
+        aFunction( item );
+
+        if( item->Type() != SCH_GROUP_T )
+            item->RunOnChildren( aFunction, RECURSE_MODE::NO_RECURSE );
+    }
+}
+
+
+static std::pair<KIID, wxString> selectionKey( const SCH_ITEM* aItem )
+{
+    if( aItem->Type() == SCH_FIELD_T && aItem->GetParent() )
+        return { aItem->GetParent()->m_Uuid, static_cast<const SCH_FIELD*>( aItem )->GetName() };
+
+    return { aItem->m_Uuid, wxEmptyString };
+}
+
+
+static constexpr EDA_ITEM_FLAGS SELECTION_FLAGS = SELECTED | STARTPOINT | ENDPOINT;
+
+
+API_HANDLER_SCH::USER_SELECTION API_HANDLER_SCH::userSelection() const
+{
+    USER_SELECTION selection;
+
+    if( m_frame )
+    {
+        forEachItemOn( frame()->GetScreen(),
+                       [&]( SCH_ITEM* aItem )
+                       {
+                           if( aItem->IsSelected() )
+                               selection[selectionKey( aItem )] = aItem->GetFlags() & SELECTION_FLAGS;
+                       } );
+    }
+
+    return selection;
+}
+
+
+void API_HANDLER_SCH::restoreSelection( const USER_SELECTION& aSelection )
+{
+    if( !m_frame )
+        return;
+
+    forEachItemOn( frame()->GetScreen(),
+                   [&]( SCH_ITEM* aItem )
+                   {
+                       aItem->ClearFlags( SELECTION_FLAGS );
+
+                       if( auto it = aSelection.find( selectionKey( aItem ) ); it != aSelection.end() )
+                           aItem->SetFlags( it->second );
+                   } );
+
+    toolManager()->GetTool<SCH_SELECTION_TOOL>()->RebuildSelection();
+}
+
+
+void API_HANDLER_SCH::dropCommit( const std::string& aClientName )
+{
+    const USER_SELECTION selection = userSelection();
+
+    API_HANDLER_EDITOR::dropCommit( aClientName );
+
+    if( !selection.empty() )
+        restoreSelection( selection );
 }
 
 
@@ -1642,6 +1713,8 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
     bool        groupsChanged = false;
     EDA_ITEM*   container = targetScreen;
 
+    const USER_SELECTION selection = userSelection();
+
     if( containerResult->has_value() )
     {
         SCH_ITEM* containerItem = hierarchy.ResolveItem( **containerResult, nullptr, true );
@@ -2303,6 +2376,9 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
 
         aItemHandler( status, newItem );
     }
+
+    if( !aCreate && !selection.empty() )
+        restoreSelection( selection );
 
     if( m_frame && connectivityChanged )
         frame()->RecalculateConnections( commit, LOCAL_CLEANUP );
