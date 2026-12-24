@@ -189,6 +189,9 @@ message RunActionResponse
  *
  * After any of these all edits of the client fail and say which it was, about what item, and the id of a step that stayed,
  * until the client ends the commit (which fails, too) or begins another one.
+ *
+ * Commits are kept by the client's name.  While one is open, only the connection it was begun over can edit under that name,
+ * and end or drop the commit.  Requests of others fail and change nothing, so programs that share a name can take turns.
  */
 message BeginCommit
 {

@@ -38,6 +38,9 @@ def main():
     failed = 0
     try:
         s = Sch(f'ipc://{directory}/tmp/kicad/api.sock').attach()
+        # Before that the drawing takes no keys
+        bed('click', NAME, '400', '110', '--window', 'Schematic Editor')
+        bed('key', NAME, 'Escape', '--window', 'Schematic Editor')
         sheet = s.sheets()[0].path
         src = two_pin(s, sheet)
         x, y = free_corner(s, sheet)

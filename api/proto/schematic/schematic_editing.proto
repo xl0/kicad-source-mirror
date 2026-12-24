@@ -141,6 +141,9 @@ message PinPair
 // The nets of the two are joined, whatever their names; nothing else is connected.  Pairs given together take account of each
 // other, and their order makes no difference.  A pair that can't be drawn doesn't keep the others from it.
 //
+// For pins near each other.  What runs across a sheet to many pins, a supply or a bus of signals, is easier to read with a label
+// or a power symbol at each of them: only a wire that is very long or crosses many others is refused for that.
+//
 // Fails with AS_BAD_REQUEST if one of a pair is not on the sheet, or is no pin or label, or a bus.
 message ConnectPins
 {
