@@ -126,8 +126,8 @@ EOF
     xdotool mouseup 1
     sleep 1
 
-    # The nearest point of the group to this place is the right end of the horizontal wire.
-    xdotool mousemove 1150 650
+    # Close enough to the right end of the horizontal wire to be held by it: https://gitlab.com/kicad/code/kicad/-/issues/22458
+    xdotool mousemove 1200 650
     sleep 1
 
     for k in m $key Return ctrl+s; do
