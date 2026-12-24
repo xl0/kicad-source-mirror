@@ -68,9 +68,10 @@ void LoadNetlistFootprints( BOARD* aBoard, NETLIST& aNetlist, REPORTER& aReporte
     if( aNetlist.IsEmpty() || adapter->Rows().empty() )
         return;
 
-    // Make sure the libraries are loaded before we start loading the footprints.
+    // Make sure the libraries are loaded and current before we start loading the footprints.
     adapter->AsyncLoad();
     adapter->BlockUntilLoaded();
+    adapter->RefreshChangedLibraries();
 
     aNetlist.SortByFPID();
 
