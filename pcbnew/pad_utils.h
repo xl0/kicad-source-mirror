@@ -62,6 +62,14 @@ void RemoveAllDrillsFromPadstack( PADSTACK& aPadstack );
 
 
 /**
+ * Give the other inner layers that a custom padstack defines the shape of In1.Cu, primitives included.
+ *
+ * Their clearance, thermal relief and zone connection settings stay.
+ */
+void CopyIn1ShapeToInnerLayers( PADSTACK& aPadstack );
+
+
+/**
  * Get the human-readable string for a pad attribute
  *
  * Used for UI display and error messages.
