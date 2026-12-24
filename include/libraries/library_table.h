@@ -125,6 +125,9 @@ public:
     void SetErrorDescription( const wxString& aDescription ) { m_errorDescription = aDescription; }
     const wxString& ErrorDescription() const { return m_errorDescription; }
 
+    /// A row that is OK has an error too when only a part of its library could be loaded
+    bool HasError() const { return !m_ok || !m_errorDescription.IsEmpty(); }
+
 private:
     wxString m_nickname;
     wxString m_uri;
