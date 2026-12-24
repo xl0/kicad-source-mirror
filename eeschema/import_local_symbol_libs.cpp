@@ -127,7 +127,6 @@ std::vector<wxString> RegisterLocalSymbolLibraries( PROJECT& aProject, const wxS
     if( !success )
         return {};
 
-    manager.AbortAsyncLoads();
     manager.LoadProjectTables( { LIBRARY_TABLE_TYPE::SYMBOL } );
 
     for( const wxString& nick : added )
