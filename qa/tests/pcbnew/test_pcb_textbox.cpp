@@ -94,6 +94,7 @@ BOOST_AUTO_TEST_CASE( GetMinSizeGrowsWithMoreText )
 BOOST_AUTO_TEST_CASE( GetMinSizeIncludesMargins )
 {
     m_textbox.SetText( wxT( "A" ) );
+    m_textbox.SetVertJustify( GR_TEXT_V_ALIGN_TOP );
     m_textbox.SetMarginLeft( 0 );
     m_textbox.SetMarginRight( 0 );
     m_textbox.SetMarginTop( 0 );
@@ -160,6 +161,35 @@ BOOST_AUTO_TEST_CASE( GetMinSizeRotated90 )
     BOOST_CHECK_GT( minSize0.y, 0 );
     BOOST_CHECK_GT( minSize90.x, 0 );
     BOOST_CHECK_EQUAL( minSize90.y, 0 );
+}
+
+
+// Only the margin on the side the text is aligned to moves the text, whatever the rotation.
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25568
+BOOST_AUTO_TEST_CASE( GetMinSizeIgnoresMarginOppositeAlignment )
+{
+    m_textbox.SetMarginLeft( 1000 );
+    m_textbox.SetMarginTop( 2000 );
+    m_textbox.SetMarginRight( 3000 );
+    m_textbox.SetMarginBottom( 4000 );
+
+    auto checkMargin =
+            [&]( const EDA_ANGLE& aAngle, GR_TEXT_V_ALIGN_T aAlign, int aMargin )
+            {
+                m_textbox.SetTextAngle( aAngle );
+                m_textbox.SetVertJustify( aAlign );
+                m_textbox.ClearBoundingBoxCache();
+
+                VECTOR2I minSize = m_textbox.GetMinSize();
+                int      minHeight = aAngle.IsVertical() ? minSize.x : minSize.y;
+
+                BOOST_CHECK_EQUAL( minHeight, m_textbox.GetTextBox( nullptr ).GetHeight() + aMargin );
+            };
+
+    checkMargin( ANGLE_0, GR_TEXT_V_ALIGN_TOP, 2000 );
+    checkMargin( ANGLE_0, GR_TEXT_V_ALIGN_CENTER, 0 );
+    checkMargin( ANGLE_0, GR_TEXT_V_ALIGN_BOTTOM, 4000 );
+    checkMargin( ANGLE_90, GR_TEXT_V_ALIGN_TOP, 2000 );
 }
 
 
