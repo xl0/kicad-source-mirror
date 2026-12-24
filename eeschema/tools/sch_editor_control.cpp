@@ -3030,11 +3030,15 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
         getView()->Hide( item, true );
     }
 
+    // The full schematic hierarchy need to be update before assigning new annotation and page numbers.
     if( sheetsPasted )
-    {
-        // The full schematic hierarchy need to be update before assigning new annotation and page numbers.
         m_frame->Schematic().RefreshHierarchy();
 
+    // The instances of deleted sheets are pruned below, but undo can bring these sheets back.
+    m_frame->Schematic().PutAsideDeletedSheetInstances();
+
+    if( sheetsPasted )
+    {
         // Update sheet instance page and virtual page numbers to ensure annotation works correctly.
         for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
         {

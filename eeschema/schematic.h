@@ -37,6 +37,7 @@
 #include <set>
 #include <mutex>
 #include <optional>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -357,6 +358,21 @@ public:
      * other project is all there is.
      */
     bool HasOwnInstances() const;
+
+    /**
+     * Put aside a copy of the instances the items on all screens have for deleted sheets of this
+     * schematic, before these are pruned.  Undo brings only the sheets back, not the instances.
+     */
+    void PutAsideDeletedSheetInstances();
+
+    /**
+     * Give the instances put aside back to the items which have none, for each sheet path brought
+     * back since \a aOldHierarchy by undo or redo.  For a path removed again, take them away again.
+     */
+    void SwapDeletedSheetInstances( const SCH_SHEET_LIST& aOldHierarchy );
+
+    /// Forget the instances put aside, when there is nothing left to undo.
+    void ClearDeletedSheetInstances() { m_deletedSheetInstances.clear(); }
 
     /**
      * Replace the top level sheets, rebuilding the hierarchy and connectivity around them.
@@ -904,6 +920,10 @@ private:
 
     /// List of top-level sheets (direct children of virtual root)
     std::vector<SCH_SHEET*> m_topLevelSheets;
+
+    /// Instances put aside for undo by sheet path and UUID of the symbol or sheet.  Not for any other use.
+    std::map<KIID_PATH, std::tuple<std::map<KIID, SCH_SYMBOL_INSTANCE>, std::map<KIID, SCH_SHEET_INSTANCE>>>
+            m_deletedSheetInstances;
 
     /**
      * The sheet path of the sheet currently being edited or displayed.
