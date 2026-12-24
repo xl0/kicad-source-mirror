@@ -425,6 +425,104 @@ message SelectionResponse
   repeated google.protobuf.Any items = 1;
 }
 
+enum SelectionDetail
+{
+  // The same as SD_FULL
+  SD_UNKNOWN = 0;
+
+  // One line
+  SD_BRIEF = 1;
+
+  // What KiCad sends to a connected coding agent when the selection changes: a few lines, big
+  // selections are summarized
+  SD_NORMAL = 2;
+
+  // Everything, with item IDs.  Only very long lists are cut.
+  SD_FULL = 3;
+}
+
+// Describes what the user has selected and which nets they have highlighted, in words and in terms
+// of the design: nets with their pins and routing, parts with the net of each pin.
+// Returns DescribeSelectionResponse.  Available only in interactive mode.
+message DescribeSelection
+{
+  // Specifies which document to describe the selection of
+  kiapi.common.types.ItemHeader header = 1;
+
+  SelectionDetail detail = 2;
+}
+
+message DescribeSelectionResponse
+{
+  // Plain text in English.  Empty if nothing is selected or highlighted.
+  string text = 1;
+}
+
+// Retrieves the nets the user has highlighted, which is independent of the selection.
+// Returns HighlightedNetsResponse.  Available only in interactive mode.
+message GetHighlightedNets
+{
+  // Specifies which document to query for highlighted nets
+  kiapi.common.types.ItemHeader header = 1;
+}
+
+message HighlightedNetsResponse
+{
+  // As in the name of a kiapi.board.types.Net.  In a schematic it can also be a bus.
+  repeated string net_names = 1;
+
+  // The name of the highlighted net chain, if there is one.  The nets are its members.
+  string net_chain = 2;
+}
+
+// Writes a PNG of the canvas as the user sees it: their viewport, visible layers, selection and
+// highlighting.  Shows the document as it is, saved or not.
+// Returns SnapshotResponse.  Available only in interactive mode.
+message CaptureView
+{
+  // Specifies which document to take the picture of
+  kiapi.common.types.ItemHeader header = 1;
+}
+
+// Writes a PNG of a part of a document without moving the user's view.  Draws the layers the user
+// has made visible, with their colors, selection and highlighting.  Of a schematic, only the sheet
+// that is open in the editor can be drawn.
+// Returns SnapshotResponse.  Available only in interactive mode.
+message RenderArea
+{
+  // Specifies which document to draw
+  kiapi.common.types.ItemHeader header = 1;
+
+  // Draw the surroundings of these items.
+  repeated kiapi.common.types.KIID items = 2;
+
+  // Draw this area.  Must not be combined with items.  With neither, the whole board or sheet is
+  // drawn.
+  kiapi.common.types.Box2 area = 3;
+
+  // What to add on each side.  By default nothing for an area, else a part of its size.
+  optional kiapi.common.types.Distance margin = 4;
+
+  // Size of the picture in pixels, up to 8192.  If only one is given, the other follows from the
+  // proportions of the area; if neither is, the longer side is 1400.  If both are given, more than
+  // the area is shown when the proportions differ.
+  uint32 width = 5;
+  uint32 height = 6;
+}
+
+message SnapshotResponse
+{
+  // A file that only the user can read.  KiCad removes it when it exits or has written some 20 more.
+  string path = 1;
+
+  // Size of the picture in pixels
+  uint32 width = 2;
+  uint32 height = 3;
+
+  // The part of the document that the picture shows
+  kiapi.common.types.Box2 area = 4;
+}
+
 // Adds the given items to the selection.  Returns SelectionResponse
 message AddToSelection
 {

@@ -35,6 +35,12 @@ PANEL_PLUGIN_SETTINGS::PANEL_PLUGIN_SETTINGS( wxWindow* aParent ) :
     wxFont helpFont = KIUI::GetInfoFont( this ).Italic();
     m_stPythonStatus->SetFont( helpFont );
     m_stApiStatus->SetFont( helpFont );
+
+    m_cbEnableIdeServer = new wxCheckBox( this, wxID_ANY, _( "Connect coding agents" ) );
+    m_cbEnableIdeServer->SetToolTip( _( "Let coding agents running on this computer, such as Claude Code, connect "
+                                        "to KiCad as to an IDE and see what is selected in the board and schematic "
+                                        "editors." ) );
+    m_cbEnableApi->GetContainingSizer()->Add( m_cbEnableIdeServer, 0, wxALL, 5 );
 }
 
 
@@ -49,6 +55,7 @@ bool PANEL_PLUGIN_SETTINGS::TransferDataToWindow()
     COMMON_SETTINGS* settings = mgr.GetCommonSettings();
 
     m_cbEnableApi->SetValue( settings->m_Api.enable_server );
+    m_cbEnableIdeServer->SetValue( settings->m_Api.enable_ide_server );
     m_pickerPythonInterpreter->SetFileName( settings->m_Api.python_interpreter );
     validatePythonInterpreter();
     updateApiStatusText();
@@ -75,6 +82,7 @@ bool PANEL_PLUGIN_SETTINGS::TransferDataFromWindow()
     }
 
     settings->m_Api.enable_server = m_cbEnableApi->GetValue();
+    settings->m_Api.enable_ide_server = m_cbEnableIdeServer->GetValue();
 
     return true;
 }

@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/ide_tool.h>
 #include <bitmaps.h>
 #include <file_history.h>
 #include <kiface_base.h>
@@ -362,6 +363,7 @@ void SCH_EDIT_FRAME::doReCreateMenuBar()
     submenuActionPlugins->Add( ACTIONS::pluginsShowFolder );
 
     toolsMenu->AppendSeparator();
+    toolsMenu->Add( IDE_TOOL::sendSelection );
     toolsMenu->Add( submenuActionPlugins );
 
     //-- Preferences menu -----------------------------------------------

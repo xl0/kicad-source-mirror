@@ -34,6 +34,7 @@
 #include <api/common/types/base_types.pb.h>
 
 class API_HANDLER;
+class IDE_SERVER;
 class KINNG_REQUEST_SERVER;
 class wxEvtHandler;
 
@@ -100,6 +101,12 @@ public:
     const std::string& Token() const { return m_token; }
 
     /**
+     * The server that coding agents connect to.  It has its own setting and runs whether or not
+     * this server does.  Null in a headless API server.
+     */
+    std::shared_ptr<IDE_SERVER> IdeServer() const { return m_ideServer; }
+
+    /**
      * Return the default API socket path (without the ipc:// scheme).
      */
     static wxFileName StandardSocketPath();
@@ -154,6 +161,8 @@ private:
     void log( const std::string& aOutput );
 
     std::unique_ptr<KINNG_REQUEST_SERVER> m_server;
+
+    std::shared_ptr<IDE_SERVER> m_ideServer;
 
     std::set<API_HANDLER*> m_handlers;
 

@@ -1,0 +1,446 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include <api/ide_tool.h>
+
+#include <wx/filename.h>
+
+#include <api/api_handler.h>
+#include <api/api_server.h>
+#include <api/api_utils.h>
+#include <api/common/commands/editor_commands.pb.h>
+#include <api/ide_text.h>
+#include <base_units.h>
+#include <bitmaps.h>
+#include <class_draw_panel_gal.h>
+#include <eda_draw_frame.h>
+#include <gal/painter.h>
+#include <pgm_base.h>
+#include <tool/conditional_menu.h>
+#include <tool/selection_tool.h>
+#include <tool/tool_action.h>
+#include <tool/tool_menu.h>
+#include <view/view.h>
+
+using namespace kiapi::common::commands;
+
+/// Changes closer together than this are described once
+static constexpr int SETTLE_TIME_MS = 150;
+
+static constexpr uint32_t MAX_SNAPSHOT_SIDE = 8192;
+
+
+/// Answers for one editor; registered only while the editor exists
+class IDE_API_HANDLER : public API_HANDLER
+{
+public:
+    IDE_API_HANDLER( IDE_TOOL* aTool ) :
+            m_tool( aTool )
+    {
+        registerHandler<DescribeSelection, DescribeSelectionResponse>( &IDE_API_HANDLER::handleDescribeSelection );
+        registerHandler<GetHighlightedNets, HighlightedNetsResponse>( &IDE_API_HANDLER::handleGetHighlightedNets );
+        registerHandler<CaptureView, SnapshotResponse>( &IDE_API_HANDLER::handleCaptureView );
+        registerHandler<RenderArea, SnapshotResponse>( &IDE_API_HANDLER::handleRenderArea );
+    }
+
+private:
+    std::optional<ApiResponseStatus> validate( const kiapi::common::types::ItemHeader& aHeader )
+    {
+        ApiResponseStatus e;
+
+        // Another editor may have the document
+        if( !m_tool->IsDocument( aHeader.document() ) )
+        {
+            e.set_status( ApiStatusCode::AS_UNHANDLED );
+            return e;
+        }
+
+        if( m_tool->IdeIsBusy() )
+        {
+            e.set_status( ApiStatusCode::AS_BUSY );
+            e.set_error_message( "KiCad is busy and cannot respond to API requests right now" );
+            return e;
+        }
+
+        return std::nullopt;
+    }
+
+    HANDLER_RESULT<DescribeSelectionResponse>
+    handleDescribeSelection( const HANDLER_CONTEXT<DescribeSelection>& aCtx )
+    {
+        if( std::optional<ApiResponseStatus> error = validate( aCtx.Request.header() ) )
+            return tl::unexpected( *error );
+
+        IDE_DETAIL detail = IDE_DETAIL::FULL;
+
+        if( aCtx.Request.detail() == SelectionDetail::SD_BRIEF )
+            detail = IDE_DETAIL::BRIEF;
+        else if( aCtx.Request.detail() == SelectionDetail::SD_NORMAL )
+            detail = IDE_DETAIL::NORMAL;
+
+        DescribeSelectionResponse response;
+        response.set_text( m_tool->IdeDescribe( detail ).text.utf8_string() );
+        return response;
+    }
+
+    HANDLER_RESULT<HighlightedNetsResponse>
+    handleGetHighlightedNets( const HANDLER_CONTEXT<GetHighlightedNets>& aCtx )
+    {
+        if( std::optional<ApiResponseStatus> error = validate( aCtx.Request.header() ) )
+            return tl::unexpected( *error );
+
+        HighlightedNetsResponse response;
+
+        for( const wxString& net : m_tool->HighlightedNets() )
+            response.add_net_names( net.utf8_string() );
+
+        response.set_net_chain( m_tool->HighlightedNetChain().utf8_string() );
+        return response;
+    }
+
+    HANDLER_RESULT<SnapshotResponse> handleCaptureView( const HANDLER_CONTEXT<CaptureView>& aCtx )
+    {
+        if( std::optional<ApiResponseStatus> error = validate( aCtx.Request.header() ) )
+            return tl::unexpected( *error );
+
+        return write( wxS( "view.png" ), m_tool->CaptureView() );
+    }
+
+    HANDLER_RESULT<SnapshotResponse> handleRenderArea( const HANDLER_CONTEXT<RenderArea>& aCtx )
+    {
+        if( std::optional<ApiResponseStatus> error = validate( aCtx.Request.header() ) )
+            return tl::unexpected( *error );
+
+        const RenderArea& request = aCtx.Request;
+
+        if( request.has_area() && request.items_size() > 0 )
+            return badRequest( "area and items cannot be combined" );
+
+        if( request.width() > MAX_SNAPSHOT_SIDE || request.height() > MAX_SNAPSHOT_SIDE )
+            return badRequest( "the picture may not be larger than 8192 pixels" );
+
+        BOX2I area;
+        int   margin = 0;
+
+        if( request.has_area() )
+        {
+            area = kiapi::common::UnpackBox2( request.area(), m_tool->IuScale() );
+            area.Normalize();
+        }
+        else if( request.items_size() > 0 )
+        {
+            std::vector<KIID> ids;
+
+            for( const kiapi::common::types::KIID& id : request.items() )
+                ids.emplace_back( id.value() );
+
+            const std::optional<BOX2I> itemsArea = m_tool->ItemsArea( ids );
+
+            if( !itemsArea )
+                return badRequest( "an item does not exist or is not on the sheet that is open" );
+
+            area = *itemsArea;
+            margin = m_tool->DefaultMargin( area );
+        }
+        else
+        {
+            area = m_tool->DocumentArea();
+            margin = m_tool->DefaultMargin( area ) / 4;
+        }
+
+        if( request.has_margin() )
+            margin = KiROUND( request.margin().value_nm() * m_tool->IuScale().IU_PER_MM / 1e6 );
+
+        area.Inflate( margin );
+
+        if( area.GetWidth() <= 0 || area.GetHeight() <= 0 )
+            return badRequest( "the area is empty" );
+
+        const VECTOR2I size = IdeSnapshotSize( area, VECTOR2I( request.width(), request.height() ) );
+
+        // The side that was not given
+        if( std::max( size.x, size.y ) > static_cast<int>( MAX_SNAPSHOT_SIDE ) )
+            return badRequest( "the picture may not be larger than 8192 pixels" );
+
+        return write( wxS( "area.png" ), m_tool->RenderArea( area, size ) );
+    }
+
+    static tl::unexpected<ApiResponseStatus> badRequest( const std::string& aMessage )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( aMessage );
+        return tl::unexpected( e );
+    }
+
+    HANDLER_RESULT<SnapshotResponse> write( const wxString& aName, const IDE_SNAPSHOT& aSnapshot )
+    {
+        const wxString path = m_tool->WriteSnapshot( aName, aSnapshot );
+
+        if( path.IsEmpty() )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
+            e.set_error_message( "the picture could not be made or written" );
+            return tl::unexpected( e );
+        }
+
+        SnapshotResponse response;
+        response.set_path( path.utf8_string() );
+        response.set_width( aSnapshot.image.GetWidth() );
+        response.set_height( aSnapshot.image.GetHeight() );
+        kiapi::common::PackBox2( *response.mutable_area(), aSnapshot.area, m_tool->IuScale() );
+        return response;
+    }
+
+    IDE_TOOL* m_tool;
+};
+
+
+// Translated by the getters of TOOL_ACTION, see actions.cpp
+#undef _
+#define _( s ) s
+
+TOOL_ACTION IDE_TOOL::sendSelection( TOOL_ACTION_ARGS()
+        .Name( "common.Agent.sendSelection" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Send Selection to Agent" ) )
+        .Tooltip( _( "Refer the connected coding agent to a description of the selected items and highlighted "
+                     "nets" ) )
+        .Icon( BITMAPS::export_file ) );
+
+#undef _
+#define _( s ) wxGetTranslation( s )
+
+
+IDE_TOOL::IDE_TOOL( const std::string& aName ) :
+        TOOL_INTERACTIVE( aName ),
+        m_ideServer( Pgm().GetApiServer().IdeServer() ),
+        m_timer( this )
+{
+}
+
+
+IDE_TOOL::~IDE_TOOL()
+{
+    if( std::shared_ptr<IDE_SERVER> server = m_ideServer.lock() )
+    {
+        server->DeregisterSource( this );
+        Pgm().GetApiServer().DeregisterHandler( m_apiHandler.get() );
+    }
+}
+
+
+bool IDE_TOOL::Init()
+{
+    std::shared_ptr<IDE_SERVER> server = m_ideServer.lock();
+
+    wxCHECK( server, false );
+
+    m_apiHandler = std::make_unique<IDE_API_HANDLER>( this );
+    Pgm().GetApiServer().RegisterHandler( m_apiHandler.get() );
+    server->RegisterSource( this );
+
+    // wx drops these by itself when either side is destroyed
+    drawFrame()->Bind( wxEVT_IDLE, &IDE_TOOL::onIdle, this );
+    Bind( wxEVT_TIMER, &IDE_TOOL::onTimer, this );
+
+    return true;
+}
+
+
+void IDE_TOOL::setTransitions()
+{
+    Go( &IDE_TOOL::SendSelection, sendSelection.MakeEvent() );
+}
+
+
+EDA_DRAW_FRAME* IDE_TOOL::drawFrame() const
+{
+    return getEditFrame<EDA_DRAW_FRAME>();
+}
+
+
+void IDE_TOOL::onIdle( wxIdleEvent& aEvent )
+{
+    aEvent.Skip();
+
+    std::shared_ptr<IDE_SERVER> server = m_ideServer.lock();
+
+    if( !server || !server->HasClients() || IdeIsBusy() )
+        return;
+
+    const size_t current = fingerprint();
+
+    if( current != m_fingerprint )
+    {
+        m_fingerprint = current;
+        IdeRefresh();
+    }
+}
+
+
+void IDE_TOOL::IdeRefresh()
+{
+    m_timer.StartOnce( SETTLE_TIME_MS );
+}
+
+
+void IDE_TOOL::onTimer( wxTimerEvent& aEvent )
+{
+    if( drawFrame()->IsClosing() )
+        return;
+
+    if( IdeIsBusy() || isMoving() )
+    {
+        IdeRefresh();
+        return;
+    }
+
+    if( std::shared_ptr<IDE_SERVER> server = m_ideServer.lock() )
+        server->SelectionChanged( this );
+}
+
+
+bool IDE_TOOL::IdeIsBusy()
+{
+    // Progress dialogs disable the frame. Interactive tools do not matter here: some, like the one that
+    // highlights nets, stay active until another is chosen
+    return drawFrame()->IsClosing() || !drawFrame()->IsEnabled();
+}
+
+
+bool IDE_TOOL::IdeIsActive()
+{
+    return drawFrame()->IsActive();
+}
+
+
+const EDA_IU_SCALE& IDE_TOOL::IuScale() const
+{
+    return drawFrame()->GetIuScale();
+}
+
+
+int IDE_TOOL::DefaultMargin( const BOX2I& aArea ) const
+{
+    return std::max<int>( KiROUND( 2 * IuScale().IU_PER_MM ), std::max( aArea.GetWidth(), aArea.GetHeight() ) / 6 );
+}
+
+
+IDE_SNAPSHOT IDE_TOOL::CaptureView()
+{
+    // Reading the canvas back would miss the selection: GetScreenshot() leaves out the overlay it is drawn on
+    EDA_DRAW_PANEL_GAL& canvas = *drawFrame()->GetCanvas();
+    const wxSize        size = canvas.GetClientSize();
+
+    return RenderArea( BOX2ISafe( canvas.GetView()->GetViewport() ), VECTOR2I( size.x, size.y ) );
+}
+
+
+IDE_SNAPSHOT IDE_TOOL::RenderArea( const BOX2I& aArea, const VECTOR2I& aSize )
+{
+    wxStopWatch  watch;
+    IDE_SNAPSHOT snapshot = RenderIdeSnapshot(
+            *getView(),
+            [this]( KIGFX::GAL* aGal )
+            {
+                return createPainter( aGal );
+            },
+            IuScale(), aArea, aSize );
+
+    wxLogTrace( wxS( "KICAD_IDE" ), wxS( "rendered %dx%d pixels in %.1f ms" ), aSize.x, aSize.y,
+                watch.TimeInMicro().ToDouble() / 1000 );
+    return snapshot;
+}
+
+
+wxString IDE_TOOL::WriteSnapshot( const wxString& aName, const IDE_SNAPSHOT& aSnapshot )
+{
+    std::shared_ptr<IDE_SERVER> server = m_ideServer.lock();
+    wxStopWatch                 watch;
+    const std::string           png = aSnapshot.EncodePng();
+
+    wxLogTrace( wxS( "KICAD_IDE" ), wxS( "encoded %zu bytes of PNG in %.1f ms" ), png.size(),
+                watch.TimeInMicro().ToDouble() / 1000 );
+
+    if( !server || png.empty() )
+        return wxEmptyString;
+
+    return server->WriteAgentFile( wxFileName( IdeDocumentPath() ).GetFullName() + wxS( "." ) + aName, png );
+}
+
+
+int IDE_TOOL::SendSelection( const TOOL_EVENT& aEvent )
+{
+    std::shared_ptr<IDE_SERVER> server = m_ideServer.lock();
+
+    if( !server )
+        return 0;
+
+    wxString text = IdeDescribe( IDE_DETAIL::FULL ).text;
+
+    if( text.IsEmpty() )
+    {
+        drawFrame()->ShowInfoBarMsg( _( "Select something, or highlight a net, to send it to the agent." ), true );
+        return 0;
+    }
+
+    text << wxS( "\n\nPictures, for a sense of the layout; the numbers are above:" );
+
+    auto addPicture = [&]( const wxString& aWhat, const wxString& aName, const IDE_SNAPSHOT& aSnapshot )
+    {
+        const wxString picture = WriteSnapshot( aName, aSnapshot );
+
+        if( picture.IsEmpty() )
+            return;
+
+        const double iuPerMm = IuScale().IU_PER_MM;
+        const BOX2I& area = aSnapshot.area;
+
+        text << wxS( "\n- " ) << aWhat << wxS( ", from " )
+             << IDE_TEXT::Position( area.GetLeft() / iuPerMm, area.GetTop() / iuPerMm ) << wxS( " to " )
+             << IDE_TEXT::Position( area.GetRight() / iuPerMm, area.GetBottom() / iuPerMm ) << wxS( " mm: " )
+             << picture;
+    };
+
+    BOX2I area = subjectArea();
+    area.Inflate( DefaultMargin( area ) );
+
+    addPicture( wxS( "What the user sees" ), wxS( "view.png" ), CaptureView() );
+    addPicture( wxS( "The selection and its surroundings" ), wxS( "selection.png" ),
+                RenderArea( area, IdeSnapshotSize( area, VECTOR2I( 0, 0 ) ) ) );
+
+    const wxString document = wxFileName( IdeDocumentPath() ).GetFullName();
+    const wxString path =
+            server->WriteAgentFile( document + wxS( ".selection.md" ), ( text + wxS( "\n" ) ).utf8_string() );
+
+    if( path.IsEmpty() )
+    {
+        drawFrame()->ShowInfoBarError( _( "The selection could not be written to a file for the agent." ), true );
+        return 0;
+    }
+
+    if( server->HasClients() )
+        server->MentionFile( path );
+    else
+        drawFrame()->ShowInfoBarMsg( wxString::Format( _( "No agent is connected. The selection is in %s" ), path ),
+                                     true );
+
+    return 0;
+}

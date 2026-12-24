@@ -45,6 +45,8 @@ private:
     void updateApiStatusText();
     void validatePythonInterpreter();
 
+    wxCheckBox* m_cbEnableIdeServer;
+
     bool m_pythonInterpreterValid;
 };
 

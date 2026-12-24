@@ -577,6 +577,7 @@ set( EESCHEMA_SRCS
     api/headless_symbol_editor_context.cpp
     api/sch_api_save.cpp
     api/sch_context.cpp
+    api/sch_ide_tool.cpp
     api/symbol_editor_context.cpp
 
     libraries/legacy_cache_reconcile.cpp
