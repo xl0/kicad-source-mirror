@@ -1,0 +1,41 @@
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "8b689556-7ad8-55ee-b0cb-61890e0cfdc5")
+	(paper "A4")
+	(lib_symbols)
+	(bus
+		(pts (xy 50.8 35.56) (xy 76.2 35.56))
+		(stroke (width 0) (type default))
+		(uuid "b9431cf7-16e9-5043-802b-b6e33acacb2d")
+	)
+	(hierarchical_label "P{X Y}"
+		(shape bidirectional)
+		(at 50.8 35.56 180)
+		(effects (font (size 1.27 1.27)) (justify right))
+		(uuid "a75f8137-fdb6-52e2-a8cf-e0e798f28e50")
+	)
+	(bus
+		(pts (xy 50.8 45.72) (xy 76.2 45.72))
+		(stroke (width 0) (type default))
+		(uuid "123678d0-3f68-5d33-88a9-4277c1ddffe9")
+	)
+	(hierarchical_label "Q[4..5]"
+		(shape bidirectional)
+		(at 50.8 45.72 180)
+		(effects (font (size 1.27 1.27)) (justify right))
+		(uuid "322384b5-2abb-539c-a1c1-0c26bfd58960")
+	)
+	(bus
+		(pts (xy 50.8 55.88) (xy 76.2 55.88))
+		(stroke (width 0) (type default))
+		(uuid "508a02ea-45d8-557b-b51d-1cd01c11a975")
+	)
+	(hierarchical_label "R{Z W}"
+		(shape bidirectional)
+		(at 50.8 55.88 180)
+		(effects (font (size 1.27 1.27)) (justify right))
+		(uuid "8be945dd-0b82-517b-9951-327eb4f27cd4")
+	)
+)

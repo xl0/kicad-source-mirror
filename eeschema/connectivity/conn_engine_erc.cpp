@@ -407,8 +407,6 @@ std::vector<BUS_BUS_CONFLICT> ENGINE::BusBusConflicts() const
         const auto& facts = m_inputs.InstanceScreenFacts( key.inst ).items;
         const CLAIM* canonical = nullptr;
         VECTOR2I position;
-        std::set<wxString> names;
-        std::set<std::pair<std::vector<wxString>, wxString>> leaves;
 
         for( const CLAIM& claim : record.claims )
         {
@@ -421,26 +419,12 @@ std::vector<BUS_BUS_CONFLICT> ENGINE::BusBusConflicts() const
             {
                 canonical = &claim;
                 position = fact->ports.front().position;
-
-                // Outer group prefixes differ across a sheet pin, so also match on the inner path
-                for( const auto& leaf : claim.schema->leaves )
-                {
-                    names.insert( leaf.name );
-                    leaves.insert( { leaf.groupPath, leaf.localName } );
-                }
-
                 continue;
             }
 
-            if( std::ranges::any_of( claim.schema->leaves,
-                                     [&]( const BUS_SCHEMA::LEAF& leaf )
-                                     {
-                                         return names.contains( leaf.name )
-                                                || leaves.contains( { leaf.groupPath, leaf.localName } );
-                                     } ) )
-            {
+            // Members bind as BindBundle aligns them, so buses with different prefixes can share members
+            if( !Align( *claim.schema, *canonical->schema ).matched.empty() )
                 continue;
-            }
 
             result.push_back( { m_keys.Instance( key.inst ), canonical->source.item, claim.source.item, position } );
             break;
