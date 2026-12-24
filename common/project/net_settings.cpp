@@ -1030,7 +1030,7 @@ std::shared_ptr<NETCLASS> NET_SETTINGS::GetCachedEffectiveNetClass( const wxStri
 }
 
 
-std::shared_ptr<NETCLASS> NET_SETTINGS::GetEffectiveNetClass( const wxString& aNetName )
+std::shared_ptr<NETCLASS> NET_SETTINGS::GetEffectiveNetClass( const wxString& aNetName, const wxString& aSourceNet )
 {
     // Lambda to fetch an explicit netclass. Returns a nullptr if not found
     auto getExplicitNetclass =
@@ -1142,6 +1142,12 @@ std::shared_ptr<NETCLASS> NET_SETTINGS::GetEffectiveNetClass( const wxString& aN
 
     for( const auto& [source, chainPatterns] : m_netClassChainPatternAssignments )
         applyPatternList( chainPatterns );
+
+    for( const NETCLASS* netclass : GetEffectiveNetClass( aSourceNet )->GetConstituentNetclasses() )
+    {
+        if( netclass->GetName() != NETCLASS::Default )
+            addNetclassByName( netclass->GetName() );
+    }
 
     // Handle zero resolved netclasses
     if( resolvedNetclasses.size() == 0 )

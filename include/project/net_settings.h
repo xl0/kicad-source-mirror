@@ -271,7 +271,9 @@ public:
 
     /// @brief Fetches the effective (may be aggregate) netclass for the given net name
     // If the effective netclass has not been computed, it will be created and cached.
-    std::shared_ptr<NETCLASS> GetEffectiveNetClass( const wxString& aNetName );
+    // The net also gets the netclasses of aSourceNet, if given.
+    std::shared_ptr<NETCLASS> GetEffectiveNetClass( const wxString& aNetName,
+                                                    const wxString& aSourceNet = wxEmptyString );
 
     /// @brief Recomputes the internal values of all aggregate effective netclasses
     /// Called when a value of a user-defined netclass changes, but the whole netclass list is not
