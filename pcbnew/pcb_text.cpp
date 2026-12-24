@@ -910,6 +910,7 @@ void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aL
 
     attrs.m_Angle = GetDrawRotation();
     attrs.m_Size = GetTextSize();
+    attrs.m_StrokeWidth = penWidth;     // stroke fonts are positioned depending on it
 
     auto addPoint =
             [&]( VECTOR2I aPoint, int aRadius )
