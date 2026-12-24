@@ -1001,6 +1001,40 @@ find_package( wxWidgets ${wxWidgets_REQ_VERSION} COMPONENTS gl aui adv html core
 # Include wxWidgets macros.
 include( ${wxWidgets_USE_FILE} )
 
+# In wxWidgets 3.4.0, wxCHECK2( condition, continue ) does not skip.  The wx/debug.h in include/wx_compat repairs that.
+include( CheckCXXSourceCompiles )
+set( CMAKE_REQUIRED_INCLUDES ${wxWidgets_INCLUDE_DIRS} )
+set( CMAKE_REQUIRED_DEFINITIONS ${wxWidgets_DEFINITIONS} )
+list( TRANSFORM CMAKE_REQUIRED_DEFINITIONS PREPEND "-D" )
+set( CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY )
+check_cxx_source_compiles( "
+    #include <wx/debug.h>
+    #undef wxFAIL_COND_MSG
+    #define wxFAIL_COND_MSG( cond, msg )
+
+    constexpr int passed()
+    {
+        int count = 0;
+
+        for( int ii = 0; ii < 1; ++ii )
+        {
+            wxCHECK2_MSG( ii > 0, continue, 0 );
+            ++count;
+        }
+
+        return count;
+    }
+
+    static_assert( passed() == 0, \"\" );"
+    WX_CHECK2_CONTINUES )
+unset( CMAKE_TRY_COMPILE_TARGET_TYPE )
+unset( CMAKE_REQUIRED_DEFINITIONS )
+unset( CMAKE_REQUIRED_INCLUDES )
+
+if( NOT WX_CHECK2_CONTINUES AND NOT MSVC )     # which has no #include_next
+    include_directories( BEFORE ${CMAKE_SOURCE_DIR}/include/wx_compat )
+endif()
+
 # Detect wxWidgets port being used
 if( wxWidgets_FIND_STYLE STREQUAL "win32" )
     string(REGEX MATCH "(msw|qt|gtk)" KICAD_WX_PORT "${WX_CONFIGURATION}")
