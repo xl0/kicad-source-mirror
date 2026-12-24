@@ -342,6 +342,71 @@ BOOST_FIXTURE_TEST_CASE( CreepageRoutesAroundEllipticalSlot, DRC_CREEPAGE_TEST_F
 
 
 /**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26294
+ *
+ * An open shape on Edge.Cuts used to let paths run straight through all slots of the board. Only the
+ * open shape itself may be ignored, unless it can be the edge of the board.
+ */
+BOOST_FIXTURE_TEST_CASE( CreepageOpenEdgeShapeKeepsSlots, DRC_CREEPAGE_TEST_FIXTURE )
+{
+    auto mm =
+            []( double aX, double aY )
+            {
+                return VECTOR2I( pcbIUScale.mmToIU( aX ), pcbIUScale.mmToIU( aY ) );
+            };
+
+    for( bool closedBoard : { true, false } )
+    {
+        m_board = std::make_unique<BOARD>();
+
+        auto addShape =
+                [&]( SHAPE_T aType, const VECTOR2I& aStart, const VECTOR2I& aEnd )
+                {
+                    PCB_SHAPE* shape = new PCB_SHAPE( m_board.get(), aType );
+                    shape->SetLayer( Edge_Cuts );
+                    shape->SetStart( aStart );
+                    shape->SetEnd( aEnd );
+                    m_board->Add( shape );
+                };
+
+        if( closedBoard )
+            addShape( SHAPE_T::RECTANGLE, mm( 100, 100 ), mm( 140, 130 ) );
+
+        // A slot between the tracks, and an open line between the slot and one of them
+        addShape( SHAPE_T::RECTANGLE, mm( 115, 114.5 ), mm( 125, 115.5 ) );
+        addShape( SHAPE_T::SEGMENT, mm( 105, 114 ), mm( 135, 114 ) );
+
+        int netCode = 0;
+
+        for( double y : { 113.4, 116.6 } )
+        {
+            wxString      name = wxString::Format( wxT( "N%d" ), ++netCode );
+            NETINFO_ITEM* net = new NETINFO_ITEM( m_board.get(), name, netCode );
+            m_board->Add( net );
+
+            PCB_TRACK* track = new PCB_TRACK( m_board.get() );
+            track->SetLayer( F_Cu );
+            track->SetWidth( pcbIUScale.mmToIU( 0.2 ) );
+            track->SetStart( mm( 119, y ) );
+            track->SetEnd( mm( 121, y ) );
+            track->SetNet( net );
+            m_board->Add( track );
+        }
+
+        m_board->BuildConnectivity();
+
+        CREEPAGE_ENGINE                engine( *m_board );
+        std::optional<CREEPAGE_RESULT> result =
+                engine.SolveNetPairWholeBoard( 1, 2, F_Cu, pcbIUScale.mmToIU( 50 ) );
+
+        // Around the slot, or straight across if the outline is not known
+        BOOST_REQUIRE( result );
+        BOOST_CHECK_CLOSE( result->m_distance / pcbIUScale.IU_PER_MM, closedBoard ? 9.097 : 3.0, 0.1 );
+    }
+}
+
+
+/**
  * Regression test for creepage DRC around slots. The creepage algorithm must
  * be able to route around slot edges even when all slot segments belong to
  * the same parent footprint.

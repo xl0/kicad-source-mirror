@@ -75,7 +75,8 @@ private:
     void reportCreepageViolation( const CREEPAGE_RESULT& aResult, const DRC_CONSTRAINT& aConstraint,
                                   PCB_LAYER_ID aLayer );
 
-    void CollectBoardEdges( std::vector<BOARD_ITEM*>& aVector, std::vector<std::unique_ptr<PCB_SHAPE>>& aOwned );
+    void CollectBoardEdges( std::vector<BOARD_ITEM*>& aVector, std::vector<std::unique_ptr<PCB_SHAPE>>& aOwned,
+                            const std::set<const BOARD_ITEM*>& aExclude );
     void CollectNetCodes( std::vector<int>& aVector );
 
 private:
@@ -296,12 +297,13 @@ void DRC_PROVIDER_CREEPAGE::CollectNetCodes( std::vector<int>& aVector )
 
 
 void DRC_PROVIDER_CREEPAGE::CollectBoardEdges( std::vector<BOARD_ITEM*>& aVector,
-                                               std::vector<std::unique_ptr<PCB_SHAPE>>& aOwned )
+                                               std::vector<std::unique_ptr<PCB_SHAPE>>& aOwned,
+                                               const std::set<const BOARD_ITEM*>& aExclude )
 {
     if( !m_board )
         return;
 
-    BuildCreepageBoardEdges( *m_board, aVector, aOwned, nullptr );
+    BuildCreepageBoardEdges( *m_board, aVector, aOwned, &aExclude );
 }
 
 
@@ -327,13 +329,9 @@ int DRC_PROVIDER_CREEPAGE::testCreepage()
     if( ADVANCED_CFG::GetCfg().m_RealtimeCreepage )
         return testCreepageV2( netcodes, maxConstraint, hasConditional );
 
-    SHAPE_POLY_SET outline;
-
-    // Subtract NPTH holes from the outline polygon so candidate-path midpoint tests
-    // reject creepage segments routed through slot interiors. Without subtraction,
-    // a midpoint inside an NPTH oval still counts as "inside the board" and the
-    // creepage validator accepts straight-through-slot paths (issue #24286).
-    bool hasValidOutline = m_board->GetBoardPolygonOutlines( outline, false, nullptr, false, true );
+    SHAPE_POLY_SET              outline;
+    std::set<const BOARD_ITEM*> openEdges;
+    bool                        hasValidOutline = BuildCreepageBoardOutline( *m_board, outline, openEdges );
 
     const DRAWINGS drawings = m_board->Drawings();
     CREEPAGE_GRAPH graph( *m_board );
@@ -345,7 +343,7 @@ int DRC_PROVIDER_CREEPAGE::testCreepage()
 
     graph.m_boardOutline = hasValidOutline ? &outline : nullptr;
 
-    this->CollectBoardEdges( graph.m_boardEdge, graph.m_ownedBoardEdges );
+    this->CollectBoardEdges( graph.m_boardEdge, graph.m_ownedBoardEdges, openEdges );
     graph.TransformEdgeToCreepShapes();
     graph.RemoveDuplicatedShapes();
     graph.TransformCreepShapesToNodes( graph.m_shapeCollection );
