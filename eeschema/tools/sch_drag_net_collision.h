@@ -55,11 +55,24 @@ public:
 
     void Initialize( const SCH_SELECTION& aSelection );
 
-    bool Update( const std::vector<SCH_JUNCTION*>& aJunctions, const SCH_SELECTION& aSelection );
+    /**
+     * Show the warnings for the current state of the drag.
+     *
+     * @param aDraggedItems are the selected items and the lines that the drag has added or changed.
+     */
+    bool Update( const std::vector<SCH_JUNCTION*>& aJunctions, const SCH_SELECTION& aSelection,
+                 const std::vector<SCH_ITEM*>& aDraggedItems );
 
     void Reset();
 
     KICURSOR AdjustCursor( KICURSOR aBaseCursor ) const;
+
+    /**
+     * Check if wires or buses among \a aItems lead, end to end, from \a aPointA of \a aItemA to
+     * \a aPointB of \a aItemB.
+     */
+    static bool IsLinkedByLines( const std::vector<SCH_ITEM*>& aItems, const SCH_ITEM* aItemA,
+                                 const VECTOR2I& aPointA, const SCH_ITEM* aItemB, const VECTOR2I& aPointB );
 
 private:
     struct COLLISION_MARKER
@@ -88,7 +101,8 @@ private:
 
     void recordItemNet( SCH_ITEM* aItem );
     void recordOriginalConnections( const SCH_SELECTION& aSelection );
-    std::vector<DISCONNECTION_MARKER> collectDisconnectedMarkers( const SCH_SELECTION& aSelection ) const;
+    std::vector<DISCONNECTION_MARKER> collectDisconnectedMarkers( const SCH_SELECTION& aSelection,
+                                                                  const std::vector<SCH_ITEM*>& aDraggedItems ) const;
 
     void ensureOverlay();
     void clearOverlay() const;
