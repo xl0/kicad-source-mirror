@@ -72,6 +72,7 @@ set( QA_COMMON_SRCS
     test_file_history.cpp
     test_filename_resolver.cpp
     test_font_cache.cpp
+    test_filter_combobox.cpp
     test_frame_close_block.cpp
     test_hashtables.cpp
     test_hotkey_store.cpp
