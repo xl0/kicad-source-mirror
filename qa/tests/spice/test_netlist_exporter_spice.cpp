@@ -21,8 +21,10 @@
 #include <boost/test/results_collector.hpp> // To check if the current test failed (to be moved?).
 #include <test_netlist_exporter_spice.h>
 #include <netlist_exporter_spice.h>
+#include <netlist_exporter_spice_model.h>
 #include <mock_pgm_base.h>
 #include <locale_io.h>
+#include <richio.h>
 
 #include <schematic.h>
 #include <sch_symbol.h>
@@ -563,6 +565,67 @@ BOOST_AUTO_TEST_CASE( MultiUnitRepeatOpampSimulates )
     // CompareNetlists() loads the generated netlist into ngspice, runs it, and asserts there is no
     // parse error ("circuit not parsed") or missing-code-model error.
     CompareNetlists();
+
+    Cleanup();
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25640
+// ngspice takes text between single quotes or curly braces for a parameter expression, so these
+// characters must not get into the netlist as part of a net name.
+BOOST_AUTO_TEST_CASE( QuotesAndBracesInNetNames )
+{
+    LOCALE_IO dummy;
+
+    const std::vector<std::pair<wxString, wxString>> names = {
+        { wxS( "/test'quote" ), wxS( "/test_quote" ) },
+        { wxS( "/a'b'c" ), wxS( "/a_b_c" ) },
+        { wxS( "/a{b" ), wxS( "/a_b" ) },
+        { wxS( "/a}b" ), wxS( "/a_b" ) },
+        { wxS( "/a{b}c" ), wxS( "/a_b_c" ) },
+
+        // Markup and other names stay as they were
+        { wxS( "/V_{OUT}" ), wxS( "/VOUT" ) },
+        { wxS( "/~{CLK}" ), wxS( "/_CLK" ) },
+        { wxS( "/a{slash}b" ), wxS( "/a/b" ) },
+        { wxS( "/a(b) c" ), wxS( "/a_b__c" ) },
+        { wxS( "/D+\"x\";=.-#1" ), wxS( "/D+\"x\";=.-#1" ) },
+        { wxS( "/sub/GND" ), wxS( "GND" ) },
+        { wxS( "//foo" ), wxS( "/root/foo" ) }
+    };
+
+    for( const auto& [name, expected] : names )
+    {
+        wxString converted = name;
+        NETLIST_EXPORTER_SPICE::ConvertToSpiceMarkup( &converted );
+        BOOST_CHECK_EQUAL( converted, expected );
+    }
+
+    // V1 = 6 V over R1..R4 = 1k, 1k, 1k, 3k; nets in'1, a{b, c}d, plain
+    LoadSchematic( SchematicQAPath( wxS( "issue25640" ) ) );
+
+    // The ports of an exported model must have the names of the nets in its body
+    NETLIST_EXPORTER_SPICE_MODEL modelExporter( m_schematic.get(), nullptr );
+    STRING_FORMATTER             formatter;
+    WX_STRING_REPORTER           reporter;
+
+    BOOST_REQUIRE( modelExporter.DoWriteNetlist( wxEmptyString, GetNetlistOptions(), formatter, reporter ) );
+
+    const wxString model = wxString::FromUTF8( formatter.GetString() );
+    BOOST_TEST_INFO( model );
+    BOOST_CHECK( model.Contains( wxS( "+       in_1 ; input\n" ) ) );
+    BOOST_CHECK( model.Contains( wxS( "+       a_b ; input\n" ) ) );
+    BOOST_CHECK( model.Contains( wxS( "+       c_d ; input\n" ) ) );
+    BOOST_CHECK( model.Contains( wxS( "+       plain ; input\n" ) ) );
+    BOOST_CHECK( model.Contains( wxS( "R1 in_1 a_b 1k\n" ) ) );
+    BOOST_CHECK( model.Contains( wxS( "R3 c_d plain 1k\n" ) ) );
+
+    WriteNetlist();
+    CompareNetlists();
+    TestOpPoint( 6.0, "V(/in_1)" );
+    TestOpPoint( 5.0, "V(/a_b)" );
+    TestOpPoint( 4.0, "V(/c_d)" );
+    TestOpPoint( 3.0, "V(/plain)" );
 
     Cleanup();
 }
