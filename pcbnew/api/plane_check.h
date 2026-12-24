@@ -27,6 +27,7 @@
 #include <vector>
 
 #include <geometry/shape_poly_set.h>
+#include <kiid.h>
 #include <layer_ids.h>
 #include <router/pns_node.h>
 
@@ -34,7 +35,9 @@ class API_ROUTER_IFACE;
 class BOARD;
 class BOARD_COMMIT;
 class BOARD_ITEM;
+class FOOTPRINT;
 class NETINFO_ITEM;
+class PAD;
 class ZONE;
 
 /**
@@ -48,10 +51,29 @@ public:
     /// How many corners the board's fills may have together for Refill(): about what takes a second.  Tests lower it.
     inline static int s_maxCorners = 60'000;
 
+    /// A pad's thermal relief: pad, zone and layer.  By id, to compare the board with a copy.
+    typedef std::tuple<KIID, KIID, PCB_LAYER_ID> THERMAL;
+
+    /// What a step does to the zones
+    struct HARM
+    {
+        std::set<NETINFO_ITEM*> parted;     ///< nets whose pads come apart
+        std::set<THERMAL>       starved;    ///< those left with fewer spokes than the rules ask for
+
+        bool IsNone() const { return parted.empty() && starved.empty(); }
+    };
+
     struct VERDICT
     {
-        std::set<NETINFO_ITEM*> nets;               ///< whose pads may come apart
-        bool                    outdated = false;   ///< fills looked at are older than tracks or pads near them
+        HARM harm;
+        bool outdated = false;      ///< fills looked at are older than tracks or pads near them
+    };
+
+    /// Footprints on their way.  Their pads may be in the router's branch already, the rest of them is not.
+    struct MOVE
+    {
+        std::vector<const FOOTPRINT*> footprints;
+        VECTOR2I                      offset;
     };
 
     /// @param aCommit is the client's, to skip zones it removes.
@@ -62,28 +84,33 @@ public:
      *
      * Errs on the side of caution.
      *
-     * @return which nets may come apart by the step from the world to the branch.
+     * @return what may come of the step from the world to the branch.
      */
-    VERDICT Suspects( PNS::NODE* aWorld, PNS::NODE* aNode ) const;
+    VERDICT Suspects( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove ) const;
+
+    /// How far from the middle of a starved pad a track has to pass to leave it its spokes
+    int ReachOf( const THERMAL& aThermal, int aTrackWidth ) const;
 
     /// Whether the board is small enough for Refill().  By its size and not by the time it takes, so that the answer is
     /// the same each time.
     bool CanRefill() const;
 
     /**
-     * Fill a copy of the board, with the tracks as in the branch.
+     * Fill a copy of the board, with the tracks as in the branch, and test it as the DRC does.
      *
-     * @return those of aNets whose pads do come apart.
+     * @return what of aSuspected.parted does come true, and all pads that starve.
      */
-    std::set<NETINFO_ITEM*> Refill( PNS::NODE* aWorld, PNS::NODE* aNode, const std::set<NETINFO_ITEM*>& aNets ) const;
+    HARM Refill( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove, const HARM& aSuspected ) const;
 
 private:
     /// A piece of copper on one layer
     struct PIECE
     {
-        SHAPE_POLY_SET shape;
-        PCB_LAYER_ID   layer;
-        const ZONE*    zone;
+        SHAPE_POLY_SET                  shape;
+        PCB_LAYER_ID                    layer;
+        const ZONE*                     zone;
+        std::shared_ptr<SHAPE_POLY_SET> fill;       ///< it is an outline of: triangulated but once for all of them
+        int                             outline;
     };
 
     /// Pads by what does not change when they move, in sets that hang together
@@ -91,7 +118,8 @@ private:
 
     PARTITION partitionOf( PNS::NODE* aNode, NETINFO_ITEM* aNet, const std::vector<PIECE>& aPieces ) const;
 
-    static void addPieces( const SHAPE_POLY_SET& aFill, PCB_LAYER_ID aLayer, const ZONE* aZone,
+    /// @param aFill has its holes cut open to the outside, as fills have.
+    static void addPieces( const std::shared_ptr<SHAPE_POLY_SET>& aFill, PCB_LAYER_ID aLayer, const ZONE* aZone,
                            std::vector<PIECE>& aPieces );
 
     static std::vector<PIECE> piecesOf( const std::vector<ZONE*>& aZones, int aNetCode );
@@ -107,28 +135,68 @@ private:
     /// Whether an item lies closer to a zone's fill than the filler would have left it
     bool isUnknownTo( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aItem ) const;
 
+    /**
+     * What a zone's fill keeps clear of because of a footprint, besides its pads: graphics, text, edges, rule areas and
+     * maybe the courtyard.
+     *
+     * @return each by itself.
+     */
+    std::vector<SHAPE_POLY_SET> clearancesOf( const ZONE* aZone, PCB_LAYER_ID aLayer, const FOOTPRINT* aFootprint ) const;
+
+    /// Whether a fill reaches into what it should keep clear of
+    bool isUnknownTo( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aClearance ) const;
+
     /// What a zone's fill keeps clear of around an item of another net
     void addClearance( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aItem, SHAPE_POLY_SET& aHoles ) const;
 
-    /// What is left of a fill without aHoles
-    SHAPE_POLY_SET cut( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aHoles, PNS::NODE* aNode ) const;
+    /**
+     * What is left of a fill without aHoles.
+     *
+     * @param aStarved gets the pads that lose spokes and have fewer than they need then.
+     */
+    SHAPE_POLY_SET cut( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aHoles, PNS::NODE* aNode,
+                        std::set<THERMAL>& aStarved ) const;
+
+    int thermalGapOf( const PAD* aPad, const ZONE* aZone, PCB_LAYER_ID aLayer ) const;
+
+    /// Spokes that join a pad to a fill.  The DRC counts those to pieces that are not isolated: something in between.
+    struct SPOKES
+    {
+        int all = 0;
+        int fewest = 0;     ///< to one of the pieces they lead to
+    };
+
+    SPOKES spokesOf( const PAD* aPad, const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aFill ) const;
+
+    /// How many the rules ask for
+    int spokesNeeded( const PAD* aPad, const ZONE* aZone, PCB_LAYER_ID aLayer ) const;
 
     /**
      * What is left of a net's fills at least.
      *
      * @param aNew are items the fills can't know.
      * @param aOld are items they may know.
+     * @param aMove are footprints to look at in their new place; all others may be known.
      * @param aOthersGrow if tracks went away, and zones of other nets may take their place.
      * @param aOutdated is set if a fill doesn't know one of aOld.
+     * @param aStarved see cut().
      */
     std::vector<PIECE> estimate( NETINFO_ITEM* aNet, PNS::NODE* aNode, const std::vector<PNS::ITEM*>& aNew,
-                                 const std::vector<PNS::ITEM*>& aOld, bool aOthersGrow, bool& aOutdated ) const;
+                                 const std::vector<PNS::ITEM*>& aOld, const MOVE& aMove, bool aOthersGrow, bool& aOutdated,
+                                 std::set<THERMAL>& aStarved ) const;
+
+    struct FILLED
+    {
+        std::map<NETINFO_ITEM*, PARTITION> partitions;
+        std::set<THERMAL>                  starved;
+    };
 
     /// Fill the zones of a copy of the board that has the tracks of a branch
-    std::map<NETINFO_ITEM*, PARTITION> fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode,
-                                                 const PNS::NODE::ITEM_VECTOR& aRemoved,
-                                                 const PNS::NODE::ITEM_VECTOR& aAdded,
-                                                 const std::set<NETINFO_ITEM*>& aNets ) const;
+    FILLED fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode, const PNS::NODE::ITEM_VECTOR& aRemoved,
+                     const PNS::NODE::ITEM_VECTOR& aAdded, const MOVE& aMove, const HARM& aSuspected ) const;
+
+    /// The pads of a filled board that the DRC finds starved
+    static std::set<THERMAL> starvedOf( BOARD& aBoard );
 
     BOARD*                  m_board;
     BOARD_COMMIT*           m_commit;

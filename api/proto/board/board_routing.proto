@@ -91,9 +91,10 @@ enum RouteStatus
   RTS_UNKNOWN           = 0;
   RTS_OK                = 1;
   RTS_NO_PATH           = 2; // The search found no way there on the allowed layers at this width
-  RTS_BLOCKED           = 3; // There seemed to be a way, but the router could not follow it, or connected copper would
-                             // come apart: the router loses track ends that lie off the center of a pad or via, and
-                             // a track may cut a filled zone in two
+  RTS_BLOCKED           = 3; // There seemed to be a way, but the router could not follow it, or it would do harm: change
+                             // what another client is editing, starve a thermal relief, or leave connected copper apart
+                             // (the router loses track ends that lie off the center of a pad or via, and a track may cut
+                             // a filled zone in two)
   RTS_START_BLOCKED     = 4; // The router can't start here: too little room for the track
   RTS_ALREADY_CONNECTED = 5; // Nothing to do
   RTS_COLLISION         = 6; // DragItems: the result would violate the design rules
@@ -118,7 +119,11 @@ message RouteWaypoint
 }
 
 // Lays one connection with the editor's push-and-shove router.  The router is led along a path that a simple search
-// finds, past what can't be moved, changing layers where that helps; what it lays obeys the design rules.
+// finds, past what can't be moved, changing layers where that helps; what it lays obeys the design rules for tracks, vias,
+// clearances and thermal reliefs.  Rules for a net as a whole (its length, skew or number of vias) and assertions are left
+// to the DRC.
+//
+// The same request on the same board gives the same result, unless a message says that a time limit was reached.
 //
 // Returns RouteConnectionResponse; that no way was found is no error but a status in it, and changes nothing.  Usually
 // takes a tenth of a second to one second, up to half a minute to give up where pads are dense; on a board with ten
@@ -127,11 +132,12 @@ message RouteWaypoint
 // is not an enabled copper layer, if a width or size is less than the design rules allow, or if a position is more than
 // 100 mm off the board.
 //
-// Zones are not filled again, but what is laid never leaves pads apart that a net's filled zones join.  In doubt the zones
-// are filled on trial, which takes as long as filling them does; on a large board (some 60000 corners in the fills) the
-// doubt is enough to refuse, and the message says so.  Zones that are not filled can't be judged; the message says that too.
+// Zones are not filled again, but what is laid never leaves pads apart that a net's filled zones join, nor a pad with fewer
+// thermal spokes than the rules ask for.  In doubt the zones are filled on trial, which takes as long as filling them does.
+// On a large board (some 60000 corners in the fills) there is no trial: a doubt whether pads stay together is enough to
+// refuse, one about spokes is only told in the message.  Zones that are not filled can't be judged; the message says so.
 //
-// What other clients hold in an open commit stays as it is, and what they add there is in the way.
+// What other clients hold in an open commit stays as it is, in every mode, and what they add there is in the way.
 // One undo step, or part of the client's open commit; items created earlier in that commit can be named and connected to.
 message RouteConnection
 {
@@ -169,7 +175,7 @@ message RouteConnection
   // Where there is no room, take up connections that are in the way (from one pad, junction or plane to the next) and lay
   // them anew elsewhere, at their width: all of them, or the request comes back as failed and nothing changes.  Takes
   // some seconds, on a large and dense board as long as max_seconds allows.  Never what is locked or in a group, of a
-  // differential pair, of a net with a rule for its length, with blind vias, or a loop.
+  // differential pair, of a net with a rule for its length, with arcs, blind vias, several widths or sizes of vias, or a loop.
   bool rip_up = 13;
 
   // Give up after this time, as if no way had been found, and change nothing.  May take a few seconds more, as single steps
@@ -221,8 +227,7 @@ message RouteConnectionResponse
 
 // Lays connections anew where that makes them shorter, now that the others are in place: from one pad, junction or plane to
 // the next, each by itself, at the width it has.  It may arrive elsewhere on its net, and push others aside.  A via counts as
-// half a millimeter.  Tracks that rip_up of RouteConnection would leave alone stay, so do arcs and connections of
-// several widths.
+// half a millimeter.  Tracks that rip_up of RouteConnection would leave alone stay.
 //
 // Returns ShortenTracksResponse.  Takes about a twentieth of a second per connection.
 // Fails with AS_BAD_REQUEST if a net does not exist or a layer is not an enabled copper layer.
@@ -239,6 +244,10 @@ message ShortenTracks
 
   // RM_SHOVE or RM_WALK_AROUND
   RouterMode mode = 4;
+
+  // Stop after this time; what is shorter by then stays, and the message says how far it came.  May take a few seconds more,
+  // as single steps are not cut short.  20 if not given, at most 3600; keep it below the client's own timeout.
+  optional double max_seconds = 5;
 }
 
 message ShortenTracksResponse
@@ -260,8 +269,9 @@ message ShortenTracksResponse
 // A single track (its segment is moved, its neighbours stay connected) or via goes by the router's mode: it may push others
 // aside.  Footprints, and several items at once, move as a block that pushes nothing: it fits or it doesn't.
 // Returns DragItemsResponse; that the place is taken is no error but the status RTS_COLLISION, and changes nothing;
-// so with RTS_BLOCKED.
-// Fails with AS_BAD_REQUEST if an item does not exist, is locked, or is not a footprint, track, arc or via.
+// so with RTS_BLOCKED.  Filled zones are looked after as with RouteConnection, but for the spokes of the moved pads.
+// Fails with AS_BAD_REQUEST if an item does not exist, is locked, is part of another client's open commit, or is not a
+// footprint, track, arc or via.
 // One undo step, or part of the client's open commit.
 message DragItems
 {

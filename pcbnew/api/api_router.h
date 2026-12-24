@@ -91,7 +91,7 @@ public:
         std::vector<WAYPOINT> waypoints;
         bool                  vias = true;
         bool                  ripUp = false;    ///< others' tracks may be taken up, to be laid anew elsewhere
-        double                maxSeconds = 20;  ///< then it is given up
+        double                maxSeconds;       ///< then it is given up
     };
 
     /// A connection that was taken up
@@ -136,11 +136,11 @@ public:
     tl::expected<RESULT, wxString> Drag( const std::vector<BOARD_ITEM*>& aItems, const VECTOR2I& aOffset );
 
     /**
-     * Lay the connections of some nets anew, each by itself, where that makes them shorter.
+     * Lay the connections of some nets anew, each by itself, where that makes them shorter, until the time is up.
      *
      * @return what came of it; length and vias are how much more there are than before, of all nets.
      */
-    tl::expected<RESULT, wxString> Shorten( const std::vector<NETINFO_ITEM*>& aNets, const LSET& aLayers );
+    tl::expected<RESULT, wxString> Shorten( const std::vector<NETINFO_ITEM*>& aNets, const LSET& aLayers, double aMaxSeconds );
 
 private:
     struct SINGLETON;
@@ -165,8 +165,9 @@ private:
         double                       cost = 0;      ///< tracks and vias of all nets, as length
         std::vector<PNS::ITEM*>      collisions;
         std::vector<PNS::NET_HANDLE> parted;        ///< nets in more pieces than before
-        wxString                     violation;     ///< of a rule the router does not know, or of another's commit
+        wxString                     violation;     ///< of a rule the router does not know
         VECTOR2I                     violationAt;
+        bool                         offLimits = false;   ///< whether it would change what must not be touched
     };
 
     /// How closely the router is led along the path.  Loosely gives nicer tracks, closely finds the way more often.
@@ -179,10 +180,27 @@ private:
 
     std::optional<wxString> syncWorld();
 
-    /// Lock what other clients' commits hold.
-    void lockHeld();
+    /// Why an item is to be left alone, the strongest reason first
+    enum class HANDS_OFF
+    {
+        HELD,       ///< another client's commit has it: never touched, whatever the mode
+        LOCKED,     ///< not pushed aside; but it may follow a part that is dragged
+        GROUPED,    ///< from here on it may be pushed aside, but not taken up: whoever groups tracks, or draws a tuning
+                    ///< pattern, wants them where they are
+        BLIND,      ///< a via that would come back as a through via
+        PAIR,       ///< one of a differential pair
+        TUNED,      ///< of a net with a rule for its length
+        NO          ///< it may be taken up and laid anew
+    };
 
+    /// The one place that decides what a request may do to tracks, vias and parts that are not its own
+    HANDS_OFF handsOff( const PNS::ITEM* aItem );
+
+    /// Whether another client's commit has an item or the footprint it is part of
     bool isHeld( const BOARD_ITEM* aItem ) const;
+
+    /// Lock what must not be pushed aside.
+    void lockHandsOff();
 
     /// The design rule a track, arc or via breaks by itself (width, size, ring, place), of those the router leaves to others
     std::optional<wxString> violationOf( const PNS::ITEM& aItem ) const;
@@ -207,14 +225,17 @@ private:
     std::vector<NET_COPPER::ISLAND> islandsOf( const NETINFO_ITEM* aNet ) const;
 
     static wxString partedMessage( const CHANGES& aChanges );
-    wxString        cutMessage( const std::set<NETINFO_ITEM*>& aNets ) const;
-    RESULT          refusal( const std::set<NETINFO_ITEM*>& aNets ) const;
+    wxString        harmMessage( const PLANE_CHECK::HARM& aHarm ) const;
+    RESULT          refusal( const PLANE_CHECK::HARM& aHarm ) const;
     static void     addRemark( const wxString& aRemark, RESULT& aResult );
     wxString        fillsRemark() const;
     wxString        timeRemark() const;
 
     /// The nets whose filled zones may come apart by a branch.
-    std::set<NETINFO_ITEM*> suspects( PNS::NODE* aNode );
+    PLANE_CHECK::HARM suspects( PNS::NODE* aNode, const PLANE_CHECK::MOVE& aMove = {} );
+
+    /// Whether to refuse what harms zones: a net that comes apart always, starved pads only if a trial has shown them.
+    bool isForbidden( const PLANE_CHECK::HARM& aHarm ) const;
 
     /// Make such a contact a joint, where a new via landed on a track of its net.
     void splitUnderVias( PNS::NODE* aNode ) const;
@@ -224,7 +245,7 @@ private:
     tl::expected<PLAN, wxString> makePlan( const CONNECTION& aConnection, bool& aAlreadyConnected );
 
     /// Fails if the position is not on the member
-    static bool addGoal( PLAN& aPlan, const NET_COPPER& aCopper, int aMember, const std::optional<VECTOR2I>& aPosition );
+    bool addGoal( PLAN& aPlan, const NET_COPPER& aCopper, int aMember, const std::optional<VECTOR2I>& aPosition );
 
     std::vector<PNS::ITEM*> itemsAt( const VECTOR2I& aPos ) const;
     PNS::ITEM* addAnchor( const VECTOR2I& aPos, int aLayer );
@@ -258,7 +279,7 @@ private:
     RESULT lay( const PLAN& aPlan, const std::vector<WAYPOINT>& aWaypoints, bool aVias,
                 double aLimit = std::numeric_limits<double>::max() );
 
-    CHANGES changesOf( PNS::NODE* aNode ) const;
+    CHANGES changesOf( PNS::NODE* aNode );
     void    addObstacle( const PNS::ITEM* aItem, RESULT& aResult ) const;
     void    blockersBetween( const VECTOR2I& aFrom, const VECTOR2I& aTo, int aLayer, RESULT& aResult ) const;
 
@@ -272,8 +293,11 @@ private:
     /// Pads and islands of fill that hang together
     typedef std::vector<std::vector<NET_COPPER::KEY>> PROMISE;
 
-    /// Not locked, grouped, one of a differential pair or of a net with a length to keep
+    /// A track, arc or via that nothing speaks for leaving where it is
     bool mayTakeUp( const PNS::ITEM* aItem );
+
+    /// Of one width without arcs, with vias of one size, so that it comes back the same if it is laid anew
+    static bool isPlain( const std::vector<PNS::ITEM*>& aConnection );
 
     /// All tracks and vias from one junction, pad or plane to the next
     std::vector<PNS::ITEM*> connectionOf( PNS::ITEM* aItem );
@@ -287,11 +311,13 @@ private:
     static int broken( const PROMISE& aPromise, const NET_COPPER& aCopper );
 
     /// How to join two parts of what should hang together; none if everything does.  Fails if both parts are fills.
-    static tl::expected<std::optional<PLAN>, wxString> rejoin( const PROMISE& aPromise, const NET_COPPER& aCopper,
-                                                               const std::map<int, PNS::SIZES_SETTINGS>& aSizes );
+    tl::expected<std::optional<PLAN>, wxString> rejoin( const PROMISE& aPromise, const NET_COPPER& aCopper,
+                                                        const std::map<int, PNS::SIZES_SETTINGS>& aSizes );
 
-    /// Set m_net and m_sizes to lay a connection again as it was.
+    /// Set m_net and m_sizes to lay a plain connection again as it was.
     bool resizeAs( NETINFO_ITEM* aNet, const std::vector<PNS::ITEM*>& aItems, const LSET& aLayers );
+
+    void startClock( double aSeconds );
 
     /// Whether the client's time is up; noted, as what isn't tried for that reason may change the result.
     bool isLate();
@@ -340,8 +366,9 @@ private:
     std::vector<RIPPED>              m_ripped;
     std::map<PNS::NET_HANDLE, int>   m_ripCount;
     std::set<const PNS::ITEM*>       m_staying;           ///< loops and the like, which nothing would lay again
-    std::map<PNS::NET_HANDLE, bool>  m_fixedNets;         ///< of mayTakeUp()
+    std::map<PNS::NET_HANDLE, HANDS_OFF> m_netsHandsOff;  ///< PAIR, TUNED or NO, looked up already
     LSET                             m_layers;            ///< to lay them on again
+    bool                             m_relaying = false;  ///< laying anew what was taken up, not what the client asked for
     std::vector<VECTOR2I>            m_loosened;          ///< ends of what was taken up
 
     std::set<const EDA_ITEM*>        m_held;              ///< by other clients' commits

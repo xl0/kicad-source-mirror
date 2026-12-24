@@ -49,35 +49,28 @@ constexpr int MAX_FOLLOWED = 30;
 
 bool API_ROUTER::mayTakeUp( const PNS::ITEM* aItem )
 {
-    if( !aItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T ) || aItem->IsVirtual()
-        || !aItem->Net() )
+    return aItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T ) && !aItem->IsVirtual()
+           && aItem->Net() && handsOff( aItem ) == HANDS_OFF::NO;
+}
+
+
+bool API_ROUTER::isPlain( const std::vector<PNS::ITEM*>& aConnection )
+{
+    std::set<int>                 widths;
+    std::set<std::pair<int, int>> vias;
+
+    for( const PNS::ITEM* item : aConnection )
     {
-        return false;
+        if( item->OfKind( PNS::ITEM::ARC_T ) )
+            return false;
+
+        if( const PNS::SEGMENT* segment = dyn_cast<const PNS::SEGMENT*>( item ) )
+            widths.insert( segment->Width() );
+        else if( const PNS::VIA* via = dyn_cast<const PNS::VIA*>( item ) )
+            vias.emplace( via->Diameter( 0 ), via->Drill() );
     }
 
-    const BOARD_ITEM* parent = aItem->Parent() ? aItem->Parent() : aItem->GetSourceItem();
-
-    // They would come back as through vias
-    if( aItem->OfKind( PNS::ITEM::VIA_T ) && static_cast<const PNS::VIA*>( aItem )->ViaType() != VIATYPE::THROUGH )
-        return false;
-
-    // Who groups tracks, or draws a tuning pattern, wants them where they are
-    if( parent && ( parent->IsLocked() || parent->GetParentGroup() ) )
-        return false;
-
-    auto [it, isNew] = m_fixedNets.try_emplace( aItem->Net(), false );
-
-    if( isNew )
-    {
-        PNS::RULE_RESOLVER* rules = m_iface->GetRuleResolver();
-        PNS::CONSTRAINT     length;
-
-        it->second = rules->DpCoupledNet( aItem->Net() )
-                     || rules->QueryConstraint( PNS::CONSTRAINT_TYPE::CT_LENGTH, aItem, nullptr,
-                                                aItem->Layers().Start(), &length );
-    }
-
-    return !it->second;
+    return widths.size() <= 1 && vias.size() <= 1;
 }
 
 
@@ -284,10 +277,7 @@ API_ROUTER::rejoin( const PROMISE& aPromise, const NET_COPPER& aCopper,
 
 bool API_ROUTER::resizeAs( NETINFO_ITEM* aNet, const std::vector<PNS::ITEM*>& aItems, const LSET& aLayers )
 {
-    CONNECTION            as;
-    std::map<int, double> lengths;    // by width
-    VECTOR2I              where = aItems.front()->Anchor( 0 );
-
+    CONNECTION as;
     as.layers = aLayers;
 
     for( const PNS::ITEM* item : aItems )
@@ -296,27 +286,17 @@ bool API_ROUTER::resizeAs( NETINFO_ITEM* aNet, const std::vector<PNS::ITEM*>& aI
         {
             as.viaDiameter = via->Diameter( 0 );
             as.viaDrill = via->Drill();
-            continue;
         }
-
-        as.layers.set( boardLayer( item->Layers().Start() ) );
-
-        if( item->OfKind( PNS::ITEM::SEGMENT_T ) )
-            lengths[static_cast<const PNS::SEGMENT*>( item )->Width()] += item->Shape( -1 )->BBox().GetSize().EuclideanNorm();
         else
-            lengths[static_cast<const PNS::ARC*>( item )->Width()] += item->Shape( -1 )->BBox().GetSize().EuclideanNorm();
-    }
-
-    if( !lengths.empty() )
-    {
-        as.trackWidth = std::max_element( lengths.begin(), lengths.end(),
-                                          []( const auto& a, const auto& b ) { return a.second < b.second; } )
-                                ->first;
+        {
+            as.layers.set( boardLayer( item->Layers().Start() ) );
+            as.trackWidth = static_cast<const PNS::SEGMENT*>( item )->Width();
+        }
     }
 
     m_net = aNet;
     m_sizes.clear();
-    return !resolveSizes( as, where );
+    return !resolveSizes( as, aItems.front()->Anchor( 0 ) );
 }
 
 
@@ -334,7 +314,7 @@ bool API_ROUTER::ripUp( PNS::ITEM* aItem )
     NETINFO_ITEM* const                      currentNet = m_net;
     const std::map<int, PNS::SIZES_SETTINGS> currentSizes = m_sizes;
     DEBT                                     debt;
-    bool                                     possible = resizeAs( net, connection, m_layers );
+    bool                                     possible = isPlain( connection ) && resizeAs( net, connection, m_layers );
 
     debt.sizes = m_sizes;
     m_net = currentNet;
@@ -493,10 +473,20 @@ bool API_ROUTER::makeRoom( const PLAN& aPlan, const std::vector<WAYPOINT>& aWayp
     for( const auto& [area, step] : { std::make_pair( areas.nearby, coarse ), std::make_pair( areas.board, coarse ),
                                       std::make_pair( areas.nearby, coarse / 2 ) } )
     {
-        const ROUTE_SEARCH::RESULT found = findPath( ROUTE_SEARCH( *m_router, spec, area, step ), aPlan, aWaypoints, true );
+        // That a connection can't be ripped up shows only when it is tried; then there may be a way through others
+        for( size_t staying = m_staying.size();; staying = m_staying.size() )
+        {
+            const ROUTE_SEARCH::RESULT found = findPath( ROUTE_SEARCH( *m_router, spec, area, step ), aPlan, aWaypoints, true );
 
-        if( found.found )
-            return ripUpAny( found.path, false ) || ripUpAny( found.path, true );
+            if( !found.found )
+                break;
+
+            if( ripUpAny( found.path, false ) || ripUpAny( found.path, true ) )
+                return true;
+
+            if( m_staying.size() == staying || isLate() )
+                return false;
+        }
     }
 
     return false;
@@ -505,6 +495,8 @@ bool API_ROUTER::makeRoom( const PLAN& aPlan, const std::vector<WAYPOINT>& aWayp
 
 bool API_ROUTER::layRipped()
 {
+    m_relaying = true;
+
     while( !m_queue.empty() )
     {
         NETINFO_ITEM* const net = m_queue.front();
@@ -599,10 +591,13 @@ void API_ROUTER::dropIdleVias()
 
 
 tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vector<NETINFO_ITEM*>& aNets,
-                                                                const LSET& aLayers )
+                                                                const LSET& aLayers, double aMaxSeconds )
 {
     constexpr int TRACK = PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T;
     const int     noticeable = pcbIUScale.mmToIU( 0.1 );
+
+    startClock( aMaxSeconds );
+    m_relaying = true;
 
     if( std::optional<wxString> error = syncWorld() )
         return tl::unexpected( *error );
@@ -658,27 +653,16 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
                 return cost;
             };
 
-    /// Of one width without arcs, so that nothing somebody shaped is lost
-    auto isPlain =
+    // Those with loose contacts, too
+    auto anyLocked =
             []( const std::vector<PNS::ITEM*>& aItems )
-            {
-                std::set<int> widths;
+            { return std::ranges::any_of( aItems, []( const PNS::ITEM* aItem ) { return aItem->IsLocked(); } ); };
 
-                for( const PNS::ITEM* item : aItems )
-                {
-                    if( item->OfKind( PNS::ITEM::ARC_T ) || item->IsLocked() )
-                        return false;
-
-                    if( const PNS::SEGMENT* segment = dyn_cast<const PNS::SEGMENT*>( item ) )
-                        widths.insert( segment->Width() );
-                }
-
-                return widths.size() == 1;
-            };
+    size_t finished = 0;
 
     for( NETINFO_ITEM* net : aNets )
     {
-        for( ;; )
+        while( !isLate() )
         {
             // The most expensive connection not looked at yet
             const NET_COPPER        copper( world, net );
@@ -709,7 +693,7 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
             for( const PNS::ITEM* item : connection )
                 done.insert( keyOf( item ) );
 
-            if( !isPlain( connection ) || !resizeAs( net, connection, aLayers ) )
+            if( !isPlain( connection ) || anyLocked( connection ) || !resizeAs( net, connection, aLayers ) )
                 continue;
 
             std::set<PLACE> before;
@@ -740,6 +724,11 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
                     done.insert( keyOf( after.Item( i ) ) );
             }
         }
+
+        if( m_wasLate )
+            break;
+
+        finished++;
     }
 
     dropIdleVias();
@@ -749,7 +738,14 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
     result.status = RTS_OK;
     result.length = length - lengthBefore;
     result.vias = vias - viasBefore;
-    result.message = timeRemark();
+
+    if( m_wasLate )
+    {
+        result.message = wxString::Format( _( "The time was up after %zu of %zu nets; the tracks laid by then are kept." ),
+                                           finished, aNets.size() );
+    }
+
+    addRemark( timeRemark(), result );
     m_iface->Stage( *m_commit, result );
     return result;
 }
