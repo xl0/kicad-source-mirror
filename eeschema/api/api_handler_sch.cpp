@@ -741,6 +741,20 @@ API_HANDLER_SCH::handleRevertDocument( const HANDLER_CONTEXT<RevertDocument>& aC
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    if( aCtx.Request.only_if_unmodified() )
+    {
+        if( !schematic()->HasHierarchy() )
+            schematic()->RefreshHierarchy();
+
+        if( schematic()->Hierarchy().IsModified() )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( "not reverted: the document has unsaved changes" );
+            return tl::unexpected( e );
+        }
+    }
+
     if( !context()->RevertToSaved() )
     {
         ApiResponseStatus e;

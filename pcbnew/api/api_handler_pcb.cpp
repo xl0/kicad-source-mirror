@@ -592,6 +592,14 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRevertDocument(
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    if( aCtx.Request.only_if_unmodified() && pcbContext()->IsContentModified() )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( "not reverted: the document has unsaved changes" );
+        return tl::unexpected( e );
+    }
+
     if( !pcbContext()->RevertToSaved() )
     {
         ApiResponseStatus e;

@@ -113,6 +113,10 @@ message SaveCopyOfDocument
 message RevertDocument
 {
   kiapi.common.types.DocumentSpecifier document = 1;
+
+  // Refuse (AS_BAD_REQUEST, nothing reloaded) when the document has unsaved changes,
+  // checked atomically with the reload. Since: 11.0
+  bool only_if_unmodified = 2;
 }
 
 /*

@@ -317,6 +317,14 @@ HANDLER_RESULT<Empty> API_HANDLER_FOOTPRINT::handleRevertDocument(
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    if( aCtx.Request.only_if_unmodified() && frame()->IsContentModified() )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( "not reverted: the document has unsaved changes" );
+        return tl::unexpected( e );
+    }
+
     frame()->RevertFootprint( /* aSkipConfirmation = */ true );
 
     return Empty();
