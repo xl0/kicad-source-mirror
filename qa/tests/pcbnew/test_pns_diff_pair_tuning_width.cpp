@@ -90,6 +90,31 @@ BOOST_FIXTURE_TEST_CASE( DiffPairTuningStopsAtTrackWidthChanges, DIFF_PAIR_TUNIN
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/21230
+// Starting a pair on a via looks for an existing pair there, which ran into an assertion.
+BOOST_FIXTURE_TEST_CASE( NoDiffPairAssembledFromVia, DIFF_PAIR_TUNING_WIDTH_FIXTURE )
+{
+    KI_TEST::LoadBoard( m_settingsManager, "issue23550/issue23550", m_board );
+    BOOST_REQUIRE( m_board );
+
+    PCB_VIA& via = static_cast<PCB_VIA&>( KI_TEST::RequireBoardItemWithTypeAndId(
+            *m_board, PCB_VIA_T, KIID( "019d27d2-945b-4845-b098-3cb3003d1830" ) ) );
+
+    PNS::ROUTER          router;
+    PNS_KICAD_IFACE_BASE iface;
+    iface.SetBoard( m_board.get() );
+    router.SetInterface( &iface );
+    router.SyncWorld();
+
+    PNS::ITEM* startItem = router.GetWorld()->FindItemByParent( &via );
+    BOOST_REQUIRE( startItem );
+    BOOST_REQUIRE( router.GetRuleResolver()->DpCoupledNet( startItem->Net() ) );
+
+    PNS::DIFF_PAIR pair;
+    BOOST_CHECK( !PNS::TOPOLOGY( router.GetWorld() ).AssembleDiffPair( startItem, pair ) );
+}
+
+
 // Picking an inner target layer for a via sets a partial layer pair. A through via still has
 // to span the whole board, or its annular ring stops being drawn below the target layer.
 BOOST_FIXTURE_TEST_CASE( DiffPairThroughViaSpansFullStack, DIFF_PAIR_TUNING_WIDTH_FIXTURE )
