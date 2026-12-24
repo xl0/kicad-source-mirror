@@ -163,3 +163,19 @@ wxString UniqueGroupName( SCH_SCREEN* aScreen, const wxString& aBaseName );
  * @param aSchematic is the schematic the paste target belongs to.
  */
 void PrunePastedSymbolInstances( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSchematic );
+
+/**
+ * Sort out which pasted references need a new number when the paste keeps the annotation.
+ *
+ * Only power symbols are annotated then, and only those which have no number or whose reference is
+ * taken.  All others go to \a aExistingRefs, so that no new number duplicates them.
+ *
+ * @param aPastedRefs      are the pasted references of one sheet path.
+ * @param aSchematicRefs   are the references in the schematic before the paste.
+ * @param aSeenRefs        collects the pasted references and units; share it between the sheet paths of a paste.
+ * @param aRefsToAnnotate  receives the references that need a new number.
+ * @param aExistingRefs    receives the references that are kept.
+ */
+void SortPastedReferences( const SCH_REFERENCE_LIST& aPastedRefs, const std::set<wxString>& aSchematicRefs,
+                           std::set<std::pair<wxString, int>>& aSeenRefs, SCH_REFERENCE_LIST& aRefsToAnnotate,
+                           SCH_REFERENCE_LIST& aExistingRefs );
