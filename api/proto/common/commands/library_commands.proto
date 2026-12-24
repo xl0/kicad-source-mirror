@@ -205,6 +205,36 @@ message GetItemsFromLibrary
   repeated kiapi.common.types.LibraryIdentifier item_ids = 3;
 }
 
+/*
+ * Library edits
+ */
+
+// Adds an item to, or replaces an item in, a writable library of the current project's tables
+// and writes the library file.  The item is a complete definition (for symbols,
+// kiapi.schematic.types.SchematicSymbol) whose id names the library and the entry.
+// Derived symbols (with extends set) are not supported.
+// Returns LibraryCommandStatus
+// Since: 11.0
+message SaveLibraryItem
+{
+  kiapi.common.types.LibraryType type = 1;
+
+  google.protobuf.Any item = 2;
+
+  // If false, an existing entry of the same name is left alone and LCS_ALREADY_EXISTS returned
+  bool overwrite = 3;
+}
+
+// Removes an entry from a writable library and writes the library file.
+// Returns LibraryCommandStatus
+// Since: 11.0
+message DeleteLibraryItem
+{
+  kiapi.common.types.LibraryType type = 1;
+
+  kiapi.common.types.LibraryIdentifier id = 2;
+}
+
 // Requests items matching a search query in the given library scopes
 // Returns SearchLibrariesResponse
 // Since: 11.0
