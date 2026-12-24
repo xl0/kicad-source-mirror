@@ -121,6 +121,15 @@ private:
     int doAlignRight();
 
     /**
+     * Warn if an item with a non-zero delta is locked. The outermost items never move, so they
+     * may be locked.
+     *
+     * @return true if nothing may be moved.
+     */
+    bool reportLockedItemsToMove( const std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
+                                  const std::vector<int>& aDeltas ) const;
+
+    /**
      * Distribute selected items using an even spacing between the centers of their bounding
      * boxes.
      *
