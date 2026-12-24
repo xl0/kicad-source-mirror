@@ -115,6 +115,42 @@ FOOTPRINT_EDITOR_SETTINGS::FOOTPRINT_EDITOR_SETTINGS() :
     m_params.emplace_back( new PARAM<bool>( "pcb_display.pad_use_via_color_for_normal_th_padstacks",
                                             &m_ViewersDisplay.m_UseViaColorForNormalTHPadstacks, false ) );
 
+    m_params.emplace_back( new PARAM_ENUM<ZONE_DISPLAY_MODE>( "pcb_display.zone_display_mode",
+            &m_Display.m_ZoneDisplayMode, ZONE_DISPLAY_MODE::SHOW_FILLED,
+            ZONE_DISPLAY_MODE::SHOW_FILLED, ZONE_DISPLAY_MODE::SHOW_TRIANGULATION ) );
+
+    m_params.emplace_back( new PARAM_ENUM<HIGH_CONTRAST_MODE>( "pcb_display.high_contrast_mode",
+            &m_Display.m_ContrastModeDisplay, HIGH_CONTRAST_MODE::NORMAL,
+            HIGH_CONTRAST_MODE::NORMAL, HIGH_CONTRAST_MODE::HIDDEN ) );
+
+    m_params.emplace_back( new PARAM_ENUM<NET_COLOR_MODE>( "pcb_display.net_color_mode",
+            &m_Display.m_NetColorMode, NET_COLOR_MODE::RATSNEST,
+            NET_COLOR_MODE::OFF, NET_COLOR_MODE::ALL ) );
+
+    m_params.emplace_back( new PARAM<bool>( "pcb_display.flip_board",
+            &m_Display.m_FlipBoardView, false ) );
+
+    m_params.emplace_back( new PARAM<double>( "pcb_display.opacity.tracks",
+            &m_Display.m_TrackOpacity, 1.0, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "pcb_display.opacity.vias",
+            &m_Display.m_ViaOpacity, 1.0, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "pcb_display.opacity.pads",
+            &m_Display.m_PadOpacity, 1.0, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "pcb_display.opacity.zones",
+            &m_Display.m_ZoneOpacity, 1.0, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "pcb_display.opacity.images",
+            &m_Display.m_ImageOpacity, 1.0, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "pcb_display.opacity.shapes",
+            &m_Display.m_FilledShapeOpacity, 1.0, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "pcb_display.opacity.outside_group",
+            &m_Display.m_OutsideGroupOpacity, 1.0, 0.0, 1.0 ) );
+
     m_params.emplace_back( new PARAM<int>( "editing.magnetic_pads",
             reinterpret_cast<int*>( &m_MagneticItems.pads ),
             static_cast<int>( MAGNETIC_OPTIONS::CAPTURE_ALWAYS ) ) );
@@ -183,6 +219,10 @@ FOOTPRINT_EDITOR_SETTINGS::FOOTPRINT_EDITOR_SETTINGS() :
             static_cast<int>( LEADER_MODE::DEG45 ) ) );
 
     m_params.emplace_back( new PARAM<bool>( "editing.auto_constraints", &m_AutoConstraints, true ) );
+
+    m_params.emplace_back( new PARAM<int>( "editing.arc_edit_mode",
+            reinterpret_cast<int*>( &m_ArcEditMode ),
+            static_cast<int>( ARC_EDIT_MODE::KEEP_CENTER_ADJUST_ANGLE_RADIUS ) ) );
 
     m_params.emplace_back( new PARAM_LAYER_PRESET( "pcb_display.layer_presets", &m_LayerPresets ) );
 
@@ -426,6 +466,7 @@ FOOTPRINT_EDITOR_SETTINGS::FOOTPRINT_EDITOR_SETTINGS() :
                 ret["keepouts"]    = m_SelectionFilter.keepouts;
                 ret["dimensions"]  = m_SelectionFilter.dimensions;
                 ret["points"]      = m_SelectionFilter.points;
+                ret["gridItems"]   = m_SelectionFilter.gridItems;
                 ret["otherItems"]  = m_SelectionFilter.otherItems;
 
                 return ret;
@@ -446,6 +487,7 @@ FOOTPRINT_EDITOR_SETTINGS::FOOTPRINT_EDITOR_SETTINGS() :
                 SetIfPresent( aVal, "keepouts", m_SelectionFilter.keepouts );
                 SetIfPresent( aVal, "dimensions", m_SelectionFilter.dimensions );
                 SetIfPresent( aVal, "points", m_SelectionFilter.points );
+                SetIfPresent( aVal, "gridItems", m_SelectionFilter.gridItems );
                 SetIfPresent( aVal, "otherItems", m_SelectionFilter.otherItems );
             },
             {
@@ -460,6 +502,7 @@ FOOTPRINT_EDITOR_SETTINGS::FOOTPRINT_EDITOR_SETTINGS() :
                 { "keepouts", true },
                 { "dimensions", true },
                 { "points", true },
+                { "gridItems", true },
                 { "otherItems", true }
             } ) );
 
