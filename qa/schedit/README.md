@@ -9,6 +9,10 @@ With `WXTRACE=KICAD_SCH_GROUPS`, which both set, KiCad refuses to give its docum
 hand, Ctrl+Z while a commit is open, another sheet shown than edited, groups that two clients and the person change, random
 input. `K=part of a name SEED=1 STEPS=25 NAME=bed`.
 
+`test_alone.py [-k part of a name] [--shots DIR]` has a person alone, with no client connected, change what is not a plain item
+of the shown sheet: page numbers and names of sheets, page settings, a wire in a group. It compares the saved files, also after
+undo. It clicks at fixed places; the pictures in DIR show what it hit.
+
 `redraw.py project.kicad_pro outdir [number of the sheet]` takes the wires off a sheet, has ConnectPins draw them again, and
 puts pictures of before and after above each other. Look at them after a change to the costs in `sch_wire_router.cpp`.
 
