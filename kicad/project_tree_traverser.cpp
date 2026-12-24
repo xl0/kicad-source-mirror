@@ -233,9 +233,15 @@ wxDirTraverseResult PROJECT_TREE_TRAVERSER::OnDir( const wxString& aSrcDirPath )
         return wxDIR_IGNORE;
     }
 
-    // Recursion guard for a Save As to a location inside the source project.
-    if( ( aSrcDirPath + pathSep ).StartsWith( m_newProjectDirPrefix ) )
+    // Recursion guard for a Save As to a location inside the source project.  The two paths can name the
+    // same folder differently, for instance when the project was opened through a symlink.
+    std::error_code ec;
+
+    if( ( aSrcDirPath + pathSep ).StartsWith( m_newProjectDirPrefix )
+        || std::filesystem::equivalent( ToFsPath( aSrcDirPath ), ToFsPath( m_newProjectDirPath ), ec ) )
+    {
         return wxDIR_IGNORE;
+    }
 
     wxFileName destDir( aSrcDirPath );
     wxString   destDirPath = destDir.GetPathWithSep();
