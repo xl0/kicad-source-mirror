@@ -56,18 +56,18 @@ void EESCHEMA_HELPERS::SetSchEditFrame( SCH_EDIT_FRAME* aSchEditFrame )
 SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName, bool aSetActive,
                                             bool aForceDefaultProject, PROJECT* aProject,
                                             bool aCalculateConnectivity, REPORTER* aRootReporter,
-                                            PROGRESS_REPORTER* aProgressReporter )
+                                            PROGRESS_REPORTER* aProgressReporter, wxString* aSheetErrors )
 {
     if( aFileName.EndsWith( FILEEXT::KiCadSchematicFileExtension ) )
         return LoadSchematic( aFileName, SCH_IO_MGR::SCH_KICAD, aSetActive, aForceDefaultProject,
-                              aProject, aCalculateConnectivity, aRootReporter, aProgressReporter );
+                              aProject, aCalculateConnectivity, aRootReporter, aProgressReporter, aSheetErrors );
     else if( aFileName.EndsWith( FILEEXT::LegacySchematicFileExtension ) )
         return LoadSchematic( aFileName, SCH_IO_MGR::SCH_LEGACY, aSetActive, aForceDefaultProject,
-                              aProject, aCalculateConnectivity, aRootReporter, aProgressReporter );
+                              aProject, aCalculateConnectivity, aRootReporter, aProgressReporter, aSheetErrors );
 
     // as fall back for any other kind use the legacy format
     return LoadSchematic( aFileName, SCH_IO_MGR::SCH_LEGACY, aSetActive, aForceDefaultProject, aProject,
-                          aCalculateConnectivity, aRootReporter, aProgressReporter );
+                          aCalculateConnectivity, aRootReporter, aProgressReporter, aSheetErrors );
 }
 
 
@@ -94,7 +94,7 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
                                             bool aForceDefaultProject,
                                             PROJECT* aProject,
                                             bool aCalculateConnectivity, REPORTER* aRootReporter,
-                                            PROGRESS_REPORTER* aProgressReporter )
+                                            PROGRESS_REPORTER* aProgressReporter, wxString* aSheetErrors )
 {
     wxFileName pro = aFileName;
     pro.SetExt( FILEEXT::ProjectFileExtension );
@@ -282,6 +282,13 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
     }
     catch( ... )
     {
+        schematic->SetProject( nullptr );
+        return nullptr;
+    }
+
+    if( aSheetErrors && !pi->GetError().IsEmpty() )
+    {
+        *aSheetErrors = pi->GetError();
         schematic->SetProject( nullptr );
         return nullptr;
     }
