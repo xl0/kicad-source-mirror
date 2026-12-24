@@ -1,0 +1,225 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+
+syntax = "proto3";
+
+package kiapi.board.commands;
+
+import "common/types/base_types.proto";
+import "board/board_types.proto";
+import "google/protobuf/any.proto";
+
+/*
+ * What is not connected yet
+ */
+
+// One end of a missing connection
+message RatsnestEnd
+{
+  // A pad, via, track or zone
+  kiapi.common.types.KIID item = 1;
+
+  // Where on the item the connection is shortest: the center of a pad or via, the end of a track, a point on the
+  // outline of a zone's filled copper
+  kiapi.common.types.Vector2 position = 2;
+
+  // Copper layers the item can be reached on
+  repeated kiapi.board.types.BoardLayer layers = 3;
+}
+
+message RatsnestEdge
+{
+  kiapi.board.types.Net net = 1;
+  RatsnestEnd start = 2;
+
+  // If only one of the two is a zone, this is the one
+  RatsnestEnd end = 3;
+
+  // Straight distance between the two positions
+  kiapi.common.types.Distance length = 4;
+}
+
+// Lists the missing connections, as the editor's ratsnest has them: for a net whose copper is in N separate pieces the
+// N - 1 shortest links that would join them.  Computed from the board as last committed: what a commit that is still
+// open holds is not seen.  Zones count by their filled copper, so refill them first if they are stale.
+// Returns RatsnestResponse.  Fails with AS_BAD_REQUEST if a net does not exist.
+message GetRatsnest
+{
+  kiapi.common.types.DocumentSpecifier board = 1;
+
+  // Only these nets, by name; all if empty
+  repeated kiapi.board.types.Net nets = 2;
+}
+
+message RatsnestResponse
+{
+  // Shortest first
+  repeated RatsnestEdge edges = 1;
+}
+
+/*
+ * The interactive router
+ */
+
+enum RouterMode
+{
+  RM_UNKNOWN              = 0; // Same as RM_SHOVE
+  RM_SHOVE                = 1; // Push other tracks and vias aside, those that are not locked
+  RM_WALK_AROUND          = 2; // Leave everything where it is
+  RM_HIGHLIGHT_COLLISIONS = 3; // Lay it all the same and report what it collides with
+}
+
+enum RouteStatus
+{
+  RTS_UNKNOWN           = 0;
+  RTS_OK                = 1;
+  RTS_NO_PATH           = 2; // The search found no way there on the allowed layers at this width
+  RTS_BLOCKED           = 3; // There seemed to be a way, but the router could not follow it, or connected tracks would
+                             // come apart: the router loses track ends that lie off the center of a pad or via
+  RTS_START_BLOCKED     = 4; // The router can't start here: too little room for the track
+  RTS_ALREADY_CONNECTED = 5; // Nothing to do
+  RTS_COLLISION         = 6; // DragItems: the result would violate the design rules
+}
+
+// Where a route begins or ends: an item, a point, or a point on an item
+message RouteEnd
+{
+  // A pad, via, track or zone.  A zone is reached by a via into its filled copper (or a track, on its own layer).
+  kiapi.common.types.KIID item = 1;
+
+  // If not given, the center of a pad or via, and for a track or zone the place that suits
+  optional kiapi.common.types.Vector2 position = 2;
+}
+
+message RouteWaypoint
+{
+  kiapi.common.types.Vector2 position = 1;
+
+  // Change to this layer here, with a via.  Unspecified: stay on the layer the route came on.
+  kiapi.board.types.BoardLayer layer = 2;
+}
+
+// Lays one connection with the editor's push-and-shove router.  The router is led along a path that a simple search
+// finds, past what can't be moved, changing layers where that helps; what it lays obeys the design rules.
+//
+// Returns RouteConnectionResponse; that no way was found is no error but a status in it, and changes nothing.  Usually
+// takes a tenth of a second; on a crowded board it may take some 20 s to give up.
+// Fails with AS_BAD_REQUEST if an item does not exist, has no copper or is on another net than the other end, if a layer
+// is not an enabled copper layer, or if a width or size is less than the design rules allow.
+// One undo step, or part of the client's open commit; items created earlier in that commit can be named and connected to.
+message RouteConnection
+{
+  // container is not used
+  kiapi.common.types.ItemHeader header = 1;
+
+  // Not a zone
+  RouteEnd start = 2;
+
+  // If not given: whatever copper of the net the start is not connected to yet and is reached most easily
+  optional RouteEnd end = 3;
+
+  // The net, needed only if neither end names an item and there is no copper at the start position
+  kiapi.board.types.Net net = 4;
+
+  // Layer to leave the start on.  Unspecified: any of the allowed ones the start is on.
+  kiapi.board.types.BoardLayer start_layer = 5;
+
+  // Copper layers tracks may use.  Empty: front and back.
+  repeated kiapi.board.types.BoardLayer layers = 6;
+
+  // From the design rules and net class unless given
+  optional kiapi.common.types.Distance track_width = 7;
+  optional kiapi.common.types.Distance via_diameter = 8;
+  optional kiapi.common.types.Distance via_drill = 9;
+
+  RouterMode mode = 10;
+
+  // Points to pass on the way, in order
+  repeated RouteWaypoint waypoints = 11;
+
+  // Stay on one layer (waypoints may still change it)
+  bool no_vias = 12;
+}
+
+message RouteConnectionResponse
+{
+  RouteStatus status = 1;
+
+  // For a person, empty if status is RTS_OK
+  string message = 2;
+
+  // The tracks and vias laid, and tracks of the same net that were cut up or merged with them
+  repeated google.protobuf.Any created_items = 3;
+
+  // Tracks and vias of other nets where they are now.  A shoved via keeps its id, a shoved track becomes a new one.
+  repeated google.protobuf.Any shoved_items = 4;
+
+  // Items that are gone: shoved ones, and tracks of the net that were replaced or had become a loop
+  repeated kiapi.common.types.KIID removed_items = 5;
+
+  // How much longer the net's tracks are now, and how many more vias it has
+  kiapi.common.types.Distance length = 6;
+  int32 via_count = 7;
+
+  // If it failed: how far the router got, and how far that is from the end in a straight line
+  kiapi.common.types.Vector2 reached = 8;
+  kiapi.board.types.BoardLayer reached_layer = 9;
+  kiapi.common.types.Distance remaining = 10;
+
+  // If it failed, what was in the way there; with RM_HIGHLIGHT_COLLISIONS what the route collides with
+  repeated kiapi.common.types.KIID obstacles = 11;
+}
+
+// Moves footprints, tracks and vias, the tracks connected to them following, as the editor's Drag does.
+//
+// A single track (its segment is moved, its neighbours stay connected) or via goes by the router's mode: it may push others
+// aside.  Footprints, and several items at once, move as a block that pushes nothing: it fits or it doesn't.
+// Returns DragItemsResponse; that the place is taken is no error but the status RTS_COLLISION, and changes nothing;
+// so with RTS_BLOCKED.
+// Fails with AS_BAD_REQUEST if an item does not exist, is locked, or is not a footprint, track, arc or via.
+// One undo step, or part of the client's open commit.
+message DragItems
+{
+  // container is not used
+  kiapi.common.types.ItemHeader header = 1;
+
+  repeated kiapi.common.types.KIID items = 2;
+
+  kiapi.common.types.Vector2 offset = 3;
+
+  // For a single track or via.  RM_HIGHLIGHT_COLLISIONS moves anything regardless and reports the collisions.
+  RouterMode mode = 4;
+}
+
+message DragItemsResponse
+{
+  RouteStatus status = 1;
+  string message = 2;
+
+  // Items that kept their id, as they are now
+  repeated google.protobuf.Any updated_items = 3;
+
+  // Tracks and vias that took the place of removed ones
+  repeated google.protobuf.Any created_items = 4;
+  repeated kiapi.common.types.KIID removed_items = 5;
+
+  // What the moved items or their tracks collide with
+  repeated kiapi.common.types.KIID obstacles = 6;
+}

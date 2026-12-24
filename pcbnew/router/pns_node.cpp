@@ -1682,6 +1682,13 @@ void NODE::KillChildren()
 }
 
 
+std::vector<ITEM*> NODE::AllItems() const
+{
+    wxCHECK( isRoot(), {} );
+    return std::vector<ITEM*>( m_index->begin(), m_index->end() );
+}
+
+
 void NODE::AllItemsInNet( NET_HANDLE aNet, std::set<ITEM*>& aItems, int aKindMask )
 {
     INDEX::NET_ITEMS_LIST* l_cur = m_index->GetItemsForNet( aNet );
