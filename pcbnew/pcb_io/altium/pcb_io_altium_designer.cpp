@@ -121,22 +121,25 @@ void ApplyAltiumProjectVariantsToBoard( BOARD* aBoard,
     }
 }
 
-void LoadAltiumBoard( const wxString& aFileName, BOARD* aBoard,
-                      const std::map<ALTIUM_PCB_DIR, std::string>& aMapping,
-                      const std::map<std::string, UTF8>* aProperties, PROJECT* aProject,
-                      PROGRESS_REPORTER* aProgressReporter, LAYER_MAPPING_HANDLER& aLayerMappingHandler,
-                      REPORTER* aReporter )
+
+wxString LoadAltiumBoard( const wxString& aFileName, BOARD* aBoard,
+                          const std::map<ALTIUM_PCB_DIR, std::string>& aMapping,
+                          const std::map<std::string, UTF8>* aProperties, PROJECT* aProject,
+                          PROGRESS_REPORTER* aProgressReporter, LAYER_MAPPING_HANDLER& aLayerMappingHandler,
+                          REPORTER* aReporter )
 {
     // The compound-file constructor already translates CFB errors to IO_ERROR.
     ALTIUM_PCB_COMPOUND_FILE altiumPcbFile( aFileName );
 
     std::set<wxString> specialStrings;
+    wxString           customRules;
 
     try
     {
         ALTIUM_PCB pcb( aBoard, aProgressReporter, aLayerMappingHandler, aReporter );
         pcb.Parse( altiumPcbFile, aMapping, aProperties );
         specialStrings = pcb.GetSpecialStrings();
+        customRules = pcb.GetCustomRules();
     }
     catch( CFB::CFBException& exception )
     {
@@ -162,6 +165,8 @@ void LoadAltiumBoard( const wxString& aFileName, BOARD* aBoard,
         for( const wxString& name : specialStrings )
             aProject->GetTextVars().emplace( name, wxString() );
     }
+
+    return customRules;
 }
 
 
@@ -254,8 +259,8 @@ void PCB_IO_ALTIUM_DESIGNER::loadBoard( const wxString& aFileName, BOARD& aBoard
     };
     // clang-format on
 
-    LoadAltiumBoard( aFileName, m_board, mapping, m_props, aProject,
-                     m_progressReporter, m_layer_mapping_handler, m_reporter );
+    m_importedDesignRules = LoadAltiumBoard( aFileName, m_board, mapping, m_props, aProject, m_progressReporter,
+                                             m_layer_mapping_handler, m_reporter );
 }
 
 

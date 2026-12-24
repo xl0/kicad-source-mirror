@@ -668,6 +668,7 @@ struct ARULE6
     bool     enabled = true;
 
     ALTIUM_RULE_KIND kind = ALTIUM_RULE_KIND::UNKNOWN;
+    wxString         kindName; ///< As written in the file, also for kinds the importer does not know
 
     wxString scope1expr;
     wxString scope2expr;
@@ -676,6 +677,9 @@ struct ARULE6
     // ALTIUM_RULE_KIND::HOLE_TO_HOLE_CLEARANCE
     int clearanceGap = 0;
 
+    // ALTIUM_RULE_KIND::CLEARANCE
+    bool hasObjectClearances = false; ///< Some pairs of object types have a clearance of their own
+
     // ALTIUM_RULE_KIND::WIDTH
     // ALTIUM_RULE_KIND::HOLE_SIZE
     int minLimit = 0;
@@ -683,6 +687,15 @@ struct ARULE6
 
     // ALTIUM_RULE_KIND::WIDTH
     int preferredWidth = 0;
+
+    /// Minimum and maximum of the copper layers that differ from minLimit and maxLimit
+    std::map<ALTIUM_LAYER, std::pair<int, int>> layerLimits;
+
+    // ALTIUM_RULE_KIND::DIFF_PAIR_ROUTINGS
+    bool hasPairWidths = false; ///< Limits the track width too; files of old versions leave that to WIDTH
+
+    // ALTIUM_RULE_KIND::HOLE_SIZE
+    bool limitsArePercent = false; ///< The limits are relative to the pad size, minLimit and maxLimit unused
 
     // ALTIUM_RULE_KIND::ROUTING_VIAS
     int width        = 0;
