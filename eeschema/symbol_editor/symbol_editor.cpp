@@ -1335,6 +1335,9 @@ void SYMBOL_EDIT_FRAME::DeleteSymbolFromLibrary()
     // A derived symbol selected together with its base is already gone once the base is removed
     std::set<LIB_ID> removedWithBase;
 
+    // Ask about all symbols before removing any, so that Cancel can keep the whole selection
+    std::vector<LIB_ID> confirmed;
+
     for( LIB_ID& libId : toDelete )
     {
         if( removedWithBase.count( libId ) )
@@ -1378,20 +1381,24 @@ void SYMBOL_EDIT_FRAME::DeleteSymbolFromLibrary()
 
             // Escape and the close button return wxID_CANCEL on GTK
             if( dlg.ShowModal() != wxID_YES )
-                continue;
+                return;
         }
 
-        // Close only the tabs for the symbol being deleted and the symbols derived from it,
-        // which are removed along with it. The other open tabs stay put.
-        closeSymbolTab( libId );
-
-        for( const wxString& derivedName : derived )
-            closeSymbolTab( LIB_ID( libId.GetLibNickname().wx_str(), derivedName ) );
-
-        m_libMgr->RemoveSymbol( libId.GetLibItemName(), libId.GetLibNickname() );
+        confirmed.push_back( libId );
 
         for( const wxString& derivedName : derived )
             removedWithBase.emplace( libId.GetLibNickname().wx_str(), derivedName );
+    }
+
+    // Close only the tabs for the symbols being deleted and the symbols derived from them,
+    // which are removed along with them. The other open tabs stay put.
+    for( const LIB_ID& libId : removedWithBase )
+        closeSymbolTab( libId );
+
+    for( const LIB_ID& libId : confirmed )
+    {
+        closeSymbolTab( libId );
+        m_libMgr->RemoveSymbol( libId.GetLibItemName(), libId.GetLibNickname() );
     }
 
     m_treePane->GetLibTree()->RefreshLibTree();
