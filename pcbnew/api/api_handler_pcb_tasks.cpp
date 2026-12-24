@@ -103,6 +103,7 @@ public:
             reporter = std::make_unique<API_TASK_GUI_PROGRESS_REPORTER>( frame, _( "Fill Zone(s)" ), 1, PR_CAN_ABORT );
 
         bool filled = false;
+        m_handler->m_filledInCommit |= !m_handler->m_commits.empty();
 
         if( m_zones.empty() )
         {

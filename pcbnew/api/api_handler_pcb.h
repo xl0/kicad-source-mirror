@@ -267,6 +267,8 @@ protected:
 
     void onNetSettingsChanged() override;
 
+    void onCommitReverted() override;
+
     HANDLER_RESULT<commands::GetDocumentModifiedStateResponse>
     handleGetDocumentModifiedState( const HANDLER_CONTEXT<commands::GetDocumentModifiedState>& aCtx ) override;
 
@@ -281,6 +283,9 @@ private:
     /// Headless: refills the zones edits have marked stale, before the board is written
     /// @return an error if they could not be, and the board must not be written
     std::optional<ApiResponseStatus> refillStaleZones();
+
+    /// Zones were filled around edits of a commit still open then: its revert leaves them stale
+    bool m_filledInCommit = false;
 };
 
 #endif //KICAD_API_HANDLER_PCB_H
