@@ -700,6 +700,10 @@ public:
     /// For frames with one document.  The pointers are valid until the undo list changes.
     UNSAVED_CHANGES GetUnsavedChanges() const;
 
+    /// To be called before the API changes the document in place, so that what an earlier change did
+    /// without telling is not taken for the API's
+    void NoteChangesSoFar();
+
     int GetMaxUndoItems() const { return m_undoRedoCountMax; }
 
     /**
@@ -962,10 +966,16 @@ private:
     /// If the document is still as it was saved, remember that this is the state of the last command
     void noteSavedState();
 
+    /// Keep in m_otherChange... that unsaved commands were made, before they are taken off the lists
+    /// @param aCount number of the oldest undo commands, or -1 for both lists
+    void noteForgottenCommands( int aCount = -1 );
+
     KIID                    m_savedCommand = niluuid;       ///< Last undo command when the document was saved
     bool                    m_otherChangeByApi = false;     ///< Since then, a change without an undo command
     bool                    m_otherChangeByUser = false;
-    bool                    m_userCommandPending = false;   ///< OnModify() is yet to be called for one
+    KIID                    m_seenUndoCommand = niluuid;    ///< Last undo command in the last OnModify()
+    KIID                    m_seenRedoCommand = niluuid;    ///< Last redo command in the last OnModify()
+    KIID                    m_newApiCommand = niluuid;      ///< OnModify() is yet to be called for it
 
     wxString                m_mruPath;           // Most recently used path.
 

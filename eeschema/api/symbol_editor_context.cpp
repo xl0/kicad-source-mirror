@@ -59,6 +59,8 @@ public:
         m_frame->GetScreen()->SetContentModified( aModified );
     }
 
+    unsigned GetTimesUnmodified() const override { return m_frame->GetScreen()->GetTimesUnmodified(); }
+
     PROJECT& Prj() const override { return m_frame->Prj(); }
 
     TOOL_MANAGER* GetToolManager() const override { return m_frame->GetToolManager(); }

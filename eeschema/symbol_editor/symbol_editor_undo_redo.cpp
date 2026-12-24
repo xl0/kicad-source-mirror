@@ -64,12 +64,9 @@ void SYMBOL_EDIT_FRAME::GetSymbolFromRedoList()
     if( GetRedoCommandCount() <= 0 )
         return;
 
-    // Load the last redo entry
-    PICKED_ITEMS_LIST* redoCommand = PopCommandFromRedoList();
-    ITEM_PICKER        redoWrapper = redoCommand->PopItem();
-    wxString           description = redoCommand->GetDescription();
-
-    delete redoCommand;
+    // Load the last redo entry.  The command itself moves to the undo list, and keeps its ID.
+    PICKED_ITEMS_LIST* command = PopCommandFromRedoList();
+    ITEM_PICKER        redoWrapper = command->PopItem();
 
     LIB_SYMBOL* symbol = (LIB_SYMBOL*) redoWrapper.GetItem();
     UNDO_REDO   undoRedoType = redoWrapper.GetStatus();
@@ -77,14 +74,12 @@ void SYMBOL_EDIT_FRAME::GetSymbolFromRedoList()
     symbol->ClearFlags( UR_TRANSIENT );
 
     // Store the current symbol in the undo buffer
-    PICKED_ITEMS_LIST* undoCommand = new PICKED_ITEMS_LIST();
-    LIB_SYMBOL*        oldSymbol = m_symbol;
+    LIB_SYMBOL* oldSymbol = m_symbol;
 
     oldSymbol->SetFlags( UR_TRANSIENT );
     ITEM_PICKER undoWrapper( GetScreen(), oldSymbol, undoRedoType );
-    undoCommand->SetDescription( description );
-    undoCommand->PushItem( undoWrapper );
-    PushCommandToUndoList( undoCommand );
+    command->PushItem( undoWrapper );
+    PushCommandToUndoList( command );
 
     // Do not delete the previous symbol by calling SetCurSymbol( symbol )
     // which calls delete <previous symbol>.
@@ -117,12 +112,9 @@ void SYMBOL_EDIT_FRAME::GetSymbolFromUndoList()
     if( GetUndoCommandCount() <= 0 )
         return;
 
-    // Load the last undo entry
-    PICKED_ITEMS_LIST* undoCommand = PopCommandFromUndoList();
-    wxString           description = undoCommand->GetDescription();
-    ITEM_PICKER        undoWrapper = undoCommand->PopItem();
-
-    delete undoCommand;
+    // Load the last undo entry.  The command itself moves to the redo list, and keeps its ID.
+    PICKED_ITEMS_LIST* command = PopCommandFromUndoList();
+    ITEM_PICKER        undoWrapper = command->PopItem();
 
     LIB_SYMBOL* symbol = (LIB_SYMBOL*) undoWrapper.GetItem();
     UNDO_REDO   undoRedoType = undoWrapper.GetStatus();
@@ -130,14 +122,12 @@ void SYMBOL_EDIT_FRAME::GetSymbolFromUndoList()
     symbol->ClearFlags( UR_TRANSIENT );
 
     // Store the current symbol in the redo buffer
-    PICKED_ITEMS_LIST* redoCommand = new PICKED_ITEMS_LIST();
-    LIB_SYMBOL*        oldSymbol = m_symbol;
+    LIB_SYMBOL* oldSymbol = m_symbol;
 
     oldSymbol->SetFlags( UR_TRANSIENT );
     ITEM_PICKER redoWrapper( GetScreen(), oldSymbol, undoRedoType );
-    redoCommand->PushItem( redoWrapper );
-    redoCommand->SetDescription( description );
-    PushCommandToRedoList( redoCommand );
+    command->PushItem( redoWrapper );
+    PushCommandToRedoList( command );
 
     // Do not delete the previous symbol by calling SetCurSymbol( symbol ),
     // which calls delete <previous symbol>.

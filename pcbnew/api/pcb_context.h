@@ -67,6 +67,9 @@ public:
 
     virtual void SetContentModified( bool aModified = true ) = 0;
 
+    /// See BASE_SCREEN::GetTimesUnmodified()
+    virtual unsigned GetTimesUnmodified() const = 0;
+
     /**
      * Post-import board sync (nets, classes, DRC, ratsnest, new footprint placement).
      */

@@ -67,6 +67,8 @@ protected:
 
     void onModified() override;
 
+    unsigned timesUnmodified() override { return context()->GetTimesUnmodified(); }
+
     bool mayHaveUnsavedChanges() override;
 
     void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,

@@ -48,6 +48,9 @@ public:
 
     virtual void SetContentModified( bool aModified = true ) = 0;
 
+    /// See BASE_SCREEN::GetTimesUnmodified()
+    virtual unsigned GetTimesUnmodified() const = 0;
+
     virtual PROJECT& Prj() const = 0;
 
     virtual TOOL_MANAGER* GetToolManager() const = 0;

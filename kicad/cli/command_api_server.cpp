@@ -768,8 +768,16 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
 
     wxFprintf( stdout, "Shutting down\n" );
 
-    // The listener thread may still be sending the response to QuitServer
+    // From now on the listener thread answers that KiCad is not ready.  What is queued is still handled.
+    server->SetReadyToReply( false );
+    wxTheApp->ProcessPendingEvents();
+
+    // The listener thread may still be sending the response to QuitServer.  Other clients, such as one that
+    // waits for a DRC, get time to ask once more: a request to a server that is gone waits for its timeout.
     wxMilliSleep( 100 );
+
+    for( int ii = 0; ii < 9 && server->ConnectionCount() > 1; ii++ )
+        wxMilliSleep( 100 );
 
     commands::CloseAllDocuments closeAllReq;
     closeAllDocuments( closeAllReq );

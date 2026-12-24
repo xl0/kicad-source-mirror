@@ -23,9 +23,12 @@
 #include <kicommon.h>
 #include <kiid.h>
 
+class wxEventLoopBase;
+
 /**
  * While one exists, changes to a document are made through the API; without one they are the
- * user's.  Used on the main thread only, where requests and API tasks run.
+ * user's.  So are those made in a dialog that the API's work opened, or while that work yields.
+ * Used on the main thread only, where requests and API tasks run.
  */
 class KICOMMON_API API_CHANGE_SCOPE
 {
@@ -39,6 +42,10 @@ public:
 
     static bool IsActive();
 
+    /// Tell that a dialog waits for the user.  In a scope, all that is done after it is the user's
+    /// work: many tools apply what was entered only when the dialog is closed.
+    static void NoteDialog();
+
     /// Tell that an undo command was made, undone or redone in the scope.
     static void NoteCommand();
 
@@ -49,7 +56,13 @@ public:
     static KIID NextCommandId();
 
 private:
-    KIID m_outerCommit;
+    API_CHANGE_SCOPE* m_outer;
+    API_CHANGE_SCOPE* m_outermost;              ///< Of the scopes that are the same piece of work
+    wxEventLoopBase*  m_loop;
+    bool              m_yielding;
+    bool              m_hasCommand = false;     ///< Kept in m_outermost
+    bool              m_handedToUser = false;   ///< Kept in m_outermost
+    KIID              m_commit;
 };
 
 #endif // KICAD_API_CHANGE_SCOPE_H
