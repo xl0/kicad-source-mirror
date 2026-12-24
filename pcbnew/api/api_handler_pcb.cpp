@@ -2216,6 +2216,33 @@ HANDLER_RESULT<std::vector<ZONE*>> API_HANDLER_PCB::resolveZonesToFill(
 }
 
 
+bool API_HANDLER_PCB::mayHaveUnsavedChanges()
+{
+    return !m_commits.empty() || pcbContext()->IsContentModified();
+}
+
+
+bool API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
+{
+    auto       it = m_commits.find( aClientName );
+    const bool changed = it != m_commits.end() && !it->second.second->Empty();
+
+    pushCurrentCommit( aClientName, aMessage, CALLER_FILLS_ZONES );
+
+    // The fill is appended to the last undo command, which now would be another's
+    if( !changed )
+        return true;
+
+    // Should the filling fail, the edits stand all the same and the zones are still marked as stale
+    if( frame() )
+        toolManager()->RunAction( PCB_ACTIONS::zoneFillDirty );
+    else
+        refillStaleZones();
+
+    return true;
+}
+
+
 HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<RefillZones>& aCtx )
 {
     if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() ); !documentValidation )
@@ -2366,6 +2393,8 @@ HANDLER_RESULT<ForwardAnnotationResponse> API_HANDLER_PCB::handleUpdateBoardFrom
     response.set_error_count( result.errorCount );
     response.set_warning_count( result.warningCount );
     response.set_new_footprint_count( result.newFootprintCount );
+    response.set_copper_net_changed_count( result.copperNetChangedCount );
+    response.set_copper_net_lost_count( result.copperNetLostCount );
     response.set_report( reporter.GetMessages().ToUTF8() );
 
     return response;
@@ -2427,6 +2456,8 @@ HANDLER_RESULT<ImportNetlistResponse> API_HANDLER_PCB::handleImportNetlist( cons
     response.set_error_count( result.errorCount );
     response.set_warning_count( result.warningCount );
     response.set_new_footprint_count( result.newFootprintCount );
+    response.set_copper_net_changed_count( result.copperNetChangedCount );
+    response.set_copper_net_lost_count( result.copperNetLostCount );
     return response;
 }
 

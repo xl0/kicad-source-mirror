@@ -22,7 +22,9 @@
 #include <wx/app.h>
 #include <wx/evtloop.h>
 
+#include <api/api_change_scope.h>
 #include <api/api_enums.h>
+#include <api/api_server.h>
 #include <api/api_utils.h>
 #include <eda_base_frame.h>
 #include <eda_item.h>
@@ -38,6 +40,11 @@ API_HANDLER_EDITOR::API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame ) :
 {
     registerHandler<BeginCommit, BeginCommitResponse>( &API_HANDLER_EDITOR::handleBeginCommit );
     registerHandler<EndCommit, EndCommitResponse>( &API_HANDLER_EDITOR::handleEndCommit );
+    registerHandler<UndoCommit, UndoCommitResponse>( &API_HANDLER_EDITOR::handleUndoCommit );
+    registerHandler<RedoCommit, RedoCommitResponse>( &API_HANDLER_EDITOR::handleRedoCommit );
+    registerHandler<GetUnsavedChanges, UnsavedChangesResponse>( &API_HANDLER_EDITOR::handleGetUnsavedChanges );
+    registerHandler<SetHighlightedNets, SetHighlightedNetsResponse>( &API_HANDLER_EDITOR::handleSetHighlightedNets );
+    registerHandler<GetEditorView, EditorViewResponse>( &API_HANDLER_EDITOR::handleGetEditorView );
     registerHandler<CreateItems, CreateItemsResponse>( &API_HANDLER_EDITOR::handleCreateItems );
     registerHandler<UpdateItems, UpdateItemsResponse>( &API_HANDLER_EDITOR::handleUpdateItems );
     registerHandler<DeleteItems, DeleteItemsResponse>( &API_HANDLER_EDITOR::handleDeleteItems );
@@ -82,6 +89,9 @@ HANDLER_RESULT<BeginCommitResponse> API_HANDLER_EDITOR::handleBeginCommit(
     response.mutable_id()->set_value( id.AsStdString() );
 
     m_activeClients.insert( aCtx.ClientName );
+
+    if( apiServer() )
+        m_commitConnections[aCtx.ClientName] = apiServer()->CurrentConnection();
 
     return response;
 }
@@ -141,7 +151,20 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
             return tl::unexpected( e );
         }
 
-        pushCurrentCommit( aCtx.ClientName, wxString( aCtx.Request.message().c_str(), wxConvUTF8 ) );
+        const wxString message( aCtx.Request.message().c_str(), wxConvUTF8 );
+
+        if( !aCtx.Request.refill_zones() )
+        {
+            pushCurrentCommit( aCtx.ClientName, message );
+        }
+        else if( !pushAndRefillZones( aCtx.ClientName, message ) )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( "refill_zones is for boards only; the commit is still open" );
+            return tl::unexpected( e );
+        }
+
         break;
     }
 
@@ -150,6 +173,34 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
     }
 
     return response;
+}
+
+
+bool API_HANDLER_EDITOR::onConnectionClosed( std::uint32_t aConnection )
+{
+    for( auto it = m_commitConnections.begin(); it != m_commitConnections.end(); )
+    {
+        const std::string client = it->first;
+
+        if( it->second != aConnection )
+        {
+            ++it;
+            continue;
+        }
+
+        if( m_activeClients.contains( client ) )
+        {
+            if( checkForBusy() )
+                return false;
+
+            m_activeClients.erase( client );
+            onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
+        }
+
+        it = m_commitConnections.erase( it );
+    }
+
+    return true;
 }
 
 
@@ -186,7 +237,7 @@ COMMIT* API_HANDLER_EDITOR::getCurrentCommit( const std::string& aClientName )
 
 
 void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
-                                            const wxString& aMessage )
+                                            const wxString& aMessage, int aCommitFlags )
 {
     auto it = m_commits.find( aClientName );
 
@@ -195,11 +246,12 @@ void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
 
     // Out of the map before the push: one that throws halfway has given its copies away, and must
     // be neither reverted (onRequestFailed) nor pushed again
+    API_CHANGE_SCOPE        changeScope( it->second.first );
     std::unique_ptr<COMMIT> commit = std::move( it->second.second );
     m_commits.erase( it );
     m_activeClients.erase( aClientName );
 
-    commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, commitFlags() );
+    commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, aCommitFlags | commitFlags() );
 }
 
 

@@ -285,7 +285,23 @@ public:
     wxString GetDescription() const                     { return m_description; }
     void SetDescription( const wxString& aDescription ) { m_description = aDescription; }
 
+    /// The ID stays with the command as it moves between the undo and the redo list.  For a commit
+    /// made through the API it is the commit's.  niluuid until the command is put in a list.
+    const KIID& GetId() const           { return m_id; }
+    void SetId( const KIID& aId )       { m_id = aId; }
+
+    /// Made through the API, not by the user
+    bool IsMadeByApi() const            { return m_madeByApi; }
+    void SetMadeByApi( bool aByApi )    { m_madeByApi = aByApi; }
+
+    /// For a command in the redo list: undone through the API, not by the user
+    bool IsUndoneByApi() const          { return m_undoneByApi; }
+    void SetUndoneByApi( bool aByApi )  { m_undoneByApi = aByApi; }
+
 private:
+    KIID                     m_id = niluuid;
+    bool                     m_madeByApi = false;
+    bool                     m_undoneByApi = false;
     wxString                 m_description;
     std::vector<ITEM_PICKER> m_ItemsList;
 };

@@ -27,6 +27,7 @@
 #include <nlohmann/json.hpp>
 
 #include <advanced_config.h>
+#include <api/api_change_scope.h>
 #include <api/api_plugin_manager.h>
 #include <api/api_server.h>
 #include <bitmaps.h>
@@ -710,6 +711,24 @@ void EDA_BASE_FRAME::OnCharHook( wxKeyEvent& aKeyEvent )
     // Key events can be filtered here.
     // Currently no filtering is made.
     aKeyEvent.Skip();
+}
+
+
+bool EDA_BASE_FRAME::Enable( bool aEnable )
+{
+#ifdef __WXGTK__
+    if( !aEnable && IsThisEnabled() )
+        KIPLATFORM::UI::RememberFocusWidget( this );
+#endif
+
+    const bool changed = wxFrame::Enable( aEnable );
+
+#ifdef __WXGTK__
+    if( aEnable && changed )
+        KIPLATFORM::UI::RestoreFocusWidget( this );
+#endif
+
+    return changed;
 }
 
 
@@ -2041,8 +2060,103 @@ void EDA_BASE_FRAME::ClearUndoRedoList()
 }
 
 
+void EDA_BASE_FRAME::noteSavedState()
+{
+    if( IsContentModified() )
+        return;
+
+    const PICKED_ITEMS_LIST* last = GetLastCommand( UNDO_LIST );
+
+    m_savedCommand = last ? last->GetId() : niluuid;
+    m_otherChangeByApi = false;
+    m_otherChangeByUser = false;
+}
+
+
+const PICKED_ITEMS_LIST* EDA_BASE_FRAME::GetLastCommand( UNDO_REDO_LIST aList ) const
+{
+    const UNDO_REDO_CONTAINER& list = aList == UNDO_LIST ? m_undoList : m_redoList;
+
+    return list.m_CommandsList.empty() ? nullptr : list.m_CommandsList.back();
+}
+
+
+EDA_BASE_FRAME::UNSAVED_CHANGES EDA_BASE_FRAME::GetUnsavedChanges() const
+{
+    UNSAVED_CHANGES changes;
+
+    if( !IsContentModified() )
+        return changes;
+
+    changes.otherByApi = m_otherChangeByApi;
+    changes.otherByUser = m_otherChangeByUser;
+
+    // The commands from the last one back to the saved state
+    auto collect =
+            [&]( const std::vector<PICKED_ITEMS_LIST*>& aList, bool aInclusive ) -> bool
+            {
+                changes.commands.clear();
+
+                for( auto it = aList.rbegin(); it != aList.rend(); ++it )
+                {
+                    const bool saved = ( *it )->GetId() == m_savedCommand;
+
+                    if( !saved || aInclusive )
+                        changes.commands.push_back( *it );
+
+                    if( saved )
+                        return true;
+                }
+
+                return false;
+            };
+
+    if( m_savedCommand != niluuid && collect( m_redoList.m_CommandsList, true ) )
+    {
+        changes.undone = true;
+        return changes;
+    }
+
+    // All of them if the document was saved before the first one, or before the oldest that is kept
+    collect( m_undoList.m_CommandsList, false );
+    return changes;
+}
+
+
 void EDA_BASE_FRAME::PushCommandToUndoList( PICKED_ITEMS_LIST* aNewitem )
 {
+    noteSavedState();
+
+    const bool byApi = API_CHANGE_SCOPE::IsActive();
+
+    if( aNewitem->GetId() == niluuid )
+    {
+        // A new command after undoing ones that had been saved: those are lost, and the document
+        // differs from the saved one by more than the commands in the list
+        if( m_savedCommand != niluuid
+            && std::any_of( m_redoList.m_CommandsList.begin(), m_redoList.m_CommandsList.end(),
+                            [&]( const PICKED_ITEMS_LIST* aCommand )
+                            {
+                                return aCommand->GetId() == m_savedCommand;
+                            } ) )
+        {
+            const PICKED_ITEMS_LIST* last = GetLastCommand( UNDO_LIST );
+
+            for( const PICKED_ITEMS_LIST* undone : GetUnsavedChanges().commands )
+                ( undone->IsUndoneByApi() ? m_otherChangeByApi : m_otherChangeByUser ) = true;
+
+            m_savedCommand = last ? last->GetId() : niluuid;
+        }
+
+        aNewitem->SetId( byApi ? API_CHANGE_SCOPE::NextCommandId() : KIID() );
+        aNewitem->SetMadeByApi( byApi );
+    }
+
+    if( byApi )
+        API_CHANGE_SCOPE::NoteCommand();
+    else
+        m_userCommandPending = true;
+
     m_undoList.PushCommand( aNewitem );
 
     // Delete the extra items, if count max reached
@@ -2058,6 +2172,15 @@ void EDA_BASE_FRAME::PushCommandToUndoList( PICKED_ITEMS_LIST* aNewitem )
 
 void EDA_BASE_FRAME::PushCommandToRedoList( PICKED_ITEMS_LIST* aNewitem )
 {
+    const bool byApi = API_CHANGE_SCOPE::IsActive();
+
+    aNewitem->SetUndoneByApi( byApi );
+
+    if( byApi )
+        API_CHANGE_SCOPE::NoteCommand();
+    else
+        m_userCommandPending = true;
+
     m_redoList.PushCommand( aNewitem );
 
     // Delete the extra items, if count max reached
@@ -2073,12 +2196,14 @@ void EDA_BASE_FRAME::PushCommandToRedoList( PICKED_ITEMS_LIST* aNewitem )
 
 PICKED_ITEMS_LIST* EDA_BASE_FRAME::PopCommandFromUndoList( )
 {
+    noteSavedState();
     return m_undoList.PopCommand();
 }
 
 
 PICKED_ITEMS_LIST* EDA_BASE_FRAME::PopCommandFromRedoList( )
 {
+    noteSavedState();
     return m_redoList.PopCommand();
 }
 
@@ -2104,6 +2229,17 @@ wxString EDA_BASE_FRAME::GetRedoActionDescription() const
 void EDA_BASE_FRAME::OnModify()
 {
     m_autoSaveRequired = true;
+
+    const bool byApi = API_CHANGE_SCOPE::IsActive();
+
+    if( !( byApi ? API_CHANGE_SCOPE::HasCommand() : m_userCommandPending ) )
+    {
+        noteSavedState();
+        ( byApi ? m_otherChangeByApi : m_otherChangeByUser ) = true;
+    }
+
+    if( !byApi )
+        m_userCommandPending = false;
 }
 
 

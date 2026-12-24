@@ -798,14 +798,48 @@ API_HANDLER_SCH::handleSaveDocumentToString( const HANDLER_CONTEXT<commands::Sav
         return tl::unexpected( e );
     }
 
-    STRING_FORMATTER   formatter;
-    SCH_IO_KICAD_SEXPR plugin;
+    auto format =
+            [&]( SCH_SHEET* aSheet ) -> std::string
+            {
+                STRING_FORMATTER   formatter;
+                SCH_IO_KICAD_SEXPR plugin;
 
-    plugin.FormatSchematicToFormatter( &formatter, topLevelSheet, schematic(), nullptr );
+                plugin.FormatSchematicToFormatter( &formatter, aSheet, schematic(), nullptr );
 
-    std::string contents = formatter.GetString();
-    KICAD_FORMAT::Prettify( contents, KICAD_FORMAT::FORMAT_MODE::COMPACT_TEXT_PROPERTIES );
-    response.set_contents( contents );
+                std::string contents = formatter.GetString();
+                KICAD_FORMAT::Prettify( contents, KICAD_FORMAT::FORMAT_MODE::COMPACT_TEXT_PROPERTIES );
+                return contents;
+            };
+
+    response.set_contents( format( topLevelSheet ) );
+
+    if( aCtx.Request.include_subsheets() )
+    {
+        std::set<SCH_SCREEN*> done = { topLevelSheet->GetScreen() };
+
+        std::function<void( SCH_SHEET* )> addBelow =
+                [&]( SCH_SHEET* aParent )
+                {
+                    std::vector<SCH_ITEM*> sheets;
+                    aParent->GetScreen()->GetSheets( &sheets );
+
+                    for( SCH_ITEM* item : sheets )
+                    {
+                        SCH_SHEET* sheet = static_cast<SCH_SHEET*>( item );
+
+                        if( !sheet->GetScreen() || !done.insert( sheet->GetScreen() ).second )
+                            continue;
+
+                        commands::SavedSheetFile* file = response.add_subsheets();
+                        file->set_path( m_context->Prj().AbsolutePath( sheet->GetScreen()->GetFileName() )
+                                                .utf8_string() );
+                        file->set_contents( format( sheet ) );
+                        addBelow( sheet );
+                    }
+                };
+
+        addBelow( topLevelSheet );
+    }
 
     return response;
 }
@@ -1264,6 +1298,22 @@ API_HANDLER_SCH::handleRemoveFromSelection( const HANDLER_CONTEXT<RemoveFromSele
     }
 
     return response;
+}
+
+
+bool API_HANDLER_SCH::mayHaveUnsavedChanges()
+{
+    return !m_commits.empty() || schematic()->Hierarchy().IsModified();
+}
+
+
+std::string API_HANDLER_SCH::describeView( EditorViewResponse& aView )
+{
+    const SCH_SHEET_PATH sheet = frame()->GetCurrentSheet();
+
+    PackSheetPath( *aView.mutable_sheet(), sheet );
+    return fmt::format( "Open sheet: {} (page {})\n", aView.sheet().path_human_readable(),
+                        sheet.GetPageNumber().utf8_string() );
 }
 
 

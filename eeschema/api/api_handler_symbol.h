@@ -67,7 +67,10 @@ protected:
 
     void onModified() override;
 
-    void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage ) override;
+    bool mayHaveUnsavedChanges() override;
+
+    void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                            int aCommitFlags = 0 ) override;
 
     HANDLER_RESULT<commands::GetDocumentModifiedStateResponse>
     handleGetDocumentModifiedState( const HANDLER_CONTEXT<commands::GetDocumentModifiedState>& aCtx ) override;

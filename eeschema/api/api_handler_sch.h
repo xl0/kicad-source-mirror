@@ -104,6 +104,10 @@ protected:
 
     void onModified() override;
 
+    bool mayHaveUnsavedChanges() override;
+
+    std::string describeView( commands::EditorViewResponse& aView ) override;
+
     void onNetSettingsChanged() override;
 
     SCH_CONTEXT* context() const { return m_context.get(); }

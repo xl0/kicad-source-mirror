@@ -131,13 +131,13 @@ BOARD_ITEM_CONTAINER* API_HANDLER_BOARD::getDefaultContainer()
 
 
 void API_HANDLER_BOARD::pushCurrentCommit( const std::string& aClientName,
-                                            const wxString& aMessage )
+                                            const wxString& aMessage, int aCommitFlags )
 {
     // A request whose every item was refused leaves an empty commit, which must not dirty the board
     auto       it = m_commits.find( aClientName );
     const bool changed = it != m_commits.end() && !it->second.second->Empty();
 
-    API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage );
+    API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
 
     if( changed )
         onModified();
@@ -1031,6 +1031,7 @@ HANDLER_RESULT<Empty> API_HANDLER_BOARD::handleFocusOnItems( const HANDLER_CONTE
         return tl::unexpected( MakeResponseStatus( AS_BAD_REQUEST, "no items were given to focus on" ) );
 
     std::optional<BOX2I>     bbox;
+    std::optional<BOX2I>     bodies;    // The same without the texts of footprints
     std::vector<std::string> missing;
 
     for( const types::KIID& idMsg : aCtx.Request.items() )
@@ -1043,10 +1044,21 @@ HANDLER_RESULT<Empty> API_HANDLER_BOARD::handleFocusOnItems( const HANDLER_CONTE
             continue;
         }
 
+        const BOX2I itemBox = ( *item )->GetBoundingBox();
+        const BOX2I body = ( *item )->Type() == PCB_FOOTPRINT_T
+                                   ? static_cast<FOOTPRINT*>( *item )->GetBoundingBox( false )
+                                   : itemBox;
+
         if( bbox )
-            bbox->Merge( ( *item )->GetBoundingBox() );
+        {
+            bbox->Merge( itemBox );
+            bodies->Merge( body );
+        }
         else
-            bbox = ( *item )->GetBoundingBox();
+        {
+            bbox = itemBox;
+            bodies = body;
+        }
     }
 
     if( !missing.empty() )
@@ -1055,6 +1067,8 @@ HANDLER_RESULT<Empty> API_HANDLER_BOARD::handleFocusOnItems( const HANDLER_CONTE
                 MakeResponseStatus( AS_BAD_REQUEST, fmt::format( "the items {} are not in the requested document",
                                                                  fmt::join( missing, ", " ) ) ) );
     }
+
+    bbox = CenterBoxOn( *bbox, bodies->Centre() );
 
     if( aCtx.Request.has_margin() )
         bbox->Inflate( UnpackDistance( aCtx.Request.margin() ) );
@@ -1703,6 +1717,15 @@ HANDLER_RESULT<Empty> API_HANDLER_BOARD::handleSetVisibleLayers( const HANDLER_C
     editFrame->GetCanvas()->SyncLayersVisibility( board() );
     editFrame->Refresh();
     return Empty();
+}
+
+
+std::string API_HANDLER_BOARD::describeView( EditorViewResponse& aView )
+{
+    const PCB_LAYER_ID layer = static_cast<PCB_BASE_EDIT_FRAME*>( m_frame )->GetActiveLayer();
+
+    aView.set_active_layer( board()->GetLayerName( layer ).utf8_string() );
+    return fmt::format( "Active layer: {}\n", aView.active_layer() );
 }
 
 

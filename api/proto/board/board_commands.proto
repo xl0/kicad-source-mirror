@@ -335,6 +335,15 @@ message ImportNetlistResponse
 
   // Human-readable report of changes and any warnings or errors.
   string report = 4;
+
+  // Number of tracks, vias, copper shapes and zones that are on another net than before, for example
+  // because their net was renamed.  Not counted in a dry run.
+  // Since: 11.0
+  uint32 copper_net_changed_count = 5;
+
+  // Number of those that are left without a net, because no pad of their old net is on a net any more
+  // Since: 11.0
+  uint32 copper_net_lost_count = 6;
 }
 
 // Imports a Specctra session file into the board: repositions footprints, deletes unlocked

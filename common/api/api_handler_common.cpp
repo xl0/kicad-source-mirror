@@ -24,6 +24,7 @@
 #include <tuple>
 
 #include <api/api_handler_common.h>
+#include <api/api_server.h>
 #include <api/api_task_scheduler.h>
 #include <build_version.h>
 #include <eda_base_frame.h>
@@ -93,6 +94,49 @@ API_HANDLER_COMMON::API_HANDLER_COMMON() :
             &API_HANDLER_COMMON::handleOpenEditor );
     registerHandler<CloseEditor, Empty>(
             &API_HANDLER_COMMON::handleCloseEditor );
+    registerHandler<GetOpenDocuments, GetOpenDocumentsResponse>(
+            &API_HANDLER_COMMON::handleGetOpenDocuments );
+    registerHandler<QuitServer, Empty>( &API_HANDLER_COMMON::handleQuitServer );
+}
+
+
+HANDLER_RESULT<GetOpenDocumentsResponse>
+API_HANDLER_COMMON::handleGetOpenDocuments( const HANDLER_CONTEXT<GetOpenDocuments>& aCtx )
+{
+    if( aCtx.Request.type() != types::DOCTYPE_PROJECT )
+        return tl::unexpected( kiapi::common::MakeResponseStatus( ApiStatusCode::AS_UNHANDLED ) );
+
+    GetOpenDocumentsResponse response;
+    const PROJECT&           project = Pgm().GetSettingsManager().Prj();
+
+    if( !project.IsNullProject() )
+    {
+        types::DocumentSpecifier* document = response.add_documents();
+        document->set_type( types::DOCTYPE_PROJECT );
+        kiapi::common::PackProject( *document->mutable_project(), project );
+    }
+
+    return response;
+}
+
+
+HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleQuitServer( const HANDLER_CONTEXT<QuitServer>& aCtx )
+{
+    if( !m_quitHandler )
+    {
+        return tl::unexpected( kiapi::common::MakeResponseStatus(
+                ApiStatusCode::AS_UNIMPLEMENTED, "QuitServer is only for servers without a window" ) );
+    }
+
+    if( !aCtx.Request.force() && apiServer()->MayHaveUnsavedChanges() )
+    {
+        return tl::unexpected( kiapi::common::MakeResponseStatus(
+                ApiStatusCode::AS_BAD_REQUEST, "an open document has, or may have, unsaved changes; save or close "
+                                               "it, or set force to discard them" ) );
+    }
+
+    m_quitHandler();
+    return Empty();
 }
 
 

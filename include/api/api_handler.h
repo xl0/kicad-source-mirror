@@ -105,6 +105,16 @@ public:
     /// Called when a request of aClientName's ended in an exception: undo what it left half done
     virtual void onRequestFailed( const std::string& aClientName ) {}
 
+    /**
+     * Called after a client's connection was closed, see KICAD_API_SERVER::CurrentConnection().
+     *
+     * @return false if this cannot be dealt with now, to be called again later
+     */
+    virtual bool onConnectionClosed( std::uint32_t aConnection ) { return true; }
+
+    /// @return true if closing the document without saving it would, or may, lose changes
+    virtual bool mayHaveUnsavedChanges() { return false; }
+
     void requestNetSettingsNotification() { m_notifyNetSettings = true; }
 
     /// Returns true if the notification had been requested at the time of the call
