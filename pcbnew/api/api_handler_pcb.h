@@ -275,6 +275,10 @@ private:
 
     HANDLER_RESULT<std::vector<ZONE*>>
     resolveZonesToFill( const google::protobuf::RepeatedPtrField<kiapi::common::types::KIID>& aZoneIds ) const;
+
+    /// Headless: refills the zones edits have marked stale, before the board is written
+    /// @return an error if they could not be, and the board must not be written
+    std::optional<ApiResponseStatus> refillStaleZones();
 };
 
 #endif //KICAD_API_HANDLER_PCB_H

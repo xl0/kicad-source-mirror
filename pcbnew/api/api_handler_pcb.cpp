@@ -388,6 +388,34 @@ HANDLER_RESULT<GetOpenDocumentsResponse> API_HANDLER_PCB::handleGetOpenDocuments
 }
 
 
+std::optional<ApiResponseStatus> API_HANDLER_PCB::refillStaleZones()
+{
+    // Headless, edits only mark the zones they hit (BOARD_COMMIT::Push). In the GUI the editor refills as
+    // its settings say.
+    if( frame() || std::ranges::none_of( board()->Zones(),
+                                         []( const ZONE* aZone )
+                                         {
+                                             return !aZone->GetIsRuleArea() && aZone->NeedRefill();
+                                         } ) )
+    {
+        return std::nullopt;
+    }
+
+    TOOL_MANAGER* mgr = toolManager();
+
+    if( !mgr->FindTool( ZONE_FILLER_TOOL_NAME ) )
+        mgr->RegisterTool( new ZONE_FILLER_TOOL );
+
+    if( mgr->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, nullptr, true ) )
+        return std::nullopt;
+
+    ApiResponseStatus e;
+    e.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
+    e.set_error_message( "not saved: the zones could not be refilled" );
+    return e;
+}
+
+
 HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocument(
         const HANDLER_CONTEXT<SaveDocument>& aCtx )
 {
@@ -407,6 +435,9 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocument(
 
     if( std::optional<ApiResponseStatus> refused = checkForSave() )
         return tl::unexpected( *refused );
+
+    if( std::optional<ApiResponseStatus> error = refillStaleZones() )
+        return tl::unexpected( *error );
 
     wxString error;
 
@@ -449,6 +480,9 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocumentAs( const HANDLER_CONTE
     }
 
     wxFileName oldBoardFile( pcbContext()->GetCurrentFileName() );
+
+    if( std::optional<ApiResponseStatus> error = refillStaleZones() )
+        return tl::unexpected( *error );
 
     wxString error;
 
@@ -513,6 +547,9 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveCopyOfDocument(
     }
 
     BOARD* board = this->board();
+
+    if( std::optional<ApiResponseStatus> error = refillStaleZones() )
+        return tl::unexpected( *error );
 
     if( board->GetFileName().Matches( boardPath.GetFullPath() ) )
     {
