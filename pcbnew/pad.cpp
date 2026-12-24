@@ -1873,12 +1873,14 @@ bool PAD::IsOnCopperLayer() const
     if( GetAttribute() == PAD_ATTRIB::NPTH )
     {
         // NPTH pads have no plated hole cylinder.  If their annular ring size is 0 or
-        // negative, then they have no annular ring either.
-        bool hasAnnularRing = true;
+        // negative on all layers, then they have no annular ring either.
+        bool hasAnyAnnularRing = false;
 
         Padstack().ForEachUniqueLayer(
                 [&]( PCB_LAYER_ID aLayer )
                 {
+                    bool hasAnnularRing = true;
+
                     if( ( GetShape( aLayer ) == PAD_SHAPE::CIRCLE || GetShape( aLayer ) == PAD_SHAPE::OVAL )
                         && m_padStack.Offset( aLayer ) == VECTOR2I( 0, 0 ) )
                     {
@@ -1918,9 +1920,11 @@ bool PAD::IsOnCopperLayer() const
                         // We could subtract the hole polygon from the shape polygon for these, but it
                         // would be expensive and we're probably well out of the common use cases....
                     }
+
+                    hasAnyAnnularRing |= hasAnnularRing;
                 } );
 
-        if( !hasAnnularRing )
+        if( !hasAnyAnnularRing )
             return false;
     }
 
