@@ -21,6 +21,7 @@
 
 class BOARD;
 class EDA_ITEM;
+class PICKED_ITEMS_LIST;
 
 /**
  * Brings board connectivity up to date after one undo or redo of a picked items list.
@@ -31,6 +32,13 @@ class EDA_ITEM;
 class UNDO_CONNECTIVITY
 {
 public:
+    /**
+     * Order the list so that applying it, last picker first, adds nets before and removes them after
+     * all other items.  BOARD::Remove() of a net clears it from every item still on the board, also
+     * from those which the list is about to take off and has to bring back with their nets.
+     */
+    static void SortNets( PICKED_ITEMS_LIST& aList );
+
     /// Note an item of the list before it is swapped, removed or added back.
     void NoteItem( const EDA_ITEM* aItem );
 
