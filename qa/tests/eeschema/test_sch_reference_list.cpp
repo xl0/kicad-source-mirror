@@ -23,6 +23,7 @@
 
 #include <sch_reference_list.h>
 #include <sch_sheet_path.h> // SCH_MULTI_UNIT_REFERENCE_MAP
+#include <tools/sch_tool_utils.h>
 
 
 struct REANNOTATED_REFERENCE
@@ -466,6 +467,44 @@ BOOST_AUTO_TEST_CASE( ReannotateSameValueMultiUnitPreservesGrouping )
 
     // The two symbols must have different reference designators
     BOOST_CHECK_NE( u1a_ref, u2a_ref );
+}
+
+
+/**
+ * Pasted power symbols keep their references unless these are taken.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25705
+ */
+BOOST_AUTO_TEST_CASE( PastedPowerSymbolsKeepFreeReferences )
+{
+    loadTestCase( "test_multiunit_reannotate", {} );
+
+    SCH_SHEET_PATH     sheetPath = m_schematic->CurrentSheet();
+    std::set<wxString> usedRefs = { wxT( "#PWR01" ), wxT( "R1" ) };
+
+    auto needsNewReference =
+            [&]( LIB_SYMBOL& aLib, const wxString& aRef, int aUnit = 1 )
+            {
+                SCH_SYMBOL symbol( aLib, aLib.GetLibId(), &sheetPath, aUnit );
+                symbol.SetRef( &sheetPath, aRef );
+
+                return NeedsNewPowerReference( SCH_REFERENCE( &symbol, sheetPath ), usedRefs );
+            };
+
+    LIB_SYMBOL power( wxT( "PWR" ) );
+    LIB_SYMBOL resistor( wxT( "R" ) );
+    power.SetGlobalPower();
+    power.SetUnitCount( 2, true );
+
+    BOOST_CHECK( needsNewReference( power, wxT( "#PWR01" ) ) );
+    BOOST_CHECK( needsNewReference( power, wxT( "#PWR?" ) ) );
+    BOOST_CHECK( !needsNewReference( power, wxT( "#PWR02" ) ) );
+    BOOST_CHECK( !needsNewReference( power, wxT( "#PWR02" ), 2 ) );
+
+    // Taken by the one before, as when a symbol is pasted into a sheet which is used twice
+    BOOST_CHECK( needsNewReference( power, wxT( "#PWR02" ) ) );
+
+    BOOST_CHECK( !needsNewReference( resistor, wxT( "R1" ) ) );
 }
 
 
