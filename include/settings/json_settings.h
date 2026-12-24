@@ -178,7 +178,8 @@ public:
      * While this is set, the settings are defaults and SaveToFile() refuses to write them over the file.
      * The next successful load clears it.
      *
-     * @return why the last load found the file not to be valid JSON, with line and column; empty if it was.
+     * @return why the last load could not read the file, or found it not to be valid JSON, with line and
+     *         column; empty if the load succeeded, or the file is blank or missing.
      *         Not for logs: the text can quote a piece of the file, which may be a password.
      */
     const wxString& GetParseError() const { return m_parseError; }
@@ -446,9 +447,10 @@ private:
     /**
      * Parses a document into the store through \a aParse, then checks the schema version and migrates.
      * Sets m_parseError when the document is not valid JSON.
-     * @param aParse fills the store, and returns false if there was nothing to parse
+     * @param aParse fills the store, and returns false if there was nothing to parse, or when it has set
+     *               m_parseError because the document could not be read
      * @param aMigrated is set when a migration ran and succeeded
-     * @return false if the document did not parse or its version could not be read
+     * @return false if the document could not be read, did not parse or its version could not be read
      */
     bool parseAndMigrate( const std::function<bool( nlohmann::json& )>& aParse, bool& aMigrated );
 

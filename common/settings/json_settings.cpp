@@ -283,14 +283,17 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
                     wxFFileInputStream fp( path.GetFullPath(), wxT( "rt" ) );
                     wxStdInputStream   fstream( fp );
 
-                    if( !fp.IsOk() )
+                    std::string contents;
+
+                    if( fp.IsOk() )
+                        contents.assign( std::istreambuf_iterator<char>( fstream ), {} );
+
+                    // The file may be intact.  Ask it directly, as the stream does not report a read error.
+                    if( !fp.GetFile()->IsOpened() || fp.GetFile()->Error() )
                     {
-                        wxLogTrace( traceSettings, wxT( "%s exists but can't be opened for read" ),
-                                    GetFullFilename() );
+                        m_parseError = wxString::Format( _( "Cannot read file '%s'." ), path.GetFullPath() );
                         return false;
                     }
-
-                    std::string contents( std::istreambuf_iterator<char>( fstream ), {} );
 
                     // A blank file, such as a project started with "touch", has no settings and nothing to repair
                     if( contents.find_first_not_of( " \t\r\n" ) == std::string::npos )
@@ -360,7 +363,7 @@ bool JSON_SETTINGS::parseAndMigrate( const std::function<bool( nlohmann::json& )
         nlohmann::json& doc = *static_cast<nlohmann::json*>( m_internals.get() );
 
         if( !aParse( doc ) )
-            return true;
+            return m_parseError.IsEmpty();
 
         // Save whatever we loaded, before doing any migration etc
         m_internals->m_original = doc;

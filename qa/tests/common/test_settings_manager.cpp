@@ -281,6 +281,62 @@ BOOST_AUTO_TEST_CASE( BlankProjectIsFilledOnSave )
 }
 
 
+#ifdef __linux__
+// A file that cannot be read, say on a stale network mount, is neither blank nor missing.  It may be
+// readable again by the time of the save, which must not replace it with defaults.
+BOOST_AUTO_TEST_CASE( UnreadableFileNotOverwritten )
+{
+    KI_TEST::SCOPED_PROCESS_ENV_VAR allowWrites( wxS( "KICAD_INHIBIT_SETTINGS_WRITES" ), std::nullopt );
+
+    const std::string intact = "{\n  \"meta\": { \"version\": 1 },\n  \"test\": { \"value\": 42 }\n}\n";
+    const fs::path    path = m_tempDir / "unreadable.json";
+
+    // This one opens, but the first read fails with EIO: nothing is mapped at address 0
+    auto failOnRead =
+            [&]()
+            {
+                fs::create_symlink( "/proc/self/mem", path );
+            };
+
+    auto failOnOpen =
+            [&]()
+            {
+                WriteFile( path, intact );
+                fs::permissions( path, fs::perms::owner_write );
+            };
+
+    for( const std::function<void()>& makeUnreadable : { std::function<void()>( failOnRead ),
+                                                         std::function<void()>( failOnOpen ) } )
+    {
+        fs::remove( path );
+        makeUnreadable();
+
+        // Permissions do not stop root
+        if( std::ifstream( path ).get() != std::ifstream::traits_type::eof() )
+            continue;
+
+        FLUSH_TEST_SETTINGS cfg( Path( "unreadable" ) );
+
+        BOOST_CHECK( !cfg.LoadFromFile() );
+        BOOST_CHECK( !cfg.GetParseError().IsEmpty() );
+
+        fs::remove( path );
+        WriteFile( path, intact );
+
+        cfg.m_value = 7;
+
+        BOOST_CHECK( !cfg.SaveToFile() );
+        BOOST_CHECK( cfg.LastSaveFailed() );
+        BOOST_CHECK_EQUAL( ReadFile( path ), intact );
+
+        BOOST_CHECK( cfg.LoadFromFile() );
+        BOOST_CHECK( cfg.GetParseError().IsEmpty() );
+        BOOST_CHECK_EQUAL( cfg.m_value, 42 );
+    }
+}
+#endif
+
+
 // A wxConfig file from before KiCad 6 has another name, and is replaced by the migrated settings
 BOOST_AUTO_TEST_CASE( LegacyFileMigrated )
 {

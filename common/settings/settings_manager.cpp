@@ -156,9 +156,9 @@ static void reportParseError( const JSON_SETTINGS* aSettings, const wxString& aD
         path = wxFileName( aDirectory, path ).GetFullPath();
 
     // With several messages, the dialog outside its details shows only the start of the last one
-    wxLogError( _( "Settings are not being saved: damaged file '%s'.\n%s\n"
-                   "Default settings are in use. Repair or remove the file, then open the project or start "
-                   "KiCad again." ),
+    wxLogError( _( "Settings are not being saved: damaged or unreadable file '%s'.\n%s\n"
+                   "Default settings are in use. Repair the file or move it away, then open the project or "
+                   "start KiCad again." ),
                 path, aSettings->GetParseError() );
 }
 
