@@ -395,8 +395,8 @@ BOOST_AUTO_TEST_CASE( RipsUpWhatLeavesNoRoom )
 }
 
 
-/// Laid anew they would be of one width, and straight
-BOOST_AUTO_TEST_CASE( RipsUpNothingOfSeveralWidthsOrWithArcs )
+/// Laid anew they would be of one width
+BOOST_AUTO_TEST_CASE( RipsUpNothingOfSeveralWidths )
 {
     addPad( m_netB, mm( 10, 1 ) );
     addPad( m_netB, mm( 10, 19 ) );
@@ -415,8 +415,17 @@ BOOST_AUTO_TEST_CASE( RipsUpNothingOfSeveralWidthsOrWithArcs )
     BOOST_CHECK_EQUAL( response.status(), RTS_NO_PATH );
     BOOST_CHECK_EQUAL( response.ripped_up_size(), 0 );
     BOOST_CHECK_EQUAL( m_board->Tracks().size(), 3 );
+}
 
-    m_board->Delete( middle );
+
+/// Laid anew they would be straight
+BOOST_AUTO_TEST_CASE( RipsUpNothingWithArcs )
+{
+    addPad( m_netB, mm( 10, 1 ) );
+    addPad( m_netB, mm( 10, 19 ) );
+    addTrack( mm( 10, 1 ), mm( 10, 7 ) );
+    addTrack( mm( 10, 13 ), mm( 10, 19 ) );
+
     PCB_ARC* arc = new PCB_ARC( m_board );
     arc->SetStart( mm( 10, 7 ) );
     arc->SetMid( mm( 13, 10 ) );
@@ -427,7 +436,11 @@ BOOST_AUTO_TEST_CASE( RipsUpNothingOfSeveralWidthsOrWithArcs )
     m_board->Add( arc );
     m_board->BuildConnectivity();
 
-    response = send<RouteConnectionResponse>( command );
+    RouteConnection command = routeAcross();
+    command.set_no_vias( true );
+    command.set_rip_up( true );
+
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
 
     BOOST_CHECK_EQUAL( response.status(), RTS_NO_PATH );
     BOOST_CHECK_EQUAL( response.ripped_up_size(), 0 );
