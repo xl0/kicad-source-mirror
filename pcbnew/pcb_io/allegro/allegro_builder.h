@@ -391,6 +391,13 @@ private:
     void enablePadTeardrops();
     void applyConstraintSets();
     void applyNetConstraints();
+
+    /**
+     * Keep the unused pads that the imported zone fills connect to. KiCad's zone filler records these
+     * connections, but the imported fills do not come from it.
+     */
+    void keepZoneConnectedPads();
+
     void applyMatchGroups();
 
     /**

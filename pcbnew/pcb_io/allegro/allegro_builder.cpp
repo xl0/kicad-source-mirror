@@ -59,6 +59,7 @@
 #include <priority_thread_pool_task.h>
 #include <widgets/report_severity.h>
 #include <zone.h>
+#include <zone_filler.h>
 #include <zone_utils.h>
 
 
@@ -521,6 +522,15 @@ static PCB_LAYER_ID nthCopperLayerId( int aIndex, int aTotal )
 static constexpr uint32_t LAYER_PROP_PLANE = 0x100;
 
 /**
+ * Layer list property bits of a copper layer whose unused pads are suppressed.
+ *
+ * Presumably one bit is for the pads of pins and one for those of vias, but which is which is not
+ * known: they have only been seen together.
+ */
+static constexpr uint32_t LAYER_PROP_SUPPRESS_UNUSED_PADS = 0x600;
+
+
+/**
  * Class to handle the mapping for Allegro CLASS/SUBCLASS idiom to KiCad layers.
  */
 class ALLEGRO::LAYER_MAPPER
@@ -960,6 +970,33 @@ public:
         }
 
         return ( etchIt->second->at( aLayerInfo.m_Subclass ).m_Properties & LAYER_PROP_PLANE ) != 0;
+    }
+
+    /**
+     * Return whether the padstack's pads on the layers between its first and last one are left out where
+     * nothing connects to them. KiCad has one setting for all of these layers, so they all have to agree.
+     */
+    bool SuppressesUnusedInnerPads( const BLK_0x1C_PADSTACK& aPadstack ) const
+    {
+        const auto   etchIt = m_ClassCustomLayerLists.find( LAYER_INFO::CLASS::ETCH );
+        const size_t last = aPadstack.m_StartLayer + aPadstack.GetLayerCount();
+
+        if( !aPadstack.AllowsUnusedPadSuppression() || aPadstack.GetLayerCount() < 3
+            || etchIt == m_ClassCustomLayerLists.end() || !etchIt->second || last > etchIt->second->size() )
+        {
+            return false;
+        }
+
+        for( size_t i = aPadstack.m_StartLayer + 1; i < last - 1; ++i )
+        {
+            if( ( etchIt->second->at( i ).m_Properties & LAYER_PROP_SUPPRESS_UNUSED_PADS )
+                != LAYER_PROP_SUPPRESS_UNUSED_PADS )
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -3372,6 +3409,9 @@ std::vector<std::unique_ptr<BOARD_ITEM>> BOARD_BUILDER::buildPadItems( const BLK
     {
         pad->SetAttribute( PAD_ATTRIB::PTH );
         pad->SetLayerSet( PAD::PTHMask() );
+
+        if( m_layerMapper->SuppressesUnusedInnerPads( aPadstack ) )
+            pad->Padstack().SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::REMOVE_EXCEPT_START_AND_END );
     }
     else
     {
@@ -4146,6 +4186,9 @@ std::unique_ptr<BOARD_ITEM> BOARD_BUILDER::buildVia( const BLK_0x33_VIA& aViaDat
 
     via->SetWidth( F_Cu, viaWidth );
     via->SetDrill( viaDrill );
+
+    if( m_layerMapper->SuppressesUnusedInnerPads( *viaPadstack ) )
+        via->Padstack().SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::REMOVE_EXCEPT_START_AND_END );
 
     return via;
 }
@@ -5499,6 +5542,41 @@ void BOARD_BUILDER::enablePadTeardrops()
 }
 
 
+void BOARD_BUILDER::keepZoneConnectedPads()
+{
+    bool found = false;
+
+    const auto keepOnAllLayers =
+            [&]( auto& aItem )
+            {
+                for( PCB_LAYER_ID layer : LSET::AllCuMask( m_board.GetCopperLayerCount() ) )
+                {
+                    if( aItem.IsOnLayer( layer ) && aItem.ConditionallyFlashed( layer ) )
+                    {
+                        aItem.SetZoneLayerOverride( layer, ZLO_FORCE_FLASHED );
+                        found = true;
+                    }
+                }
+            };
+
+    for( PCB_TRACK* track : m_board.Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T )
+            keepOnAllLayers( static_cast<PCB_VIA&>( *track ) );
+    }
+
+    for( FOOTPRINT* fp : m_board.Footprints() )
+    {
+        for( PAD* pad : fp->Pads() )
+            keepOnAllLayers( *pad );
+    }
+
+    // This takes long on boards with large fills
+    if( found )
+        ZONE_FILLER::UnflashUnreachedItems( &m_board );
+}
+
+
 bool BOARD_BUILDER::BuildBoard()
 {
     wxLogTrace( traceAllegroBuilder, "Starting BuildBoard() - Phase 2 of Allegro import" );
@@ -5642,6 +5720,10 @@ bool BOARD_BUILDER::BuildBoard()
 
     enablePadTeardrops();
     wxLogTrace( traceAllegroPerf, wxT( "  enablePadTeardrops: %.3f ms" ), buildTimer.msecs( true ) ); //format:allow
+
+    keepZoneConnectedPads();
+    wxLogTrace( traceAllegroPerf, wxT( "  keepZoneConnectedPads: %.3f ms" ), buildTimer.msecs( true ) ); //format:allow
+
     wxLogTrace( traceAllegroPerf, wxT( "  Phase 2 total: %.3f ms" ), buildTimer.msecs() ); //format:allow
 
     wxLogTrace( traceAllegroBuilder, "Board construction completed successfully" );
