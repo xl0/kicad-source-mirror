@@ -54,7 +54,8 @@ void FormatOptBool( OUTPUTFORMATTER* aOut, const wxString& aKey, std::optional<b
 
 void FormatUuid( OUTPUTFORMATTER* aOut, const KIID& aUuid )
 {
-    aOut->Print( "(uuid %s)", aOut->Quotew( aUuid.AsString() ).c_str() );
+    // Nothing in it needs escaping
+    aOut->Print( "(uuid \"%s\")", aUuid.AsStdString().c_str() );
 }
 
 
