@@ -39,6 +39,7 @@
 #include <view/wx_view_controls.h>
 #include <geometry/geometry_utils.h>
 #include <eda_draw_frame.h>
+#include <hotkeys_basic.h>
 #include <core/kicad_algo.h>
 
 #include <kiplatform/app.h>
@@ -423,7 +424,7 @@ int translateSpecialCode( int aKeyCode )
 std::optional<TOOL_EVENT> TOOL_DISPATCHER::GetToolEvent( wxKeyEvent* aKeyEvent, bool* keyIsSpecial )
 {
     std::optional<TOOL_EVENT> evt;
-    int             key = aKeyEvent->GetKeyCode();
+    int             key = KeyCodeFromKeyEvent( *aKeyEvent );
     int             unicode_key = aKeyEvent->GetUnicodeKey();
 
     // This wxEVT_CHAR_HOOK event can be ignored: not useful in KiCad
@@ -543,7 +544,7 @@ bool TOOL_DISPATCHER::isStaleAutoRepeat( const wxKeyEvent& aKeyEvent )
     if( !KIPLATFORM::UI::SupportsKeyState() )
         return false;
 
-    int  key = aKeyEvent.GetKeyCode();
+    int  key = KeyCodeFromKeyEvent( aKeyEvent );
     bool keyIsDown = key > MAX_MOUSE_BUTTON && wxGetKeyState( static_cast<wxKeyCode>( key ) );
 
     return ShouldDropAutoRepeat( key, wxGetLocalTimeMillis(), keyIsDown, m_lastKeyCode, m_lastKeyTime );
