@@ -164,6 +164,9 @@ void TRACKS_CLEANER::CleanupBoard( bool aDryRun,
 
         cleanup( false, false, false, true );
     }
+
+    if( aMergeSegments )
+        joinOverlappingEnds();
 }
 
 
@@ -644,6 +647,119 @@ void TRACKS_CLEANER::cleanup( bool aDeleteDuplicateVias, bool aDeleteNullSegment
 
     for( PCB_TRACK* track : m_brd->Tracks() )
         track->ClearFlags( IS_DELETED | SKIP_STRUCT );
+}
+
+
+void TRACKS_CLEANER::joinOverlappingEnds()
+{
+    std::shared_ptr<CONNECTIVITY_DATA>        connectivity = m_brd->GetConnectivity();
+    std::set<std::pair<PCB_TRACK*, VECTOR2I>> joinedEnds;
+
+    auto isCandidate =
+            [&]( PCB_TRACK* aTrack ) -> bool
+            {
+                return aTrack->Type() != PCB_VIA_T && !aTrack->HasFlag( IS_DELETED ) && !aTrack->IsLocked()
+                       && !aTrack->IsNull() && !filterItem( aTrack );
+            };
+
+    // An end is free if it isn't on the centerline of another track, nor in a pad or via.
+    auto isFree =
+            [&]( PCB_TRACK* aTrack, const VECTOR2I& aEnd ) -> bool
+            {
+                if( joinedEnds.contains( { aTrack, aEnd } ) )
+                    return false;
+
+                for( PCB_TRACK* other : connectivity->GetConnectedTracks( aTrack ) )
+                {
+                    if( other->HasFlag( IS_DELETED ) )
+                        continue;
+
+                    if( other->IsPointOnEnds( aEnd )
+                        || ( other->Type() == PCB_VIA_T && other->HitTest( aEnd ) )
+                        || ( other->Type() == PCB_TRACE_T
+                             && SEG( other->GetStart(), other->GetEnd() ).Contains( aEnd ) ) )
+                    {
+                        return false;
+                    }
+                }
+
+                for( PAD* pad : connectivity->GetConnectedPads( aTrack ) )
+                {
+                    if( pad->HitTest( aEnd ) )
+                        return false;
+                }
+
+                return true;
+            };
+
+    // Keep a duplicate deque, as joining adds to the primary
+    std::deque<PCB_TRACK*> tracks( m_brd->Tracks() );
+
+    for( PCB_TRACK* track : tracks )
+    {
+        if( !isCandidate( track ) )
+            continue;
+
+        for( PCB_TRACK* other : connectivity->GetConnectedTracks( track ) )
+        {
+            if( !isCandidate( other ) || other->GetNetCode() != track->GetNetCode() )
+                continue;
+
+            // Collinear segments of the same width are merged instead
+            if( track->Type() == PCB_TRACE_T && other->Type() == PCB_TRACE_T
+                && track->GetWidth() == other->GetWidth() && track->ApproxCollinear( *other ) )
+            {
+                continue;
+            }
+
+            // An overlap this deep means that a segment between the ends adds next to no copper
+            double   maxDist = std::min( track->GetWidth(), other->GetWidth() ) / 2;
+            bool     found = false;
+            VECTOR2I start;
+            VECTOR2I end;
+
+            // Both ends of a tiny segment can be in reach: take the closest pair
+            for( const VECTOR2I& trackEnd : { track->GetStart(), track->GetEnd() } )
+            {
+                for( const VECTOR2I& otherEnd : { other->GetStart(), other->GetEnd() } )
+                {
+                    double dist = trackEnd.Distance( otherEnd );
+
+                    if( dist <= maxDist && isFree( track, trackEnd ) && isFree( other, otherEnd ) )
+                    {
+                        found = true;
+                        maxDist = dist;
+                        start = trackEnd;
+                        end = otherEnd;
+                    }
+                }
+            }
+
+            if( !found )
+                continue;
+
+            joinedEnds.insert( { track, start } );
+            joinedEnds.insert( { other, end } );
+
+            std::shared_ptr<CLEANUP_ITEM> item = std::make_shared<CLEANUP_ITEM>( CLEANUP_JOIN_TRACKS );
+            item->SetItems( track, other );
+            m_itemsList->push_back( std::move( item ) );
+
+            if( !m_dryRun )
+            {
+                PCB_TRACK* joint = new PCB_TRACK( m_brd );
+                joint->SetStart( start );
+                joint->SetEnd( end );
+                joint->SetWidth( std::min( track->GetWidth(), other->GetWidth() ) );
+                joint->SetLayer( track->GetLayer() );
+                joint->SetNet( track->GetNet() );
+
+                m_brd->Add( joint );
+                m_commit.Added( joint );
+                track->SetDuplicateGroup( joint, track->GetParentGroup() == other->GetParentGroup(), &m_commit );
+            }
+        }
+    }
 }
 
 
