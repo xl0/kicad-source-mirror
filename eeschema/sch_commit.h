@@ -22,6 +22,7 @@
 #pragma once
 
 #include <commit.h>
+#include <functional>
 
 class PICKED_ITEMS_LIST;
 class TOOL_MANAGER;
@@ -86,12 +87,29 @@ public:
     /** Retain the pre-edit state of an item already removed from its screen by cleanup. */
     void RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
 
-    /// Put staged additions on their screens and take staged removals off now rather than in Push(),
-    /// for an operation that depends on what is on the sheet.  Revert() still undoes them.
+    /**
+     * Put staged additions on their screens and take staged removals off now rather than in Push(), for an operation that
+     * depends on what is on the sheet.  Revert() still undoes them.
+     *
+     * Junctions are added and wires joined as Push() with FINISH_EDIT would do it: what is connected now is so at the end.
+     */
     void ApplyStaged();
 
     /// Make the changes of another commit part of this one.  They were made after this one's.
     void Absorb( SCH_COMMIT& aOther );
+
+    /**
+     * End the commit before somebody else's change of one of its items gets on the undo list: what it has done on the
+     * sheets becomes an undo step as it is, what was only staged is forgotten.  It can only be destroyed then.
+     *
+     * No item comes onto a sheet or leaves it, as somebody else is at work there.
+     *
+     * @return false if it had not done anything on the sheets.
+     */
+    bool HandOver( const wxString& aDescription );
+
+    /// Set a function that is called before the commit takes the image of an item, or adds or removes one.
+    void SetOnNewEntry( std::function<void( const EDA_ITEM* )> aFunction ) { m_onNewEntry = std::move( aFunction ); }
 
     /// Place the fields of an item of this commit again at a Push() with FINISH_EDIT, when everything
     /// is on the sheet, unless they were placed by hand in the meantime.
@@ -101,6 +119,9 @@ protected:
     EDA_ITEM* undoLevelItem( EDA_ITEM* aItem ) const override;
 
     EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override;
+
+    void makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy = nullptr,
+                    BASE_SCREEN* aScreen = nullptr ) override;
 
 private:
     void pushLibEdit(  const wxString& aMessage, int aCommitFlags );
@@ -114,8 +135,11 @@ private:
     /// @return the modified items that connect where they did before.
     std::set<const EDA_ITEM*> unmovedItems() const;
 
-    /// Forget the items that somebody else has deleted while this commit was open: their undo step has them now.
-    void dropLostEntries();
+    /// Stage the groups of items that are removed, which will lose them.
+    void stageRemovedGroups();
+
+    /// Bring the view and the search tree of the screen up to date with an item that may have changed.
+    void updateOnScreen( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
 
     /// Tell everyone of sheets that were added or removed, and leave the shown one if it is gone.
     void sheetsChanged( SCHEMATIC* aSchematic );
@@ -125,4 +149,9 @@ private:
     bool           m_isLibEditor;
 
     std::set<const SCH_ITEM*> m_autoplaceOnPush;
+
+    /// Something was staged since ApplyStaged() has added junctions and joined wires.
+    bool m_unfinished = false;
+
+    std::function<void( const EDA_ITEM* )> m_onNewEntry;
 };

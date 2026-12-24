@@ -33,9 +33,6 @@
 
 using namespace kiapi::common::commands;
 
-static const std::string COMMIT_DROPPED = "the commit was dropped, as it was not used for a while and the person wanted "
-                                          "to undo or redo something";
-
 
 API_HANDLER_EDITOR::API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame ) :
         API_HANDLER(),
@@ -88,7 +85,7 @@ HANDLER_RESULT<BeginCommitResponse> API_HANDLER_EDITOR::handleBeginCommit(
     response.mutable_id()->set_value( id.AsStdString() );
 
     m_activeClients.insert( aCtx.ClientName );
-    m_droppedClients.erase( aCtx.ClientName );
+    m_endedCommits.erase( aCtx.ClientName );
     m_commitUsed[aCtx.ClientName] = std::chrono::steady_clock::now();
 
     return response;
@@ -112,12 +109,13 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
 
     if( !m_commits.count( aCtx.ClientName ) )
     {
+        auto ended = m_endedCommits.extract( aCtx.ClientName );
+
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( m_droppedClients.erase( aCtx.ClientName )
-                                     ? COMMIT_DROPPED
-                                     : fmt::format( "the client {} does not has a commit in progress",
-                                                    aCtx.ClientName ) );
+        e.set_error_message( ended ? ended.mapped()
+                                   : fmt::format( "the client {} does not has a commit in progress",
+                                                  aCtx.ClientName ) );
         return tl::unexpected( e );
     }
 
@@ -213,17 +211,86 @@ bool API_HANDLER_EDITOR::ReadyForUndo()
 
         m_activeClients.erase( client );
         onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
-        m_droppedClients.insert( client );
+        m_endedCommits[client] = "the commit was dropped, as it was not used for a while and the person wanted to undo or "
+                                 "redo something: nothing of it is in the document";
     }
 
     return true;
 }
 
 
+bool API_HANDLER_EDITOR::ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped )
+{
+    // Client and item.  Drops may free items, so ask for all of them first.
+    std::vector<std::pair<std::string, std::string>> touched;
+
+    for( const std::string& client : m_activeClients )
+    {
+        for( const EDA_ITEM* item : aItems )
+        {
+            if( commitTouches( *m_commits.at( client ).second, item ) )
+            {
+                touched.emplace_back( client, describe( item ) );
+                break;
+            }
+        }
+    }
+
+    for( const auto& [client, item] : touched )
+    {
+        m_activeClients.erase( client );
+        onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
+        m_endedCommits[client] = fmt::format( "the commit was dropped, as the person has begun to edit {}: nothing of it "
+                                              "is in the document", item );
+
+        if( aDropped )
+            *aDropped = true;
+    }
+
+    if( !touched.empty() && m_frame )
+    {
+        m_frame->ShowInfoBarMsg( wxString::Format( _( "Unfinished changes of another program were taken back, as you "
+                                                      "began to edit %s." ),
+                                                   wxString::FromUTF8( touched.front().second ) ),
+                                 true );
+    }
+
+    return true;
+}
+
+
+bool API_HANDLER_EDITOR::commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const
+{
+    return std::ranges::any_of( aCommit.StagedItems(),
+                                [&]( const std::pair<EDA_ITEM*, int>& aStaged )
+                                {
+                                    return aStaged.first == aItem;
+                                } );
+}
+
+
+std::string API_HANDLER_EDITOR::describe( const EDA_ITEM* aItem ) const
+{
+    UNITS_PROVIDER units( getIuScale(), EDA_UNITS::MM );
+
+    return aItem->GetItemDescription( &units, false ).utf8_string();
+}
+
+
+void API_HANDLER_EDITOR::ForgetCommits()
+{
+    for( const std::string& client : m_activeClients )
+        m_endedCommits[client] = "the commit has ended with the document it was about";
+
+    m_commits.clear();
+    m_activeClients.clear();
+}
+
+
 COMMIT* API_HANDLER_EDITOR::getCurrentCommit( const std::string& aClientName )
 {
-    if( m_droppedClients.erase( aClientName ) )
-        throw std::runtime_error( COMMIT_DROPPED );
+    if( auto ended = m_endedCommits.find( aClientName ); ended != m_endedCommits.end() )
+        throw std::runtime_error( ended->second );
 
     m_commitUsed[aClientName] = std::chrono::steady_clock::now();
 

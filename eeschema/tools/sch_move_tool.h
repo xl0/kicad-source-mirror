@@ -135,7 +135,7 @@ private:
     /// Set up handlers for various events.
     void setTransitions() override;
 
-    /// Where the m_freeLineEnds are now.  To be asked before lines get merged and split at the end of a drag.
+    /// Where the m_freeLineEnds were and are now.  To be asked before lines get merged and split at the end of a drag.
     std::set<VECTOR2I> freeLineEndPositions() const;
 
     /// Cleanup dangling lines left after a drag, except those ending at \a aFreeLineEnds

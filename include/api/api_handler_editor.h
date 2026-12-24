@@ -65,6 +65,22 @@ public:
      */
     bool ReadyForUndo();
 
+    /**
+     * Prepares for an edit of these items by the person.  Open commits of clients that touch one of them are dropped as a
+     * whole; the person is told now, the clients at their next edit.
+     *
+     * To be called before a tool takes hold of its items or their images: the drop takes back what the commit has changed
+     * and takes away what it has added.  So read the selection after it.  Not for actions that only read, such as Copy.
+     *
+     * @param aItems are those that the tool will change, also those that a drag pulls along.
+     * @param aDropped is set to true if a commit was dropped, and what the caller knew of the items is out of date.
+     * @return false if the tool must not start.
+     */
+    bool ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped = nullptr );
+
+    /// Forgets all commits, whose items are about to be freed with the document.  To be called before that.
+    void ForgetCommits();
+
 protected:
     /// The files a save of the open document writes, the main one first, for documents that can be
     /// read-only or in conflict with their files.
@@ -112,8 +128,15 @@ protected:
     HANDLER_RESULT<commands::EndCommitResponse> handleEndCommit(
         const HANDLER_CONTEXT<commands::EndCommit>& aCtx );
 
-    /// Throws if the client's commit was dropped, so that the rest of it isn't taken for edits of their own.
-    COMMIT* getCurrentCommit( const std::string& aClientName );
+    /// Throws if the client's commit has ended without them, until they begin another or end it, too, so that the rest
+    /// of it isn't taken for edits of their own.
+    virtual COMMIT* getCurrentCommit( const std::string& aClientName );
+
+    /// @return whether the commit has changed, added or deleted the item, or something that is one with it for undo.
+    virtual bool commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const;
+
+    /// What to call an item in a message.
+    std::string describe( const EDA_ITEM* aItem ) const;
 
     virtual void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage );
 
@@ -208,8 +231,8 @@ protected:
     /// When each client last used its commit
     std::map<std::string, std::chrono::steady_clock::time_point> m_commitUsed;
 
-    /// Clients that don't know yet that ReadyForUndo() has dropped their commit
-    std::set<std::string> m_droppedClients;
+    /// Clients whose commit has ended without them, and why.  Until they begin another or end it, too.
+    std::map<std::string, std::string> m_endedCommits;
 
     EDA_BASE_FRAME* m_frame;
 };

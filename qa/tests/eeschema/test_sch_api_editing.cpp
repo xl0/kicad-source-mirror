@@ -312,6 +312,15 @@ BOOST_AUTO_TEST_CASE( RoutedWiresJoinNothingElse )
         BOOST_CHECK( forth[ii].points == back[ends.size() - 1 - ii].points );
     }
 
+    // The first line of the grid beyond the area in which it looks: nothing goes there, as nobody sees what is on it
+    for( int y = 112; y < 128; ++y )
+        addWire( at( -23, y ), at( 60, y ) );
+
+    addWire( at( -24, 116 ), at( -24, 124 ) );
+    route = SCH_WIRE_ROUTER( *Screen(), root, grid ).Route( at( 0, 100 ), at( 0, 140 ) );
+    BOOST_CHECK( route.points.empty() );
+    BOOST_CHECK( !route.problem.empty() );
+
     // Labels are better
     route = router.Route( at( 0, 0 ), at( 0, 300 ) );
     BOOST_CHECK( route.points.empty() );

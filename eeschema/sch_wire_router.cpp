@@ -48,11 +48,11 @@ namespace COST
 {
 constexpr double BEND = 6.0;
 constexpr double CROSSING = 10.0;
-constexpr double SIDEWAYS = 3.0;    ///< From a pin, or to it, other than in its direction
+constexpr double SIDEWAYS = 8.0;    ///< From a pin, or to it, other than in its direction
 constexpr double TAP = 3.0;         ///< To end on a wire
 constexpr double FOURTH_WAY = 6.0;  ///< To end where three wires or more would meet with this one
 constexpr double CLOSE = 0.8;       ///< Each millimetre beside something, a step of the grid away or less
-constexpr double OVER_TEXT = 10.0;  ///< Each millimetre
+constexpr double OVER_TEXT = 6.0;   ///< Each millimetre
 constexpr double OVER_BODY = 100.0; ///< Each millimetre, if a poor way is better than none
 constexpr double REFUSED = 1000.0;
 } // namespace COST
@@ -120,8 +120,10 @@ SCH_WIRE_ROUTER::SCH_WIRE_ROUTER( SCH_SCREEN& aScreen, const SCH_SHEET_PATH& aSh
     auto addText =
             [&]( const SCH_ITEM& aItem )
             {
-                BOX2I box = aItem.GetBoundingBox();
-                box.Inflate( -schIUScale.mmToIU( 0.3 ) );
+                // Many a text sits right on its wire, or a bit in it
+                BOX2I     box = aItem.GetBoundingBox();
+                const int margin = schIUScale.mmToIU( 0.3 );
+                box.Inflate( -margin, -std::max<int>( margin, box.GetHeight() / 5 ) );
                 m_texts.push_back( box );
             };
 
@@ -153,7 +155,9 @@ SCH_WIRE_ROUTER::SCH_WIRE_ROUTER( SCH_SCREEN& aScreen, const SCH_SHEET_PATH& aSh
         {
             const SCH_SYMBOL* symbol = static_cast<const SCH_SYMBOL*>( item );
 
-            m_bodies.push_back( symbol->GetBodyBoundingBox() );
+            // Without the width of the lines, which may reach over the end of a pin
+            BOX2I body = symbol->GetBodyBoundingBox();
+            m_bodies.push_back( body.Inflate( -schIUScale.mmToIU( 0.2 ) ) );
             addFields( symbol->GetFields() );
 
             for( const SCH_PIN* pin : symbol->GetPins( &aSheet ) )
@@ -161,10 +165,10 @@ SCH_WIRE_ROUTER::SCH_WIRE_ROUTER( SCH_SCREEN& aScreen, const SCH_SHEET_PATH& aSh
                 m_points.push_back( pin->GetPosition() );
 
                 if( pin->IsVisible() )
-                {
                     m_pinLines.emplace_back( pin->GetPosition(), pin->GetPinRoot() );
-                    m_exits[pin->GetPosition()] = ExitOf( *pin, *symbol );
-                }
+
+                if( pin->IsVisible() || symbol->IsPower() )
+                    m_exits.emplace( pin->GetPosition(), ExitOf( *pin, *symbol ) );
             }
 
             break;
@@ -300,10 +304,11 @@ SCH_WIRE_ROUTER::ROUTE SCH_WIRE_ROUTER::Route( const VECTOR2I& aFrom, const VECT
     std::set<int> xSet;
     std::set<int> ySet;
 
-    for( int x = area.GetLeft() / m_grid * m_grid; x <= area.GetRight(); x += m_grid )
+    // None outside of the area, where what is in the way isn't looked for
+    for( int x = ( area.GetLeft() / m_grid + 1 ) * m_grid; x <= area.GetRight(); x += m_grid )
         xSet.insert( x );
 
-    for( int y = area.GetTop() / m_grid * m_grid; y <= area.GetBottom(); y += m_grid )
+    for( int y = ( area.GetTop() / m_grid + 1 ) * m_grid; y <= area.GetBottom(); y += m_grid )
         ySet.insert( y );
 
     // With every point and wire on a line of it, nothing falls between them
@@ -791,6 +796,90 @@ SCH_WIRE_ROUTER::RouteAll( const std::vector<std::pair<VECTOR2I, VECTOR2I>>& aEn
                                   {
                                       return routes[aIndex].cost - toMM( distance( aIndex ) );
                                   } );
+    }
+
+    auto isTapped =
+            [&]( size_t aIndex )
+            {
+                const std::vector<VECTOR2I>& way = best[aIndex].points;
+
+                for( size_t other = 0; other < best.size(); ++other )
+                {
+                    if( other == aIndex || best[other].points.empty() )
+                        continue;
+
+                    for( const VECTOR2I& end : { best[other].points.front(), best[other].points.back() } )
+                    {
+                        if( end == aEnds[other].first || end == aEnds[other].second )
+                            continue;
+
+                        for( size_t ii = 1; ii < way.size(); ++ii )
+                        {
+                            if( isOn( SEG( way[ii - 1], way[ii] ), end ) )
+                                return true;
+                        }
+                    }
+                }
+
+                return false;
+            };
+
+    auto areConnected =
+            []( const SCH_WIRE_ROUTER& aRouter, const std::pair<VECTOR2I, VECTOR2I>& aPair )
+            {
+                const std::vector<bool> connected = aRouter.connectedWires( aPair.first );
+
+                for( size_t ii = 0; ii < connected.size(); ++ii )
+                {
+                    if( connected[ii] && isOn( aRouter.m_wires[ii].seg, aPair.second ) )
+                        return true;
+                }
+
+                return aPair.first == aPair.second;
+            };
+
+    // Each was drawn without knowing those after it: draw it again among all the others.  So several of a net come to
+    // share a straight line.
+    for( int round = 0; round < 3; ++round )
+    {
+        bool isChanged = false;
+
+        for( size_t index : order )
+        {
+            SCH_WIRE_ROUTER router( withEnds );
+
+            for( size_t other = 0; other < best.size(); ++other )
+            {
+                if( other != index )
+                    router.Add( best[other] );
+            }
+
+            const ROUTE route = router.Route( aEnds[index].first, aEnds[index].second );
+
+            if( route.points == best[index].points )
+                continue;
+
+            const bool mayDisconnect = isTapped( index );
+            router.Add( route );
+
+            // Others may have ended on the wire that is gone
+            if( mayDisconnect )
+            {
+                bool isLost = false;
+
+                for( size_t other = 0; other < best.size() && !isLost; ++other )
+                    isLost = best[other].problem.empty() && !areConnected( router, aEnds[other] );
+
+                if( isLost )
+                    continue;
+            }
+
+            best[index] = route;
+            isChanged = true;
+        }
+
+        if( !isChanged )
+            break;
     }
 
     return best;

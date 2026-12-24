@@ -679,6 +679,7 @@ SCH_EDIT_FRAME::~SCH_EDIT_FRAME()
 
     // Delete all items not in draw list before deleting schematic
     // to avoid dangling pointers stored in these items
+    m_apiHandler->ForgetCommits();
     ClearUndoRedoList();
     ClearRepeatItemsList();
 
@@ -1230,6 +1231,10 @@ void SCH_EDIT_FRAME::destroySymbolFieldsTable()
 void SCH_EDIT_FRAME::releaseSchematic()
 {
     destroySymbolFieldsTable();
+
+    // Not yet there when the frame is being made
+    if( m_apiHandler )
+        m_apiHandler->ForgetCommits();
 }
 
 
