@@ -191,6 +191,9 @@ public:
 
     static ROUTER* GetInstance();
 
+    /// For a router that lives beside an editor tool's: puts the tool's back when it is done.
+    static void SetInstance( ROUTER* aRouter );
+
     void ClearWorld();
     void SyncWorld();
 

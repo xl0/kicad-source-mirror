@@ -510,10 +510,13 @@ set( PCBNEW_CLASS_SRCS
     api/api_handler_footprint.cpp
     api/api_handler_pcb.cpp
     api/api_handler_pcb_routing_rules.cpp
+    api/api_handler_pcb_routing.cpp
     api/api_handler_pcb_tasks.cpp
     api/footprint_context.cpp
     api/headless_pcb_context.cpp
     api/api_pcb_annotation.cpp
+    api/api_router.cpp
+    api/route_search.cpp
     api/headless_footprint_context.cpp
     api/pcb_context.cpp
     api/pcb_ide_tool.cpp

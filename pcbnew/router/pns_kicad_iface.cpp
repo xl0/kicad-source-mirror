@@ -2473,7 +2473,14 @@ void PNS_KICAD_IFACE_BASE::SyncWorld( PNS::NODE *aWorld )
 
     m_world = aWorld;
 
-    for( BOARD_ITEM* gitem : m_board->Drawings() )
+    std::vector<BOARD_ITEM*> drawings( m_board->Drawings().begin(), m_board->Drawings().end() );
+    std::vector<ZONE*>       zones( m_board->Zones().begin(), m_board->Zones().end() );
+    std::vector<FOOTPRINT*>  footprints( m_board->Footprints().begin(), m_board->Footprints().end() );
+    std::vector<PCB_TRACK*>  tracks( m_board->Tracks().begin(), m_board->Tracks().end() );
+
+    adjustSyncedItems( drawings, zones, footprints, tracks );
+
+    for( BOARD_ITEM* gitem : drawings )
     {
         switch( gitem->Type() )
         {
@@ -2522,12 +2529,12 @@ void PNS_KICAD_IFACE_BASE::SyncWorld( PNS::NODE *aWorld )
     if( m_board->GetBoardPolygonOutlines( buffer, true ) )
         boardOutline = &buffer;
 
-    for( ZONE* zone : m_board->Zones() )
+    for( ZONE* zone : zones )
     {
         syncZone( aWorld, zone, boardOutline );
     }
 
-    for( FOOTPRINT* footprint : m_board->Footprints() )
+    for( FOOTPRINT* footprint : footprints )
     {
         for( PAD* pad : footprint->Pads() )
         {
@@ -2597,7 +2604,7 @@ void PNS_KICAD_IFACE_BASE::SyncWorld( PNS::NODE *aWorld )
         }
     }
 
-    for( PCB_TRACK* t : m_board->Tracks() )
+    for( PCB_TRACK* t : tracks )
     {
         KICAD_T type = t->Type();
 
@@ -3106,12 +3113,9 @@ void PNS_KICAD_IFACE::AddItem( PNS::ITEM* aItem )
 }
 
 
-void PNS_KICAD_IFACE::Commit()
+bool PNS_KICAD_IFACE::stageMovesAndGroups( EDA_GROUP* aEnteredGroup )
 {
-    PCB_SELECTION_TOOL*  selTool = m_tool->GetManager()->GetTool<PCB_SELECTION_TOOL>();
     std::set<FOOTPRINT*> processedFootprints;
-
-    EraseView();
 
     for( const auto& [ pad, fpOffset ] : m_fpOffsets )
     {
@@ -3144,7 +3148,7 @@ void PNS_KICAD_IFACE::Commit()
         EDA_GROUP* group = nullptr;
 
         if( src == ENTERED_GROUP_MAGIC_NUMBER )
-            group = selTool ? selTool->GetEnteredGroup() : nullptr;
+            group = aEnteredGroup;
         else if( auto it = m_itemGroups.find( src ); it != m_itemGroups.end() )
             group = it->second;
 
@@ -3161,8 +3165,20 @@ void PNS_KICAD_IFACE::Commit()
     m_removedItems.clear();
     m_replacementMap.clear();
 
+    return !processedFootprints.empty();
+}
+
+
+void PNS_KICAD_IFACE::Commit()
+{
+    PCB_SELECTION_TOOL* selTool = m_tool->GetManager()->GetTool<PCB_SELECTION_TOOL>();
+
+    EraseView();
+
+    const bool footprintsMoved = stageMovesAndGroups( selTool ? selTool->GetEnteredGroup() : nullptr );
+
     // Footprints carry copper the router does not move with their pads
-    bool keepsSync = IsWorldInSync() && processedFootprints.empty();
+    bool keepsSync = IsWorldInSync() && !footprintsMoved;
 
     m_commit->Push( _( "Routing" ), m_commitFlags | SKIP_ENTERED_GROUP );
 

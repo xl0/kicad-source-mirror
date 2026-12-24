@@ -144,7 +144,8 @@ bool COMPONENT_DRAGGER::Start( const VECTOR2I& aP, ITEM_SET& aPrimitives )
             {
                 LINKED_ITEM* li = static_cast<LINKED_ITEM*>( extraJoint->LinkList().front() );
 
-                if( li->Collide( solid, m_world, solid->Layer() ) )
+                // Not ITEM::Collide(), which finds nothing between items of one net
+                if( solid->Shape( li->Layer() )->Collide( extraJoint->Pos() ) )
                     addLinked( solid, extraJoint, li, extraJoint->Pos() - solid->Pos() );
             }
         }
