@@ -2168,8 +2168,18 @@ void PCB_GRID_HELPER::computeAnchors( BOARD_ITEM* aItem, const VECTOR2I& aRefPos
             break;
 
         VECTOR2I position = footprint->GetPosition();
-        VECTOR2I center = footprint->GetBoundingBox( false ).Centre();
         VECTOR2I grid( GetGrid() );
+        BOX2I    bbox;
+
+        // Pin 1 marks and the like would put the center of a symmetric footprint a bit off its origin,
+        // where it would be picked up instead of the origin
+        if( aFrom )
+            bbox = footprint->GetLayerBoundingBox( LSET::AllCuMask() | LSET( { F_CrtYd, B_CrtYd } ) );
+
+        if( !bbox.IsValid() )
+            bbox = footprint->GetBoundingBox( false );
+
+        VECTOR2I center = bbox.Centre();
 
         addAnchor( position, ORIGIN | SNAPPABLE, footprint, POINT_TYPE::PT_CENTER );
 
