@@ -410,6 +410,11 @@ public:
 private:
 
     bool checkCollinearOverlap( const SEG& aSeg, bool useXAxis, bool aIgnoreEndpoints, VECTOR2I* aPt ) const;
+
+    /**
+     * @tparam T holds the cross products.  ecoord switches to KI_INT128 itself when it is too narrow.
+     */
+    template <typename T = ecoord>
     bool intersects( const SEG& aSeg, bool aIgnoreEndpoints = false, bool aLines = false,
                      VECTOR2I* aPt = nullptr ) const;
 
