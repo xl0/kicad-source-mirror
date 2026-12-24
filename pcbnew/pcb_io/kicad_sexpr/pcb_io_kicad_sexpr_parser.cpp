@@ -4740,8 +4740,12 @@ bool PCB_IO_KICAD_SEXPR_PARSER::parsePCB_TEXT_effects( PCB_TEXT* aText, PCB_TEXT
             pt.x = parseBoardUnits( "X coordinate" );
             pt.y = parseBoardUnits( "Y coordinate" );
 
-            if( parentFP && m_requiredVersion >= FIRST_FP_AFFINE_TRANSFORM )
+            // A dimension's text is in the board's frame, as the rest of the dimension
+            if( parentFP && !dynamic_cast<PCB_DIMENSION_BASE*>( aBaseText )
+                && m_requiredVersion >= FIRST_FP_AFFINE_TRANSFORM )
+            {
                 aText->SetLibTextPos( pt );
+            }
             else
                 aText->SetTextPos( pt );
             token = NextTok();
