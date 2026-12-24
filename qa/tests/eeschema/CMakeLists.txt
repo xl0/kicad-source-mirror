@@ -150,6 +150,7 @@ set( QA_EESCHEMA_SRCS
     test_issue21798_bus_sheet_copy.cpp
     test_issue21821_sheet_copy_refs.cpp
     test_issue22286_pin_alternate.cpp
+    test_issue22335_sim_exponent.cpp
     test_issue22620_group_annotation.cpp
     test_issue24335_group_move_ancestor.cpp
     test_sch_item_swap_group.cpp
