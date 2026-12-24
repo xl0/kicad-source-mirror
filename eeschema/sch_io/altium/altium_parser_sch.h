@@ -643,6 +643,7 @@ struct ASCH_SHEET_ENTRY : ASCH_OWNER_INTERFACE
 
     wxString name;
     wxString harnessType;
+    int      textFontId;
 
     explicit ASCH_SHEET_ENTRY( const std::map<wxString, wxString>& aProps );
 };
@@ -670,6 +671,7 @@ struct ASCH_POWER_PORT : ASCH_OWNER_INTERFACE
 {
     wxString text;
     bool     showNetName;
+    int      fontId;
 
     VECTOR2I                location;
     ASCH_RECORD_ORIENTATION orientation;
@@ -715,6 +717,7 @@ struct ASCH_NO_ERC
 struct ASCH_NET_LABEL : ASCH_OWNER_INTERFACE
 {
     wxString text;
+    int      fontId;
 
     VECTOR2I location;
 
@@ -819,6 +822,7 @@ enum class ASCH_SHEET_WORKSPACEORIENTATION
 struct ASCH_SHEET : ASCH_OWNER_INTERFACE
 {
     std::vector<ASCH_SHEET_FONT> fonts;
+    int                          systemFont; // 1-based index in fonts
 
     bool     useCustomSheet;
     VECTOR2I customSize;
@@ -838,6 +842,7 @@ struct ASCH_SHEET_NAME : ASCH_OWNER_INTERFACE
     VECTOR2I                location;
 
     bool isHidden;
+    int  fontId;
 
     explicit ASCH_SHEET_NAME( const std::map<wxString, wxString>& aProps );
 };
@@ -851,6 +856,7 @@ struct ASCH_FILE_NAME : ASCH_OWNER_INTERFACE
     VECTOR2I                location;
 
     bool isHidden;
+    int  fontId;
 
     explicit ASCH_FILE_NAME( const std::map<wxString, wxString>& aProps );
 };
