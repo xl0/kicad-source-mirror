@@ -21,6 +21,7 @@
 #ifndef KICAD_SCH_MOVE_TOOL_H
 #define KICAD_SCH_MOVE_TOOL_H
 
+#include <sch_item_alignment.h>
 #include <tools/sch_tool_base.h>
 #include <sch_base_frame.h>
 #include <map>
@@ -196,6 +197,9 @@ private:
 
     /// Lines added at bend points dynamically during the move
     std::unordered_set<SCH_LINE*>       m_newDragLines;
+
+    /// Wires that currently have bends made of new drag lines
+    std::vector<SCH_DRAG_BEND>          m_dragBends;
 
     /// Lines changed by drag algorithm that weren't selected
     std::unordered_set<SCH_LINE*>       m_changedDragLines;
