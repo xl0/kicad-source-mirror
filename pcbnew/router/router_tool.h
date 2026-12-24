@@ -152,6 +152,8 @@ private:
     PCB_LAYER_ID                 m_originalActiveLayer;
     PCB_LAYER_ID                 m_viaStackResumeLayer;
 
+    VECTOR2I                     m_routeStartPosition;   // Tells which track at the start item to take the width from
+
     bool                         m_inRouterTool;         // Re-entrancy guard
     bool                         m_inRouteSelected;
 
