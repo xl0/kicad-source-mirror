@@ -890,12 +890,9 @@ void SCH_SYMBOL::Serialize( kiapi::schematic::types::SchematicSymbolInstance& aS
     aSymbol.set_locked( IsLocked() ? types::LockedState::LS_LOCKED : types::LockedState::LS_UNLOCKED );
     aSymbol.set_fields_autoplaced( GetFieldsAutoplaced() != AUTOPLACE_NONE );
 
-    if( !UseLibIdLookup() )
-    {
-        LIB_ID id;
-        id.Parse( GetSchSymbolLibraryName() );
-        PackLibId( aSymbol.mutable_lib_id(), id );
-    }
+    // The library link; definition.id names the lib_symbols cache entry, which differs from it only
+    // for a symbol edited locally
+    PackLibId( aSymbol.mutable_lib_id(), GetLibId() );
 
     aSymbol.set_passthrough( ToProtoEnum<PASSTHROUGH_MODE, SchematicPassthroughMode>( GetPassthroughMode() ) );
 
@@ -961,8 +958,11 @@ bool SCH_SYMBOL::Deserialize( const kiapi::schematic::types::SchematicSymbolInst
     SetFieldsAutoplaced( aSymbol.fields_autoplaced() ? AUTOPLACE_AUTO : AUTOPLACE_NONE );
     kiapi::common::UnpackCustomProperties( aSymbol.custom_properties(), *this );
 
-    if( aSymbol.has_lib_id() )
-        SetSchSymbolLibraryName( UnpackLibId( aSymbol.lib_id() ).Format() );
+    // Clients that read the instance before lib_id was sent echo back an empty one
+    const bool haveLibId = aSymbol.has_lib_id() && !aSymbol.lib_id().entry_name().empty();
+
+    if( haveLibId )
+        m_lib_id = UnpackLibId( aSymbol.lib_id() );
 
     SetPassthroughMode( FromProtoEnum<SCH_SYMBOL::PASSTHROUGH_MODE>( aSymbol.passthrough() ) );
     // The mirror flags are not independent matrix bits, so applying them separately loses 180 + mirror X.
@@ -988,7 +988,12 @@ bool SCH_SYMBOL::Deserialize( const kiapi::schematic::types::SchematicSymbolInst
         const SchematicSymbol& def = aSymbol.definition();
 
         LIB_ID libId = UnpackLibId( def.id() );
-        m_lib_id = libId;
+
+        if( !haveLibId )
+            m_lib_id = libId;
+
+        // The definition is the lib_symbols cache entry: named apart from the link only when edited locally
+        SetSchSymbolLibraryName( libId.Format() == m_lib_id.Format() ? wxString() : wxString( libId.Format() ) );
 
         for( const SchematicSymbolChild& child : def.items() )
         {
