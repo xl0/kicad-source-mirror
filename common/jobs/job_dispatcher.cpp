@@ -22,6 +22,7 @@
 #include <jobs/job_dispatcher.h>
 #include <reporter.h>
 #include <wx/debug.h>
+#include <wx/intl.h>
 
 class wxWindow;
 
@@ -85,4 +86,18 @@ void JOB_DISPATCHER::SetProgressReporter( PROGRESS_REPORTER* aReporter )
 {
     wxCHECK( aReporter != nullptr, /*void*/ );
     m_progressReporter = aReporter;
+}
+
+
+void JOB_DISPATCHER::reportUnknownVariant( const wxString& aMessage, const std::vector<wxString>& aExisting ) const
+{
+    wxString names;
+
+    for( const wxString& name : aExisting )
+        names += ( names.IsEmpty() ? wxS( "'" ) : wxS( ", '" ) ) + name + wxS( "'" );
+
+    if( names.IsEmpty() )
+        m_reporter->Report( aMessage + _( "It has only the default variant.\n" ), RPT_SEVERITY_ERROR );
+    else
+        m_reporter->Report( aMessage + wxString::Format( _( "Existing variants: %s.\n" ), names ), RPT_SEVERITY_ERROR );
 }

@@ -107,6 +107,40 @@ def test_jobset_drc_uses_selected_variant(tmp_path):
     assert any("bill of materials" in d for d in descriptions)
 
 
+def run_variant_jobset(source_dir, work_dir, jobs, error=None):
+    """Run (type, settings) jobs on a copy of the project, which gets a text variable VARIANT=mine.
+
+    The run must succeed, or fail with the given error message. Returns the output directory.
+    """
+    shutil.copytree(source_dir, work_dir)
+
+    project_file = next(work_dir.glob("*.kicad_pro"))
+    project = json.loads(project_file.read_text(encoding="utf-8"))
+    project["text_variables"] = {"VARIANT": "mine"}
+    project_file.write_text(json.dumps(project), encoding="utf-8")
+
+    jobset = {
+        "jobs": [{"id": f"5261b358-63a1-4bc8-a8b2-6ec2ba79ea{i:02d}", "type": job_type,
+                  "description": "", "settings": settings}
+                 for i, (job_type, settings) in enumerate(jobs)],
+        "meta": {"version": 1},
+        "outputs": [{"id": "d9bbe1ae-e64d-4b3c-9bcd-e5b57a5a3b31", "type": "folder",
+                     "description": "", "settings": {"output_path": "out/"}}],
+    }
+    (work_dir / "variants.kicad_jobset").write_text(json.dumps(jobset), encoding="utf-8")
+
+    command = [utils.kicad_cli(), "jobset", "run", "--file", "variants.kicad_jobset", project_file.name]
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
+
+    if error:
+        assert exitcode > 0
+        assert error in stdout + stderr
+    else:
+        assert exitcode == 0, stdout + stderr
+
+    return work_dir / "out"
+
+
 @pytest.mark.parametrize("source, job_type, variant", [
     ("cli/variants", "sch_export_plot_pdf", {"variant_name": "Variant2"}),
     ("cli/variants", "sch_export_netlist", {"variant_names": ["Variant2"]}),
@@ -148,6 +182,152 @@ def test_jobset_variant_does_not_leak_into_next_job(tmp_path, source, job_type, 
 
     out_dir = work_dir / "out"
     assert (out_dir / "after-mine.cir").read_text() == (out_dir / "before-mine.cir").read_text()
+
+
+VARIANT_EXPORTS = {
+    "sch-bom": ["sch", "export", "bom"],
+    "sch-netlist": ["sch", "export", "netlist"],
+    "sch-pdf": ["sch", "export", "pdf"],
+    "sch-svg": ["sch", "export", "svg"],
+    "sch-ps": ["sch", "export", "ps"],
+    "sch-dxf": ["sch", "export", "dxf"],
+    "sch-png": ["sch", "export", "png"],
+    "pcb-bom": ["pcb", "export", "bom"],
+    "pcb-pdf": ["pcb", "export", "pdf", "--layers", "F.Fab"],
+    "pcb-svg": ["pcb", "export", "svg", "--layers", "F.Fab", "--mode-single"],
+    "pcb-ps": ["pcb", "export", "ps", "--layers", "F.Fab", "--mode-single"],
+    "pcb-dxf": ["pcb", "export", "dxf", "--layers", "F.Fab", "--mode-single"],
+    "pcb-png": ["pcb", "export", "png", "--layers", "F.Fab"],
+    "pcb-gerbers": ["pcb", "export", "gerbers", "--layers", "F.Fab"],
+    "pcb-pos": ["pcb", "export", "pos"],
+    "pcb-ipc2581": ["pcb", "export", "ipc2581"],
+    "pcb-odb": ["pcb", "export", "odb"],
+    "pcb-step": ["pcb", "export", "step", "--board-only"],
+    "pcb-glb": ["pcb", "export", "glb", "--board-only"],
+    "pcb-render": ["pcb", "render", "--width", "64", "--height", "64"],
+    "pcb-drc": ["pcb", "drc"],
+}
+
+DIRECTORY_EXPORTS = ["sch-svg", "sch-dxf", "sch-png", "pcb-png", "pcb-gerbers"]
+
+
+def run_variant_export(tmp_path, export, *variants, filename=None):
+    """Run an export on a copy of variant_test, whose only variant is "Variant A", also in the board.
+
+    filename replaces the default name of the output file.
+
+    Returns the output directory, the messages and the exit code.
+    """
+    work_dir = tmp_path / "variant_test"
+
+    if not work_dir.exists():
+        shutil.copytree(Path(__file__).resolve().parent.parent.parent / "data" / "pcbnew" / "variant_test", work_dir)
+
+    out_dir = tmp_path / "out"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir()
+
+    if filename is None:
+        filename = {"pcb-render": "x.png", "pcb-odb": "x.zip"}.get(export, "x." + export.split("-")[1])
+
+    output = out_dir if export in DIRECTORY_EXPORTS else out_dir / filename
+
+    command = [utils.kicad_cli(), *VARIANT_EXPORTS[export], "--output", str(output),
+               *(arg for variant in variants for arg in ("--variant", variant)),
+               str(work_dir / ("variant_test.kicad_" + export.split("-")[0]))]
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
+
+    return out_dir, stdout + stderr, exitcode
+
+
+@pytest.mark.parametrize("export", VARIANT_EXPORTS)
+def test_export_unknown_variant_fails(tmp_path, export):
+    """Seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/24373
+
+    Exports with an unknown variant name silently gave the default variant, so a typo gave wrong
+    assembly data. The error names the variants there are, and nothing is written.
+    """
+    # A schematic can have variants which differ only in case. The board does not care about case.
+    unknown = ["Bogus", "variant a"] if export.startswith("sch") else ["Bogus"]
+
+    for variant in unknown:
+        out_dir, messages, exitcode = run_variant_export(tmp_path, export, variant)
+
+        assert exitcode > 0
+        assert f"no variant named '{variant}'" in messages
+        assert "Existing variants: 'Variant A'" in messages
+        assert list(out_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("export", ["sch-bom", "sch-netlist", "sch-pdf", "pcb-bom", "pcb-pdf", "pcb-pos",
+                                    "pcb-ipc2581", "pcb-odb", "pcb-drc"])
+def test_export_known_variant_names(tmp_path, export):
+    """Names that must stay valid: see test_export_unknown_variant_fails"""
+    known = ["Variant A", "", "< Default >"]
+
+    if export.startswith("pcb"):
+        known.append("variant a")
+
+    if export.startswith("sch") or export == "pcb-bom":
+        known.append("all")
+
+    for variant in known:
+        out_dir, messages, exitcode = run_variant_export(tmp_path, export, variant)
+
+        assert exitcode == 0 or (export == "pcb-drc" and exitcode == 5), messages
+        assert "no variant named" not in messages
+        assert list(out_dir.iterdir()) != [], messages
+
+
+@pytest.mark.parametrize("export", ["sch-bom", "pcb-bom"])
+def test_bom_checks_every_variant_name(tmp_path, export):
+    """Seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/24373
+
+    A BOM export takes several names and writes a file for each. "all", the default variant here, is
+    valid at any place in the list and does not make the other names valid.
+    """
+    for variants in (["all", "Variant A"], ["Variant A", "all"]):
+        out_dir, messages, exitcode = run_variant_export(tmp_path, export, *variants, filename="${VARIANT}.csv")
+
+        assert exitcode == 0, messages
+        assert sorted(f.name for f in out_dir.iterdir()) == ["Variant A.csv", "all.csv"]
+        assert (out_dir / "Variant A.csv").read_bytes() != (out_dir / "all.csv").read_bytes()
+
+    for variants in (["all", "Bogus"], ["Bogus", "all"], ["Variant A", "Bogus"]):
+        out_dir, messages, exitcode = run_variant_export(tmp_path, export, *variants, filename="${VARIANT}.csv")
+
+        assert exitcode > 0
+        assert "no variant named 'Bogus'" in messages
+        assert list(out_dir.iterdir()) == []
+
+
+def test_jobset_unknown_variant_fails(tmp_path):
+    """Seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/24373
+
+    A schematic and a board job each need a variant which their own file knows.
+    """
+    source_dir = Path(__file__).resolve().parent.parent.parent / "data" / "pcbnew" / "variant_test"
+    bom = ("sch_export_bom", {"output_filename": "a.csv", "variant_names": ["Variant A"]})
+    pos = ("pcb_export_pos", {"output_filename": "b.csv", "single_file": True, "variant": "Variant A"})
+    default = ("pcb_export_pos", {"output_filename": "c.csv", "single_file": True, "variant": ""})
+
+    out_dir = run_variant_jobset(source_dir, tmp_path / "known", [bom, pos, default])
+    assert sorted(f.name for f in out_dir.iterdir()) == ["a.csv", "b.csv", "c.csv"]
+
+    bogus_bom = ("sch_export_bom", {"output_filename": "a.csv", "variant_names": ["Bogus"]})
+    out_dir = run_variant_jobset(source_dir, tmp_path / "sch", [bogus_bom, pos],
+                                 error="The schematic has no variant named 'Bogus'.")
+    assert not out_dir.exists()
+
+    bogus_board_bom = ("pcb_export_bom", {"output_filename": "a-${VARIANT}.csv", "variant_names": ["all", "Bogus"]})
+    out_dir = run_variant_jobset(source_dir, tmp_path / "pcb_bom", [bogus_board_bom],
+                                 error="The board has no variant named 'Bogus'.")
+    assert not out_dir.exists()
+
+    bogus_pos = ("pcb_export_pos", {"output_filename": "b.csv", "single_file": True, "variant": "Bogus"})
+    out_dir = run_variant_jobset(source_dir, tmp_path / "pcb", [bom, bogus_pos],
+                                 error="The board has no variant named 'Bogus'.")
+    assert not out_dir.exists()
 
 
 def test_jobset_run_unknown_job_type(tmp_path):
