@@ -29,8 +29,6 @@
 #define wxUSE_BASE64 1
 #include <wx/base64.h>
 
-#include <fmt/format.h>
-
 #include <eda_item.h>
 #include <kiid.h>
 #include <richio.h>
@@ -154,6 +152,21 @@ void Prettify( std::string& aSource, FORMAT_MODE aMode )
                 return ( aChar == ' ' || aChar == '\t' || aChar == '\n' || aChar == '\r' );
             };
 
+    // Any other character is only copied
+    auto isSpecial =
+            [&]( const char aChar )
+            {
+                return aChar == quoteChar || aChar == '\\' || aChar == '#'
+                       || ( !inQuote && ( aChar == '(' || aChar == ')' || isWhitespace( aChar ) ) );
+            };
+
+    auto newLine =
+            [&]()
+            {
+                formatted.push_back( '\n' );
+                formatted.append( listDepth * indentSize, indentChar );
+            };
+
     auto nextNonWhitespace =
             [&]( std::string::iterator aIt )
             {
@@ -227,10 +240,10 @@ void Prettify( std::string& aSource, FORMAT_MODE aMode )
             continue;
         }
 
-        char next = nextNonWhitespace( cursor );
-
         if( isWhitespace( *cursor ) && !inQuote )
         {
+            char next = nextNonWhitespace( cursor );
+
             if( !hasInsertedSpace           // Only permit one space between chars
                 && listDepth > 0            // Do not permit spaces in outer list
                 && lastNonWhitespace != '(' // Remove extra space after start of list
@@ -250,8 +263,7 @@ void Prettify( std::string& aSource, FORMAT_MODE aMode )
                 }
                 else
                 {
-                    formatted += fmt::format( "\n{}",
-                                              std::string( listDepth * indentSize, indentChar ) );
+                    newLine();
                     column = listDepth * indentSize;
                     inMultiLineList = true;
                 }
@@ -287,8 +299,8 @@ void Prettify( std::string& aSource, FORMAT_MODE aMode )
                 }
                 else
                 {
-                    formatted += fmt::format( "\n{}(",
-                                              std::string( listDepth * indentSize, indentChar ) );
+                    newLine();
+                    formatted.push_back( '(' );
                     column = listDepth * indentSize + 1;
                 }
 
@@ -324,8 +336,8 @@ void Prettify( std::string& aSource, FORMAT_MODE aMode )
                 }
                 else if( lastNonWhitespace == ')' || inMultiLineList )
                 {
-                    formatted += fmt::format( "\n{})",
-                                              std::string( listDepth * indentSize, indentChar ) );
+                    newLine();
+                    formatted.push_back( ')' );
                     column = listDepth * indentSize + 1;
                     inMultiLineList = false;
                 }
@@ -354,8 +366,17 @@ void Prettify( std::string& aSource, FORMAT_MODE aMode )
                 if( *cursor != '\\' )
                     backslashCount = 0;
 
-                formatted.push_back( *cursor );
-                column++;
+                auto end = std::next( cursor );
+
+                while( end != aSource.end() && !isSpecial( *end ) )
+                {
+                    backslashCount = 0;
+                    ++end;
+                }
+
+                formatted.append( cursor, end );
+                column += end - cursor;
+                cursor = std::prev( end );
             }
 
             lastNonWhitespace = *cursor;
