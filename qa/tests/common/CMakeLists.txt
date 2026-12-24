@@ -123,6 +123,7 @@ set( QA_COMMON_SRCS
     test_base64.cpp
     test_target3001_arc.cpp
     test_target3001_fonts.cpp
+    test_prettify.cpp
     test_richio.cpp
     test_template_fieldnames.cpp
     test_text_attributes.cpp
