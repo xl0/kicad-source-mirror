@@ -380,10 +380,11 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     std::vector<BOARD_ITEM*> bulkRemovedItems;
     std::vector<BOARD_ITEM*> itemsChanged;
 
+    // Without a frame (headless API, QA) nothing refills: the zones hit are only marked as needing it
     if( m_isBoardEditor && !( aCommitFlags & ZONE_FILL_OP )
-                        && ( frame && frame->GetPcbNewSettings()->m_AutoRefillZones ) )
+                        && ( !frame || frame->GetPcbNewSettings()->m_AutoRefillZones ) )
     {
-        autofillZones = true;
+        autofillZones = frame != nullptr;
         staleZones = &staleZonesStorage;
 
         for( ZONE* zone : board->Zones() )
@@ -955,6 +956,18 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
             zoneFillerTool->DirtyZone( zone );
 
         m_toolMgr->PostAction( PCB_ACTIONS::zoneFillDirty );
+    }
+    else if( staleZones )
+    {
+        // The list also holds zones of the pre-edit copies, deleted by now (no undo without a frame):
+        // only the board's own zones are marked, found by address, never through the list
+        const std::unordered_set<ZONE*> stale( staleZones->begin(), staleZones->end() );
+
+        for( ZONE* zone : board->Zones() )
+        {
+            if( !zone->GetIsRuleArea() && stale.contains( zone ) )
+                zone->SetNeedRefill( true );
+        }
     }
 
     // Rehatching only refreshes cached view geometry (consumers regenerate it lazily), and
