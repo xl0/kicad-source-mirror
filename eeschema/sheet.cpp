@@ -204,7 +204,7 @@ bool SCH_EDIT_FRAME::CheckSheetForRecursion( SCH_SHEET* aSheet, SCH_SHEET_PATH* 
 }
 
 
-static wxString projectNameForInstances( SCHEMATIC& aSchematic )
+wxString ProjectNameForInstances( const SCHEMATIC& aSchematic )
 {
     wxString name = aSchematic.Project().GetProjectName();
 
@@ -580,7 +580,7 @@ bool ChangeSheetFile( SCHEMATIC& aSchematic, const SCH_SHEET_PATH& aParentPath, 
         aSheet->SetScreen( useScreen );
 
         SCH_SHEET_LIST sheetHierarchy( aSheet );
-        sheetHierarchy.AddNewSymbolInstances( currentSheet, projectNameForInstances( aSchematic ) );
+        sheetHierarchy.AddNewSymbolInstances( currentSheet, ProjectNameForInstances( aSchematic ) );
         sheetHierarchy.AddNewSheetInstances( currentSheet,
                                              fullHierarchy.GetLastVirtualPageNumber() );
     }
@@ -1137,7 +1137,7 @@ static bool loadSheetFromFile( SCHEMATIC& aSchematic, SCH_SHEET* aSheet,
     }
 
     // Attempt to create new symbol instances using the instance data loaded above.
-    loadedSheets.AddNewSymbolInstances( aParentPath, projectNameForInstances( aSchematic ), true );
+    loadedSheets.AddNewSymbolInstances( aParentPath, ProjectNameForInstances( aSchematic ), true );
 
     // Add new sheet instance data.
     loadedSheets.AddNewSheetInstances( aParentPath, schematicSheets.GetLastVirtualPageNumber() );

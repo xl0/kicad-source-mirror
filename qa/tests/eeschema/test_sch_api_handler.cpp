@@ -200,7 +200,7 @@ API_RESULT sendSchematicCommand( API_HANDLER_SCH& aHandler, const SCHEMATIC& aSc
     BOOST_REQUIRE( request.mutable_message()->PackFrom( command ) );
 
     API_RESULT result = aHandler.Handle( request );
-    BOOST_REQUIRE( result.has_value() );
+    BOOST_REQUIRE_MESSAGE( result.has_value(), result.error().error_message() );
     return result;
 }
 

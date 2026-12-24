@@ -607,6 +607,14 @@ HANDLER_RESULT<google::protobuf::Empty> API_HANDLER_SCH::handleSaveDocument( con
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
         e.set_error_message( error.IsEmpty() ? "failed to save schematic" : error.utf8_string() );
+
+        if( wxString file = SCH_SCREENS( schematic()->Root() ).FindFileWrittenTwice(); !file.IsEmpty() )
+        {
+            e.set_error_message( fmt::format( "two sheets with different contents would both be saved to '{}'; "
+                                              "nothing was saved",
+                                              file.ToStdString() ) );
+        }
+
         return tl::unexpected( e );
     }
 
@@ -1726,14 +1734,49 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 continue;
             }
 
+            // As ChangeSheetFile() resolves it
+            auto sheetFile =
+                    [&]( const SCH_SHEET_PATH& aParent )
+                    {
+                        wxFileName file( ExpandTextVars( sheet->GetFileName(), &schematic()->Project(), INTERNAL ) );
+                        file.Normalize( FN_NORMALIZE_FLAGS | wxPATH_NORM_ENV_VARS,
+                                        wxFileName( aParent.LastScreen()->GetFileName() ).GetPath() );
+                        return file;
+                    };
+
             if( aCreate && !sheet->GetScreen() && !sheet->GetFileName().IsEmpty() )
             {
                 wxString error;
                 bool     clearAnnotation = false;
 
-                if( !::ChangeSheetFile( *schematic(), targetPath, sheet, sheet->GetFileName(),
-                                        &clearAnnotation, nullptr, nullptr,
-                                        m_frame ? frame() : nullptr, toolManager(), &error ) )
+                // Every sheet of one file shares its screen, or one overwrites the other.  Those this commit
+                // adds are not in the hierarchy yet.
+                const wxFileName file = sheetFile( targetPath );
+                SCH_SCREEN*      staged = nullptr;
+
+                for( const auto& [stagedItem, changeType] : commit->StagedItems() )
+                {
+                    if( stagedItem->Type() != SCH_SHEET_T || ( changeType & CHT_TYPE ) != CHT_ADD )
+                        continue;
+
+                    SCH_SCREEN* screen = static_cast<SCH_SHEET*>( stagedItem )->GetScreen();
+
+                    if( screen && !screen->GetFileName().IsEmpty() && file.SameAs( screen->GetFileName() ) )
+                        staged = screen;
+                }
+
+                if( staged )
+                {
+                    sheet->SetScreen( staged );
+                    clearAnnotation = true;
+
+                    SCH_SHEET_LIST sheetHierarchy( sheet );
+                    sheetHierarchy.AddNewSymbolInstances( targetPath, ProjectNameForInstances( *schematic() ) );
+                    sheetHierarchy.AddNewSheetInstances( targetPath, hierarchy.GetLastVirtualPageNumber() );
+                }
+                // Without the frame: with it, this asks the person at the screen, and the client waits
+                else if( !::ChangeSheetFile( *schematic(), targetPath, sheet, sheet->GetFileName(), &clearAnnotation,
+                                             nullptr, nullptr, nullptr, toolManager(), &error ) )
                 {
                     status.set_code( ItemStatusCode::ISC_INVALID_DATA );
                     status.set_error_message( error.IsEmpty() ? "could not assign sheet file"
@@ -1768,6 +1811,18 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                     bool     undoable = true;
                     bool     clearAnnotation = false;
 
+                    // It can't be undone, and would take the person's own undo steps with it
+                    if( m_frame
+                        && !( existingSheet->HasSchematicFile()
+                              && sheetFile( existingPath ).SameAs( existingSheet->GetScreen()->GetFileName() ) ) )
+                    {
+                        status.set_code( ItemStatusCode::ISC_INVALID_DATA );
+                        status.set_error_message( "changing the file of an existing sheet is not supported while the "
+                                                  "schematic is open in the editor" );
+                        aItemHandler( status, anyItem );
+                        continue;
+                    }
+
                     if( !originalHierarchyBuilt )
                     {
                         originalHierarchy.BuildSheetList( &schematic()->Root(), true );
@@ -1775,8 +1830,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                     }
 
                     if( !::ChangeSheetFile( *schematic(), existingPath, existingSheet, newFilename,
-                                            &clearAnnotation, &undoable, nullptr,
-                                            m_frame ? frame() : nullptr, toolManager(), &error ) )
+                                            &clearAnnotation, &undoable, nullptr, nullptr, toolManager(), &error ) )
                     {
                         status.set_code( ItemStatusCode::ISC_INVALID_DATA );
                         status.set_error_message( error.IsEmpty() ? "could not change sheet file"

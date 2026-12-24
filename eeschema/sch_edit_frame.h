@@ -1331,5 +1331,8 @@ bool ChangeSheetFile( SCHEMATIC& aSchematic, const SCH_SHEET_PATH& aParentPath,
                       SCH_EDIT_FRAME* aFrame = nullptr, TOOL_MANAGER* aToolManager = nullptr,
                       wxString* aError = nullptr );
 
+/// @return the project's name for symbol instances; that of the root sheet's file where there is no project
+wxString ProjectNameForInstances( const SCHEMATIC& aSchematic );
+
 
 #endif  // SCH_EDIT_FRAME_H
