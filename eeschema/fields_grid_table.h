@@ -40,6 +40,15 @@ wxString BuildFootprintChooserSymbolNetlist( const std::vector<LIB_SYMBOL*>& aSy
 std::vector<SCH_FIELD> GetSheetFieldsForEditing( const SCH_SHEET& aSheet );
 
 
+/**
+ * Expand the text variables in a URL from one of the fields of a symbol, sheet or label.
+ *
+ * @param aFields are the fields as edited; they take precedence over those stored in their parent.  Not empty.
+ * @return the URL; unknown variables (and environment variables) are left as they are.
+ */
+wxString ResolveFieldUrl( const std::vector<SCH_FIELD>& aFields, const wxString& aUrl, const PROJECT& aProject );
+
+
 class FIELDS_GRID_TRICKS : public GRID_TRICKS
 {
 public:
