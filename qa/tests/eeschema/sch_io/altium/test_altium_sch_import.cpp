@@ -23,7 +23,9 @@
 
 #include <connection_graph.h>
 #include <erc/erc.h>
+#include <font/font.h>
 #include <lib_id.h>
+#include <lib_symbol.h>
 #include <netclass.h>
 #include <project.h>
 #include <project/net_settings.h>
@@ -756,6 +758,68 @@ BOOST_AUTO_TEST_CASE( Issue26132_RepeatedAltiumIdsGiveDistinctUuids )
 
     for( SCH_ITEM* item : appended.GetScreen()->Items().OfType( SCH_SYMBOL_T ) )
         BOOST_CHECK( !uuids.contains( item->m_Uuid ) );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26127
+// Every text takes its face, style and size from the font table. The size in points is the height of
+// the text cell in units of 10 mil.
+BOOST_AUTO_TEST_CASE( Issue26127_TextsTakeFontFromFontTable )
+{
+    SCH_IO_ALTIUM plugin;
+    plugin.SetReporter( &NULL_REPORTER::GetInstance() );
+
+    SCH_SHEET* rootSheet = plugin.LoadSchematicFile(
+            KI_TEST::GetEeschemaTestDataDir() + "/plugins/altium/issue26127/fonts.SchDoc", &m_schematic );
+    BOOST_REQUIRE( rootSheet );
+
+    std::map<wxString, const EDA_TEXT*> texts;
+
+    auto addText = [&]( SCH_ITEM* aItem )
+    {
+        if( const EDA_TEXT* text = dynamic_cast<const EDA_TEXT*>( aItem ) )
+            texts.emplace( text->GetText(), text );
+    };
+
+    for( SCH_ITEM* item : rootSheet->GetScreen()->Items() )
+    {
+        addText( item );
+        item->RunOnChildren( addText, RECURSE_MODE::NO_RECURSE );
+
+        if( item->Type() == SCH_SYMBOL_T )
+            static_cast<SCH_SYMBOL*>( item )->GetLibSymbolRef()->RunOnChildren( addText, RECURSE_MODE::NO_RECURSE );
+    }
+
+    auto check = [&]( const wxString& aText, const wxString& aFace, int aPoints, bool aBoldItalic )
+    {
+        BOOST_TEST_CONTEXT( aText )
+        {
+            BOOST_REQUIRE( texts.contains( aText ) );
+
+            const EDA_TEXT* text = texts[aText];
+            KIFONT::FONT*   font = text->GetFont();
+
+            BOOST_REQUIRE( font );
+            BOOST_CHECK_EQUAL( font->GetName(), aFace );
+            BOOST_CHECK_EQUAL( text->IsBold(), aBoldItalic );
+            BOOST_CHECK_EQUAL( text->IsItalic(), aBoldItalic );
+
+            // The box of a line of outline text is as high as the text cell
+            const VECTOR2I extents = font->StringBoundaryLimits( wxS( "x" ), text->GetTextSize(), 0, aBoldItalic,
+                                                                 aBoldItalic, KIFONT::METRICS::Default() );
+
+            BOOST_CHECK_CLOSE( schIUScale.IUToMils( extents.y ), aPoints * 10.0, 3.0 );
+        }
+    };
+
+    for( const char* text : { "frame 1", "PORT1", "sheet 1", "body 1", "R1" } )
+        check( text, wxS( "Times New Roman" ), 10, false );
+
+    for( const char* text : { "text 3", "NET3", "ENTRY3", "missing.kicad_sch", "body 3", "10k" } )
+        check( text, wxS( "Courier New" ), 16, true );
+
+    // Has no font id, so it takes the system font
+    check( wxS( "SYS2" ), wxS( "Arial" ), 12, false );
 }
 
 
