@@ -160,3 +160,42 @@ BOOST_FIXTURE_TEST_CASE( DiffPairThroughViaSpansFullStack, DIFF_PAIR_TUNING_WIDT
 
     BOOST_REQUIRE_EQUAL( viasChecked, 2 );
 }
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/14660
+// The router tool takes the track width from the start item until something is placed. A rejected click
+// does not count as placed. A fixed pair does, as fixing it can delete the start item.
+BOOST_FIXTURE_TEST_CASE( DiffPairHasPlacedAnythingOnceFixed, DIFF_PAIR_TUNING_WIDTH_FIXTURE )
+{
+    KI_TEST::LoadBoard( m_settingsManager, "issue23550/issue23550", m_board );
+    BOOST_REQUIRE( m_board );
+
+    PAD& startPad = static_cast<PAD&>( KI_TEST::RequireBoardItemWithTypeAndId(
+            *m_board, PCB_PAD_T, KIID( "ac8b01c9-e917-4508-be81-bb61731d5b93" ) ) );
+
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    PNS::ROUTER           router;
+    PNS_KICAD_IFACE_BASE  iface;
+
+    iface.SetBoard( m_board.get() );
+    router.SetInterface( &iface );
+    router.SyncWorld();
+    router.LoadSettings( &settings );
+    router.SetMode( PNS::PNS_MODE_ROUTE_DIFF_PAIR );
+    settings.SetMode( PNS::RM_MarkObstacles );
+    settings.SetAllowDRCViolations( true );
+
+    const VECTOR2I start = startPad.GetPosition();
+    const VECTOR2I end = start + VECTOR2I( pcbIUScale.mmToIU( 2 ), pcbIUScale.mmToIU( 2 ) );
+    PNS::ITEM*     startItem = router.GetWorld()->FindItemByParent( &startPad );
+
+    BOOST_REQUIRE( router.StartRouting( start, startItem, iface.GetPNSLayerFromBoardLayer( F_Cu ) ) );
+    BOOST_CHECK( !router.FixRoute( start, nullptr, false, false ) );
+    BOOST_CHECK( !router.Placer()->HasPlacedAnything() );
+
+    BOOST_REQUIRE( router.Move( end, nullptr ) );
+    router.FixRoute( end, nullptr, false, false );
+    BOOST_CHECK( router.Placer()->HasPlacedAnything() );
+
+    router.StopRouting();
+}
