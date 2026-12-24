@@ -3796,15 +3796,15 @@ int SCH_EDIT_TOOL::EditPageNumber( const TOOL_EVENT& aEvent )
         SCH_SHEET_PATH prevInstance = instance;
 
         // When change the page number in the screen, the previous screen owns the sheet.
-        if( prevInstance.size() )
+        if( prevInstance.size() > 1 )
         {
             prevInstance.pop_back();
             screen = prevInstance.LastScreen();
         }
         else
         {
-            // The root sheet and root screen are effectively the same thing.
-            screen = m_frame->GetScreen();
+            // Top-level sheets are on the screen of the virtual root.
+            screen = m_frame->Schematic().Root().GetScreen();
         }
 
         sheet = m_frame->GetCurrentSheet().Last();
