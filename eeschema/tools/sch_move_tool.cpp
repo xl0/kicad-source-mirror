@@ -265,6 +265,7 @@ void SCH_MOVE_TOOL::Reset( RESET_REASON aReason )
             // Clear cached data that references items from the previous sheet
             m_dragAdditions.clear();
             m_lineConnectionCache.clear();
+            m_dragBends.clear();
             m_newDragLines.clear();
             m_changedDragLines.clear();
             m_specialCaseLabels.clear();
@@ -461,6 +462,7 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
 
                 m_newDragLines.erase( bendLine );
                 m_newDragLines.erase( foundLine );
+                m_dragBends.erase( line );
 
                 delete bendLine;
                 delete foundLine;
@@ -506,6 +508,7 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
             // point to the unselected end
             SCH_LINE* a = new SCH_LINE( unselectedEnd, line->GetLayer() );
             a->MoveStart( VECTOR2I( xMove, yMove ) );
+            a->SetStroke( line->GetStroke() );
             a->SetFlags( IS_NEW );
             a->SetConnectivityDirty( true );
             a->SetLastResolvedState( line );
@@ -515,12 +518,14 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
 
             SCH_LINE* b = new SCH_LINE( a->GetStartPoint(), line->GetLayer() );
             b->MoveStart( VECTOR2I( splitDelta.x, splitDelta.y ) );
+            b->SetStroke( line->GetStroke() );
             b->SetFlags( IS_NEW | STARTPOINT );
             b->SetConnectivityDirty( true );
             b->SetLastResolvedState( line );
             cloneWireConnection( b, line, m_frame );
             m_frame->AddToScreen( b, m_frame->GetScreen() );
             m_newDragLines.insert( b );
+            m_dragBends[line] = { line, b, a };
 
             xBendCount += yMoveBit;
             yBendCount += xMoveBit;
@@ -1200,6 +1205,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
 
     m_dragAdditions.clear();
     m_lineConnectionCache.clear();
+    m_dragBends.clear();
     m_moveInProgress = false;
     m_breakPos.reset();
 
@@ -1372,6 +1378,7 @@ void SCH_MOVE_TOOL::restartMoveOperation( const TOOL_EVENT& aEvent, SCH_SELECTIO
     aCommit->Revert();
     m_changedDragLines.clear();
     m_lineConnectionCache.clear();
+    m_dragBends.clear();
 
     m_anchorPos = m_cursor - m_moveOffset;
     m_moveOffset = VECTOR2I( 0, 0 );
@@ -1745,6 +1752,9 @@ void SCH_MOVE_TOOL::performItemMove( SCH_SELECTION& aSelection, const VECTOR2I& 
 
     m_moveOffset += aDelta;
 
+    for( auto& [line, bend] : m_dragBends )
+        bend.Restore();
+
     // Split the move into X and Y moves so we can correctly drag orthogonal lines
     for( const VECTOR2I& splitDelta : splitMoves )
     {
@@ -1864,6 +1874,15 @@ void SCH_MOVE_TOOL::performItemMove( SCH_SELECTION& aSelection, const VECTOR2I& 
     }
 
     spreadMovingSheetPinGroups( aSelection );
+
+    for( auto& [line, bend] : m_dragBends )
+    {
+        bend.StraightenAtPin( m_frame->GetScreen() );
+
+        updateItem( bend.m_line, true );
+        updateItem( bend.m_bend, true );
+        updateItem( bend.m_rest, true );
+    }
 
     if( aSelection.HasReferencePoint() )
         aSelection.SetReferencePoint( aSelection.GetReferencePoint() + aDelta );
