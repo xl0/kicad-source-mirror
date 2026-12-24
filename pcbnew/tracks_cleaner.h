@@ -109,6 +109,12 @@ private:
      */
     bool testTrackEndpointIsNode( PCB_TRACK* aTrack, bool aTstStart, bool aTstEnd );
 
+    /**
+     * Take \a aItem off the board and stage its removal.  It stays a member of its group until the
+     * commit is pushed, as with any staged removal, so that undo can restore the membership.
+     */
+    void removeItem( BOARD_ITEM* aItem );
+
     void removeItems( std::set<BOARD_ITEM*>& aItems );
 
     const std::vector<BOARD_CONNECTED_ITEM*>& getConnectedItems( PCB_TRACK* aTrack );

@@ -33,6 +33,7 @@
 #include <board.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
+#include <cleanup_item.h>
 #include <drc/drc_engine.h>
 #include <footprint.h>
 #include <generators/pcb_via_stitch.h>
@@ -46,6 +47,7 @@
 #include <reporter.h>
 #include <settings/settings_manager.h>
 #include <tool/tool_manager.h>
+#include <tracks_cleaner.h>
 #include <zone.h>
 #include <zones.h>
 
@@ -1046,6 +1048,87 @@ BOOST_DATA_TEST_CASE_F( STITCH_UPDATE_FIXTURE, SharedCellKeepsLowestUuid,
 
     BOOST_CHECK_EQUAL( ids.count( low ), 1 );
     BOOST_CHECK_EQUAL( ids.count( high ), 0 );
+}
+
+
+// https://gitlab.com/kicad/code/kicad/-/issues/25681
+// Cleanup Tracks and Vias pushes its commit, then refills the zones, which regenerates the stitching.
+// The stitching must not touch the vias the cleaner removed, whether or not it still wants their cells.
+BOOST_DATA_TEST_CASE_F( STITCH_UPDATE_FIXTURE, RegenerateAfterTracksCleaner,
+                        boost::unit_test::data::make( { false, true } ), aCellsStillWanted )
+{
+    regenerate();
+
+    const std::set<VECTOR2I> allPositions = childViaPositions();
+    ZONE*                    pour = m_board->Zones().front();
+    const SHAPE_POLY_SET     fullOutline = *pour->Outline();
+
+    auto refill =
+            [&]( const LSET& aLayers, const SHAPE_POLY_SET& aOutline )
+            {
+                pour->SetLayerSet( aLayers );
+                *pour->Outline() = aOutline;
+                KI_TEST::FillZones( m_board.get() );
+                m_board->BuildConnectivity();
+            };
+
+    // Leave the vias of the right half on F_Cu copper only
+    addGndZone( LSET( { F_Cu } ), 0, pcbIUScale.mmToIU( 20 ) );
+    refill( LSET( { B_Cu } ), makeRectPoly( 0, 0, pcbIUScale.mmToIU( 11 ), pcbIUScale.mmToIU( 20 ) ) );
+
+    const std::deque<PCB_TRACK*> before = m_board->Tracks();
+    BOARD_COMMIT                 cleanup( m_dummyTool );
+    TRACKS_CLEANER               cleaner( m_board.get(), cleanup );
+
+    std::vector<std::shared_ptr<CLEANUP_ITEM>> items;
+
+    cleaner.CleanupBoard( false, &items, false, false, false, false, false, true );
+
+    std::vector<PCB_TRACK*> removed;
+
+    for( PCB_TRACK* via : before )
+    {
+        if( cleanup.GetStatus( via ) & CHT_REMOVE )
+            removed.push_back( via );
+    }
+
+    BOOST_REQUIRE( !removed.empty() );
+    BOOST_REQUIRE_LT( removed.size(), before.size() );
+
+    // Undo restores the membership recorded by the push
+    for( PCB_TRACK* via : removed )
+        BOOST_CHECK( via->GetParentGroup() == m_stitch );
+
+    cleanup.Push( wxT( "Board Cleanup" ) );
+
+    const std::set<KIID> survivors = childViaIds();
+
+    BOOST_CHECK_EQUAL( survivors.size(), before.size() - removed.size() );
+
+    if( aCellsStillWanted )
+        refill( LSET( { B_Cu } ), fullOutline );
+
+    BOARD_COMMIT regen( m_dummyTool );
+
+    m_stitch->EditStart( nullptr, m_board.get(), &regen );
+    m_stitch->Update( nullptr, m_board.get(), &regen );
+    m_stitch->EditFinish( nullptr, m_board.get(), &regen );
+
+    for( PCB_TRACK* via : removed )
+        BOOST_CHECK_EQUAL( regen.GetStatus( via ), 0 );
+
+    regen.Push( wxT( "Fill Zone(s)" ), SKIP_CONNECTIVITY | ZONE_FILL_OP );
+
+    if( aCellsStillWanted )
+        BOOST_CHECK( childViaPositions() == allPositions );
+    else
+        BOOST_CHECK( childViaIds() == survivors );
+
+    BOOST_CHECK_EQUAL( m_stitch->GetItems().size(), m_board->Tracks().size() );
+
+    // Without a frame there is no undo list to own them
+    for( PCB_TRACK* via : removed )
+        delete via;
 }
 
 
