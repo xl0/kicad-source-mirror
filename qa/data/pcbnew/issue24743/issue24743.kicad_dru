@@ -1,0 +1,8 @@
+(version 1)
+
+(rule "BGA track/via neckdown"
+	(constraint clearance (min 0.075mm))
+	(constraint track_width (min 0.099mm) (opt 0.099mm))
+	(constraint diff_pair_gap (min 0.1mm) (opt 0.1mm))
+	(condition "A.intersectsCourtyard('U1') && B.intersectsCourtyard('U1')")
+)
