@@ -65,4 +65,52 @@ BOOST_AUTO_TEST_CASE( RotatedFootprintText )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26229
+BOOST_AUTO_TEST_CASE( FlippedFootprintText )
+{
+    std::string path = KI_TEST::GetPcbnewTestDataDir() + "plugins/pcad/issue26229.pcb";
+
+    std::unique_ptr<BOARD> board( PCB_IO_MGR::Load( PCB_IO_MGR::PCAD, path, {}, nullptr, nullptr ) );
+    BOOST_REQUIRE( board );
+    BOOST_REQUIRE_EQUAL( board->Footprints().size(), 1 );
+
+    FOOTPRINT* fp = board->Footprints().front();
+    BOOST_REQUIRE( fp->IsFlipped() );
+    BOOST_REQUIRE_EQUAL( fp->Pads().size(), 2 );
+
+    PCB_TEXT* pin1 = nullptr;
+    PCB_TEXT* bot1 = nullptr;
+
+    for( BOARD_ITEM* item : board->Drawings() )
+    {
+        if( item->Type() != PCB_TEXT_T )
+            continue;
+
+        PCB_TEXT* text = static_cast<PCB_TEXT*>( item );
+
+        if( text->GetText() == wxT( "PIN1" ) )
+            pin1 = text;
+        else if( text->GetText() == wxT( "BOT1" ) )
+            bot1 = text;
+    }
+
+    BOOST_REQUIRE( pin1 );
+    BOOST_REQUIRE( bot1 );
+
+    VECTOR2I center = ( fp->Pads()[0]->GetPosition() + fp->Pads()[1]->GetPosition() ) / 2;
+
+    // A top side pattern text moves to the bottom and becomes mirrored
+    BOOST_CHECK_EQUAL( pin1->GetLayer(), B_SilkS );
+    BOOST_CHECK( pin1->IsMirrored() );
+    BOOST_CHECK_EQUAL( pin1->GetPosition() - center, VECTOR2I( 2 * pcbIUScale.IU_PER_MM, 0 ) );
+    BOOST_CHECK_EQUAL( pin1->GetTextAngle().Normalized().AsDegrees(), 240.0 );
+
+    // A bottom side pattern text, already mirrored, moves to the top and becomes readable there
+    BOOST_CHECK_EQUAL( bot1->GetLayer(), F_SilkS );
+    BOOST_CHECK( !bot1->IsMirrored() );
+    BOOST_CHECK_EQUAL( bot1->GetPosition() - center, VECTOR2I( -2 * pcbIUScale.IU_PER_MM, 0 ) );
+    BOOST_CHECK_EQUAL( bot1->GetTextAngle().Normalized().AsDegrees(), 300.0 );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
