@@ -47,7 +47,7 @@ JOB_EXPORT_SCH_PLOT::JOB_EXPORT_SCH_PLOT( bool aOutputIsDirectory ) :
         m_drawingSheet(),
         m_plotAll( true ),
         m_plotDrawingSheet( true ),
-        m_show_hop_over( false ),
+        m_show_hop_over( true ),
         m_blackAndWhite( false ),
         m_pageSizeSelect( JOB_PAGE_SIZE::PAGE_SIZE_AUTO ),
         m_useBackgroundColor( true ),
@@ -110,6 +110,7 @@ JOB_EXPORT_SCH_PLOT::JOB_EXPORT_SCH_PLOT( bool aOutputIsDirectory ) :
 void JOB_EXPORT_SCH_PLOT::FromJson( const nlohmann::json& aJson )
 {
     JOB::FromJson( aJson );
+    m_show_hop_over = true; // Not editable in a jobset and stored as false by older versions: the project decides
 
     if( aJson.contains( "variant_name" ) )
         m_varOverrides[wxString( "VARIANT" )] = aJson.at( "variant_name" ).get<wxString>();

@@ -130,3 +130,35 @@ def test_jobset_run_unknown_job_type(tmp_path):
     # negative returncode), and the unknown job reported by name.
     assert exitcode > 0
     assert "Unsupported job type 'special_from_the_future'" in stdout
+
+
+@pytest.mark.parametrize("hop_over_size, hops", [(0, 0), (2, 1)])
+def test_jobset_plot_uses_project_hop_over(tmp_path, hop_over_size, hops):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25861
+
+    A schematic plot in a jobset draws hop-overs as set in the project, also when the jobset was
+    saved by a version that stored "show_hop_over": false without offering a choice.
+    """
+    project = {"meta": {"version": 3}, "schematic": {"drawing": {"hop_over_size_choice": hop_over_size}}}
+    jobset = {
+        "jobs": [{"id": "0b0f4a5c-3a56-4b2c-8f7e-25861a000001", "type": "sch_export_plot_svg", "description": "",
+                  "settings": {"format": "svg", "plot_drawing_sheet": False, "show_hop_over": False}}],
+        "meta": {"version": 1},
+        "outputs": [{"id": "0b0f4a5c-3a56-4b2c-8f7e-25861a000002", "type": "folder",
+                     "description": "", "settings": {"output_path": "out/"}}],
+    }
+    (tmp_path / "hop.kicad_pro").write_text(json.dumps(project), encoding="utf-8")
+    (tmp_path / "hop.kicad_jobset").write_text(json.dumps(jobset), encoding="utf-8")
+    (tmp_path / "hop.kicad_sch").write_text("""(kicad_sch (version 20250114) (generator "eeschema")
+        (uuid "3f0c2b5e-6a53-4c0f-9d0e-25861a000001") (paper "A4") (lib_symbols)
+        (wire (pts (xy 50.8 50.8) (xy 76.2 50.8)) (uuid "3f0c2b5e-6a53-4c0f-9d0e-25861a000002"))
+        (wire (pts (xy 63.5 38.1) (xy 63.5 63.5)) (uuid "3f0c2b5e-6a53-4c0f-9d0e-25861a000003")))""",
+        encoding="utf-8")
+
+    command = [utils.kicad_cli(), "jobset", "run", "--file", "hop.kicad_jobset", "hop.kicad_pro"]
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=tmp_path)
+
+    assert exitcode == 0, stdout + stderr
+
+    svg = (tmp_path / "out" / "hop.svg").read_text(encoding="utf-8")
+    assert len(re.findall(r"<path d=\"M\S+ \S+ A", svg)) == hops
