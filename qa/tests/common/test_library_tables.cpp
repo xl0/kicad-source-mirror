@@ -32,6 +32,8 @@
 #include <vector>
 
 #include <wx/ffile.h>
+#include <wx/frame.h>
+#include <wx/menu.h>
 
 #include <mock_pgm_base.h>
 #include <richio.h>
@@ -44,6 +46,8 @@
 #include <pegtl/contrib/analyze.hpp>
 
 #include <env_vars.h>
+#include <lib_table_grid_data_model.h>
+#include <lib_table_grid_tricks.h>
 #include <pgm_base.h>
 #include <settings/common_settings.h>
 #include <libraries/library_manager.h>
@@ -53,6 +57,7 @@
 #include <scoped_set_reset.h>
 #include <settings/kicad_settings.h>
 #include <startwizard/startwizard_provider_libraries.h>
+#include <widgets/wx_grid.h>
 
 
 BOOST_AUTO_TEST_SUITE( LibraryTables )
@@ -1115,6 +1120,162 @@ BOOST_AUTO_TEST_CASE( QuotedTextRoundTripsEscapes )
 
     if( reparsed.has_value() && !reparsed->rows.empty() )
         BOOST_CHECK_EQUAL( reparsed->rows[0].description, row.Description() );
+}
+
+
+namespace
+{
+/// Chooses an item of the grid's context menu instead of showing the menu.
+class MENU_TEST_GRID : public WX_GRID
+{
+public:
+    using WX_GRID::WX_GRID;
+
+    wxString m_choice;
+    int      m_chosenId = wxID_NONE;
+    int      m_popupCount = 0;
+
+protected:
+    bool DoPopupMenu( wxMenu* aMenu, int, int ) override
+    {
+        m_popupCount++;
+        m_chosenId = aMenu->FindItem( m_choice );
+        return true;
+    }
+};
+
+
+class MENU_TEST_GRID_DATA_MODEL : public LIB_TABLE_GRID_DATA_MODEL
+{
+public:
+    using LIB_TABLE_GRID_DATA_MODEL::LIB_TABLE_GRID_DATA_MODEL;
+
+protected:
+    wxString getFileTypes( WX_GRID*, int ) override { return wxEmptyString; }
+};
+
+
+class MENU_TEST_GRID_TRICKS : public LIB_TABLE_GRID_TRICKS
+{
+public:
+    using LIB_TABLE_GRID_TRICKS::LIB_TABLE_GRID_TRICKS;
+
+protected:
+    void     optionsEditor( int ) override {}
+    void     openTable( const LIBRARY_TABLE_ROW& ) override {}
+    bool     supportsVisibilityColumn() override { return true; }
+    wxString getTablePreamble() override { return wxS( "(sym_lib_table" ); }
+};
+} // namespace
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24137
+ *
+ * The context menu of a library table changes the Enable and Show flags of all selected rows.
+ * For read-only tables, such as those installed with KiCad, the menu was never shown.
+ */
+BOOST_AUTO_TEST_CASE( ContextMenuSetsFlagsOfSelectedRows )
+{
+    if( !KI_TEST::CanDoDisplayTests() )
+    {
+        BOOST_TEST_MESSAGE( "Skipping test - no display available" );
+        return;
+    }
+
+    KI_TEST::SCOPED_TEMP_DIR tempDir( "kicad_test_table_menu" );
+    wxFileName               fn = tempDir.CreateChildFileStr( "sym-lib-table" );
+
+    {
+        wxFFile file( fn.GetFullPath(), wxS( "w" ) );
+        file.Write( wxS( "(sym_lib_table (version 7)" ) );
+
+        for( const wxString& name : { wxS( "a" ), wxS( "b" ), wxS( "c" ), wxS( "d" ) } )
+        {
+            file.Write( wxString::Format( wxS( "(lib (name \"%s\")(type \"KiCad\")(uri \"%s.kicad_sym\")"
+                                               "(options \"\")(descr \"\"))" ),
+                                          name, name ) );
+        }
+
+        file.Write( wxS( ")" ) );
+    }
+
+    for( bool readOnly : { false, true } )
+    {
+        BOOST_TEST_CONTEXT( ( readOnly ? "read-only" : "writable" ) << " table" )
+        {
+            if( readOnly )
+                fn.SetPermissions( wxS_IRUSR );
+
+            LIBRARY_TABLE table( fn, LIBRARY_TABLE_SCOPE::GLOBAL );
+            BOOST_REQUIRE( table.IsOk() );
+            BOOST_REQUIRE_EQUAL( table.Rows().size(), 4 );
+
+            // root may write to any file
+            if( readOnly && !table.IsReadOnly() )
+            {
+                BOOST_TEST_MESSAGE( "Skipping read-only table; the file remains writable" );
+                break;
+            }
+
+            wxFrame*        frame = new wxFrame( nullptr, wxID_ANY, wxS( "test" ) );
+            MENU_TEST_GRID* grid = new MENU_TEST_GRID( frame, wxID_ANY );
+            wxString        mruDir;
+
+            grid->CreateGrid( 0, COL_COUNT );
+            grid->SetSelectionMode( wxGrid::wxGridSelectRows );
+
+            LIB_TABLE_GRID_DATA_MODEL* model = new MENU_TEST_GRID_DATA_MODEL( nullptr, grid, table, nullptr, {},
+                                                                              &mruDir, wxEmptyString );
+            grid->SetTable( model, true );
+
+            {
+                MENU_TEST_GRID_TRICKS tricks( grid );
+                int                   popups = 0;
+
+                grid->SelectBlock( 1, 0, 2, COL_COUNT - 1 );
+
+                auto check =
+                        [&]( const wxString& aItem, bool aEnabled, bool aVisible )
+                        {
+                            BOOST_TEST_CONTEXT( aItem )
+                            {
+                                wxMenu      menu;
+                                wxGridEvent evt;
+
+                                grid->m_choice = aItem;
+                                tricks.showPopupMenu( menu, evt );
+
+                                BOOST_CHECK_EQUAL( grid->m_popupCount, ++popups );
+                                BOOST_REQUIRE_NE( grid->m_chosenId, wxID_NONE );
+                                BOOST_REQUIRE_NE( grid->m_chosenId, wxNOT_FOUND );
+
+                                wxCommandEvent cmd( wxEVT_MENU, grid->m_chosenId );
+                                tricks.doPopupSelection( cmd );
+
+                                for( int row = 0; row < 4; ++row )
+                                {
+                                    bool selected = row == 1 || row == 2;
+
+                                    BOOST_CHECK_EQUAL( model->GetValueAsBool( row, COL_ENABLED ),
+                                                       !selected || aEnabled );
+                                    BOOST_CHECK_EQUAL( model->GetValueAsBool( row, COL_VISIBLE ),
+                                                       !selected || aVisible );
+                                }
+                            }
+                        };
+
+                check( _( "Unset Visible Flag" ), true, false );
+                check( _( "Deactivate Selected" ), false, false );
+                check( _( "Set Visible Flag" ), false, true );
+                check( _( "Activate Selected" ), true, true );
+            }
+
+            frame->Destroy();
+        }
+    }
+
+    fn.SetPermissions( wxS_IRUSR | wxS_IWUSR );
 }
 
 
