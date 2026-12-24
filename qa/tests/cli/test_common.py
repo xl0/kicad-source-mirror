@@ -107,6 +107,110 @@ def test_jobset_drc_uses_selected_variant(tmp_path):
     assert any("bill of materials" in d for d in descriptions)
 
 
+def run_variant_jobset(source_dir, work_dir, jobs):
+    """Run (type, settings) jobs on a copy of the project, which gets a text variable VARIANT=mine.
+
+    Returns the output directory.
+    """
+    shutil.copytree(source_dir, work_dir)
+
+    project_file = next(work_dir.glob("*.kicad_pro"))
+    project = json.loads(project_file.read_text(encoding="utf-8"))
+    project["text_variables"] = {"VARIANT": "mine"}
+    project_file.write_text(json.dumps(project), encoding="utf-8")
+
+    jobset = {
+        "jobs": [{"id": f"5261b358-63a1-4bc8-a8b2-6ec2ba79ea{i:02d}", "type": job_type,
+                  "description": "", "settings": settings}
+                 for i, (job_type, settings) in enumerate(jobs)],
+        "meta": {"version": 1},
+        "outputs": [{"id": "d9bbe1ae-e64d-4b3c-9bcd-e5b57a5a3b31", "type": "folder",
+                     "description": "", "settings": {"output_path": "out/"}}],
+    }
+    (work_dir / "variants.kicad_jobset").write_text(json.dumps(jobset), encoding="utf-8")
+
+    command = [utils.kicad_cli(), "jobset", "run", "--file", "variants.kicad_jobset", project_file.name]
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
+
+    assert exitcode == 0, stdout + stderr
+    return work_dir / "out"
+
+
+def test_jobset_variant_does_not_leak_into_next_job(tmp_path):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24373
+
+    ${VARIANT} in an output path is the variant of that job. The jobs that follow must not
+    get it through the project text variables.
+    """
+    source_dir = Path(__file__).resolve().parent.parent.parent / "data" / "cli" / "variants"
+    plot = "sch_export_plot_pdf"
+    netlist = "sch_export_netlist"
+    jobs = [
+        (plot, {"output_filename": "a-${VARIANT}.pdf", "variant_name": "Variant2"}),
+        (plot, {"output_filename": "b-${VARIANT}.pdf", "variant_name": ""}),
+        (plot, {"output_filename": "c-${VARIANT}.pdf"}),    # from before variants
+        (netlist, {"output_filename": "d-${VARIANT}.net", "variant_names": ["Variant2"]}),
+        (netlist, {"output_filename": "e-${VARIANT}.net", "variant_names": []}),
+    ]
+    out_dir = run_variant_jobset(source_dir, tmp_path / "variants", jobs)
+
+    assert sorted(f.name for f in out_dir.iterdir()) == [
+        "a-Variant2.pdf", "b-.pdf", "c-mine.pdf", "d-Variant2.net", "e-mine.net"]
+
+
+@pytest.mark.parametrize("variant_job", [
+    ("sch_export_plot_pdf", {"output_filename": "variant.pdf", "variant_name": "Variant2"}),
+    ("sch_export_netlist", {"output_filename": "variant.net", "variant_names": ["Variant2"]}),
+    ("sch_export_bom", {"output_filename": "variant.csv", "variant_names": ["Variant2"]}),
+], ids=["plot", "netlist", "bom"])
+def test_jobset_default_netlist_after_variant_job(tmp_path, variant_job):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24373
+
+    All jobs share one schematic. A netlist of the default variant must have the default values,
+    whatever variant the job before it selected.
+    """
+    source_dir = Path(__file__).resolve().parent.parent.parent / "data" / "cli" / "variants"
+    netlist = "sch_export_netlist"
+    jobs = [
+        (netlist, {"output_filename": "v2.cir", "format": "spice", "variant_names": ["Variant2"]}),
+        variant_job,
+        (netlist, {"output_filename": "default.cir", "format": "spice", "variant_names": []}),
+        variant_job,
+        (netlist, {"output_filename": "default.xml", "format": "xml", "variant_names": []}),
+    ]
+    out_dir = run_variant_jobset(source_dir, tmp_path / "variants", jobs)
+
+    def spice_value(name):
+        return re.search(r"^R1 .* (\S+)\s*$", (out_dir / name).read_text(encoding="utf-8"), re.M).group(1)
+
+    xml = (out_dir / "default.xml").read_text(encoding="utf-8")
+    xml_value = re.search(r'<comp ref="R1">\s*<value>(.*?)</value>', xml).group(1)
+
+    assert spice_value("v2.cir").lower() == "10k_v2"
+    assert (spice_value("default.cir").lower(), xml_value.lower()) == ("10k", "10k")
+
+
+def test_jobset_board_variant_does_not_leak_into_next_job(tmp_path):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24373
+
+    A board job for the default variant must not overwrite the output of the variant job before it,
+    and schematic jobs must not take the variant of a board job.
+    """
+    source_dir = Path(__file__).resolve().parent.parent.parent / "data" / "pcbnew" / "variant_test"
+
+    board_plot = {"output_filename": "a-${VARIANT}.pdf", "layers": ["F.Fab", "Edge.Cuts"]}
+    jobs = [
+        ("pcb_export_pdf", {**board_plot, "variant": "Variant A"}),
+        ("pcb_export_pdf", {**board_plot, "variant": ""}),
+        ("sch_export_plot_pdf", {"output_filename": "b-${VARIANT}.pdf"}),
+        ("sch_export_netlist", {"output_filename": "c-${VARIANT}.net", "variant_names": []}),
+    ]
+    out_dir = run_variant_jobset(source_dir, tmp_path / "variant_test", jobs)
+
+    assert sorted(f.name for f in out_dir.iterdir()) == [
+        "a-Variant A.pdf", "a-mine.pdf", "b-mine.pdf", "c-mine.net"]
+
+
 def test_jobset_run_unknown_job_type(tmp_path):
     """A jobset saved by a newer KiCad can contain job types this version does not know.
 
