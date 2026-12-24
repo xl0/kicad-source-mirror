@@ -110,4 +110,18 @@ BOOST_AUTO_TEST_CASE( InferPassiveValues )
 }
 
 
+/**
+ * A number typed as a parameter is kept as typed if it differs from its evaluated result only by the
+ * rounding of the latter.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22335
+ */
+BOOST_AUTO_TEST_CASE( EqualIgnoresEvaluatorRounding )
+{
+    BOOST_CHECK( SIM_VALUE::Equal( 123456.789, "1.23456789012e5" ) );
+    BOOST_CHECK( SIM_VALUE::Equal( 0.0, "1e-18" ) );
+    BOOST_CHECK( !SIM_VALUE::Equal( 123456.789, "1.234567e5" ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
