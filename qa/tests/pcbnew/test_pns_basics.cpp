@@ -763,6 +763,39 @@ BOOST_FIXTURE_TEST_CASE( PNSSegmentSplitPreservesLockedState, PNS_TEST_FIXTURE )
 
 
 /**
+ * A track routed over one of another width was taken for redundant and dropped.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/10966
+ */
+BOOST_AUTO_TEST_CASE( PNSTrackOfOtherWidthIsNotRedundant )
+{
+    PNS::NODE       world;
+    PNS::NET_HANDLE net = (PNS::NET_HANDLE) 1;
+
+    auto add =
+            [&]( const auto& aTrack, int aWidth )
+            {
+                auto track = PNS::Clone( aTrack );
+                track->SetWidth( aWidth );
+                track->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+                return world.Add( std::move( track ) );
+            };
+
+    PNS::SEGMENT segment( SEG( VECTOR2I( 0, 0 ), VECTOR2I( 1000000, 0 ) ), net );
+
+    BOOST_CHECK( add( segment, 200000 ) );
+    BOOST_CHECK( !add( segment, 200000 ) );
+    BOOST_CHECK( add( segment, 400000 ) );
+
+    PNS::ARC arc( SHAPE_ARC( VECTOR2I( 0, 0 ), VECTOR2I( 1000000, 400000 ), VECTOR2I( 2000000, 0 ), 0 ), net );
+
+    BOOST_CHECK( add( arc, 200000 ) );
+    BOOST_CHECK( !add( arc, 200000 ) );
+    BOOST_CHECK( add( arc, 400000 ) );
+}
+
+
+/**
  * Test that inheritTrackWidth selects the correct track based on cursor proximity.
  *
  * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/19123
