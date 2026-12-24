@@ -312,8 +312,8 @@ void RATSNEST_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
             if( !sourceNode || sourceNode->Dirty() || !targetNode || targetNode->Dirty() )
                 continue;
 
-            const VECTOR2I source( sourceNode->Pos() );
-            const VECTOR2I target( targetNode->Pos() );
+            const VECTOR2I source( sourceNode->LinePos() );
+            const VECTOR2I target( targetNode->LinePos() );
 
             if( cull && !LineInViewport( source, target, viewport, curved_ratsnest ) )
                 continue;

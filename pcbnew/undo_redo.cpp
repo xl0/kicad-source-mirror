@@ -249,9 +249,16 @@ bool PCB_BASE_EDIT_FRAME::ReadyForUndo()
 }
 
 
-bool PCB_BASE_EDIT_FRAME::ReadyToEdit( const std::vector<EDA_ITEM*>& aItems )
+bool PCB_BASE_EDIT_FRAME::ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped )
 {
-    return !apiHandler() || apiHandler()->ReadyToEdit( aItems );
+    return !apiHandler() || apiHandler()->ReadyToEdit( aItems, aDropped );
+}
+
+
+void PCB_BASE_EDIT_FRAME::DropApiCommits( const std::string& aReason )
+{
+    if( apiHandler() )
+        apiHandler()->DropCommits( aReason );
 }
 
 

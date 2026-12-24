@@ -265,7 +265,18 @@ COMMIT& BOARD_COMMIT::Stage( EDA_ITEM* aItem, CHANGE_TYPE aChangeType, BASE_SCRE
         return *this;
     }
 
-    return COMMIT::Stage( aItem, aChangeType );
+    // Removed as it was before the commit, which is what a drop and an undo have to bring back. A tuning pattern
+    // removes neighbors that a client has changed, too
+    if( m_onNewEntry && ( aChangeType & CHT_TYPE ) == CHT_REMOVE && aItem->IsBOARD_ITEM() )
+        RestoreItem( static_cast<BOARD_ITEM*>( aItem ) );
+
+    COMMIT::Stage( aItem, aChangeType );
+
+    // Each time, not only for the first change of an item
+    if( EDA_ITEM* item = undoLevelItem( aItem ); m_onNewEntry && m_changedItems.contains( { item, nullptr } ) )
+        m_unshown.insert( item );
+
+    return *this;
 }
 
 
@@ -404,7 +415,66 @@ void BOARD_COMMIT::RestoreItem( BOARD_ITEM* aItem )
         member->SetParentGroup( group );
 
     Unmodify( aItem, nullptr );
+    m_unshown.insert( aItem );
     renewSelection( m_toolMgr, selected );
+}
+
+
+void BOARD_COMMIT::ShowChanges()
+{
+    PCB_BASE_FRAME* frame = dynamic_cast<PCB_BASE_FRAME*>( m_toolMgr->GetToolHolder() );
+
+    if( m_unshown.empty() || !frame )
+        return;
+
+    KIGFX::PCB_VIEW*     view = frame->GetCanvas()->GetView();
+    BOARD*               board = GetBoard();
+    std::set<EDA_GROUP*> groups;
+
+    // What was put back is drawn already, but the canvas has not been asked for it
+    std::erase_if( m_unshown,
+                   [this]( EDA_ITEM* aItem )
+                   {
+                       return !m_changedItems.contains( { aItem, nullptr } );
+                   } );
+
+    board->IncrementTimeStamp();   // clear caches
+
+    for( EDA_ITEM* changed : m_unshown )
+    {
+        BOARD_ITEM* item = static_cast<BOARD_ITEM*>( changed );
+
+        if( !isNoGeometryItem( item ) )
+            view->Update( item );
+
+        board->GetConnectivity()->MoveRatsnestLines( item );
+
+        for( EDA_GROUP* group = item->GetParentGroup(); group; group = group->AsEdaItem()->GetParentGroup() )
+            groups.insert( group );
+    }
+
+    // Their frames only, not all of their members
+    for( EDA_GROUP* group : groups )
+        view->KIGFX::VIEW::Update( group->AsEdaItem() );
+
+    if( PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
+    {
+        PCB_SELECTION& selection = selTool->GetSelection();
+
+        if( std::ranges::any_of( selection,
+                                 [this]( EDA_ITEM* aItem )
+                                 {
+                                     return m_unshown.contains( undoLevelItem( aItem ) );
+                                 } ) )
+        {
+            view->Update( &selection );
+            m_toolMgr->ProcessEvent( EVENTS::SelectedItemsModified );
+        }
+    }
+
+    m_unshown.clear();
+    frame->GetCanvas()->RedrawRatsnest();
+    frame->GetCanvas()->RequestRefresh();
 }
 
 
@@ -1277,8 +1347,44 @@ bool BOARD_COMMIT::HandOver( const wxString& aDescription, const std::vector<con
         }
     }
 
-    for( BOARD_ITEM* generator : generators )
+    auto wouldNest =
+            []( EDA_ITEM* aMember, PCB_GROUP* aGroup )
+            {
+                EDA_GROUP* inner = dynamic_cast<EDA_GROUP*>( aMember );
+
+                return inner && inner->ContainsItem( aGroup );
+            };
+
+    // A group that stays as it was still lists the members that the commit has put into another one
+    auto dropStrayMembers =
+            [&]( PCB_GROUP* aGroup )
+            {
+                std::erase_if( aGroup->GetItems(),
+                               [&]( EDA_ITEM* aMember )
+                               {
+                                   if( !aMember->GetParentGroup() && !wouldNest( aMember, aGroup ) )
+                                       aMember->SetParentGroup( aGroup );
+
+                                   return aMember->GetParentGroup() != aGroup;
+                               } );
+            };
+
+    for( BOARD_ITEM* item : generators )
+    {
+        PCB_GROUP* generator = static_cast<PCB_GROUP*>( item );
+
         RestoreItem( generator );
+
+        if( std::ranges::any_of( generator->GetItems(),
+                                 [&]( EDA_ITEM* aMember )
+                                 {
+                                     return aMember->GetParentGroup() != generator;
+                                 } ) )
+        {
+            Modify( generator );
+            dropStrayMembers( generator );
+        }
+    }
 
     auto onlyStaged =
             []( const COMMIT_LINE& aEntry )
@@ -1314,6 +1420,20 @@ bool BOARD_COMMIT::HandOver( const wxString& aDescription, const std::vector<con
         }
     }
 
+    // A group that was to be deleted stays, changed if it has lost members
+    for( COMMIT_LINE& entry : m_entries )
+    {
+        PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( entry.m_item );
+
+        if( !group || !onlyStaged( entry ) || ( entry.m_type & CHT_TYPE ) != CHT_REMOVE )
+            continue;
+
+        dropStrayMembers( group );
+
+        if( group->GetItems() != static_cast<PCB_GROUP*>( entry.m_copy )->GetItems() )
+            entry.m_type = CHT_MODIFY;
+    }
+
     std::erase_if( m_entries,
                    [&]( const COMMIT_LINE& aEntry )
                    {
@@ -1336,52 +1456,67 @@ bool BOARD_COMMIT::HandOver( const wxString& aDescription, const std::vector<con
                        return true;
                    } );
 
-    // It goes back, and a group that is as before then was not changed
+    // It goes back
+    std::set<EDA_ITEM*> given;
+
+    for( const COMMIT_LINE& entry : m_entries )
+    {
+        PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( entry.m_item );
+        PCB_GROUP* image = dynamic_cast<PCB_GROUP*>( entry.m_copy );
+
+        if( !group || !image || ( entry.m_type & CHT_TYPE ) != CHT_MODIFY )
+            continue;
+
+        for( EDA_ITEM* member : image->GetItems() )
+        {
+            if( taken.contains( member ) && !member->GetParentGroup() && !wouldNest( member, group ) )
+            {
+                group->AddItem( member );
+                given.insert( group );
+            }
+        }
+    }
+
+    // The image of a group that was to be deleted was made when it was out of its own group already
+    for( const COMMIT_LINE& entry : m_entries )
+    {
+        if( entry.m_copy && taken.contains( entry.m_item ) && !entry.m_copy->GetParentGroup() )
+            entry.m_copy->SetParentGroup( entry.m_item->GetParentGroup() );
+    }
+
+    // What has its entry only for having gone and come back, or for having got such a member back, was not changed
     std::erase_if( m_entries,
                    [&]( const COMMIT_LINE& aEntry )
                    {
-                       PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( aEntry.m_item );
-                       PCB_GROUP* image = dynamic_cast<PCB_GROUP*>( aEntry.m_copy );
-                       bool       given = false;
-
-                       if( !group || !image || ( aEntry.m_type & CHT_TYPE ) != CHT_MODIFY )
-                           return false;
-
-                       for( EDA_ITEM* member : image->GetItems() )
+                       if( !aEntry.m_copy || !( taken.contains( aEntry.m_item ) || given.contains( aEntry.m_item ) )
+                           || aEntry.m_copy->GetParentGroup() != aEntry.m_item->GetParentGroup() )
                        {
-                           if( taken.contains( member ) && !member->GetParentGroup() )
+                           return false;
+                       }
+
+                       if( aEntry.m_item->Type() == PCB_GROUP_T )
+                       {
+                           PCB_GROUP* group = static_cast<PCB_GROUP*>( aEntry.m_item );
+                           PCB_GROUP* image = static_cast<PCB_GROUP*>( aEntry.m_copy );
+
+                           if( group->GetItems() != image->GetItems() || group->GetName() != image->GetName()
+                               || group->IsLocked() != image->IsLocked()
+                               || group->GetCustomProperties() != image->GetCustomProperties() )
                            {
-                               group->AddItem( member );
-                               given = true;
+                               return false;
                            }
                        }
-
-                       if( !given || group->GetItems() != image->GetItems() || group->GetName() != image->GetName()
-                           || group->IsLocked() != image->IsLocked()
-                           || group->GetCustomProperties() != image->GetCustomProperties() )
+                       else
                        {
-                           return false;
+                           google::protobuf::Any now;
+                           google::protobuf::Any before;
+
+                           aEntry.m_item->Serialize( now );
+                           aEntry.m_copy->Serialize( before );
+
+                           if( now.value() != before.value() )
+                               return false;
                        }
-
-                       delete image;
-                       return true;
-                   } );
-
-    // An item that only came into a staged group has its entry for that, and is as before
-    std::erase_if( m_entries,
-                   [&]( const COMMIT_LINE& aEntry )
-                   {
-                       if( !aEntry.m_copy || !taken.contains( aEntry.m_item ) )
-                           return false;
-
-                       google::protobuf::Any now;
-                       google::protobuf::Any before;
-
-                       aEntry.m_item->Serialize( now );
-                       aEntry.m_copy->Serialize( before );
-
-                       if( now.value() != before.value() )
-                           return false;
 
                        delete aEntry.m_copy;
                        return true;

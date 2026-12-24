@@ -195,7 +195,10 @@ public:
     bool ReadyForUndo();
 
     /// @see API_HANDLER_EDITOR::ReadyToEdit().
-    bool ReadyToEdit( const std::vector<EDA_ITEM*>& aItems );
+    bool ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped = nullptr );
+
+    /// To be called before items are freed without a commit.  @see API_HANDLER_BOARD::DropCommits().
+    void DropApiCommits( const std::string& aReason );
 
     /**
      * End the open commits of the API that touch the items of a commit about to be pushed.

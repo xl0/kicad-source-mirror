@@ -971,6 +971,8 @@ void FOOTPRINT_EDIT_FRAME::ReloadFootprint( FOOTPRINT* aFootprint )
     if( GetToolManager() )
         GetToolManager()->ResetTools( TOOL_BASE::MODEL_RELOAD );
 
+    DropApiCommits( "the footprint was loaded again" );
+
     // The history holds pointers into the footprints deleted here, and undoing would bring back stale content
     freeUndoRedoCommandsWithItems( m_undoList, m_redoList );
     deleteAllFootprints();
@@ -1506,8 +1508,7 @@ void FOOTPRINT_EDIT_FRAME::installFootprintTabBoard( FOOTPRINT_EDITOR_TAB_CONTEX
     // which would delete m_pcb and reset tools while the model still aliases it.
 
     // Their items are on the outgoing board
-    if( m_apiHandler )
-        m_apiHandler->DropCommits();
+    DropApiCommits( "the person has gone to another document" );
 
     recombineEditedPad();
     detachActiveFootprintTab();

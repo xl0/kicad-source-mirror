@@ -78,6 +78,15 @@ public:
         m_dirtyZoneIDs.insert( aZone->m_Uuid );
     }
 
+    /**
+     * Fill the dirty zones once the person is done with the tool or dialog at work, or say that they are out of date if
+     * the automatic fill is off.
+     *
+     * For fills gone stale without a push, which would run PCB_ACTIONS::zoneFillDirty.  There is no undo step: the old
+     * fill never was right for the board as it is.
+     */
+    void FillDirtyWhenIdle();
+
     static bool IsZoneFillAction( const TOOL_EVENT* aEvent );
 
     /**
@@ -88,6 +97,11 @@ public:
 private:
     /// Refocus on an idle event (used after the Progress Reporter messes up the focus).
     void singleShotRefocus( wxIdleEvent& );
+
+    void fillDirtyOnIdle( wxIdleEvent& );
+
+    /// @param aUndoFlag is APPEND_UNDO or SKIP_UNDO.
+    int fillDirty( int aUndoFlag );
 
     void rebuildConnectivity( bool aHeadless = false );
     void refresh();

@@ -52,6 +52,7 @@ class CN_ANCHOR
 public:
     CN_ANCHOR( const VECTOR2I& aPos, CN_ITEM* aItem ) :
             m_pos( aPos ),
+            m_linePos( aPos ),
             m_item( aItem ),
             m_tag( -1 ),
             m_noline( false )
@@ -68,9 +69,14 @@ public:
 
     const VECTOR2I& Pos() const { return m_pos; }
 
+    /// Where ratsnest lines to this anchor are drawn: elsewhere after CONNECTIVITY_DATA::MoveRatsnestLines()
+    const VECTOR2I& LinePos() const { return m_linePos; }
+    void SetLinePos( const VECTOR2I& aPos ) { m_linePos = aPos; }
+
     void Move( const VECTOR2I& aPos )
     {
         m_pos += aPos;
+        m_linePos += aPos;
     }
 
      unsigned int Dist( const CN_ANCHOR& aSecond )
@@ -108,6 +114,7 @@ public:
 
 private:
     VECTOR2I    m_pos;             ///< Position of the anchor.
+    VECTOR2I    m_linePos;         ///< Position of the ends of ratsnest lines, for drawing only.
     CN_ITEM*    m_item;            ///< Pad or track/arc/via owning the anchor.
     int         m_tag;             ///< Tag for quick connection resolution.
     bool        m_noline;          ///< Whether it the node can be a target for ratsnest lines.

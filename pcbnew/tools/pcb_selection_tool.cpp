@@ -996,26 +996,34 @@ PCB_SELECTION& PCB_SELECTION_TOOL::RequestSelectionToEdit( CLIENT_SELECTION_FILT
 {
     PCB_SELECTION& selection = RequestSelection( aClientFilter );
 
-    if( !selection.Empty() )
-        ReadyToEdit();
+    // The filter has seen the items as the client had them: locked or not, in a group or not
+    if( !selection.Empty() && ReadyToEdit() && !m_selection.Empty() )
+    {
+        const bool hover = m_selection.IsHover();
+
+        PCB_SELECTION& filteredAgain = RequestSelection( aClientFilter );
+        m_selection.SetIsHover( hover );
+        return filteredAgain;
+    }
 
     return selection;
 }
 
 
-void PCB_SELECTION_TOOL::ReadyToEdit( bool aDrag )
+bool PCB_SELECTION_TOOL::ReadyToEdit( bool aDrag )
 {
     PCB_BASE_EDIT_FRAME*   frame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_frame );
     std::vector<EDA_ITEM*> items;
+    bool                   dropped = false;
 
     if( !frame )
-        return;
+        return false;
 
     for( EDA_ITEM* item : m_selection )
     {
         // Another tool has them, which has asked before
         if( item->IsMoving() )
-            return;
+            return false;
 
         items.push_back( item );
 
@@ -1058,8 +1066,10 @@ void PCB_SELECTION_TOOL::ReadyToEdit( bool aDrag )
         items.insert( items.end(), pulled.begin(), pulled.end() );
     }
 
-    if( !frame->ReadyToEdit( items ) )
+    if( !frame->ReadyToEdit( items, &dropped ) )
         ClearSelection();
+
+    return dropped;
 }
 
 
@@ -4168,10 +4178,11 @@ void PCB_SELECTION_TOOL::RebuildSelection()
             {
                 if( item->IsSelected() )
                 {
-                    EDA_ITEM* parent = item->GetParent();
+                    EDA_ITEM*  parent = item->GetParent();
+                    EDA_GROUP* group = item->GetParentGroup();
 
-                    // Let selected parents handle their children.
-                    if( parent && parent->IsSelected() )
+                    // Let selected parents and groups handle their children.
+                    if( ( parent && parent->IsSelected() ) || ( group && group->AsEdaItem()->IsSelected() ) )
                         return INSPECT_RESULT::CONTINUE;
 
                     highlight( item, SELECTED, &m_selection );

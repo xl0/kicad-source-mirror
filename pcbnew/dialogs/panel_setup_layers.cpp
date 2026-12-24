@@ -869,6 +869,10 @@ bool PANEL_SETUP_LAYERS::TransferDataFromWindow()
     bool      modified = false;
     wxWindow* parent = wxGetTopLevelParent( this );
 
+    // An open commit has images of items about to be freed, and may have taken others off the removed layers
+    if( ( m_pcb->GetEnabledLayers() & ~GetUILayerMask() ).any() )
+        m_frame->DropApiCommits( "layers are being removed from the board" );
+
     // Check for removed layers with items which will get deleted from the board.
     LSEQ removedLayers = getRemovedLayersWithItems();
 

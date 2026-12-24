@@ -385,7 +385,8 @@ message ImportSpecctraSessionResponse
 // requests until the fill completes.  When specific zones are given, or in headless sessions,
 // the fill runs synchronously and the response is not sent until it has completed.
 // Refused if the client's own open commit has changed one of the zones: end the commit first, or let
-// EndCommit refill the zones.
+// EndCommit refill the zones.  A zone that another client's open commit has changed is filled, but undoing
+// that commit later brings back the zone with the fill it had before.
 message RefillZones
 {
   kiapi.common.types.DocumentSpecifier board = 1;

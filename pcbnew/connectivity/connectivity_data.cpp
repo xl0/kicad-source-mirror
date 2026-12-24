@@ -38,6 +38,7 @@
 #include <geometry/shape_circle.h>
 #include <footprint.h>
 #include <pad.h>
+#include <pcb_shape.h>
 #include <pcb_track.h>
 #include <ratsnest/ratsnest_data.h>
 #include <progress_reporter.h>
@@ -313,6 +314,66 @@ void CONNECTIVITY_DATA::BlockRatsnestItems( const std::vector<BOARD_ITEM*>& aIte
                     anchor->SetNoLine( true );
             }
         }
+    }
+}
+
+
+void CONNECTIVITY_DATA::MoveRatsnestLines( BOARD_ITEM* aItem )
+{
+    // In the order of the anchors, see CN_LIST::Add()
+    std::vector<VECTOR2I> ends;
+
+    switch( aItem->Type() )
+    {
+    case PCB_FOOTPRINT_T:
+        for( PAD* pad : static_cast<FOOTPRINT*>( aItem )->Pads() )
+            MoveRatsnestLines( pad );
+
+        return;
+
+    case PCB_PAD_T:
+    {
+        std::set<VECTOR2I> positions;
+        const PAD*         pad = static_cast<PAD*>( aItem );
+
+        pad->Padstack().ForEachUniqueLayer(
+                [&]( PCB_LAYER_ID aLayer )
+                {
+                    positions.insert( pad->ShapePos( aLayer ) );
+                } );
+
+        ends.assign( positions.begin(), positions.end() );
+        break;
+    }
+
+    case PCB_TRACE_T:
+    case PCB_ARC_T:
+        ends = { static_cast<PCB_TRACK*>( aItem )->GetStart(), static_cast<PCB_TRACK*>( aItem )->GetEnd() };
+        break;
+
+    case PCB_VIA_T:
+        ends = { static_cast<PCB_VIA*>( aItem )->GetStart() };
+        break;
+
+    case PCB_SHAPE_T:
+        ends = static_cast<PCB_SHAPE*>( aItem )->GetConnectionPoints();
+        break;
+
+    default:        // A zone's lines end on its fill, which stays as it is
+        return;
+    }
+
+    const BOARD_CONNECTED_ITEM* item = static_cast<BOARD_CONNECTED_ITEM*>( aItem );
+
+    if( !m_connAlgo->ItemExists( item ) )
+        return;
+
+    for( CN_ITEM* cnItem : m_connAlgo->ItemEntry( item ).GetItems() )
+    {
+        std::vector<std::shared_ptr<CN_ANCHOR>>& anchors = cnItem->Anchors();
+
+        for( size_t ii = 0; ii < std::min( anchors.size(), ends.size() ); ++ii )
+            anchors[ii]->SetLinePos( ends[ii] );
     }
 }
 

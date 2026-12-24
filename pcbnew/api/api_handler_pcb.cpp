@@ -1952,36 +1952,45 @@ void API_HANDLER_PCB::pushCurrentCommit( const std::string& aClientName, const w
 
 void API_HANDLER_PCB::onCommitReverted()
 {
-    if( !m_filledInCommit )
-        return;
+    API_HANDLER_BOARD::onCommitReverted();
 
-    // The fill below goes around the edits of the others' commits
-    m_filledInCommit = isBoardInCommit();
+    const bool        stale = m_filledInCommit;
+    ZONE_FILLER_TOOL* filler = frame() ? toolManager()->GetTool<ZONE_FILLER_TOOL>() : nullptr;
 
-    for( ZONE* zone : board()->Zones() )
+    if( stale )
     {
-        if( !zone->GetIsRuleArea() )
-            zone->SetNeedRefill( true );
-    }
+        // The fill below goes around the edits of the others' commits
+        m_filledInCommit = isBoardInCommit();
 
-    // Headless, the next save fills them (refillStaleZones)
-    if( frame() && !API_CHANGE_SCOPE::IsActive() )
-    {
-        // A person's tool has taken the commit back, and goes on now.  A fill here would meet it halfway and empty the
-        // redo list; the next automatic one, or that of a client's push, has these zones too.
-        if( ZONE_FILLER_TOOL* filler = toolManager()->GetTool<ZONE_FILLER_TOOL>() )
+        // Headless, the next save fills them (refillStaleZones)
+        for( ZONE* zone : board()->Zones() )
         {
-            for( ZONE* zone : board()->Zones() )
-                filler->DirtyZone( zone );
+            if( !zone->GetIsRuleArea() )
+                zone->SetNeedRefill( true );
         }
     }
-    else if( frame() )
+
+    if( !filler )
+        return;
+
+    if( stale && API_CHANGE_SCOPE::IsActive() )
     {
         frame()->CallAfter( [mgr = toolManager()]()
                             {
                                 mgr->RunAction( PCB_ACTIONS::zoneFillAll );
                             } );
+        return;
     }
+
+    if( stale )
+    {
+        for( ZONE* zone : board()->Zones() )
+            filler->DirtyZone( zone );
+    }
+
+    // A person's tool may have taken the commit back, and goes on now: a fill here would meet it halfway.  Without stale
+    // fills there may be zones that an automatic one has left out, as this commit had changed them.
+    filler->FillDirtyWhenIdle();
 }
 
 

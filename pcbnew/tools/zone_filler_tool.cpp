@@ -277,7 +277,56 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
 }
 
 
+void ZONE_FILLER_TOOL::FillDirtyWhenIdle()
+{
+    canvas()->Unbind( wxEVT_IDLE, &ZONE_FILLER_TOOL::fillDirtyOnIdle, this );
+    canvas()->Bind( wxEVT_IDLE, &ZONE_FILLER_TOOL::fillDirtyOnIdle, this );
+}
+
+
+void ZONE_FILLER_TOOL::fillDirtyOnIdle( wxIdleEvent& aEvent )
+{
+    PCB_EDIT_FRAME* frame = getEditFrame<PCB_EDIT_FRAME>();
+
+    // The canvas refreshes itself on these events
+    aEvent.Skip();
+
+    // A tool or dialog is still at work
+    if( !frame->CanAcceptApiCommands() || m_fillInProgress )
+        return;
+
+    canvas()->Unbind( wxEVT_IDLE, &ZONE_FILLER_TOOL::fillDirtyOnIdle, this );
+
+    if( m_dirtyZoneIDs.empty() )
+        return;
+
+    if( frame->GetPcbNewSettings()->m_AutoRefillZones )
+    {
+        fillDirty( SKIP_UNDO );
+        return;
+    }
+
+    WX_INFOBAR* infobar = frame->GetInfoBar();
+
+    frame->m_ZoneFillsDirty = true;
+    infobar->RemoveAllButtons();
+    infobar->AddLink( _( "Fill All Zones" ),
+                      [this]( wxHyperlinkEvent& )
+                      {
+                          m_toolMgr->RunAction( PCB_ACTIONS::zoneFillAll );
+                      } );
+    infobar->ShowMessageFor( _( "Unfinished changes of another program were taken back.  Zone fills are out of date." ),
+                             10000, wxICON_WARNING );
+}
+
+
 int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
+{
+    return fillDirty( APPEND_UNDO );
+}
+
+
+int ZONE_FILLER_TOOL::fillDirty( int aUndoFlag )
 {
     PCB_EDIT_FRAME*    frame = getEditFrame<PCB_EDIT_FRAME>();
     std::vector<ZONE*> toFill;
@@ -355,9 +404,12 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     if( filled )
     {
         board()->OnZonesFilled( toFill );
-        regenerated = RegenerateDirtyGenerators( commit );
 
-        commit.Push( _( "Auto-fill Zone(s)" ), APPEND_UNDO | SKIP_CONNECTIVITY | ZONE_FILL_OP );
+        // They add and remove items, which cannot do without an undo step
+        if( aUndoFlag != SKIP_UNDO )
+            regenerated = RegenerateDirtyGenerators( commit );
+
+        commit.Push( _( "Auto-fill Zone(s)" ), aUndoFlag | SKIP_CONNECTIVITY | ZONE_FILL_OP );
     }
     else
     {

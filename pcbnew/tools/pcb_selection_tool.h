@@ -111,9 +111,10 @@ public:
      * Take back what open commits of the API have done to the selected items, before a tool takes hold of them.
      *
      * @param aDrag if the items will take along the tracks that are connected to them.
+     * @return true if something was taken back: a selection filtered before needs its filter again.
      * @see API_HANDLER_EDITOR::ReadyToEdit().
      */
-    void ReadyToEdit( bool aDrag = false );
+    bool ReadyToEdit( bool aDrag = false );
 
     /// Select a single item under cursor event handler.
     int CursorSelection( const TOOL_EVENT& aEvent );

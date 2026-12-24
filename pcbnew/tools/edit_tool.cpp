@@ -3595,7 +3595,6 @@ int EDIT_TOOL::Remove( const TOOL_EVENT& aEvent )
     // the copyToClipboard() routine.
     if( isCut )
     {
-        m_selectionTool->ReadyToEdit();
         selectionCopy = m_selectionTool->GetSelection();
     }
     else
@@ -3621,13 +3620,14 @@ int EDIT_TOOL::Remove( const TOOL_EVENT& aEvent )
 
         size_t beforeFPCount = selectionCopy.CountType( PCB_FOOTPRINT_T );
 
-        selectionCopy = m_selectionTool->RequestSelection(
-                []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
-                {
-                    sTool->FilterCollectorForHierarchy( aCollector, true );
-                    sTool->FilterCollectorForFreePads( aCollector );
-                    sTool->FilterCollectorForLockedItems( aCollector );
-                } );
+        auto filter = []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+                      {
+                          sTool->FilterCollectorForHierarchy( aCollector, true );
+                          sTool->FilterCollectorForFreePads( aCollector );
+                          sTool->FilterCollectorForLockedItems( aCollector );
+                      };
+
+        selectionCopy = m_selectionTool->RequestSelection( filter );
 
         if( !selectionCopy.IsHover() && m_selectionTool->GetSelection().CountType( PCB_FOOTPRINT_T ) > beforeFPCount )
         {
@@ -3640,8 +3640,16 @@ int EDIT_TOOL::Remove( const TOOL_EVENT& aEvent )
         if( isAlt && ( selectionCopy.HasType( PCB_TRACE_T ) || selectionCopy.HasType( PCB_VIA_T ) ) )
             m_toolMgr->RunAction( PCB_ACTIONS::selectConnection );
 
-        m_selectionTool->ReadyToEdit();
-        selectionCopy = m_selectionTool->GetSelection();
+        // What was taken back may be locked again
+        if( m_selectionTool->ReadyToEdit() && !m_selectionTool->GetSelection().Empty() )
+        {
+            selectionCopy = m_selectionTool->RequestSelection( filter );
+            m_selectionTool->ReportFilteredLockedItems();
+        }
+        else
+        {
+            selectionCopy = m_selectionTool->GetSelection();
+        }
 
         if( selectionCopy.Empty() )
             return 0;
@@ -4267,15 +4275,19 @@ int EDIT_TOOL::copyToClipboard( const TOOL_EVENT& aEvent )
     SCOPED_TOOL_PUSHER raii( frame(), selectReferencePoint );
     Activate();
 
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
-            [&]( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
-            {
-                sTool->FilterCollectorForHierarchy( aCollector, true );
-                sTool->FilterCollectorForMarkers( aCollector );
+    const bool isCut = aEvent.IsAction( &ACTIONS::cut );
 
-                if( aEvent.IsAction( &ACTIONS::cut ) )
-                    sTool->FilterCollectorForLockedItems( aCollector );
-            } );
+    auto filter = [&]( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+                  {
+                      sTool->FilterCollectorForHierarchy( aCollector, true );
+                      sTool->FilterCollectorForMarkers( aCollector );
+
+                      if( isCut )
+                          sTool->FilterCollectorForLockedItems( aCollector );
+                  };
+
+    PCB_SELECTION& selection = isCut ? m_selectionTool->RequestSelectionToEdit( filter )
+                                     : m_selectionTool->RequestSelection( filter );
 
     if( m_selectionTool->ReportFilteredLockedItems() )
         return 1;
@@ -4306,7 +4318,7 @@ int EDIT_TOOL::copyToClipboard( const TOOL_EVENT& aEvent )
     }
 
     // Cut needs this selection to delete exactly the items copied to the clipboard.
-    if( selection.IsHover() && !aEvent.IsAction( &ACTIONS::cut ) )
+    if( selection.IsHover() && !isCut )
         m_selectionTool->ClearSelection();
 
     return 0;

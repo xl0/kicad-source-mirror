@@ -33,6 +33,8 @@
 #include <api/common/commands/project_commands.pb.h>
 #include <kiid.h>
 
+#include <wx/timer.h>
+
 using namespace kiapi;
 using namespace kiapi::common;
 using namespace kiapi::board::commands;
@@ -69,8 +71,12 @@ public:
      */
     void EndCommitsWith( const std::vector<const EDA_ITEM*>& aItems, const COMMIT* aExcept, int aCommitFlags = 0 );
 
-    /// Drop all open commits, for a document that stays but is no longer the one being edited.
-    void DropCommits();
+    /**
+     * Drop all open commits, before items they may refer to are freed or leave the editor without a commit.
+     *
+     * @param aReason completes "the commit was dropped, as ..." for the clients.
+     */
+    void DropCommits( const std::string& aReason );
 
     /// @return true if an open commit has changed the item on the board.
     bool HasChanged( EDA_ITEM* aItem ) const;
@@ -85,6 +91,8 @@ protected:
     std::unique_ptr<COMMIT> createCommit() override;
 
     COMMIT* getCurrentCommit( const std::string& aClientName ) override;
+
+    void onCommitReverted() override;
 
     /// A footprint and its children are one here, in either direction, and a table and its cells.
     bool commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const override;
@@ -217,6 +225,8 @@ private:
     std::shared_ptr<BOARD_CONTEXT> m_context;
 
     bool m_endingCommits = false;       ///< In EndCommitsWith()
+
+    wxTimer m_showTimer;                ///< Runs from the first change that is not drawn yet
 };
 
 #endif //KICAD_API_HANDLER_BOARD_H

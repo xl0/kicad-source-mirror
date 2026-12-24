@@ -72,6 +72,13 @@ API_HANDLER_BOARD::API_HANDLER_BOARD( std::shared_ptr<BOARD_CONTEXT> aContext,
 {
     wxCHECK( m_context, /* void */ );
 
+    m_showTimer.Bind( wxEVT_TIMER,
+                      [this]( wxTimerEvent& )
+                      {
+                          for( const auto& [client, open] : m_commits )
+                              static_cast<BOARD_COMMIT*>( open.second.get() )->ShowChanges();
+                      } );
+
     registerHandler<RunAction, RunActionResponse>( &API_HANDLER_BOARD::handleRunAction );
 
     registerHandler<GetItemsById, GetItemsResponse>( &API_HANDLER_BOARD::handleGetItemsById );
@@ -168,7 +175,22 @@ COMMIT* API_HANDLER_BOARD::getCurrentCommit( const std::string& aClientName )
                 EndCommitsWith( aItems, commit );
             } );
 
+    // Not for each request: a client that makes many small ones would wait for the canvas each time.  A commit for this
+    // request only is gone by then.
+    if( m_frame && m_activeClients.contains( aClientName ) && !m_showTimer.IsRunning() )
+        m_showTimer.StartOnce( 200 );
+
     return commit;
+}
+
+
+void API_HANDLER_BOARD::onCommitReverted()
+{
+    if( PCB_BASE_FRAME* frame = dynamic_cast<PCB_BASE_FRAME*>( m_frame ) )
+    {
+        frame->GetCanvas()->RedrawRatsnest();
+        frame->GetCanvas()->RequestRefresh();
+    }
 }
 
 
@@ -229,15 +251,19 @@ bool API_HANDLER_BOARD::isBoardInCommit() const
 }
 
 
-void API_HANDLER_BOARD::DropCommits()
+void API_HANDLER_BOARD::DropCommits( const std::string& aReason )
 {
-    for( const std::string& client : std::set<std::string>( m_activeClients ) )
+    const std::set<std::string> clients( m_activeClients );
+
+    for( const std::string& client : clients )
     {
         m_activeClients.erase( client );
         onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
-        noteEnded( client, "the commit was dropped, as the person has gone to another document: nothing of it is in the one "
-                           "it was about" );
+        noteEnded( client, fmt::format( "the commit was dropped, as {}: nothing of it is in the document", aReason ) );
     }
+
+    if( !clients.empty() && m_frame )
+        m_frame->ShowInfoBarMsg( _( "Unfinished changes of another program were taken back." ), true );
 }
 
 
@@ -517,6 +543,9 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
         // A child goes with its footprint
         if( !item || isStagedRemoval( commit, item ) )
             continue;
+
+        // Before looking at its group, which may be one that another commit has only staged and frees when it ends
+        EndCommitsWith( { item }, commit );
 
         if( item->Type() == PCB_TABLECELL_T )
         {
@@ -900,6 +929,10 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
         status.set_code( ItemStatusCode::ISC_OK );
         google::protobuf::Any newItem;
 
+        // Before looking at its group, which may be one that another commit has only staged and frees when it ends
+        if( !aCreate )
+            EndCommitsWith( { *optItem }, commit );
+
         if( item->Type() == PCB_GROUP_T )
         {
             // An update changes the group in place: its members, its own group and the undo list point at it
@@ -926,6 +959,11 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 else
                     leftOut.push_back( memberId.value() );
             }
+
+            // The same goes for those that come and go, and the end of a commit may change this group
+            std::vector<const EDA_ITEM*> touched( members.begin(), members.end() );
+            touched.insert( touched.end(), group->GetItems().begin(), group->GetItems().end() );
+            EndCommitsWith( touched, commit );
 
             if( !checkGroupMembers( group, members, leftOut, status ) )
             {
@@ -1118,7 +1156,12 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 if( !isStagedAdd( commit, boardItem ) )
                     commit->Modify( boardItem );
 
+                // It may be selected, and hidden in the view for that
+                const EDA_ITEM_FLAGS flags = boardItem->GetFlags();
+
                 boardItem->CopyFrom( item.get() );
+                boardItem->ClearFlags();
+                boardItem->SetFlags( flags );
 
                 if( parentGroup )
                     boardItem->SetParentGroup( parentGroup );

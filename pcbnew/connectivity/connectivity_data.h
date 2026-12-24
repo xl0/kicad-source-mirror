@@ -262,6 +262,12 @@ public:
 
     void BlockRatsnestItems( const std::vector<BOARD_ITEM*>& aItems );
 
+    /**
+     * Let the ratsnest lines of an item that has been edited in place follow it on the screen.  Which lines there are
+     * changes with the next Update() of the item only: until then no net spreads to it or from it.
+     */
+    void MoveRatsnestLines( BOARD_ITEM* aItem );
+
     std::shared_ptr<CN_CONNECTIVITY_ALGO> GetConnectivityAlgo() const { return m_connAlgo; }
 
     KISPINLOCK& GetLock() { return m_lock; }

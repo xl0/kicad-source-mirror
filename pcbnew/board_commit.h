@@ -110,6 +110,12 @@ public:
     void SetOnNewEntry( ENTRY_LISTENER aListener ) { m_onNewEntry = std::move( aListener ); }
 
     /**
+     * Draw what a client's commit, which stays open, has changed on the board since the last call.  What is only staged
+     * is not on the board and stays unseen.  The connections are searched, and nets spread, at the push.
+     */
+    void ShowChanges();
+
+    /**
      * End a commit that somebody else has got in the way of: what it has changed on the board becomes an undo step, and
      * what it has only staged, which nobody has seen, is dropped.
      *
@@ -162,6 +168,9 @@ private:
     bool           m_isFootprintEditor;
     bool           m_pushStagedSideEffects = false;
     ENTRY_LISTENER m_onNewEntry;
+
+    /// Changed on the board, or put back, since the last ShowChanges().  Those without an entry may be gone.
+    std::set<EDA_ITEM*> m_unshown;
 
     /// Taken out of footprints by RemoveFromFootprint(): undo and redo lists may refer to them until the commit ends
     std::vector<std::unique_ptr<BOARD_ITEM>> m_removedChildren;
