@@ -39,6 +39,7 @@
 #include <dialogs/dialog_text_entry.h>
 #include <dialogs/panel_preview_3d_model.h>
 #include <embedded_files.h>
+#include <embedded_model_extractor.h>
 #include <filename_resolver.h>
 #include <footprint.h>
 #include <footprint_edit_frame.h>
@@ -178,6 +179,7 @@ DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR( FO
     m_NoteBook->AddPage( m_embeddedFiles, _( "Embedded Files" ) );
 
     m_fields = new PCB_FIELDS_GRID_TABLE( m_frame, this, { m_embeddedFiles->GetLocalFiles() } );
+    m_3dPanel->SetEditedFields( m_fields );
 
     {
         LSET forbiddenLayers = LSET::AllCuMask() | LSET::AllTechMask();
@@ -740,7 +742,6 @@ bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::TransferDataFromWindow()
     if( !DIALOG_SHIM::TransferDataFromWindow() )
         return false;
 
-    // Clear out embedded files that are no longer in use
     std::set<wxString> files;
     std::set<wxString> files_to_delete;
 
@@ -761,12 +762,6 @@ bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::TransferDataFromWindow()
             if( files.find( field->GetText() ) == files.end() )
                 files_to_delete.insert( field->GetText() );
         }
-    }
-
-    for( const wxString& file : files_to_delete )
-    {
-        wxString name = file.Mid( FILEEXT::KiCadUriPrefix.size() + 3 ); // Skip "kicad-embed://"
-        m_footprint->RemoveFile( name );
     }
 
     LIB_ID fpID = m_footprint->GetFPID();
@@ -940,6 +935,15 @@ bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::TransferDataFromWindow()
     std::vector<FP_3DMODEL>* fpList    = &m_footprint->Models();
     fpList->clear();
     fpList->insert( fpList->end(), panelList.begin(), panelList.end() );
+
+    // Clear out embedded files the old fields linked, unless a model, a field or a variant still does
+    for( const wxString& file : files_to_delete )
+    {
+        wxString name = file.Mid( FILEEXT::KiCadUriPrefix.size() + 3 ); // Skip "kicad-embed://"
+
+        if( !EMBEDDED_MODEL_EXTRACTOR::IsLinked( name, *m_footprint, panelList, *m_fields, &m_frame->Prj() ) )
+            m_footprint->RemoveFile( name );
+    }
 
     if( commit )
         commit->Push( _( "Edit Footprint Properties" ) );
