@@ -294,6 +294,11 @@ bool PROJECT_ARCHIVER::Archive( const wxString& aSrcDir, const wxString& aDestFi
     for( const wxString& fileName : traverser.GetFilesToArchive() )
     {
         wxFileName fn( fileName );
+
+        // Autosave files are transient recovery data, not part of the project.
+        if( fn.GetFullName().StartsWith( wxS( "_autosave-" ) ) )
+            continue;
+
         wxString extLower = fn.GetExt().Lower();
         wxString fileNameLower = fn.GetName().Lower();
         bool archive = false;
