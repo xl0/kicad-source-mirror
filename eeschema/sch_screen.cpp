@@ -54,6 +54,7 @@
 #include <sch_sheet.h>
 #include <sch_sheet_pin.h>
 #include <sch_text.h>
+#include <sch_view.h>
 #include <schematic.h>
 #include <symb_transforms_utils.h>
 #include <tool/common_tools.h>
@@ -1070,9 +1071,14 @@ void SCH_SCREEN::Plot( PLOTTER* aPlotter, const SCH_PLOT_OPTS& aPlotOpts, const 
     }
 
     /// Sort to ensure plot-order consistency with screen drawing
+    std::ranges::sort( bitmaps, {}, KIGFX::SCH_VIEW::DrawPriority );
+
     std::sort( other.begin(), other.end(),
                []( const SCH_ITEM* a, const SCH_ITEM* b )
                {
+                    if( a->Type() == b->Type() && a->GetLayer() == b->GetLayer() )
+                        return KIGFX::SCH_VIEW::DrawPriority( a ) < KIGFX::SCH_VIEW::DrawPriority( b );
+
                     if( a->Type() == b->Type() )
                         return a->GetLayer() > b->GetLayer();
 

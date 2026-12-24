@@ -24,6 +24,7 @@
 #include <sch_sheet_path.h>
 #include <sch_symbol.h>
 #include <sch_sheet.h>
+#include <view/view.h>
 
 
 SCH_SELECTION::SCH_SELECTION( SCH_SCREEN* aScreen ) :
@@ -113,17 +114,10 @@ BOX2I SCH_SELECTION::GetBoundingBox() const
 
 const std::vector<KIGFX::VIEW_ITEM*> SCH_SELECTION::updateDrawList() const
 {
-    std::vector<VIEW_ITEM*> items;
+    std::vector<EDA_ITEM*> items = GetItemsSortedBySelectionOrder();
 
-    auto addItem =
-            [&]( EDA_ITEM* item )
-            {
-                items.push_back( item );
-            };
+    // Stack the items as the view does when they are not selected
+    std::ranges::stable_sort( items, {}, KIGFX::VIEW::GetDrawPriority );
 
-    // m_items is ordered by address, which would make the draw order vary from run to run
-    for( EDA_ITEM* item : GetItemsSortedBySelectionOrder() )
-        addItem( item );
-
-    return items;
+    return { items.begin(), items.end() };
 }

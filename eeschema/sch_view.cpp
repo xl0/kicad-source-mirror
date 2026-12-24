@@ -60,6 +60,7 @@ SCH_VIEW::SCH_VIEW( SCH_BASE_FRAME* aFrame ) :
 {
     m_frame = aFrame;
     ApplySchLayerOrder( *this );
+    UseDrawPriority( true );
 }
 
 
@@ -80,6 +81,28 @@ void SCH_VIEW::DetachTextVarTracker()
         m_textVarListenerHandle = TEXT_VAR_TRACKER::INVALID_LISTENER;
         m_textVarListenerTracker = nullptr;
     }
+}
+
+
+int SCH_VIEW::DrawPriority( const EDA_ITEM* aItem )
+{
+    // The last 31 bits: priorities are not negative, and KIID::Increment() counts up from the end
+    return aItem->m_Uuid.AsLegacyTimestamp() & 0x7FFFFFFF;
+}
+
+
+void SCH_VIEW::Add( KIGFX::VIEW_ITEM* aItem, int aDrawPriority )
+{
+    if( aDrawPriority < 0 && aItem->IsSCH_ITEM() )
+    {
+        const SCH_ITEM* schItem = static_cast<const SCH_ITEM*>( aItem );
+
+        // The draw items of a symbol are added in their drawing order
+        if( !schItem->GetParent() || schItem->GetParent()->Type() != LIB_SYMBOL_T )
+            aDrawPriority = DrawPriority( schItem );
+    }
+
+    VIEW::Add( aItem, aDrawPriority );
 }
 
 

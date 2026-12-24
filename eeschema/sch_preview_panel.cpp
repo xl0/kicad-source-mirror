@@ -46,6 +46,9 @@ SCH_PREVIEW_PANEL::SCH_PREVIEW_PANEL( wxWindow* aParentWindow, wxWindowID aWindo
     m_view = new KIGFX::SCH_VIEW( nullptr );
     m_view->SetGAL( m_gal );
 
+    // The base class picked the backend before there was a view to tell
+    m_view->ReverseDrawOrder( m_backend == GAL_TYPE_OPENGL );
+
     m_gal->SetWorldUnitLength( SCH_WORLD_UNIT );
 
     m_painter.reset( new KIGFX::SCH_PAINTER( m_gal ) );
