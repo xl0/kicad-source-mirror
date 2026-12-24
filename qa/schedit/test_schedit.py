@@ -61,6 +61,90 @@ def place_fields(symbol, x, y):
         f.text.position.x_nm, f.text.position.y_nm = nm(x), nm(y)
 
 
+def new_sheet(s, on, name, file, x, y, size):
+    """A square sheet on the sheet `on`; its path below."""
+    n = st.SheetSymbol(id=kiid(new_id()))
+    for field, label, text in (n.name_field, 'Sheetname', name), (n.filename_field, 'Sheetfile', file):
+        field.name, field.text.text = label, text
+    n.position.x_nm, n.position.y_nm, n.size.x_nm, n.size.y_nm = nm(x), nm(y), nm(size), nm(size)
+    made, = s.create(n, sheet=on)
+    return next(i.path for i in s.sheets() if i.path.path[-1].value == made.id.value)
+
+
+def test_part_on_sheet_used_twice(s):
+    """A created part shows on both uses of the sheet, on the other one to be annotated by the client."""
+    root = s.sheets()[0].path
+    x, y = free_corner(s, root)
+    uses = [new_sheet(s, root, name, 'used-twice.kicad_sch', x + 50.8 * n, y, 25.4) for n, name in enumerate(('one', 'two'))]
+    source = next((p for i in s.sheets() for p in s.symbols(i.path) if p.unit.unit == 2), two_pin(s))
+    unit = source.unit.unit
+
+    def references(ident):
+        return [[(p.reference_field.text.text, p.unit.unit) for p in s.symbols(u) if p.id.value == ident] for u in uses]
+
+    for here, other in (0, 1), (1, 0):
+        made, = s.create(copy_of(source, 50.8, 50.8 + 25.4 * here, f'U80{here}'), sheet=uses[here])
+        ident, want = made.id.value, [None, None]
+        want[here], want[other] = [(f'U80{here}', unit)], [('U?', unit)]
+        assert references(ident) == want, (references(ident), want)
+        there, = s.by_id(ident, sheet=uses[other])
+        there.reference_field.text.text = f'U81{here}'
+        s.update(there, sheet=uses[other])
+        want[other] = [(f'U81{here}', unit)]
+        assert references(ident) == want, (references(ident), want)
+
+    lib = source.lib_id if source.HasField('lib_id') else source.definition.id
+    if not lib.library_nickname:
+        return f'unit {unit}, not from a library'
+    request = sc.PlaceSymbolFromLibrary(header=s.header(uses[0]), lib_id=lib, reference='U820')
+    request.position.x_nm = request.position.y_nm = nm(101.6)
+    s.send(library.LoadAllLibraries())
+    for left in reversed(range(50)):        # it answers before they are loaded
+        try:
+            placed = unpack(s.send(request).item)
+            break
+        except ApiError as e:
+            if 'not found' not in str(e) or not left:
+                raise
+            time.sleep(0.2)
+    assert references(placed.id.value) == [[('U820', 1)], [('U?', 1)]], references(placed.id.value)
+    return f'unit {unit}'
+
+
+def test_sheet_put_back(s):
+    """A sheet that is deleted and put back by the client, as it does without an undo list, has its references below again."""
+    root = s.sheets()[0].path
+    x, y = free_corner(s, root)
+    source = two_pin(s)
+    uses = [new_sheet(s, root, name, 'put-back.kicad_sch', x + 50.8 * n, y, 25.4) for n, name in enumerate(('one', 'two'))]
+    new_sheet(s, uses[0], 'inner', 'put-back-inner.kicad_sch', 101.6, 50.8, 25.4)
+    for n, path in enumerate(i.path for i in s.sheets() if i.path.path_human_readable.startswith(('/one/', '/two/'))):
+        ident = s.create(copy_of(source, 50.8, 50.8 + 5.08 * n, f'U8{n}0'), sheet=path)[0].id.value
+        for m, i in enumerate(s.sheets()):
+            for p in s.symbols(i.path):
+                if p.id.value == ident:
+                    p.reference_field.text.text = f'U8{n}{m}'
+                    s.update(p, sheet=i.path)
+
+    def references():
+        return {(i.path.path_human_readable, p.id.value): p.reference_field.text.text for i in s.sheets() for p in s.symbols(i.path)}
+
+    before = references()
+    assert sum(path.startswith(('/one/', '/two/')) for path, _ in before) == 8, before
+    ident = uses[1].path[-1].value
+    sheet, = s.by_id(ident, sheet=root)
+    begun = s.begin()
+    s.delete(ident, sheet=root)
+    s.end(begun, None)
+    assert references() == before, 'a dropped commit'
+    s.delete(ident, sheet=root)
+    assert references() == {k: v for k, v in before.items() if not k[0].startswith('/two/')}
+    s.save()
+    s.create(sheet, sheet=root)
+    after = references()
+    assert after == before, [(k[0], v, after.get(k)) for k, v in before.items() if after.get(k) != v]
+
+
 def test_junctions(s):
     sheet = s.sheets()[0].path
     x, y = free_corner(s, sheet)
