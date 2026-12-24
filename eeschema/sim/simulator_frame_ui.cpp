@@ -5719,6 +5719,30 @@ void SIMULATOR_FRAME_UI::OnSimRefresh( bool aFinal )
             simulator()->Command( "setplot " + spicePlotName.ToStdString() );
     }
 
+    if( simType == ST_NOISE && aFinal )
+    {
+        appendConsoleText( _( "\n\nSimulation results:\n\n" ) );
+
+        // The simulator will create noise1 & noise2 on the first run, noise3 and noise4
+        // on the second, etc.  The first plot for each run contains the spectral density
+        // noise vectors and second contains the integrated noise.
+        // The spectral plot must be current before the user-defined signals are evaluated.
+        long number;
+        simulator()->CurrentPlotName().Mid( 5 ).ToLong( &number );
+
+        for( const std::string& vec : simulator()->AllVectors() )
+        {
+            std::vector<double> val_list = simulator()->GetRealVector( vec, 1 );
+            wxString            value = SPICE_VALUE( val_list[0] ).ToSpiceString();
+
+            msg.Printf( wxS( "%s: %sV\n" ), vec, value );
+
+            appendConsoleText( msg );
+        }
+
+        simulator()->Command( fmt::format( "setplot noise{}", number - 1 ) );
+    }
+
     if( aFinal )
     {
         applyUserDefinedSignals();
@@ -5729,30 +5753,6 @@ void SIMULATOR_FRAME_UI::OnSimRefresh( bool aFinal )
     if( SIM_TAB::IsPlottable( simType ) )
     {
         simTab->SetSpicePlotName( simulator()->CurrentPlotName() );
-
-        if( simType == ST_NOISE && aFinal )
-        {
-            appendConsoleText( _( "\n\nSimulation results:\n\n" ) );
-
-            // The simulator will create noise1 & noise2 on the first run, noise3 and noise4
-            // on the second, etc.  The first plot for each run contains the spectral density
-            // noise vectors and second contains the integrated noise.
-            long number;
-            simulator()->CurrentPlotName().Mid( 5 ).ToLong( &number );
-
-            for( const std::string& vec : simulator()->AllVectors() )
-            {
-                std::vector<double> val_list = simulator()->GetRealVector( vec, 1 );
-                wxString            value = SPICE_VALUE( val_list[0] ).ToSpiceString();
-
-                msg.Printf( wxS( "%s: %sV\n" ), vec, value );
-
-                appendConsoleText( msg );
-            }
-
-            simulator()->Command( fmt::format( "setplot noise{}", number - 1 ) );
-            simTab->SetSpicePlotName( simulator()->CurrentPlotName() );
-        }
 
         SIM_PLOT_TAB* plotTab = dynamic_cast<SIM_PLOT_TAB*>( simTab );
         wxCHECK_RET( plotTab, wxString::Format( wxT( "No SIM_PLOT_TAB for: %s" ), magic_enum::enum_name( simType ) ) );
