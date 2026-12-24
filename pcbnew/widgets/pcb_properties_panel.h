@@ -49,6 +49,8 @@ public:
 
     void AfterCommit() override;
 
+    std::vector<EMBEDDED_FILES*> GetEmbeddedFilesStack() override;
+
     PCB_BASE_EDIT_FRAME* GetFrame() const { return m_frame; }
 
 protected:

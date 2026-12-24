@@ -83,3 +83,11 @@ wxString FP_TREE_MODEL_ADAPTER::GenerateInfo( LIB_ID const& aLibId, int aUnit )
 {
     return GenerateFootprintInfo( m_libs, aLibId ) + lifecycleInfo( aLibId );
 }
+
+
+EMBEDDED_FILES FP_TREE_MODEL_ADAPTER::GetEmbeddedFiles( const LIB_ID& aLibId )
+{
+    std::unique_ptr<FOOTPRINT> footprint( m_libs->LoadFootprint( aLibId, false ) );
+
+    return footprint ? *footprint->GetEmbeddedFiles() : EMBEDDED_FILES();
+}

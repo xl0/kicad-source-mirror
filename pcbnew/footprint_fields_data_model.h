@@ -25,6 +25,7 @@
 
 
 class BOARD_COMMIT;
+class EMBEDDED_FILES;
 class FOOTPRINT;
 class TEMPLATES;
 
@@ -92,6 +93,9 @@ public:
     bool DeleteRows( size_t aPosition = 0, size_t aNumRows = 1 ) override;
 
     const FOOTPRINT_REFERENCE_LIST& GetReferenceList() const { return m_footprintsList; }
+
+    /// @return aBoardFiles and the files of the row's footprints, most-global first
+    std::vector<EMBEDDED_FILES*> GetEmbeddedFilesStack( int aRow, EMBEDDED_FILES* aBoardFiles ) const;
 
     bool ColIsReadOnly( int aCol ) const override;
 
