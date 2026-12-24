@@ -1681,9 +1681,8 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
     // slower task from claiming the same freed area.
     const bool iterativeRefill = ADVANCED_CFG::GetCfg().m_ZoneFillIterativeRefill;
 
-    // The initial fill subtracts a higher-priority same-net zone's outline, but
-    // refillZoneFromCache() subtracts its actual fill; seed the refill with overlapping
-    // lower zones so they reclaim any notch the higher zone left unfilled (issue 23790).
+    // Only the refill restores the border of a hatched zone where a higher-priority same-net zone
+    // carves into it (issue 24758), so seed it with the overlapping lower zones.
     std::set<std::pair<ZONE*, PCB_LAYER_ID>> sameNetOverlapSeeds;
 
     if( iterativeRefill )
@@ -1726,13 +1725,8 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
 
                 for( PCB_LAYER_ID layer : sharedLayers.Seq() )
                 {
-                    // Without a higher-zone fill in the snapshot the lower zone would pour
-                    // through the higher zone's outline.
-                    if( lowerZone->HasFilledPolysForLayer( layer )
-                            && higherZone->HasFilledPolysForLayer( layer ) )
-                    {
+                    if( lowerZone->HasFilledPolysForLayer( layer ) )
                         sameNetOverlapSeeds.insert( { lowerZone, layer } );
-                    }
                 }
             }
         }
@@ -4801,8 +4795,7 @@ bool ZONE_FILLER::refillZoneFromCache( ZONE* aZone, PCB_LAYER_ID aLayer, SHAPE_P
         aFillPolys = it->second;
     }
 
-    // Subtract the FILLED area of higher-priority zones (with clearance for different nets).
-    // For same-net zones: subtract the filled area directly.
+    // For same-net zones: subtract the outline of higher-priority zones.
     // For different-net zones: subtract the filled area with DRC-evaluated clearance plus
     // extra_margin and m_maxError to match the margins used in the initial fill. Without these
     // margins, polygon approximation error can produce fills that violate clearance (issue 23053).
@@ -4847,16 +4840,19 @@ bool ZONE_FILLER::refillZoneFromCache( ZONE* aZone, PCB_LAYER_ID aLayer, SHAPE_P
                 if( otherZone->SameNet( aZone ) && otherZone->GetAssignedPriority() == aZone->GetAssignedPriority() )
                     return;
 
-                // Same-net fills are subtracted un-inflated, so a plain bbox test suffices.
+                // A higher-priority zone on the same net controls its whole outline, as in
+                // subtractHigherPriorityZones().  Its fill won't do: this zone would pour into the
+                // clearances and thermal reliefs the other zone left open (issue 25366).
                 if( otherZone->SameNet( aZone ) )
                 {
-                    if( !otherZone->GetBoundingBox().Intersects( zoneBBox ) )
-                        return;
-                }
-                else if( !zoneKnockoutMayInteract( aZone, otherZone ) )
-                {
+                    if( otherZone->GetBoundingBox().Intersects( zoneBBox ) )
+                        appendZoneOutlineWithoutArcs( otherZone, sameNetKnockouts );
+
                     return;
                 }
+
+                if( !zoneKnockoutMayInteract( aZone, otherZone ) )
+                    return;
 
                 // Resolve the fill to use: from the snapshot when provided, otherwise the live fill.
                 // The snapshot ensures all parallel tasks in a wave read a consistent pre-wave state
@@ -4889,32 +4885,17 @@ bool ZONE_FILLER::refillZoneFromCache( ZONE* aZone, PCB_LAYER_ID aLayer, SHAPE_P
                 if( fillPtr->OutlineCount() == 0 )
                     return;
 
-                if( otherZone->SameNet( aZone ) )
-                {
-                    // Equal priorities tie-break on UUID in HigherPriority(). The initial fill
-                    // only gives strictly-higher zones their outline.
-                    bool ownsOutline = otherZone->GetFillMode() == ZONE_FILL_MODE::HATCH_PATTERN
-                                       && otherZone->GetAssignedPriority() > aZone->GetAssignedPriority();
+                int gap = evalRulesForItems( PHYSICAL_CLEARANCE_CONSTRAINT, aZone, otherZone, aLayer );
+                gap = std::max( gap, evalRulesForItems( CLEARANCE_CONSTRAINT, aZone, otherZone, aLayer ) );
 
-                    if( ownsOutline )
-                        appendZoneOutlineWithoutArcs( otherZone, sameNetKnockouts );
-                    else
-                        sameNetKnockouts.Append( *fillPtr );
-                }
-                else
-                {
-                    int gap = evalRulesForItems( PHYSICAL_CLEARANCE_CONSTRAINT, aZone, otherZone, aLayer );
-                    gap = std::max( gap, evalRulesForItems( CLEARANCE_CONSTRAINT, aZone, otherZone, aLayer ) );
+                if( gap < 0 )
+                    return;
 
-                    if( gap < 0 )
-                        return;
-
-                    SHAPE_POLY_SET inflatedFill = *fillPtr;
-                    inflatedFill.Inflate( gap + extra_margin + m_maxError, CORNER_STRATEGY::ROUND_ALL_CORNERS,
-                                          m_maxError );
-                    diffNetKnockouts.Append( inflatedFill );
-                    knockoutsApplied = true;
-                }
+                SHAPE_POLY_SET inflatedFill = *fillPtr;
+                inflatedFill.Inflate( gap + extra_margin + m_maxError, CORNER_STRATEGY::ROUND_ALL_CORNERS,
+                                      m_maxError );
+                diffNetKnockouts.Append( inflatedFill );
+                knockoutsApplied = true;
             };
 
     if( auto it = m_zoneIndex.find( aLayer ); it != m_zoneIndex.end() )

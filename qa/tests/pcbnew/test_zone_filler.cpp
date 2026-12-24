@@ -4217,6 +4217,55 @@ BOOST_FIXTURE_TEST_CASE( RegressionHatchedZonePriorityRefill, ZONE_FILL_TEST_FIX
 }
 
 
+// Issue 25366: a higher-priority zone on the same net keeps its own thermal reliefs and clearances;
+// the zone below must not pour into them, even where they leave the higher zone no copper at all.
+BOOST_FIXTURE_TEST_CASE( SameNetHigherPriorityZoneKeepsItsSettings, ZONE_FILL_TEST_FIXTURE )
+{
+    ADVANCED_CFG& cfg = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() );
+
+    struct ScopeGuard
+    {
+        bool& ref;
+        bool  orig;
+        ~ScopeGuard() { ref = orig; }
+    } guard{ cfg.m_ZoneFillIterativeRefill, cfg.m_ZoneFillIterativeRefill };
+
+    for( bool iterative : { true, false } )
+    {
+        cfg.m_ZoneFillIterativeRefill = iterative;
+
+        KI_TEST::LoadBoard( m_settingsManager, "issue25366", m_board );
+        KI_TEST::FillZones( m_board.get() );
+
+        std::map<wxString, ZONE*> zones;
+
+        for( ZONE* zone : m_board->Zones() )
+            zones[zone->GetZoneName()] = zone;
+
+        BOOST_REQUIRE_EQUAL( zones.size(), 4 );
+
+        const SHAPE_POLY_SET& lowerFill = *zones.at( wxS( "Lower" ) )->GetFilledPolysList( F_Cu );
+
+        BOOST_REQUIRE( lowerFill.Contains( VECTOR2I( pcbIUScale.mmToIU( 70 ), pcbIUScale.mmToIU( 60 ) ) ) );
+        BOOST_REQUIRE( !zones.at( wxS( "Thermal" ) )->GetFilledPolysList( F_Cu )->IsEmpty() );
+        BOOST_REQUIRE( !zones.at( wxS( "Clearance" ) )->GetFilledPolysList( F_Cu )->IsEmpty() );
+        BOOST_REQUIRE( zones.at( wxS( "No room" ) )->GetFilledPolysList( F_Cu )->IsEmpty() );
+
+        for( const wxString& name : { wxS( "Thermal" ), wxS( "Clearance" ), wxS( "No room" ) } )
+        {
+            SHAPE_POLY_SET leaked = lowerFill.CloneDropTriangulation();
+            leaked.BooleanIntersection( *zones.at( name )->Outline() );
+
+            double area = leaked.Area() / ( pcbIUScale.IU_PER_MM * (double) pcbIUScale.IU_PER_MM );
+
+            BOOST_CHECK_MESSAGE( area < 0.01,
+                                 wxString::Format( "Lower zone poured %.3f mm^2 into zone '%s' (iterative refill %s)",
+                                                   area, name, iterative ? wxS( "on" ) : wxS( "off" ) ) );
+        }
+    }
+}
+
+
 // Issue 24758: this board is densely tiled with same-net zones, so the zone-fill dependency-DAG
 // scheduler builds a large successor graph.  The scheduler returned once its logical work counter
 // reached zero while detached worker tasks -- which captured the successor/in-degree vectors by
