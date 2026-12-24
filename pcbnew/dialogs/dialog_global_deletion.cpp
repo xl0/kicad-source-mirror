@@ -26,6 +26,7 @@ using namespace std::placeholders;
 #include <ratsnest/ratsnest_data.h>
 #include <board_commit.h>
 #include <board.h>
+#include <constraints/constraint_builder.h>
 #include <footprint.h>
 #include <pcb_track.h>
 #include <tool/tool_manager.h>
@@ -270,6 +271,7 @@ void DIALOG_GLOBAL_DELETION::DoGlobalDeletions()
         }
     }
 
+    RemoveOrphanedConstraints( board, commit );
     commit.Push( _( "Global Delete" ) );
 
     if( m_delMarkers->GetValue() )
