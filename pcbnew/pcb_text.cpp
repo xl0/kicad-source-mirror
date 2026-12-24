@@ -861,11 +861,53 @@ double PCB_TEXT::GetCoverageArea( int aTextMargin ) const
 void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aLayer, int aClearance, int aMaxError,
                                         ERROR_LOC aErrorLoc, bool aIgnoreLineWidth ) const
 {
-    SHAPE_POLY_SET poly;
+    // Only the extents are needed here.  Building and merging the polygons of all the strokes takes
+    // seconds for a long text, so collect just the points and account for the pen width separately.
+    KIGFX::GAL_DISPLAY_OPTIONS empty_opts;
+    KIFONT::FONT*              font = GetDrawFont( nullptr );
+    int                        penWidth = GetEffectiveTextPenWidth();
+    int                        strokeRadius = 0;
+    TEXT_ATTRIBUTES            attrs = GetAttributes();
+    wxString                   shownText = GetShownText( FOR_CANVAS );
+    SHAPE_POLY_SET             points;
 
-    TransformTextToPolySet( poly, 0, aMaxError, aErrorLoc );
+    attrs.m_Angle = GetDrawRotation();
+    attrs.m_Size = GetTextSize();
 
-    buildBoundingHull( &aBuffer, poly, aClearance );
+    points.NewOutline();
+
+    CALLBACK_GAL callback_gal(
+            empty_opts,
+            // Stroke callback
+            [&]( const VECTOR2I& aPt1, const VECTOR2I& aPt2 )
+            {
+                strokeRadius = penWidth / 2;
+                points.Append( aPt1 );
+                points.Append( aPt2 );
+            },
+            // Triangulation callback
+            [&]( const VECTOR2I& aPt1, const VECTOR2I& aPt2, const VECTOR2I& aPt3 )
+            {
+                for( const VECTOR2I& point : { aPt1, aPt2, aPt3 } )
+                    points.Append( point );
+            } );
+
+    if( auto* cache = GetRenderCache( font, shownText ) )
+        callback_gal.DrawGlyphs( *cache );
+    else
+        font->Draw( &callback_gal, shownText, GetTextPos(), attrs, GetFontMetrics() );
+
+    if( points.TotalVertices() > 0 )
+    {
+        aClearance += strokeRadius;
+
+        if( IsKnockout() )
+            aClearance += GetKnockoutTextMargin( attrs.m_Size, penWidth );
+        else if( aErrorLoc == ERROR_OUTSIDE )
+            aClearance += aMaxError;
+    }
+
+    buildBoundingHull( &aBuffer, points, aClearance );
 }
 
 
