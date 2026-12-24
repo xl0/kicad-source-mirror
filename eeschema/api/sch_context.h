@@ -54,18 +54,25 @@ public:
 
     virtual std::optional<SCH_SHEET_PATH> GetCurrentSheet() const = 0;
 
-    virtual bool SaveSchematic() = 0;
+    /// @param aError is why saving the sheets or edited project settings failed, and which were saved.
+    virtual bool SaveSchematic( wxString& aError ) = 0;
 
     /**
-     * Save the schematic to a new path and change the active schematic/project.  Headless-only.
+     * Save the schematic to a new path and change the active schematic/project.  Headless-only.  If
+     * the project file can't be written there, the open schematic stays the one it was.
+     *
+     * @param aError is the reason for a failure, if known, and what was written.
      */
-    virtual bool SaveSchematicAs( const wxString& aFileName ) = 0;
+    virtual bool SaveSchematicAs( const wxString& aFileName, wxString& aError ) = 0;
 
     virtual bool SaveSchematicCopy( const wxString& aFileName, bool aCreateProject ) = 0;
 
     // Reload the document from disk, discarding unsaved changes; returns false if there is no
-    // saved file to revert to or the reload failed
-    virtual bool RevertToSaved() = 0;
+    // saved file to revert to (then aError stays empty) or the reload failed
+    virtual bool RevertToSaved( wxString& aError ) = 0;
+
+    /// Convert the files of a read-only schematic to the current format, which makes it editable.
+    virtual bool Convert( wxString& aError ) = 0;
 };
 
 

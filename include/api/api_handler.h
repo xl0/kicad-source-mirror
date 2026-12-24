@@ -102,6 +102,9 @@ public:
         return false;
     }
 
+    /// Called when a request of aClientName's ended in an error: undo what it left half done
+    virtual void onRequestFailed( const std::string& aClientName ) {}
+
     void requestNetSettingsNotification() { m_notifyNetSettings = true; }
 
     /// Returns true if the notification had been requested at the time of the call
@@ -117,6 +120,17 @@ public:
     KICAD_API_SERVER* apiServer() const { return m_apiServer; }
 
 protected:
+    /**
+     * Asked before each request that has a handler here.
+     *
+     * @param aTypeName is the name of the request's message type, without its package.
+     * @return an error to refuse the request with, or std::nullopt.
+     */
+    virtual std::optional<ApiResponseStatus> checkRequest( const std::string& aTypeName, const ApiRequest& aRequest )
+    {
+        return std::nullopt;
+    }
+
     /**
      * A handler for outer messages (envelopes) that will unpack to inner messages and call a
      * specific handler function.  @see registerHandler.

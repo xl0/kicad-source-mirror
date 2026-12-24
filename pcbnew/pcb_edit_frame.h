@@ -418,9 +418,13 @@ public:
      * Reload the board from disk.
      * The caller handles confirmation before unsaved edits are discarded.
      *
+     * @param aCtl is added to the KICTL_* flags of the load.
      * @return false when there is no filename or the reload fails.
      */
-    bool ReloadFromDisk();
+    bool ReloadFromDisk( int aCtl = 0 );
+
+    bool IsContentReadOnly() const override;
+    void ShowReadOnlyRefusal() override;
 
     /**
      * Write the board data structures to \a a aFileName.
@@ -878,6 +882,7 @@ private:
 
     friend struct PCB::IFACE;
     friend class APPEARANCE_CONTROLS;
+    friend class PCB_LIVE_DOCUMENT;
 
     /**
      * The export board netlist tool action object.

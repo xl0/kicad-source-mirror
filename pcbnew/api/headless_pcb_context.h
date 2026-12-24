@@ -37,6 +37,7 @@ class TOOL_MANAGER;
 class HEADLESS_PCB_CONTEXT : public PCB_CONTEXT
 {
 public:
+    /// Best made while the TRACKED_FILES::READS that @p aBoard was loaded under still exists.
     HEADLESS_PCB_CONTEXT( std::unique_ptr<BOARD> aBoard, PROJECT* aProject,
                             APP_SETTINGS_BASE* aSettings, KIWAY* aKiway = nullptr );
 
@@ -58,9 +59,9 @@ public:
 
     void SetContentModified( bool aModified = true ) override;
 
-    bool SaveBoard() override;
+    bool SaveBoard( wxString& aError ) override;
 
-    bool SaveBoardAs( const wxString& aFileName ) override;
+    bool SaveBoardAs( const wxString& aFileName, wxString& aError ) override;
 
     bool SavePcbCopy( const wxString& aFileName, bool aCreateProject, bool aHeadless,
                       bool aOverwrite = false ) override;
@@ -71,7 +72,12 @@ public:
 
     void OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bool aInteractive = true ) override;
 
-    bool RevertToSaved() override;
+    bool RevertToSaved( wxString& aError ) override;
+
+    bool Convert( wxString& aError ) override;
+
+    /// Have a board in an older file format be read-only, now and whenever it is loaded again.
+    void RefuseOlderFormat();
 
 private:
     std::unique_ptr<BOARD> m_board;
@@ -82,6 +88,13 @@ private:
     // Board currently doesn't track its own modification state the way SCH_SCREEN does
     // This could be cleaned up in the future
     bool m_contentModified = false;
+
+    /// Have saves refuse to overwrite what another program writes to the board's file from now on.
+    void trackFile();
+    void noteReadOnly( bool aReadOnly );
+
+    wxString m_trackedFile;
+    bool     m_refuseOlder = false;
 };
 
 #endif

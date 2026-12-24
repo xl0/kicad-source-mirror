@@ -54,8 +54,9 @@ bool SaveSheetToFile( SCH_SHEET* aSheet, SCHEMATIC& aSchematic, const wxString& 
     if( !schematicFileName.DirExists() && !wxMkdir( schematicFileName.GetPath() ) )
         return false;
 
+    // A write-protected sheet nobody edited doesn't stop the others from being saved
     if( schematicFileName.FileExists() && !schematicFileName.IsFileWritable() )
-        return false;
+        return !aSheet->GetScreen()->IsContentModified();
 
     if( schematicFileName.FileExists() )
         KIPLATFORM::IO::MakeWriteable( schematicFileName.GetFullPath() );
@@ -144,16 +145,23 @@ bool saveScreens( SCHEMATIC& aSchematic )
         else
             screen->SetVirtualPageNumber( 0 );
 
-        success &= SaveSheetToFile( screens.GetSheet( i ), aSchematic, fileName.GetFullPath() );
-
-        if( success )
+        if( SaveSheetToFile( screens.GetSheet( i ), aSchematic, fileName.GetFullPath() ) )
             screen->SetContentModified( false );
+        else
+            success = false;
     }
 
     return success;
 }
 
 } // namespace
+
+
+void SyncProjectFile( SCHEMATIC& aSchematic, PROJECT& aProject )
+{
+    if( SCH_SCREEN* rootScreen = aSchematic.RootScreen() )
+        syncProjectFile( aSchematic, aProject, rootScreen );
+}
 
 
 void UpdateProjectFile( SCHEMATIC& aSchematic, PROJECT& aProject )
@@ -218,7 +226,7 @@ bool SaveSchematicCopy( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString
 }
 
 
-bool SaveSchematicAs( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& aFileName )
+bool SaveSchematicAs( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& aFileName, wxString& aError )
 {
     wxFileName schematicFileName( EnsureFileExtension( aFileName, FILEEXT::KiCadSchematicFileExtension ) );
     schematicFileName.MakeAbsolute();
@@ -228,6 +236,10 @@ bool SaveSchematicAs( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& 
 
     if( ( !schematicFileName.DirExists() && !schematicFileName.Mkdir() ) || !schematicFileName.IsDirWritable() )
         return false;
+
+    const wxString oldSheetFile = aSchematic.Root().GetFileName();
+    const wxString oldScreenFile = aSchematic.RootScreen()->GetFileName();
+    const bool     readOnly = aProject.IsReadOnly();
 
     aSchematic.Root().SetFileName( schematicFileName.GetFullName() );
     aSchematic.RootScreen()->SetFileName( schematicFileName.GetFullPath() );
@@ -242,9 +254,19 @@ bool SaveSchematicAs( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& 
     wxFileName projectFile( schematicFileName );
     projectFile.SetExt( FILEEXT::ProjectFileExtension );
 
-    Pgm().GetSettingsManager().SaveProjectAs( projectFile.GetFullPath(), &aProject );
+    if( Pgm().GetSettingsManager().SaveProjectAs( projectFile.GetFullPath(), &aProject ) )
+        return true;
 
-    return true;
+    aProject.SetReadOnly( readOnly );
+    aSchematic.Root().SetFileName( oldSheetFile );
+    aSchematic.RootScreen()->SetFileName( oldScreenFile );
+    aSchematic.RootScreen()->SetContentModified();
+    syncProjectFile( aSchematic, aProject, aSchematic.RootScreen() );
+
+    aError = wxString::Format( _( "'%s' was written, but its project file '%s' could not be. The schematic that is "
+                                  "open is still the one it was." ),
+                               schematicFileName.GetFullPath(), projectFile.GetFullPath() );
+    return false;
 }
 
 } // namespace SCH_API_SAVE

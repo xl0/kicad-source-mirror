@@ -49,6 +49,7 @@
 #include <pcb_draw_panel_gal.h>
 #include <pcb_edit_frame.h>
 #include <pcb_group.h>
+#include <pcb_live_files.h>
 #include <pcb_reference_image.h>
 #include <pcb_shape.h>
 #include <pcb_text.h>
@@ -113,6 +114,7 @@
 #include <widgets/report_severity.h>
 #include <drc/rule_editor/drc_re_rule_loader.h>
 #include <trace_helpers.h>
+#include <tracked_files.h>
 #include <wx/ffile.h>
 
 using namespace kiapi::common::commands;
@@ -404,11 +406,16 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocument(
         return tl::unexpected( e );
     }
 
-    if( !pcbContext()->SaveBoard() )
+    if( std::optional<ApiResponseStatus> refused = checkForSave() )
+        return tl::unexpected( *refused );
+
+    wxString error;
+
+    if( !pcbContext()->SaveBoard( error ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
-        e.set_error_message( "board could not be saved" );
+        e.set_error_message( error.IsEmpty() ? "board could not be saved" : error.utf8_string() );
         return tl::unexpected( e );
     }
 
@@ -444,11 +451,14 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocumentAs( const HANDLER_CONTE
 
     wxFileName oldBoardFile( pcbContext()->GetCurrentFileName() );
 
-    if( !pcbContext()->SaveBoardAs( pathStr ) )
+    wxString error;
+
+    if( !pcbContext()->SaveBoardAs( pathStr, error ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( fmt::format( "failed to save board to '{}'", pathStr.ToStdString() ) );
+        e.set_error_message( error.IsEmpty() ? fmt::format( "failed to save board to '{}'", pathStr.ToStdString() )
+                                             : error.utf8_string() );
         return tl::unexpected( e );
     }
 
@@ -507,11 +517,13 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveCopyOfDocument(
 
     if( board->GetFileName().Matches( boardPath.GetFullPath() ) )
     {
-        if( !pcbContext()->SaveBoard() )
+        wxString error;
+
+        if( !pcbContext()->SaveBoard( error ) )
         {
             ApiResponseStatus e;
             e.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
-            e.set_error_message( "board could not be saved" );
+            e.set_error_message( error.IsEmpty() ? "board could not be saved" : error.utf8_string() );
             return tl::unexpected( e );
         }
 
@@ -557,11 +569,14 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRevertDocument(
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
-    if( !pcbContext()->RevertToSaved() )
+    wxString error;
+
+    if( !pcbContext()->RevertToSaved( error ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( "could not revert: there is no saved file on disk to revert to" );
+        e.set_error_message( error.IsEmpty() ? "could not revert: there is no saved file on disk to revert to"
+                                             : "could not revert: " + error.utf8_string() );
         return tl::unexpected( e );
     }
 
@@ -1364,13 +1379,23 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
     {
         if( wxFileName::FileExists( rulesPath ) )
         {
-            if( !wxRemoveFile( rulesPath ) )
+            TRACKED_FILES& tracked = TRACKED_FILES::Instance();
+            const bool     seen = tracked.MayReplace( rulesPath );
+
+            if( !seen || !wxRemoveFile( rulesPath ) )
             {
                 CustomRulesResponse response;
                 response.set_status( CRS_INVALID );
-                response.set_error_text( "Failed to remove custom rules file" );
+                response.set_error_text( seen ? "Failed to remove custom rules file"
+                                              : TRACKED_FILES::RefusalMessage( rulesPath ).ToStdString( wxConvUTF8 ) );
                 return response;
             }
+
+            if( tracked.IsTracked( rulesPath ) )
+                tracked.Track( rulesPath, std::nullopt );
+
+            if( frame() && frame()->GetLiveFiles() )
+                frame()->GetLiveFiles()->RulesChanged();
         }
 
         CustomRulesResponse response;
@@ -1417,27 +1442,18 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
         return response;
     }
 
-    wxFFile file( rulesPath, "w" );
+    wxString writeError;
 
-    if( !file.IsOpened() )
+    if( !TRACKED_FILES::Instance().Write( rulesPath, rulesText.utf8_string(), writeError ) )
     {
         CustomRulesResponse response;
         response.set_status( CRS_INVALID );
-        response.set_error_text( "Failed to open custom rules file for writing" );
+        response.set_error_text( writeError.utf8_string() );
         return response;
     }
 
-    if( !file.Write( rulesText ) )
-    {
-        file.Close();
-
-        CustomRulesResponse response;
-        response.set_status( CRS_INVALID );
-        response.set_error_text( "Failed to write custom rules file" );
-        return response;
-    }
-
-    file.Close();
+    if( frame() && frame()->GetLiveFiles() )
+        frame()->GetLiveFiles()->RulesChanged();
 
     HANDLER_CONTEXT<GetCustomDesignRules> getCtx = { aCtx.ClientName, GetCustomDesignRules(),
                                                      aCtx.ActiveCapabilities };
@@ -1669,9 +1685,21 @@ API_HANDLER_PCB::handleGetDocumentModifiedState( const HANDLER_CONTEXT<GetDocume
         return tl::unexpected( documentValidation.error() );
 
     GetDocumentModifiedStateResponse response;
-    response.set_state( pcbContext()->IsContentModified() ? DocumentModifiedState::DMS_MODIFIED
-                                                          : DocumentModifiedState::DMS_UNMODIFIED );
+    response.set_state( documentState( documentFiles(), pcbContext()->IsContentModified() ) );
+    response.set_read_only( isReadOnly() );
     return response;
+}
+
+
+std::vector<wxString> API_HANDLER_PCB::documentFiles() const
+{
+    return board() ? PcbDocumentFiles( *board(), project() ) : std::vector<wxString>();
+}
+
+
+bool API_HANDLER_PCB::convertDocument( wxString& aError )
+{
+    return pcbContext()->Convert( aError );
 }
 
 

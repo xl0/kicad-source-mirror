@@ -329,8 +329,9 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
         return;
 
     // Dialogs and the properties panel edit past the tools' checks, so a locked part is put back here. A tool
-    // still holds what it added, so a commit adding anything goes through and the save refuses it instead
-    if( frame && frame->IsContentReadOnly()
+    // still holds what it added, so a commit adding anything goes through and the save refuses it instead.
+    // Markers and the like are no edit.
+    if( frame && frame->IsContentReadOnly() && !( aCommitFlags & SKIP_SET_DIRTY )
         && std::none_of( m_entries.begin(), m_entries.end(),
                          []( const COMMIT_LINE& aEntry )
                          {

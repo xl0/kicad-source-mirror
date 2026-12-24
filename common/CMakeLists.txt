@@ -203,6 +203,8 @@ set( KICOMMON_SRCS
     jobs/job_sch_downgrade.cpp
 
     local_history.cpp
+    live_editors.cpp
+    tracked_files.cpp
     history_lock.cpp
 
     kicad_curl/kicad_curl.cpp
@@ -1078,6 +1080,7 @@ set( COMMON_SRCS
     gal_display_options_common.cpp
     gr_text.cpp
     eda_base_frame.cpp
+    live_files.cpp
     eda_draw_frame.cpp
     eda_group.cpp
     eda_item.cpp

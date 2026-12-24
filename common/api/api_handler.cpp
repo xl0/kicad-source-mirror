@@ -51,8 +51,16 @@ API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
 
     if( it != m_handlers.end() )
     {
+        if( auto refused = checkRequest( typeName.substr( typeName.rfind( '.' ) + 1 ), aMsg ) )
+            return tl::unexpected( *refused );
+
         REQUEST_HANDLER& handler = it->second.Handler;
-        return handler( aMsg );
+        API_RESULT       result = handler( aMsg );
+
+        if( !result )
+            onRequestFailed( aMsg.header().client_name() );
+
+        return result;
     }
 
     status.set_status( ApiStatusCode::AS_UNHANDLED );

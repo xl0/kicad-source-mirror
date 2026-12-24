@@ -361,11 +361,18 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
         KIFACE::DOCUMENT_SPEC spec;
         spec.kind = KIFACE::DOCUMENT_SPEC::KIND::FILE_KIND;
         spec.path = projectPath.GetFullPath();
+        spec.convertFormat = aRequest.convert_format();
 
         wxString error;
 
         if( !aKiway.ProcessApiOpenDocument( face, spec, server.get(), &error ) )
         {
+            // Nor may its project stay loaded, and locked for everybody else
+            SETTINGS_MANAGER& manager = Pgm().GetSettingsManager();
+
+            if( PROJECT* project = manager.GetProject( spec.path ); project && !openProjectPath )
+                manager.UnloadProject( project, false );
+
             ApiResponseStatus e;
             e.set_status( ApiStatusCode::AS_BAD_REQUEST );
             e.set_error_message( error.ToStdString() );

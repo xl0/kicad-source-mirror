@@ -355,7 +355,7 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
 
     finishDialogSettings();
 
-    if( Prj().IsReadOnly() )
+    if( Prj().IsReadOnly() || m_frame->IsContentReadOnly() )
     {
         m_infoBar->ShowMessage( _( "Project is missing or read-only. Some settings will not be editable." ),
                                 wxICON_WARNING );
@@ -545,7 +545,7 @@ void DIALOG_BOARD_SETUP::onPageChanged( wxBookCtrlEvent& aEvent )
             m_boardFinish->SetStackup( m_physicalStackup->GetStackup(), m_physicalStackup->GetCopperLayerCount() );
         }
 
-        if( Prj().IsReadOnly() )
+        if( Prj().IsReadOnly() || m_frame->IsContentReadOnly() )
         {
             KIUI::Disable( m_treebook->GetPage( page ) );
         }

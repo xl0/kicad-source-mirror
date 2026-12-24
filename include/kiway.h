@@ -164,6 +164,7 @@ struct KIFACE
         KIND     kind = KIND::FILE_KIND;
         wxString path;               ///< File path (FILE_KIND/CREATE_KIND) or project path (LIBID/CREATE_LIBID_KIND).
         LIB_ID   libId;              ///< Library identifier; valid when kind is LIBID_KIND or CREATE_LIBID_KIND.
+        bool     convertFormat = false; ///< FILE_KIND: convert files in an older format rather than open read-only.
     };
 
     // The order of functions establishes the vtable sequence, do not change the

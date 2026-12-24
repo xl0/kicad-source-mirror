@@ -63,6 +63,9 @@ protected:
     virtual bool processApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest,
                                     std::string& aResponse );
 
+    std::vector<wxString> documentFiles() const override;
+    bool                  convertDocument( wxString& aError ) override;
+
 private:
     typedef std::map<std::string, PROPERTY_BASE*> PROTO_PROPERTY_MAP;
 

@@ -282,6 +282,16 @@ namespace IO
     bool RenameNoReplace( const wxString& aSrc, const wxString& aDst, bool* aExists = nullptr,
                           wxString* aError = nullptr );
 
+    /**
+     * Swaps two existing files in one step.
+     *
+     * @param aSupported is set false where the system or the filesystem can't, as on Windows and NFS.
+     * @param aError     optional out-parameter populated with a human-readable message.
+     * @return true if the files are swapped; else both are as they were.
+     */
+    bool ExchangeFiles( const wxString& aFirst, const wxString& aSecond, bool& aSupported,
+                        wxString* aError = nullptr );
+
 #ifndef _WIN32
     /**
      * Copies @p aSrc to a file created at @p aDst only when nothing exists there. The create is
@@ -377,10 +387,13 @@ namespace IO
      * @param aTempPath   already-closed source temp file.
      * @param aTargetPath final destination path.
      * @param aError      optional human-readable failure message.
+     * @param aExchanged  optional, asks to keep the file that is replaced, at @p aTempPath. Set
+     *                    whether it is there, which it isn't if there was none or the filesystem
+     *                    can't exchange files. Fails if a file appears or vanishes meanwhile.
      * @return true on durable commit.
      */
     bool CommitTempFile( const wxString& aTempPath, const wxString& aTargetPath,
-                         wxString* aError = nullptr );
+                         wxString* aError = nullptr, bool* aExchanged = nullptr );
 
     /**
      * Writes @p aData to @p aTargetPath via a sibling temp file, fsyncs the data and

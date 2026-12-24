@@ -30,6 +30,7 @@
 #include <core/profile.h>
 #include <thread_pool.h>
 #include <gestfich.h>
+#include <live_files.h>
 #include <local_history.h>
 #include <pcb_edit_frame.h>
 #include <board_design_settings.h>
@@ -487,7 +488,7 @@ int PCB_EDIT_FRAME::inferLegacyEdgeClearance( BOARD* aBoard, bool aShowUserMsg )
 }
 
 
-bool PCB_EDIT_FRAME::ReloadFromDisk()
+bool PCB_EDIT_FRAME::ReloadFromDisk( int aCtl )
 {
     if( IsClosing() )
         return false;
@@ -502,7 +503,7 @@ bool PCB_EDIT_FRAME::ReloadFromDisk()
     // The caller already handled confirmation, so skip the save prompt.
     GetScreen()->SetContentModified( false );
     ReleaseFile();
-    return OpenProjectFiles( std::vector<wxString>( 1, fileName ), KICTL_REVERT );
+    return OpenProjectFiles( std::vector<wxString>( 1, fileName ), KICTL_REVERT | aCtl );
 }
 
 
@@ -518,6 +519,11 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     wxString   fullFileName( aFileSet[0] );
     wxFileName wx_filename( fullFileName );
     wxString   msg;
+
+    if( !mayOpenUnattended( fullFileName, aCtl ) )
+        return false;
+
+    LIVE_FILES::LOADING loading( GetLiveFiles() );
 
     if( Kiface().IsSingle() )
         KIPLATFORM::APP::RegisterApplicationRestart( fullFileName );
@@ -540,6 +546,12 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
                         wx_filename.GetFullName(),
                         lock->GetUsername(),
                         lock->GetHostname() );
+
+            if( aCtl & KICTL_UNATTENDED )
+            {
+                m_openError = msg;
+                return false;
+            }
 
             if( !AskOverrideLock( this, msg ) )
                 return false;
@@ -588,6 +600,10 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         statusBar->ClearWarningMessages( "load" );
 
     WX_PROGRESS_REPORTER progressReporter( this, is_new ? _( "Create PCB" ) : _( "Load PCB" ), 1, PR_CAN_ABORT );
+
+    if( aCtl & KICTL_UNATTENDED )
+        progressReporter.Hide();
+
     WX_STRING_REPORTER loadReporter;
     LOAD_INFO_REPORTER_SCOPE loadReporterScope( &loadReporter );
 
@@ -602,7 +618,7 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     if( pluginType == PCB_IO_MGR::FILE_TYPE_NONE )
     {
         progressReporter.Hide();
-        DisplayErrorMessage( this, _( "File format is not supported" ), wxEmptyString );
+        reportOpenError( aCtl, _( "File format is not supported" ) );
         return false;
     }
 
@@ -629,7 +645,15 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         GetBoard()->ClearProject();
         mgr->UnloadProject( &mgr->Prj() );
 
-        mgr->LoadProject( pro.GetFullPath() );
+        {
+            // Nobody may be there to close a dialog about a damaged project file.  The infobar tells.
+            std::optional<wxLogNull> quiet;
+
+            if( aCtl & KICTL_UNATTENDED )
+                quiet.emplace();
+
+            mgr->LoadProject( pro.GetFullPath() );
+        }
 
         if( Kiface().IsSingle() )
         {
@@ -783,7 +807,7 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         {
             msg.Printf( _( "Error loading PCB '%s'." ), fullFileName );
             progressReporter.Hide();
-            DisplayErrorMessage( this, msg, ffe.Problem() );
+            reportOpenError( aCtl, msg, ffe.Problem() );
 
             failedLoad = true;
         }
@@ -796,7 +820,7 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         {
             msg.Printf( _( "Error loading PCB '%s'." ), fullFileName );
             progressReporter.Hide();
-            DisplayErrorMessage( this, msg, ioe.What() );
+            reportOpenError( aCtl, msg, ioe.What() );
 
             failedLoad = true;
         }
@@ -804,7 +828,7 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         {
             msg.Printf( _( "Memory exhausted loading PCB '%s'" ), fullFileName );
             progressReporter.Hide();
-            DisplayErrorMessage( this, msg, wxEmptyString );
+            reportOpenError( aCtl, msg );
 
             failedLoad = true;
         }
@@ -861,7 +885,8 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         // This fixes a focus issue after the progress reporter is done on GTK.  It shouldn't
         // cause any issues on macOS and Windows.  If it does, it will have to be conditionally
         // compiled.
-        Raise();
+        if( !( aCtl & KICTL_UNATTENDED ) )
+            Raise();
 
         // Skip (possibly expensive) connectivity build here; we build it below after load
         progressReporter.AddPhases( 1 );
@@ -938,25 +963,11 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         else
             GetScreen()->SetContentModified( false );
 
-        if( ( pluginType == PCB_IO_MGR::LEGACY )
-         || ( pluginType == PCB_IO_MGR::KICAD_SEXP
-                && loadedBoard->GetFileFormatVersionAtLoad() < SEXPR_BOARD_FILE_VERSION
-                && loadedBoard->GetGenerator().Lower() != wxT( "gerbview" ) ) )
+        // LIVE_FILES sees to boards in an older s-expression format
+        if( pluginType == PCB_IO_MGR::LEGACY )
         {
             m_infoBar->RemoveAllButtons();
             m_infoBar->AddCloseButton();
-
-            if( pluginType == PCB_IO_MGR::KICAD_SEXP && Pgm().GetCommonSettings()->m_Git.enableGit
-                && !Prj().IsNullProject() && Prj().AttachGitRepository() )
-            {
-                // Saving an unmodified board still writes it in the current format
-                m_infoBar->AddLink( _( "Upgrade Format Now" ),
-                                    [this]( wxHyperlinkEvent& )
-                                    {
-                                        CallAfter( [this]() { SaveBoard(); } );
-                                    } );
-            }
-
             m_infoBar->ShowMessage( _( "This file was created by an older version of KiCad. "
                                        "It will be converted to the new format when saved." ),
                                     wxICON_WARNING, WX_INFOBAR::MESSAGE_TYPE::OUTDATED_SAVE );
@@ -1040,6 +1051,7 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
 #endif
 
     // from EDA_APPL which was first loaded BOARD only:
+    if( !( aCtl & KICTL_UNATTENDED ) )
     {
         /* For an obscure reason the focus is lost after loading a board file
          * when starting up the process.
@@ -1064,6 +1076,15 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
 
     UpdateWorkspacePill();
     ShowTeamLibraryNotice( this, Prj() );
+
+    if( GetLiveFiles() )
+    {
+        GetLiveFiles()->DocumentLoaded();
+
+        if( !( aCtl & ( KICTL_UNATTENDED | KICTL_REVERT ) ) )
+            GetLiveFiles()->AskToConvert();
+    }
+
     return true;
 }
 
@@ -1079,6 +1100,9 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
 
     // The binding is keyed by the path the user saved to, so check before resolving
     const wxString logicalPath = pcbFileName.GetFullPath();
+
+    if( GetLiveFiles() && !GetLiveFiles()->MaySave( { logicalPath, Prj().GetProjectFullName() } ) )
+        return false;
 
     // A board checked out from a workspace may be in a state the backend will
     // refuse, so warn before the local write rather than after the failed push
@@ -1124,8 +1148,17 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
     }
     else if( aChangeProject )
     {
+        const bool readOnly = Prj().IsReadOnly();
         Prj().SetReadOnly( false );
-        GetSettingsManager()->SaveProjectAs( projectFile.GetFullPath() );
+
+        if( !GetSettingsManager()->SaveProjectAs( projectFile.GetFullPath() ) )
+        {
+            Prj().SetReadOnly( readOnly );
+            DisplayError( this, wxString::Format( _( "The board was not saved, because its project file '%s' could "
+                                                     "not be written." ),
+                                                  projectFile.GetFullPath() ) );
+            return false;
+        }
     }
 
     wxFileName currentRules( GetBoard()->GetDesignRulesPath() );
@@ -1203,6 +1236,13 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
         m_infoBar->ShowMessageFor( backupMsg.Trim(), 10000, wxICON_WARNING );
     }
 
+    if( const wxString error = LIVE_FILES::ProjectSaveError( Prj() ); !error.IsEmpty() )
+    {
+        m_infoBar->ShowMessageFor( _( "The board was saved, but the changed project settings were not." ) + wxS( " " )
+                                           + error,
+                                   10000, wxICON_ERROR );
+    }
+
     GetScreen()->SetContentModified( false );
     UpdateTitle();
     UpdateStatusBar();
@@ -1229,6 +1269,9 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
 
     MDW_CLIENT::Get().NoteSaved( Prj(), logicalPath );
     RefreshGitCommitPane();
+
+    if( GetLiveFiles() )
+        GetLiveFiles()->DocumentSaved();
 
     return true;
 }

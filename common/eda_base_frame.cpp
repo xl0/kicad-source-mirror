@@ -47,6 +47,7 @@
 #include <panel_hotkeys_editor.h>
 #include <paths.h>
 #include <local_history.h>
+#include <live_files.h>
 #include <confirm.h>
 #include <panel_packages_and_updates.h>
 #include <pgm_base.h>
@@ -590,15 +591,30 @@ static wxString buildRecoveredFileName( const wxFileName& aSrcFn, const wxDateTi
 void EDA_BASE_FRAME::CheckForAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions,
                                             int aCtl )
 {
+    // Loading the same files again decides nothing
+    if( ( aCtl & KICTL_UNATTENDED ) && ( aCtl & KICTL_REVERT ) )
+        return;
+
     auto stale = Kiway().LocalHistory().ResolveAutosavesForLoad( aProjectPath, aExtensions, aCtl & KICTL_REVERT );
 
-    if( stale.empty() )
+    m_undecidedAutosaves = stale;
+
+    if( stale.empty() || ( aCtl & KICTL_UNATTENDED ) )
         return;
 
     DIALOG_AUTOSAVE_RECOVERY dlg( this, stale );
     dlg.ShowModal();
 
     auto selected = dlg.GetSelectedStale();
+
+    if( dlg.GetChoice() != AUTOSAVE_RECOVERY_CHOICE::CANCEL )
+    {
+        std::erase_if( m_undecidedAutosaves,
+                       [&]( const std::pair<wxString, wxString>& aPair )
+                       {
+                           return std::find( selected.begin(), selected.end(), aPair ) != selected.end();
+                       } );
+    }
 
     switch( dlg.GetChoice() )
     {
@@ -649,6 +665,27 @@ void EDA_BASE_FRAME::CheckForAutosaveFiles( const wxString& aProjectPath, const 
 }
 
 
+bool EDA_BASE_FRAME::KeepUndecidedAutosaves()
+{
+    while( !m_undecidedAutosaves.empty() )
+    {
+        const auto& [autosavePath, srcPath] = m_undecidedAutosaves.back();
+        const wxFileName autosaveFn( autosavePath );
+
+        if( autosaveFn.FileExists()
+            && !wxRenameFile( autosavePath, buildRecoveredFileName( srcPath, autosaveFn.GetModificationTime() ),
+                              false ) )
+        {
+            return false;
+        }
+
+        m_undecidedAutosaves.pop_back();
+    }
+
+    return true;
+}
+
+
 bool EDA_BASE_FRAME::doAutoSave()
 {
     // Defer the snapshot if the user is mid-interaction.  Serializing a large document on the
@@ -696,7 +733,7 @@ bool EDA_BASE_FRAME::doAutoSave()
 
     if( cs->AutosaveUsesLocalHistory() )
         Kiway().LocalHistory().RunRegisteredSaversAndCommit( Prj().GetProjectPath(), wxS( "Autosave" ) );
-    else
+    else if( KeepUndecidedAutosaves() )
         Kiway().LocalHistory().RunRegisteredSaversAsAutosaveFiles( Prj().GetProjectPath() );
 
     return true;
@@ -2104,6 +2141,15 @@ wxString EDA_BASE_FRAME::GetRedoActionDescription() const
 void EDA_BASE_FRAME::OnModify()
 {
     m_autoSaveRequired = true;
+
+    if( m_liveFiles )
+        m_liveFiles->DocumentModified();
+}
+
+
+bool EDA_BASE_FRAME::CanAcceptApiCommands()
+{
+    return IsEnabled() && !( m_liveFiles && m_liveFiles->IsLoading() );
 }
 
 

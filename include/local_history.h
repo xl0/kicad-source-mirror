@@ -122,9 +122,33 @@ public:
     /** Clear all registered savers. */
     void ClearAllSavers();
 
+    /**
+     * Commit versions of files that are put away, all or nothing, and wait until they are in. They
+     * don't count as unsaved work later.
+     *
+     * @param aKeep tags the snapshot Save_kept_N, so that it stays when the history is trimmed.
+     * @return true if the newest snapshot holds them afterwards.
+     */
+    bool CommitContents( const wxString& aProjectPath, const std::vector<HISTORY_FILE_DATA>& aFiles,
+                         const wxString& aTitle, bool aKeep );
+
+    /**
+     * Commit, in the background, contents that were just saved to the files themselves, and move
+     * the Last_Save_<type> tag there so that the snapshot isn't taken for unsaved work later, unless
+     * it still holds some of another document.
+     * Unlike a manual save this leaves no numbered Save_<type>_N tag.
+     */
+    void CommitSavedContents( const wxString& aProjectPath, std::vector<HISTORY_FILE_DATA> aFiles,
+                              const wxString& aTitle, const wxString& aTagFileType );
+
+    /** @return true if the last snapshot of saved or of unsaved work could not be recorded. */
+    bool LastCommitFailed() const { return m_lastCommitFailed; }
+
     /** Run all registered savers and, if any staged changes differ from HEAD, create a commit.
      *  When @p aTagFileType is non-empty the new commit is tagged Save_<type>_N (manual save);
-     *  empty leaves the commit untagged (autosave). */
+     *  empty leaves the commit untagged (autosave).
+     *  @return false if there was nothing to do or a manual save could not be recorded.  An autosave is only
+     *          begun here, and LastCommitFailed() tells about it later. */
     bool RunRegisteredSaversAndCommit( const wxString& aProjectPath, const wxString& aTitle,
                                        const wxString& aTagFileType = wxEmptyString );
 
@@ -188,6 +212,12 @@ public:
      * files this save did not actually persist.
      */
     void RemoveAutosaveFiles( const wxString& aProjectPath ) const;
+
+    /**
+     * @return which file with this extension has a newer autosave file that nobody has decided on,
+     *         as a message, or an empty string.  A save would take it out of the offer to restore it.
+     */
+    wxString UndecidedAutosaves( const wxString& aProjectPath, const wxString& aExtension ) const;
 
     /**
      * Remove only the autosave files corresponding to @p aSourcePaths.  Called after a
@@ -298,6 +328,7 @@ private:
     std::set<wxString>                 m_pendingFiles;
     std::map<const void*, SAVER_ENTRY> m_savers;
 
+    std::atomic<bool> m_lastCommitFailed{ false };
     std::atomic<bool> m_saveInProgress{ false };
     std::future<bool> m_pendingFuture;
 

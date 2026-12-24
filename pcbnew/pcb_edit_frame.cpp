@@ -41,6 +41,7 @@
 #include <settings/color_settings.h>
 #include <pgm_base.h>
 #include <pcb_edit_frame.h>
+#include <pcb_live_files.h>
 #include <3d_viewer/eda_3d_viewer_frame.h>
 #include <api/api_handler_common.h>
 #include <api/api_handler_libraries.h>
@@ -232,6 +233,8 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
         m_importProperties( nullptr ),
         m_eventCounterTimer( nullptr )
 {
+    const bool projectClean = LIVE_FILES::IsProjectClean( Prj() );
+
     m_maximizeByDefault = true;
     m_showBorderAndTitleBlock = true;   // true to display sheet references
     m_SelTrackWidthBox = nullptr;
@@ -562,6 +565,7 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
     m_apiHandler = std::make_unique<API_HANDLER_PCB>( this );
     Pgm().GetApiServer().RegisterHandler( m_apiHandler.get() );
+    m_liveFiles = std::make_unique<LIVE_FILES>( *this, MakePcbLiveDocument( *this ), projectClean );
 
     if( Kiface().IsSingle() )
     {
@@ -1630,6 +1634,52 @@ void PCB_EDIT_FRAME::setupUIConditions()
 #undef ENABLE
 #undef CHECK
 // clang-format on
+
+    // Item properties stay available to look at, and BOARD_COMMIT refuses what is changed there
+    mgr->LimitActions(
+            { "common.Control.pageSettings", "common.Control.updatePcbFromSchematic", "common.Interactive.addToGroup",
+              "common.Interactive.cut", "common.Interactive.delete", "common.Interactive.deleteTool",
+              "common.Interactive.duplicate", "common.Interactive.group", "common.Interactive.paste",
+              "common.Interactive.pasteSpecial", "common.Interactive.redo", "common.Interactive.removeFromGroup",
+              "common.Interactive.replaceAll", "common.Interactive.replaceAndFindNext", "common.Interactive.undo",
+              "common.Interactive.ungroup", "pcbnew.AlignAndDistribute.", "pcbnew.Array.", "pcbnew.Autoplacer.",
+              "pcbnew.Control.DdAppendBoard", "pcbnew.Control.changeTrackLayerNext",
+              "pcbnew.Control.changeTrackLayerPrev", "pcbnew.Control.repairBoard", "pcbnew.Convert.",
+              "pcbnew.EditorControl.appendBoard", "pcbnew.EditorControl.assignNetclass",
+              "pcbnew.EditorControl.drillOrigin", "pcbnew.EditorControl.drillResetOrigin",
+              "pcbnew.EditorControl.importNetlist", "pcbnew.EditorControl.importSpecctraSession",
+              "pcbnew.EditorControl.lock", "pcbnew.EditorControl.placeFootprint", "pcbnew.EditorControl.setTerminalPad",
+              "pcbnew.EditorControl.toggleLock", "pcbnew.EditorControl.unlock", "pcbnew.EditorControl.zoneDuplicate",
+              "pcbnew.EditorControl.zoneMerge", "pcbnew.Generator.", "pcbnew.GlobalEdit.", "pcbnew.GraphicEdit.",
+              "pcbnew.InteractiveDiffPhaseSkew.", "pcbnew.InteractiveDrawing.", "pcbnew.InteractiveEdit.FindMove",
+              "pcbnew.InteractiveEdit.changeTrackWidth", "pcbnew.InteractiveEdit.deleteFull",
+              "pcbnew.InteractiveEdit.duplicateIncrementPads", "pcbnew.InteractiveEdit.flip",
+              "pcbnew.InteractiveEdit.mirrorHoriontally", "pcbnew.InteractiveEdit.mirrorVertically",
+              "pcbnew.InteractiveEdit.moveCorner", "pcbnew.InteractiveEdit.moveExact",
+              "pcbnew.InteractiveEdit.moveMidpoint", "pcbnew.InteractiveEdit.packAndMoveFootprints",
+              "pcbnew.InteractiveEdit.rotateCcw", "pcbnew.InteractiveEdit.rotateCw", "pcbnew.InteractiveEdit.swap",
+              "pcbnew.InteractiveEdit.swapGateNets", "pcbnew.InteractiveEdit.swapPadNets", "pcbnew.InteractiveMove.",
+              "pcbnew.InteractiveRouter.", "pcbnew.InteractiveSelection.GrabUnconnected",
+              "pcbnew.InteractiveSelection.unrouteSegment", "pcbnew.InteractiveSelection.unrouteSelected",
+              "pcbnew.LengthTuner.", "pcbnew.MatchProperties.", "pcbnew.MicrowaveTool.", "pcbnew.Multichannel.",
+              "pcbnew.PadTool.", "pcbnew.PointEditor.", "pcbnew.PositionRelative.", "pcbnew.ReannotateTool.",
+              "pcbnew.ZoneFiller." },
+            [this]( const SELECTION& )
+            {
+                return !IsContentReadOnly();
+            } );
+}
+
+
+bool PCB_EDIT_FRAME::IsContentReadOnly() const
+{
+    return GetLiveFiles() && GetLiveFiles()->IsReadOnly() && !GetLiveFiles()->IsLoading();
+}
+
+
+void PCB_EDIT_FRAME::ShowReadOnlyRefusal()
+{
+    GetLiveFiles()->RefuseEdit();
 }
 
 
@@ -1740,6 +1790,9 @@ bool PCB_EDIT_FRAME::canCloseWindow( wxCloseEvent& aEvent )
     if( !CloseFootprintFieldsTableDialog() )
         return false;
 
+    if( GetLiveFiles() )
+        GetLiveFiles()->SaveBeforeClose();
+
     if( IsContentModified() )
     {
         wxFileName fileName = GetBoard()->GetFileName();
@@ -1776,6 +1829,8 @@ bool PCB_EDIT_FRAME::canCloseWindow( wxCloseEvent& aEvent )
 
 void PCB_EDIT_FRAME::doCloseWindow()
 {
+    m_liveFiles.reset();
+
     // Unregister the autosave saver before any cleanup that might invalidate the board
     if( GetBoard() )
         Kiway().LocalHistory().UnregisterSaver( GetBoard() );
@@ -2583,7 +2638,7 @@ void PCB_EDIT_FRAME::UpdateTitle()
     bool       unsaved = false;
 
     if( fn.IsOk() && fn.FileExists() )
-        readOnly = !fn.IsFileWritable();
+        readOnly = !fn.IsFileWritable() || ( GetLiveFiles() && GetLiveFiles()->IsReadOnly() );
     else
         unsaved = true;
 

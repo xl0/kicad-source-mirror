@@ -57,7 +57,10 @@
 #include <dialogs/panel_simulator_preferences.h>
 #include <dialogs/panel_design_block_lib_table.h>
 #include <dialogs/panel_sym_lib_table.h>
+#include <api/sch_api_save.h>
 #include <kiway.h>
+#include <live_files.h>
+#include <project/project_file.h>
 #include <project_sch.h>
 #include <richio.h>
 #include <settings/settings_manager.h>
@@ -66,6 +69,7 @@
 #include <sexpr/sexpr_parser.h>
 #include <string_utils.h>
 #include <trace_helpers.h>
+#include <tracked_files.h>
 #include <thread_pool.h>
 #include <kiface_services.h>
 #include <mdw_placed_parts.h>
@@ -1239,7 +1243,9 @@ bool IFACE::HandleApiOpenDocument( const DOCUMENT_SPEC& aSpec,
         return false;
     }
 
-    SCHEMATIC* schematic = nullptr;
+    TRACKED_FILES::READS reads;
+    SCHEMATIC*           schematic = nullptr;
+    const bool           projectClean = LIVE_FILES::IsProjectClean( *project );
 
     try
     {
@@ -1264,6 +1270,26 @@ bool IFACE::HandleApiOpenDocument( const DOCUMENT_SPEC& aSpec,
     m_openSchematic = schematic;
 
     m_openContext = std::make_shared<HEADLESS_SCH_CONTEXT>( &m_openSchematic, project, m_kiway );
+    m_openContext->RefuseOlderFormat();
+
+    // What loading adds to the project's settings is no edit
+    if( projectClean )
+    {
+        SCH_API_SAVE::SyncProjectFile( *schematic, *project );
+        TRACKED_FILES::Instance().SetSerialized( project->GetProjectFullName(),
+                                                 project->GetProjectFile().SerializeToString() );
+    }
+
+    wxString convertError;
+
+    if( aSpec.convertFormat && !m_openContext->Convert( convertError ) )
+    {
+        if( aError )
+            *aError = wxString::Format( wxS( "Failed to convert schematic: %s" ), convertError );
+
+        closeSchematic( aServer );
+        return false;
+    }
 
     if( !m_apiHandlerSchLibs )
     {

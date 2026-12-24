@@ -313,6 +313,12 @@ public:
      */
     bool TopLevelSheetsMatch( const std::vector<TOP_LEVEL_SHEET_INFO>& aSheets ) const;
 
+    /// A listed top-level sheet whose file was missing when the schematic was loaded.  It stays in
+    /// TopLevelSheetInfos(), at its position in the list.
+    void AddMissingTopLevelSheet( size_t aIndex, const TOP_LEVEL_SHEET_INFO& aSheet );
+
+    const std::map<size_t, TOP_LEVEL_SHEET_INFO>& MissingTopLevelSheets() const { return m_missingTopLevelSheets; }
+
     /// The file loaded for a listed top-level sheet. A legacy project reads it under the legacy extension.
     static wxFileName TopLevelSheetFile( const TOP_LEVEL_SHEET_INFO& aSheet, const wxString& aProjectPath,
                                          bool aLegacy );
@@ -924,6 +930,8 @@ private:
     /// Instances put aside for undo by sheet path and UUID of the symbol or sheet.  Not for any other use.
     std::map<KIID_PATH, std::tuple<std::map<KIID, SCH_SYMBOL_INSTANCE>, std::map<KIID, SCH_SHEET_INSTANCE>>>
             m_deletedSheetInstances;
+
+    std::map<size_t, TOP_LEVEL_SHEET_INFO> m_missingTopLevelSheets;     ///< By position in the project's list
 
     /**
      * The sheet path of the sheet currently being edited or displayed.

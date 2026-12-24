@@ -53,7 +53,9 @@
 #include <richio.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
 
+#include <sch_file_versions.h>
 #include <sch_label.h>
+#include <sch_live_files.h>
 #include <sch_screen.h>
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
@@ -592,11 +594,16 @@ HANDLER_RESULT<google::protobuf::Empty> API_HANDLER_SCH::handleSaveDocument( con
         return tl::unexpected( e );
     }
 
-    if( !context()->SaveSchematic() )
+    if( std::optional<ApiResponseStatus> refused = checkForSave() )
+        return tl::unexpected( *refused );
+
+    wxString error;
+
+    if( !context()->SaveSchematic( error ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( "failed to save schematic" );
+        e.set_error_message( error.IsEmpty() ? "failed to save schematic" : error.utf8_string() );
         return tl::unexpected( e );
     }
 
@@ -637,11 +644,14 @@ API_HANDLER_SCH::handleSaveDocumentAs( const HANDLER_CONTEXT<SaveDocumentAs>& aC
 
     wxFileName oldSchematicFile( m_context->GetCurrentFileName() );
 
-    if( !context()->SaveSchematicAs( pathStr ) )
+    wxString error;
+
+    if( !context()->SaveSchematicAs( pathStr, error ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( fmt::format( "failed to save schematic to '{}'", pathStr.ToStdString() ) );
+        e.set_error_message( error.IsEmpty() ? fmt::format( "failed to save schematic to '{}'", pathStr.ToStdString() )
+                                             : error.utf8_string() );
         return tl::unexpected( e );
     }
 
@@ -741,11 +751,14 @@ API_HANDLER_SCH::handleRevertDocument( const HANDLER_CONTEXT<RevertDocument>& aC
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
-    if( !context()->RevertToSaved() )
+    wxString error;
+
+    if( !context()->RevertToSaved( error ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( "could not revert: there is no saved file on disk to revert to" );
+        e.set_error_message( error.IsEmpty() ? "could not revert: there is no saved file on disk to revert to"
+                                             : "could not revert: " + error.utf8_string() );
         return tl::unexpected( e );
     }
 
@@ -868,6 +881,9 @@ API_HANDLER_SCH::handleGetDocumentModifiedState( const HANDLER_CONTEXT<GetDocume
 
     GetDocumentModifiedStateResponse response;
 
+    // Also for a single sheet, since all of them are converted together
+    response.set_read_only( isReadOnly() );
+
     if( aCtx.Request.document().has_sheet_path() )
     {
         KIID_PATH path = UnpackSheetPath( aCtx.Request.document().sheet_path() );
@@ -884,8 +900,12 @@ API_HANDLER_SCH::handleGetDocumentModifiedState( const HANDLER_CONTEXT<GetDocume
 
         if( const SCH_SCREEN* screen = sheetPath->LastScreen() )
         {
-            response.set_state( screen->IsContentModified() ? DocumentModifiedState::DMS_MODIFIED
-                                                            : DocumentModifiedState::DMS_UNMODIFIED );
+            std::vector<wxString> files;
+
+            if( !screen->GetFileName().IsEmpty() )
+                files.push_back( project().AbsolutePath( screen->GetFileName() ) );
+
+            response.set_state( documentState( files, screen->IsContentModified() ) );
         }
 
         return response;
@@ -894,9 +914,20 @@ API_HANDLER_SCH::handleGetDocumentModifiedState( const HANDLER_CONTEXT<GetDocume
     if( !schematic()->HasHierarchy() )
         schematic()->RefreshHierarchy();
 
-    response.set_state( schematic()->Hierarchy().IsModified() ? DocumentModifiedState::DMS_MODIFIED
-                                                              : DocumentModifiedState::DMS_UNMODIFIED );
+    response.set_state( documentState( documentFiles(), schematic()->Hierarchy().IsModified() ) );
     return response;
+}
+
+
+std::vector<wxString> API_HANDLER_SCH::documentFiles() const
+{
+    return schematic() ? SchDocumentFiles( *schematic(), project() ) : std::vector<wxString>();
+}
+
+
+bool API_HANDLER_SCH::convertDocument( wxString& aError )
+{
+    return context()->Convert( aError );
 }
 
 
@@ -1463,6 +1494,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 }
                 else
                 {
+                    commit->RevertToCheckpoint( commitCheckpoint );
                     return tl::unexpected( result.error() );
                 }
             }
