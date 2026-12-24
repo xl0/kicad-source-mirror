@@ -31,6 +31,8 @@
 #include <eda_draw_frame.h>
 #include <gal/painter.h>
 #include <pgm_base.h>
+#include <rc_item.h>
+#include <rc_json_schema.h>
 #include <tool/conditional_menu.h>
 #include <tool/selection_tool.h>
 #include <tool/tool_action.h>
@@ -282,7 +284,7 @@ void IDE_TOOL::onIdle( wxIdleEvent& aEvent )
 
     std::shared_ptr<IDE_SERVER> server = m_ideServer.lock();
 
-    if( !server || !server->HasClients() || IdeIsBusy() )
+    if( !server || !server->Running() || IdeIsBusy() )
         return;
 
     const size_t current = fingerprint();
@@ -290,7 +292,8 @@ void IDE_TOOL::onIdle( wxIdleEvent& aEvent )
     if( current != m_fingerprint )
     {
         m_fingerprint = current;
-        IdeRefresh();
+        m_changed = true;
+        m_timer.StartOnce( SETTLE_TIME_MS );
     }
 }
 
@@ -308,12 +311,19 @@ void IDE_TOOL::onTimer( wxTimerEvent& aEvent )
 
     if( IdeIsBusy() || isMoving() )
     {
-        IdeRefresh();
+        m_timer.StartOnce( SETTLE_TIME_MS );
         return;
     }
 
-    if( std::shared_ptr<IDE_SERVER> server = m_ideServer.lock() )
+    std::shared_ptr<IDE_SERVER> server = m_ideServer.lock();
+
+    if( !server )
+        return;
+
+    if( std::exchange( m_changed, false ) )
         server->SelectionChanged( this );
+    else
+        server->Refresh( this );
 }
 
 
@@ -328,6 +338,30 @@ bool IDE_TOOL::IdeIsBusy()
 bool IDE_TOOL::IdeIsActive()
 {
     return drawFrame()->IsActive();
+}
+
+
+IDE_DIAGNOSTICS::ENTRY IDE_TOOL::describeViolation( const RC_ITEM& aItem, SEVERITY aSeverity,
+                                                    const wxString& aPlace,
+                                                    const RC_ITEM_RESOLVER& aResolver ) const
+{
+    // KiCad's words with names from the design in between, so all of it counts as data
+    static constexpr size_t MAX_LENGTH = 400;
+
+    RC_JSON::VIOLATION violation;
+
+    aItem.GetJsonViolation( violation, drawFrame(), aSeverity, aResolver );
+
+    wxString message = IDE_TEXT::Data( violation.description, MAX_LENGTH ) + aPlace;
+
+    for( const RC_JSON::AFFECTED_ITEM& item : violation.items )
+        message << wxS( "; " ) << IDE_TEXT::Data( item.description, MAX_LENGTH ) << wxS( " " ) << item.uuid;
+
+    return { message,
+             aSeverity == RPT_SEVERITY_ERROR     ? wxS( "Error" )
+             : aSeverity == RPT_SEVERITY_WARNING ? wxS( "Warning" )
+                                                 : wxS( "Info" ),
+             violation.type };
 }
 
 

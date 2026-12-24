@@ -102,6 +102,7 @@ public:
             m_frame( aFrame ),
             m_schematic( aFrame->Schematic() ),
             m_sheet( aFrame->GetCurrentSheet() ),
+            m_variant( m_schematic.GetCurrentVariant() ),
             m_query( m_schematic ),
             m_detail( aDetail ),
             m_full( aDetail == IDE_DETAIL::FULL )
@@ -123,22 +124,27 @@ public:
 
         wxString& text = result.text;
 
-        text << wxS( "KiCad schematic editor, " ) << wxFileName( m_schematic.GetFileName() ).GetFullName()
-             << wxS( ", sheet " ) << sheetName( m_sheet ) << wxS( " (page " ) << m_sheet.GetPageNumber()
-             << wxS( "). " );
+        text << wxS( "KiCad schematic editor, " ) << Data( wxFileName( m_schematic.GetFileName() ).GetFullName() )
+             << wxS( ", sheet " ) << sheetName( m_sheet ) << wxS( " (page " ) << Data( m_sheet.GetPageNumber() )
+             << wxS( ")" );
+
+        if( !m_variant.IsEmpty() )
+            text << wxS( ", variant " ) << Data( m_variant );
+
+        text << wxS( ". " );
 
         if( !aHighlighted.empty() )
         {
             std::vector<wxString> names;
 
             for( const wxString& net : aHighlighted )
-                names.push_back( UnescapeString( net ) );
+                names.push_back( netName( net ) );
 
             SortNatural( names );
             text << wxS( "Highlighted: " );
 
             if( !aChain.IsEmpty() )
-                text << wxS( "net chain " ) << UnescapeString( aChain ) << wxS( " with " );
+                text << wxS( "net chain " ) << netName( aChain ) << wxS( " with " );
 
             text << ( names.size() == 1 ? wxS( "net " ) : wxS( "nets " ) ) << Join( names, m_full ? 200 : 8 )
                  << wxS( ". " );
@@ -150,8 +156,10 @@ public:
         if( m_detail == IDE_DETAIL::BRIEF )
             return result;
 
+        text << wxS( "\n" ) << DATA_NOTE;
+
         if( m_full )
-            text << wxS( "\nPositions are in mm, y points down." );
+            text << wxS( " Positions are in mm, y points down." );
 
         describeParts( text );
         describeLines( text, m_pins,
@@ -180,9 +188,16 @@ public:
     }
 
 private:
-    static wxString sheetName( const SCH_SHEET_PATH& aPath ) { return aPath.PathHumanReadable( true ); }
+    static wxString sheetName( const SCH_SHEET_PATH& aPath ) { return Data( aPath.PathHumanReadable( true ) ); }
 
-    /// The full name of the net an item is on, empty when it is on none
+    static wxString netName( const wxString& aNet ) { return Data( UnescapeString( aNet ) ); }
+
+    static wxString labelText( const SCH_LABEL_BASE* aLabel, const SCH_SHEET_PATH& aSheet )
+    {
+        return Data( UnescapeString( aLabel->GetShownText( &aSheet, FOR_CANVAS ) ) );
+    }
+
+    /// The full name of the net an item is on, as the design has it, empty when it is on none
     static wxString netOf( const SCH_ITEM* aItem, const SCH_SHEET_PATH& aSheet )
     {
         const wxString name = aItem->GetConnectionName( &aSheet ).value_or( wxString() );
@@ -276,13 +291,13 @@ private:
     {
         const SCH_SYMBOL* symbol = static_cast<const SCH_SYMBOL*>( aPin->GetParentSymbol() );
 
-        return ( symbol ? reference( symbol, aSheet ) : wxString( wxS( "?" ) ) ) + wxS( "." )
-               + aPin->GetShownNumber();
+        return Data( ( symbol ? reference( symbol, aSheet ) : wxString( wxS( "?" ) ) ) + wxS( "." )
+                     + aPin->GetShownNumber() );
     }
 
-    static wxString valueOf( const SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH& aSheet )
+    wxString valueOf( const SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH& aSheet ) const
     {
-        return aSymbol->GetValue( &aSheet, FOR_CANVAS );
+        return Data( aSymbol->GetValue( &aSheet, FOR_GUI, m_variant ) );
     }
 
     static wxString id( const SCH_ITEM* aItem ) { return wxS( ", id " ) + aItem->m_Uuid.AsString(); }
@@ -304,7 +319,7 @@ private:
         };
 
         for( const SCH_SYMBOL* part : m_parts )
-            names.push_back( part->GetRef( &m_sheet, true ) );
+            names.push_back( Data( part->GetRef( &m_sheet, true ) ) );
 
         add( wxS( "part" ) );
 
@@ -333,13 +348,13 @@ private:
 
             if( wires == total && total > 1 )
             {
-                pieces.push_back( wxS( "net " ) + UnescapeString( net ) + wxS( " (all its wires on this sheet)" ) );
+                pieces.push_back( wxS( "net " ) + netName( net ) + wxS( " (all its wires on this sheet)" ) );
             }
             else
             {
                 pieces.push_back( ( wires > 0 ? CountOf( wires, total, wxS( "wire" ) )
                                               : Count( m_wires.size(), wxS( "junction" ) ) )
-                                  + wxS( " of net " ) + UnescapeString( net ) );
+                                  + wxS( " of net " ) + netName( net ) );
             }
         }
         else if( !m_wires.empty() )
@@ -351,7 +366,7 @@ private:
         }
 
         for( const SCH_LABEL_BASE* label : m_labels )
-            names.push_back( UnescapeString( label->GetShownText( &m_sheet, FOR_CANVAS ) ) );
+            names.push_back( labelText( label, m_sheet ) );
 
         add( wxS( "label" ) );
 
@@ -359,7 +374,7 @@ private:
             pieces.push_back( Count( m_power, wxS( "power symbol" ) ) );
 
         for( const SCH_SHEET* sheet : m_sheets )
-            names.push_back( sheet->GetName() );
+            names.push_back( Data( sheet->GetName() ) );
 
         add( wxS( "sheet" ) );
 
@@ -398,11 +413,12 @@ private:
         for( size_t i = 0; i < std::min( m_parts.size(), lines ); ++i )
         {
             const SCH_SYMBOL* part = m_parts[i];
-            const wxString    footprint = part->GetFootprintFieldText( &m_sheet, FOR_CANVAS );
+            const wxString    footprint = part->GetFootprintFieldText( &m_sheet, FOR_GUI, m_variant );
 
-            aText << wxS( "\npart " ) << part->GetRef( &m_sheet, true ) << ' ' << valueOf( part, m_sheet )
-                  << wxS( ", symbol " ) << part->GetLibId().GetUniStringLibId()
-                  << ( footprint.IsEmpty() ? wxString( wxS( ", no footprint" ) ) : wxS( ", footprint " ) + footprint );
+            aText << wxS( "\npart " ) << Data( part->GetRef( &m_sheet, true ) ) << ' ' << valueOf( part, m_sheet )
+                  << wxS( ", symbol " ) << Data( part->GetLibId().GetUniStringLibId() )
+                  << ( footprint.IsEmpty() ? wxString( wxS( ", no footprint" ) )
+                                           : wxS( ", footprint " ) + Data( footprint ) );
 
             if( part->GetUnitCount() > 1 )
             {
@@ -410,7 +426,7 @@ private:
                                            part->GetUnitCount() );
             }
 
-            if( part->GetDNP( &m_sheet ) )
+            if( part->GetDNP( &m_sheet, m_variant ) )
                 aText << wxS( ", do not populate" );
 
             // With many parts, one line for each
@@ -448,7 +464,7 @@ private:
     wxString netPhrase( const SCH_ITEM* aItem )
     {
         const wxString net = netOf( aItem, m_sheet );
-        return net.IsEmpty() ? wxString( wxS( ", not connected" ) ) : wxS( ", net " ) + UnescapeString( net );
+        return net.IsEmpty() ? wxString( wxS( ", not connected" ) ) : wxS( ", net " ) + netName( net );
     }
 
     wxString describePin( const SCH_PIN* aPin )
@@ -457,7 +473,7 @@ private:
         wxString          text = wxS( "pin " ) + pinName( aPin, m_sheet );
 
         if( aPin->GetShownName() != wxS( "~" ) && !aPin->GetShownName().IsEmpty() )
-            text << ' ' << UnescapeString( aPin->GetShownName() );
+            text << ' ' << Data( UnescapeString( aPin->GetShownName() ) );
 
         if( symbol )
             text << wxS( " of " ) << valueOf( symbol, m_sheet );
@@ -469,9 +485,8 @@ private:
 
     wxString describeLabel( const SCH_LABEL_BASE* aLabel )
     {
-        return labelKind( aLabel ) + wxS( " " ) + UnescapeString( aLabel->GetShownText( &m_sheet, FOR_CANVAS ) )
-               + labelShape( aLabel ) + netPhrase( aLabel ) + wxS( ", at " ) + position( aLabel->GetPosition() )
-               + id( aLabel );
+        return labelKind( aLabel ) + wxS( " " ) + labelText( aLabel, m_sheet ) + labelShape( aLabel )
+               + netPhrase( aLabel ) + wxS( ", at " ) + position( aLabel->GetPosition() ) + id( aLabel );
     }
 
     wxString describeSheet( const SCH_SHEET* aSheet )
@@ -482,13 +497,13 @@ private:
         {
             const wxString net = netOf( pin, m_sheet );
 
-            pins.push_back( UnescapeString( pin->GetText() ) + labelShape( pin ) + wxS( ": " )
-                            + ( net.IsEmpty() ? wxString( wxS( "not connected" ) ) : UnescapeString( net ) ) );
+            pins.push_back( Data( UnescapeString( pin->GetText() ) ) + labelShape( pin ) + wxS( ": " )
+                            + ( net.IsEmpty() ? wxString( wxS( "not connected" ) ) : netName( net ) ) );
         }
 
         SortNatural( pins );
 
-        wxString text = wxS( "sheet " ) + aSheet->GetName() + wxS( ", file " ) + aSheet->GetFileName()
+        wxString text = wxS( "sheet " ) + Data( aSheet->GetName() ) + wxS( ", file " ) + Data( aSheet->GetFileName() )
                         + wxS( ", at " ) + position( aSheet->GetPosition() ) + id( aSheet );
 
         if( !pins.empty() )
@@ -499,7 +514,7 @@ private:
 
     wxString describeOther( const SCH_ITEM* aItem )
     {
-        wxString text = aItem->GetItemDescription( m_frame, true );
+        wxString text = Data( aItem->GetItemDescription( m_frame, true ), 400 );
 
         if( aItem->Type() == SCH_GROUP_T )
         {
@@ -509,7 +524,7 @@ private:
             for( const EDA_ITEM* member : static_cast<const SCH_GROUP*>( aItem )->GetItems() )
             {
                 if( member->Type() == SCH_SYMBOL_T )
-                    refs.push_back( static_cast<const SCH_SYMBOL*>( member )->GetRef( &m_sheet, true ) );
+                    refs.push_back( Data( static_cast<const SCH_SYMBOL*>( member )->GetRef( &m_sheet, true ) ) );
                 else
                     others++;
             }
@@ -582,10 +597,10 @@ private:
                     const SCH_PIN*    pin = static_cast<const SCH_PIN*>( item );
                     const SCH_SYMBOL* symbol = dynamic_cast<const SCH_SYMBOL*>( pin->GetParentSymbol() );
 
-                    if( symbol && symbol->IsPower() )
-                        power[valueOf( symbol, path )]++;
-                    else if( symbol )
+                    if( symbol && !symbol->IsPower() )
                         pins.emplace_back( pin, &path );
+                    else if( symbol && pin->IsPower() ) // PWR_FLAG has a pin that names nothing
+                        power[valueOf( symbol, path )]++;
 
                     break;
                 }
@@ -597,9 +612,8 @@ private:
                 {
                     const SCH_LABEL_BASE* label = static_cast<const SCH_LABEL_BASE*>( item );
 
-                    labels.push_back( labelKind( label ) + wxS( " " )
-                                      + UnescapeString( label->GetShownText( &path, FOR_CANVAS ) )
-                                      + labelShape( label ) + wxS( " on " ) + sheetName( path ) );
+                    labels.push_back( labelKind( label ) + wxS( " " ) + labelText( label, path ) + labelShape( label )
+                                      + wxS( " on " ) + sheetName( path ) );
                     break;
                 }
 
@@ -634,7 +648,7 @@ private:
                 if( pin->GetShownName() != wxS( "~" ) && !pin->GetShownName().IsEmpty()
                     && pin->GetShownName() != pin->GetShownNumber() )
                 {
-                    text << ' ' << UnescapeString( pin->GetShownName() );
+                    text << ' ' << Data( UnescapeString( pin->GetShownName() ) );
                 }
 
                 if( pin->GetType() != ELECTRICAL_PINTYPE::PT_PASSIVE )
@@ -648,17 +662,17 @@ private:
             pinTexts.push_back( text );
         }
 
-        aText << ( isBus ? wxS( "\nbus " ) : wxS( "\nnet " ) ) << UnescapeString( aNet );
+        aText << ( isBus ? wxS( "\nbus " ) : wxS( "\nnet " ) ) << netName( aNet );
 
         if( !netclass.IsEmpty() )
-            aText << wxS( " (class " ) << netclass << wxS( ")" );
+            aText << wxS( " (class " ) << Data( netclass ) << wxS( ")" );
 
         if( isBus )
         {
             std::vector<wxString> members;
 
             for( const wxString& signal : signals )
-                members.push_back( UnescapeString( signal ) );
+                members.push_back( netName( signal ) );
 
             SortNatural( members );
             aText << wxS( ": " ) << Count( members.size(), wxS( "member" ) ) << wxS( ": " )
@@ -681,7 +695,7 @@ private:
         const wxString partner = PairPartner( aNet );
 
         if( !partner.IsEmpty() && m_query.HasNet( partner ) )
-            aText << wxS( ", differential pair with " ) << UnescapeString( partner );
+            aText << wxS( ", differential pair with " ) << netName( partner );
 
         if( !isBus )
         {
@@ -704,6 +718,7 @@ private:
     SCH_EDIT_FRAME*                    m_frame;
     SCHEMATIC&                         m_schematic;
     const SCH_SHEET_PATH               m_sheet;
+    const wxString                     m_variant; ///< The one shown, empty for the default
     SCH_CONNECTIVITY::NAVIGATION_QUERY m_query;
     IDE_DETAIL                         m_detail;
     bool                               m_full;
@@ -797,7 +812,8 @@ size_t SCH_IDE_TOOL::fingerprint()
 {
     const SCH_SHEET_PATH& sheet = frame()->GetCurrentSheet();
     size_t                hash = hash_val( frame()->GetHighlightedConnection(), frame()->GetHighlightedNetChain(),
-                                           sheet.GetCurrentHash(), frame()->GetUndoCommandCount() );
+                                           sheet.GetCurrentHash(), frame()->GetUndoCommandCount(),
+                                           frame()->Schematic().GetCurrentVariant() );
 
     if( const SCH_SCREEN* screen = sheet.LastScreen() )
         hash_combine( hash, screen->ConnectivityRevision() );
@@ -884,10 +900,20 @@ std::unique_ptr<KIGFX::PAINTER> SCH_IDE_TOOL::createPainter( KIGFX::GAL* aGal )
 std::vector<IDE_DIAGNOSTICS> SCH_IDE_TOOL::IdeDiagnostics()
 {
     SCHEMATIC&                   schematic = frame()->Schematic();
+    const SCH_SHEET_LIST         sheets = schematic.Hierarchy();
+    const SCH_RC_ITEM_RESOLVER   resolver( sheets );
     std::vector<IDE_DIAGNOSTICS> result;
     std::set<const SCH_SCREEN*>  seen;
 
-    for( const SCH_SHEET_PATH& sheet : schematic.Hierarchy() )
+    auto sheetName = [&]( const SCH_SHEET_PATH& aPath ) -> wxString
+    {
+        // A violation keeps the path, but not the sheets on it, which the user may have deleted since
+        const std::optional<SCH_SHEET_PATH> path = sheets.GetSheetPathByKIIDPath( aPath.PathRef() );
+
+        return path ? Data( path->PathHumanReadable( true ) ) : wxString( wxS( "that is deleted" ) );
+    };
+
+    for( const SCH_SHEET_PATH& sheet : sheets )
     {
         const SCH_SCREEN* screen = sheet.LastScreen();
 
@@ -895,7 +921,16 @@ std::vector<IDE_DIAGNOSTICS> SCH_IDE_TOOL::IdeDiagnostics()
         if( !screen || !seen.insert( screen ).second )
             continue;
 
-        IDE_DIAGNOSTICS file{ frame()->Prj().AbsolutePath( screen->GetFileName() ), wxS( "ERC" ), {} };
+        IDE_DIAGNOSTICS file{ frame()->Prj().AbsolutePath( screen->GetFileName() ), wxS( "ERC" ),
+                              schematic.GetErcState(), {} };
+
+        std::vector<wxString> uses;
+
+        for( const SCH_SHEET_PATH& use : sheets )
+        {
+            if( use.LastScreen() == screen )
+                uses.push_back( sheetName( use ) );
+        }
 
         for( const SCH_ITEM* item : screen->Items().OfType( SCH_MARKER_T ) )
         {
@@ -904,27 +939,27 @@ std::vector<IDE_DIAGNOSTICS> SCH_IDE_TOOL::IdeDiagnostics()
             if( marker->IsExcluded() )
                 continue;
 
-            const std::shared_ptr<RC_ITEM> violation = marker->GetRCItem();
-            const SEVERITY                 severity = marker->GetSeverity();
-            wxString                       message = violation->GetErrorMessage( false );
+            const std::shared_ptr<ERC_ITEM> violation = std::static_pointer_cast<ERC_ITEM>( marker->GetRCItem() );
+            wxString                        place = wxS( " on sheet " );
 
-            message << wxS( " on sheet " ) << sheet.PathHumanReadable( true ) << wxS( " at " )
-                    << position( marker->GetPosition() ) << wxS( " mm" );
+            // As ERC_REPORT has it
+            if( violation->MainItemHasSheetPath() )
+                place << sheetName( violation->GetMainItemSheetPath() );
+            else if( violation->IsSheetSpecific() )
+                place << sheetName( violation->GetSpecificSheetPath() );
+            else if( uses.size() == 1 )
+                place << uses[0];
+            else
+                place = wxS( " on every one of the sheets " ) + Join( uses, 8 );
 
-            for( const KIID& id : { violation->GetMainItemID(), violation->GetAuxItemID() } )
+            if( violation->AuxItemHasSheetPath() && violation->MainItemHasSheetPath()
+                && violation->GetAuxItemSheetPath().PathRef() != violation->GetMainItemSheetPath().PathRef() )
             {
-                if( id == niluuid )
-                    continue;
-
-                if( const SCH_ITEM* involved = schematic.ResolveItem( id, nullptr, true ) )
-                    message << wxS( "; " ) << involved->GetItemDescription( frame(), true ) << ' ' << id.AsString();
+                place << wxS( ", its second item on sheet " ) << sheetName( violation->GetAuxItemSheetPath() );
             }
 
-            file.entries.push_back( { message,
-                                      severity == RPT_SEVERITY_ERROR     ? wxS( "Error" )
-                                      : severity == RPT_SEVERITY_WARNING ? wxS( "Warning" )
-                                                                         : wxS( "Info" ),
-                                      violation->GetSettingsKey() } );
+            place << wxS( " at " ) << position( marker->GetPosition() ) << wxS( " mm" );
+            file.entries.push_back( describeViolation( *violation, marker->GetSeverity(), place, resolver ) );
         }
 
         result.push_back( std::move( file ) );

@@ -1001,8 +1001,9 @@ void SCH_IO_KICAD_SEXPR::saveSymbol( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSche
         {
             // The instance fields are always set to the default instance regardless of the
             // sheet instance to prevent file churn.
+            // Bypass SCH_FIELD::SetText here and below: writing a file must not invalidate connectivity
             if( id == FIELD_T::REFERENCE )
-                field->SetText( ordinalInstance.m_Reference );
+                field->EDA_TEXT::SetText( ordinalInstance.m_Reference.Strip( wxString::both ) );
         }
         else if( aForClipboard && aSymbol->GetInstances().size() && aRelativePath
                && ( id == FIELD_T::REFERENCE ) )
@@ -1010,7 +1011,7 @@ void SCH_IO_KICAD_SEXPR::saveSymbol( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSche
             SCH_SYMBOL_INSTANCE instance;
 
             if( aSymbol->GetInstance( instance, aRelativePath->Path() ) )
-                field->SetText( instance.m_Reference );
+                field->EDA_TEXT::SetText( instance.m_Reference.Strip( wxString::both ) );
         }
 
         try
@@ -1021,13 +1022,13 @@ void SCH_IO_KICAD_SEXPR::saveSymbol( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSche
         {
             // Restore the changed field text on write error.
             if( id == FIELD_T::REFERENCE )
-                field->SetText( value );
+                field->EDA_TEXT::SetText( value );
 
             throw;
         }
 
         if( id == FIELD_T::REFERENCE )
-            field->SetText( value );
+            field->EDA_TEXT::SetText( value );
     }
 
     for( const std::unique_ptr<SCH_PIN>& pin : aSymbol->GetRawPins() )

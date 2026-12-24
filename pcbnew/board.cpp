@@ -2106,6 +2106,7 @@ void BOARD::DeleteMARKERs()
         delete marker;
 
     m_markers.clear();
+    m_drcState = RC_RUN_STATE::NOT_RUN;
     IncrementTimeStamp();
 }
 
@@ -2130,6 +2131,7 @@ void BOARD::DeleteMARKERs( bool aWarningsAndErrors, bool aExclusions )
     }
 
     m_markers = std::move( remaining );
+    m_drcState = RC_RUN_STATE::NOT_RUN;
     IncrementTimeStamp();
 }
 

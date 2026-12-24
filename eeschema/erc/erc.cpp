@@ -3900,4 +3900,5 @@ void ERC_TESTER::RunTests( DS_PROXY_VIEW_ITEM* aDrawingSheet, SCH_EDIT_FRAME* aE
     }
 
     m_schematic->ResolveERCExclusionsPostUpdate();
+    m_schematic->SetErcState( RC_RUN_STATE::CURRENT );
 }

@@ -402,6 +402,7 @@ set( KICOMMON_SRCS
     api/api_utils.cpp
     api/cross_probe_client.cpp
     api/ide_server.cpp
+    api/ide_text.cpp
     api/python_manager.cpp
     api/serializable.cpp
 
@@ -1221,7 +1222,6 @@ list( APPEND COMMON_SRCS
     api/api_handler_editor_view.cpp
     api/api_handler_libraries.cpp
     api/ide_snapshot.cpp
-    api/ide_text.cpp
     api/ide_tool.cpp
 )
 

@@ -24,6 +24,83 @@
 #include <string_utils.h>
 
 
+/// Control and format characters, among them those that change the direction of text or cannot be seen
+static bool isInvisible( wxUint32 aChar )
+{
+    return aChar < 0x20 || ( aChar >= 0x7F && aChar < 0xA0 ) || aChar == 0xAD || aChar == 0x61C || aChar == 0x180E
+           || ( aChar >= 0x200B && aChar <= 0x200F ) || ( aChar >= 0x2028 && aChar <= 0x202E )
+           || ( aChar >= 0x2060 && aChar <= 0x206F ) || aChar == 0xFEFF || ( aChar >= 0xFFF0 && aChar <= 0xFFFB )
+           || aChar >= 0xE0000;
+}
+
+
+/// Characters of names, numbers and units in the scripts that put spaces between words
+static bool isPlain( wxUint32 aChar )
+{
+    if( aChar <= 0x20 || aChar == ',' || aChar == ';' || aChar == '"' || aChar == '`' )
+        return false;
+
+    // Latin and Greek, and the ohm sign
+    return aChar < 0x7F || ( aChar > 0xA0 && aChar < 0x400 ) || aChar == 0x2126;
+}
+
+
+wxString IDE_TEXT::DataUnquoted( const wxString& aText, size_t aLimit )
+{
+    wxString text;
+    size_t   length = 0;
+
+    for( wxUniChar c : aText )
+    {
+        if( length == aLimit )
+        {
+            text << wxS( "..." );
+            break;
+        }
+
+        if( isInvisible( c.GetValue() ) )
+        {
+            // One space for a line break of two characters
+            if( text.EndsWith( wxS( " " ) ) )
+                continue;
+
+            c = ' ';
+        }
+
+        switch( c.GetValue() )
+        {
+        case '<': c = wxUniChar( 0x2039 ); break;
+        case '>': c = wxUniChar( 0x203A ); break;
+        default:  break;
+        }
+
+        text << c;
+        ++length;
+    }
+
+    return text;
+}
+
+
+wxString IDE_TEXT::Data( const wxString& aText, size_t aLimit )
+{
+    wxString text = DataUnquoted( aText, aLimit );
+
+    if( !text.IsEmpty()
+        && std::all_of( text.begin(), text.end(),
+                        []( wxUniChar aChar )
+                        {
+                            return isPlain( aChar.GetValue() );
+                        } ) )
+    {
+        return text;
+    }
+
+    text.Replace( wxS( "\"" ), wxS( "'" ) );
+    return wxS( "\"" ) + text + wxS( "\"" );
+}
+
+
 wxString IDE_TEXT::Mm( double aMm )
 {
     // The C locale: commas would read as separators
@@ -100,10 +177,10 @@ wxString IDE_TEXT::PinsByNet( const std::vector<PIN>& aPins, size_t aLimit, cons
             order.push_back( pin.net );
 
         // Names repeat the number on parts without pin names
-        wxString text = pin.number;
+        wxString text = Data( pin.number );
 
         if( !pin.name.IsEmpty() && pin.name != pin.number && pin.name != wxS( "~" ) && pin.name != pin.net )
-            text << ' ' << pin.name;
+            text << ' ' << Data( pin.name );
 
         // A pad may be made of several with one number
         if( std::find( it->second.begin(), it->second.end(), text ) == it->second.end() )
@@ -121,7 +198,7 @@ wxString IDE_TEXT::PinsByNet( const std::vector<PIN>& aPins, size_t aLimit, cons
 
     for( const wxString& net : order )
     {
-        nets.push_back( ( net.IsEmpty() ? wxString( wxS( "not connected" ) ) : net ) + wxS( ": " )
+        nets.push_back( ( net.IsEmpty() ? wxString( wxS( "not connected" ) ) : Data( net ) ) + wxS( ": " )
                         + Join( pins[net], aLimit ) );
     }
 
