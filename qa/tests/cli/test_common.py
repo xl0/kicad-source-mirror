@@ -344,7 +344,7 @@ def test_jobset_unknown_variant_fails(tmp_path):
     default = ("pcb_export_pos", {"output_filename": "c.csv", "single_file": True, "variant": ""})
 
     out_dir = run_variant_jobset(source_dir, tmp_path / "known", [bom, pos, default])
-    assert sorted(f.name for f in out_dir.iterdir()) == ["a.csv", "b-all.csv", "c-all.csv"]
+    assert sorted(f.name for f in out_dir.iterdir()) == ["a.csv", "b.csv", "c.csv"]
 
     bogus_bom = ("sch_export_bom", {"output_filename": "a.csv", "variant_names": ["Bogus"]})
     out_dir = run_variant_jobset(source_dir, tmp_path / "sch", [bogus_bom, pos],
