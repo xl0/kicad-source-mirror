@@ -151,12 +151,24 @@ public:
      */
     static std::string ReadForLoading( const wxString& aPath );
 
+    using CONTENTS = std::map<wxString, std::string>;
+
     class KICOMMON_API READS
     {
     public:
         READS();
         ~READS();
+
+        /// What was read and not taken yet.
+        CONTENTS All() const;
+
+        /// Until the last READS is gone, ReadForLoading() returns these for their files, so that a load gets just what
+        /// was found to be loadable, whatever another program writes meanwhile.
+        void Reuse( CONTENTS aContents );
     };
+
+    /// True after READS::Reuse() with any contents.
+    bool IsReusing() const;
 
     /// What ReadForLoading() last read from the file, once, or nothing if it did not.
     std::optional<std::string> TakeRead( const wxString& aPath );
@@ -234,7 +246,8 @@ private:
     std::map<const void*, DOCUMENT> m_documents;
 
     int                             m_reading = 0;
-    std::map<wxString, std::string> m_reads;
+    CONTENTS                        m_reads;
+    CONTENTS                        m_reused;
 
     std::map<const void*, std::pair<wxString, bool>> m_convert;     ///< Project file and answer
 };

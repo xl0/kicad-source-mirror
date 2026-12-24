@@ -172,6 +172,9 @@ bool HEADLESS_SCH_CONTEXT::SaveSchematic( wxString& aError )
         }
     }
 
+    if( m_kiway )
+        m_kiway->LocalHistory().RemoveAutosaveFiles( m_project->GetProjectPath(), m_trackedFiles );
+
     if( const wxString reason = LIVE_FILES::ProjectSaveError( *m_project ); !reason.IsEmpty() )
     {
         aError = _( "The schematic was saved, but the changed project settings were not." ) + wxS( " " ) + reason;

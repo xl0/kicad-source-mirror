@@ -30,7 +30,9 @@
 #include <wx/dialog.h>
 #include <wx/filename.h>
 #include <wx/log.h>
+#include <wx/utils.h>
 
+#include <confirm.h>
 #include <dialog_shim.h>
 #include <eda_base_frame.h>
 #include <ki_exception.h>
@@ -275,7 +277,7 @@ void LIVE_FILES::ApplyProjectDefault( PROJECT& aProject, const std::function<voi
 }
 
 
-wxString LIVE_FILES::RefuseWindowlessSave( const PROJECT& aProject, const LOCAL_HISTORY* aHistory,
+wxString LIVE_FILES::RefuseWindowlessSave( const PROJECT& aProject, LOCAL_HISTORY* aHistory,
                                            const wxString& aExtension )
 {
     if( aProject.IsNullProject() )
@@ -801,6 +803,7 @@ void LIVE_FILES::Tick()
 
     m_changeStamp.clear();
     m_readableStamp.clear();
+    m_checked.clear();
 
     if( m_readOnly )
     {
@@ -854,8 +857,14 @@ bool LIVE_FILES::readable( const std::vector<wxString>& aChanged, bool aDocument
                 checkParentheses( path, *content );
         }
 
+        TRACKED_FILES::READS reads;
+
+        // It may not take part in the check, but does in the load
+        if( aProjectChanged )
+            std::ignore = TRACKED_FILES::ReadForLoading( ProjectFile() );
+
         if( aDocumentChanged || aProjectChanged )
-            m_document->CheckLoadable( !aDocumentChanged );
+            checkComplete( !aDocumentChanged );
 
         if( aProjectChanged )
         {
@@ -863,6 +872,7 @@ bool LIVE_FILES::readable( const std::vector<wxString>& aChanged, bool aDocument
                 editor->CheckProjectLoadable();
         }
 
+        m_checked = reads.All();
         return true;
     }
     catch( const IO_ERROR& e )
@@ -925,6 +935,7 @@ void LIVE_FILES::handleChange( const std::vector<wxString>& aChanged )
     if( stamp != m_changeStamp )
     {
         m_changeStamp = stamp;
+        m_checked.clear();
         m_changeSeen = now;
         m_nextCheck = now;
         m_nextLoadAttempt = now;
@@ -1274,6 +1285,10 @@ void LIVE_FILES::loadFiles( const std::vector<wxString>& aChanged, const wxStrin
     }
 
     dismiss();
+
+    // Another program may be writing the files again already.  That is loaded in its turn.
+    TRACKED_FILES::READS reads;
+    reads.Reuse( std::exchange( m_checked, {} ) );
 
     // The project first: the document takes net classes and its list of sheets from there
     for( const wxString& path : aChanged )
@@ -2014,6 +2029,48 @@ bool LIVE_FILES::MaySave( const std::vector<wxString>& aFiles )
 }
 
 
+void LIVE_FILES::checkComplete( bool aProjectOnly )
+{
+    if( const wxString missing = m_document->CheckLoadable( aProjectOnly ); !missing.IsEmpty() )
+        THROW_IO_ERROR( missing );
+}
+
+
+bool LIVE_FILES::PrepareReload( TRACKED_FILES::READS& aReads, wxString& aError )
+{
+    // The load is part of a larger one that has seen to it
+    if( TRACKED_FILES::Instance().IsReusing() )
+        return true;
+
+    CONTENTS checked = std::exchange( m_checked, {} );
+
+    if( checked.empty() )
+    {
+        try
+        {
+            wxBusyCursor busy;
+
+            // Sheets that can't be read are for the load to tell about
+            m_document->CheckLoadable( false );
+            checked = aReads.All();
+        }
+        catch( const IO_ERROR& e )
+        {
+            aError = e.What();
+            return false;
+        }
+        catch( const nlohmann::json::exception& e )
+        {
+            aError = wxString::FromUTF8( e.what() );
+            return false;
+        }
+    }
+
+    aReads.Reuse( std::move( checked ) );
+    return true;
+}
+
+
 bool LIVE_FILES::BeforeRevert( wxString& aError )
 {
     if( const wxString blocker = LoadBlocker(); !blocker.IsEmpty() )
@@ -2024,7 +2081,9 @@ bool LIVE_FILES::BeforeRevert( wxString& aError )
 
     try
     {
-        m_document->CheckLoadable( false );
+        TRACKED_FILES::READS reads;
+        checkComplete( false );
+        m_checked = reads.All();
     }
     catch( const IO_ERROR& e )
     {
@@ -2065,6 +2124,9 @@ bool LIVE_FILES::PreserveEdits()
 
 void LIVE_FILES::SaveBeforeClose()
 {
+    if( DISCARD_UNSAVED_CHANGES::IsActive() )
+        return;
+
     if( m_document->Files().empty() || !mayAutosave() || busy() || gitIsWriting() || !changedFiles().empty() )
         return;
 

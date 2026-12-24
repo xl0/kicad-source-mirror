@@ -500,6 +500,17 @@ bool PCB_EDIT_FRAME::ReloadFromDisk( int aCtl )
 
     fileName = Prj().AbsolutePath( fileName );
 
+    TRACKED_FILES::READS reads;
+
+    if( GetLiveFiles() )
+    {
+        if( wxString error; !GetLiveFiles()->PrepareReload( reads, error ) )
+        {
+            reportOpenError( aCtl, wxString::Format( _( "Error loading PCB '%s'." ), fileName ), error );
+            return false;
+        }
+    }
+
     // Closing it may store its layout in the project, which counts as an edit of the board
     if( !CloseFootprintFieldsTableDialog() )
         return false;

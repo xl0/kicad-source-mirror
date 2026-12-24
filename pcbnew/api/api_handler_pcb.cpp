@@ -489,23 +489,25 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocumentAs( const HANDLER_CONTE
     if( std::optional<ApiResponseStatus> error = refillStaleZones() )
         return tl::unexpected( *error );
 
-    wxString error;
+    wxString   error;
+    const bool saved = pcbContext()->SaveBoardAs( pathStr, error );
 
-    if( !pcbContext()->SaveBoardAs( pathStr, error ) )
+    // It may have the new name although it could not be written
+    if( KICAD_API_SERVER* server = apiServer(); server && pcbContext()->GetCurrentFileName() != oldBoardFile.GetFullPath() )
+    {
+        wxFileName newBoardFile( pathStr );
+        newBoardFile.SetExt( FILEEXT::KiCadPcbFileExtension );
+
+        server->NotifyDocumentRenamed( thisDocumentType(), oldBoardFile.GetFullPath(), newBoardFile.GetFullPath() );
+    }
+
+    if( !saved )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
         e.set_error_message( error.IsEmpty() ? fmt::format( "failed to save board to '{}'", pathStr.ToStdString() )
                                              : error.utf8_string() );
         return tl::unexpected( e );
-    }
-
-    if( KICAD_API_SERVER* server = apiServer() )
-    {
-        wxFileName newBoardFile( pathStr );
-        newBoardFile.SetExt( FILEEXT::KiCadPcbFileExtension );
-
-        server->NotifyDocumentRenamed( thisDocumentType(), oldBoardFile.GetFullPath(), newBoardFile.GetFullPath() );
     }
 
     return Empty();

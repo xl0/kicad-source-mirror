@@ -34,6 +34,7 @@ DIALOG_GROUP_PROPERTIES::DIALOG_GROUP_PROPERTIES( EDA_DRAW_FRAME* aParent, EDA_G
         DIALOG_GROUP_PROPERTIES_BASE( aParent ),
         m_frame( aParent ),
         m_toolMgr( aParent->GetToolManager() ),
+        m_screen( aParent->GetScreen() ),
         m_group( aGroup ),
         m_commit( aCommit )
 {
@@ -111,7 +112,7 @@ bool DIALOG_GROUP_PROPERTIES::TransferDataFromWindow()
         return false;
     }
 
-    m_commit->Modify( m_group->AsEdaItem(), m_frame->GetScreen(), RECURSE_MODE::RECURSE );
+    m_commit->Modify( m_group->AsEdaItem(), m_screen, RECURSE_MODE::RECURSE );
 
     for( size_t ii = 0; ii < m_membersList->GetCount(); ++ii )
     {
@@ -120,10 +121,10 @@ bool DIALOG_GROUP_PROPERTIES::TransferDataFromWindow()
 
         if( existingGroup != m_group )
         {
-            m_commit->Modify( item, m_frame->GetScreen() );
+            m_commit->Modify( item, m_screen );
 
             if( existingGroup )
-                m_commit->Modify( existingGroup->AsEdaItem(), m_frame->GetScreen(), RECURSE_MODE::NO_RECURSE );
+                m_commit->Modify( existingGroup->AsEdaItem(), m_screen, RECURSE_MODE::NO_RECURSE );
         }
     }
 

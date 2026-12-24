@@ -1209,6 +1209,7 @@ BOOST_FIXTURE_TEST_CASE( SaveDocumentAsOfALockedProject, API_SERVER_E2E_FIXTURE 
                 LOCKFILE   takenLock( projectOf( taken ) );
                 BOOST_REQUIRE( takenLock.Valid() );
                 BOOST_CHECK( !saveAs( taken ) );
+                BOOST_CHECK( !taken.FileExists() );
                 BOOST_CHECK( !wxFileName::FileExists( projectOf( taken ) ) );
 
                 // Nobody has this one open but the server from now on
@@ -1362,8 +1363,8 @@ BOOST_FIXTURE_TEST_CASE( SavingWithoutTheProjectFileIsAnError, API_SERVER_E2E_FI
     saveAs.set_path( blocked.GetFullPath().ToStdString() );
 
     BOOST_CHECK( send( saveAs ) != kiapi::common::AS_OK );
-    BOOST_CHECK_MESSAGE( message().Contains( wxS( "was written" ) ), message() );
-    BOOST_CHECK( blocked.FileExists() );
+    BOOST_CHECK_MESSAGE( message().Contains( wxS( "was not saved" ) ), message() );
+    BOOST_CHECK( !blocked.FileExists() );
 
     // The open board is the one it was, and can be saved elsewhere with its project
     wxFileName moved( projectFile.GetPath(), wxS( "moved.kicad_pcb" ) );
