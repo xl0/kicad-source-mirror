@@ -1092,9 +1092,21 @@ void ROUTER_TOOL::updateSizesAfterRouterEvent( int aTargetLayer, const VECTOR2I&
 {
     const std::vector<PNS::NET_HANDLE> nets = m_router->GetCurrentNets();
 
-    PNS::SIZES_SETTINGS sizes( m_router->Sizes() );
+    PNS::SIZES_SETTINGS  sizes( m_router->Sizes() );
+    PNS::PLACEMENT_ALGO* placer = m_router->Placer();
+    PNS::ITEM*           startItem = nullptr;
+    VECTOR2I             pos = aPos;
 
-    m_iface->ImportSizes( sizes, nullptr, aTargetLayer, nets.empty() ? nullptr : nets[0], aPos );
+    // Until something is fixed the whole route is redrawn from its start item, so the width
+    // still comes from the track connected there.
+    if( board()->GetDesignSettings().m_UseConnectedTrackWidth && placer && !placer->HasPlacedAnything()
+        && m_startItem )
+    {
+        startItem = m_startItem;
+        pos = m_routeStartPosition;
+    }
+
+    m_iface->ImportSizes( sizes, startItem, aTargetLayer, nets.empty() ? nullptr : nets[0], pos );
 
     m_router->UpdateSizes( sizes );
 }
@@ -1714,7 +1726,8 @@ bool ROUTER_TOOL::prepareInteractive( VECTOR2D aStartPosition )
 
     frame()->GetBoard()->GetDesignSettings().m_TempOverrideTrackWidth = false;
     sizes.SetViaType( VIATYPE::THROUGH );
-    m_iface->ImportSizes( sizes, m_startItem, pnsLayer, nullptr, aStartPosition );
+    m_routeStartPosition = aStartPosition;
+    m_iface->ImportSizes( sizes, m_startItem, pnsLayer, nullptr, m_routeStartPosition );
     sizes.AddLayerPair( m_iface->GetPNSLayerFromBoardLayer( frame()->GetScreen()->m_Route_Layer_TOP ),
                         m_iface->GetPNSLayerFromBoardLayer( frame()->GetScreen()->m_Route_Layer_BOTTOM ) );
 
@@ -1931,6 +1944,7 @@ void ROUTER_TOOL::performRouting( VECTOR2D aStartPosition )
             {
                 syncRouterAndFrameLayer();
                 m_startSnapPoint = m_router->Placer()->CurrentStart();
+                m_routeStartPosition = m_startSnapPoint;
                 updateEndItem( *evt );
 
                 // Warp the mouse to wherever we actually ended up routing to
@@ -1976,7 +1990,10 @@ void ROUTER_TOOL::performRouting( VECTOR2D aStartPosition )
 
             updateEndItem( *evt );
             m_router->Move( m_endSnapPoint, m_endItem );
-            m_startItem = nullptr;
+
+            // A rejected click fixes nothing, the route still begins at the start item
+            if( m_router->Placer()->HasPlacedAnything() )
+                m_startItem = nullptr;
         }
         else if( evt->IsAction( &ACT_PlaceViaStack ) )
         {
