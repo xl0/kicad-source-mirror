@@ -1106,7 +1106,7 @@ void EDA_DRAW_PANEL_GAL::ZoomToFit( const BOX2I& aBox, std::optional<double> aMa
     {
         view->SetCenter( VECTOR2D( 0, 0 ) );
         m_automaticFit.Clear();
-        Refresh();
+        RequestRefresh();
         return;
     }
 
@@ -1117,7 +1117,7 @@ void EDA_DRAW_PANEL_GAL::ZoomToFit( const BOX2I& aBox, std::optional<double> aMa
     view->SetScale( scale / margin_scale_factor );
     view->SetCenter( bBox.Centre() );
     m_automaticFit.Record( aBox, aMarginScale, view->GetScale(), view->GetCenter() );
-    Refresh();
+    RequestRefresh();
 }
 
 
