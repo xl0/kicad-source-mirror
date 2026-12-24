@@ -39,6 +39,9 @@ static FONTCONFIG* g_config = nullptr;
 static bool        g_fcInitSuccess = false;
 
 REPORTER* FONTCONFIG::s_reporter = nullptr;
+
+// Protects everything above, the font list cache, and the current FcConfig: FcConfigAppFontAddFile()
+// must not run while another thread searches it
 static std::mutex g_fontConfigMutex;
 
 /**
@@ -109,6 +112,8 @@ static void bootstrapFc()
 
 FONTCONFIG* Fontconfig()
 {
+    std::lock_guard lock( g_fontConfigMutex );
+
     if( !g_config )
     {
         bootstrapFc();
@@ -209,6 +214,8 @@ FONTCONFIG::FF_RESULT FONTCONFIG::FindFont( const wxString& aFontName, wxString&
                                             int& aFaceIndex, bool aBold, bool aItalic,
                                             const std::vector<wxString>* aEmbeddedFiles )
 {
+    std::lock_guard lock( g_fontConfigMutex );
+
     FF_RESULT retval = FF_RESULT::FF_ERROR;
 
     if( !g_fcInitSuccess )
@@ -390,6 +397,8 @@ FONTCONFIG::FF_RESULT FONTCONFIG::FindFont( const wxString& aFontName, wxString&
 void FONTCONFIG::ListFonts( std::vector<std::string>& aFonts, const std::string& aDesiredLang,
                             const std::vector<wxString>* aEmbeddedFiles, bool aForce )
 {
+    std::lock_guard lock( g_fontConfigMutex );
+
     if( !g_fcInitSuccess )
         return;
 
