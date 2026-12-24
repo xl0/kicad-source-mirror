@@ -4967,12 +4967,13 @@ bool CONNECTION_GRAPH::ercCheckLabels( const CONNECTION_SUBGRAPH* aSubgraph )
     // an unconnected-label error, and they're how we reach bus members on other
     // sheets that share this net.
     std::unordered_set<const CONNECTION_SUBGRAPH*> busMemberSiblings;
-    std::set<wxString>                             busMemberNames;
+
+    // Members of different buses can have the same name, e.g. where a narrow bus is split off a wide one
+    std::set<std::pair<const CONNECTION_SUBGRAPH*, wxString>> busMembers;
 
     for( auto& [memberConn, busParents] : aSubgraph->m_bus_parents )
     {
         wxString memberName = memberConn->Name();
-        busMemberNames.insert( memberConn->FullLocalName() );
 
         for( CONNECTION_SUBGRAPH* busParent : busParents )
         {
@@ -4986,6 +4987,13 @@ bool CONNECTION_GRAPH::ercCheckLabels( const CONNECTION_SUBGRAPH* aSubgraph )
             }
 
             collectBusMemberSiblings( busParent, memberName, busMemberSiblings );
+
+            const CONNECTION_SUBGRAPH* bus = busParent;
+
+            while( bus->m_absorbed )
+                bus = bus->m_absorbed_by;
+
+            busMembers.emplace( bus, memberConn->FullLocalName() );
         }
     }
 
@@ -5089,7 +5097,7 @@ bool CONNECTION_GRAPH::ercCheckLabels( const CONNECTION_SUBGRAPH* aSubgraph )
             // not be flagged even without local component pins.
             if( allPins == 0
                 || ( type == SCH_LABEL_T && localPins == 0 && allPins > 1 && !has_nc && !hasLocalHierarchy
-                     && busMemberNames.size() < 2 ) )
+                     && busMembers.size() < 2 ) )
             {
                 reportError( text, ERCE_LABEL_NOT_CONNECTED );
                 ok = false;

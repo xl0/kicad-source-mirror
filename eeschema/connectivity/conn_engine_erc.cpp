@@ -1387,7 +1387,8 @@ std::vector<LABEL_CONNECTION_ERROR> ENGINE::LabelConnectionErrors() const
         std::map<INST_ID, size_t> hierarchy;
         bool                      busMember = false;
 
-        std::map<INST_ID, std::set<NAME_ID>> busNames;
+        /// Bus members joined by name on the sheet.
+        std::map<INST_ID, std::set<std::pair<const SLOT_INPUT*, NAME_ID>>> busMembers;
     };
     std::map<NODE_ID, CONNECTIONS> connections;
     const auto& auxiliary = m_published.Auxiliary();
@@ -1483,7 +1484,7 @@ std::vector<LABEL_CONNECTION_ERROR> ENGINE::LabelConnectionErrors() const
                     for( const NAME_KEY& edge : *edges )
                     {
                         if( names[edge.inst].contains( edge.text ) )
-                            net.busNames[edge.inst].insert( edge.text );
+                            net.busMembers[edge.inst].emplace( &input, edge.text );
                     }
                 }
             }
@@ -1524,7 +1525,7 @@ std::vector<LABEL_CONNECTION_ERROR> ENGINE::LabelConnectionErrors() const
             const size_t count = net.count + net.slotCount
                                  - ( localSlots == net.slots.end() ? 0 : localSlots->second );
             const auto hierarchy = net.hierarchy.find( key.inst );
-            const auto busNames = net.busNames.find( key.inst );
+            const auto busMembers = net.busMembers.find( key.inst );
             const bool busNc = busNoConnect.contains( { row.component, key.inst } );
 
             // A local label without pins on its sheet may still route hierarchy or join a net flagged elsewhere
@@ -1532,7 +1533,7 @@ std::vector<LABEL_CONNECTION_ERROR> ENGINE::LabelConnectionErrors() const
                                          && hierarchy->second > ( net.busMember ? 0U : 1U );
             const bool orphan = label->type == SCH_LABEL_T && !net.localPins.contains( key.inst ) && net.pins > 1
                                 && !net.noConnect && !busNc && !routesHierarchy
-                                && ( busNames == net.busNames.end() || busNames->second.size() < 2 );
+                                && ( busMembers == net.busMembers.end() || busMembers->second.size() < 2 );
             const bool unconnected = island.value.dangling.at( id ) != 0 || count == 0 || orphan;
             const bool singlePin = count == 1 && !net.noConnect && !busNc;
 
