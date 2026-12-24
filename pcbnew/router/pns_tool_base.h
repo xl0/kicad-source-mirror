@@ -24,8 +24,10 @@
 #define __PNS_TOOL_BASE_H
 
 #include <memory>
+#include <set>
 
 #include <math/vector2d.h>
+#include <tool/grid_helper.h>
 #include <tools/pcb_tool_base.h>
 #include <board_commit.h>
 
@@ -62,7 +64,14 @@ protected:
 
     bool checkSnap( ITEM* aItem );
 
-    const VECTOR2I snapToItem( ITEM* aSnapToItem, const VECTOR2I& aP);
+    /// @param aGrid is the grid to use where there is no item to snap to, unless a via is being placed.
+    const VECTOR2I snapToItem( ITEM* aSnapToItem, const VECTOR2I& aP, GRID_HELPER_GRIDS aGrid = GRID_WIRES );
+
+    /**
+     * Find the point near \a aP from which a drag that ends on \a aGrid also takes the closest footprint onto it.
+     */
+    VECTOR2I footprintDragStart( const std::set<FOOTPRINT*>& aFootprints, const VECTOR2I& aP,
+                                 GRID_HELPER_GRIDS aGrid ) const;
 
     virtual ITEM* pickSingleItem( const VECTOR2I& aWhere, NET_HANDLE aNet = nullptr,
                                   int aLayer = -1, bool aIgnorePads = false,
@@ -73,7 +82,9 @@ protected:
     virtual bool highlightNets( bool aEnabled, std::set<NET_HANDLE> aNetcodes = {} );
 
     virtual void updateStartItem( const TOOL_EVENT& aEvent, bool aIgnorePads = false );
-    virtual void updateEndItem( const TOOL_EVENT& aEvent );
+
+    /// @param aGrid is the grid of the items being routed or dragged.
+    virtual void updateEndItem( const TOOL_EVENT& aEvent, GRID_HELPER_GRIDS aGrid = GRID_WIRES );
 
     virtual void setSelectableItemMask( int aMask );
 
