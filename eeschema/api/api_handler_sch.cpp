@@ -778,6 +778,61 @@ API_HANDLER_SCH::handleRevertDocument( const HANDLER_CONTEXT<RevertDocument>& aC
 }
 
 
+/**
+ * For tests, with WXTRACE=KICAD_SCH_GROUPS in the environment.
+ *
+ * @return what is wrong if a group lists an item that is not on its sheet or doesn't point back, or an item points to a
+ *         group that doesn't list it; else an empty string.
+ */
+static std::string groupFault( const SCHEMATIC& aSchematic )
+{
+    SCH_SCREENS screens( aSchematic.Root() );
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+    {
+        // Compared by address first: what is wrong may have been freed
+        std::set<const EDA_ITEM*>  items;
+        std::set<const EDA_GROUP*> groups;
+
+        for( SCH_ITEM* item : screen->Items() )
+        {
+            items.insert( item );
+
+            if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item ) )
+                groups.insert( group );
+        }
+
+        for( const EDA_ITEM* item : items )
+        {
+            const EDA_GROUP* parent = item->GetParentGroup();
+
+            if( parent && !groups.contains( parent ) )
+                return fmt::format( "item {} is in a group that is not on its sheet", item->m_Uuid.AsStdString() );
+
+            if( parent && !parent->GetItems().contains( const_cast<EDA_ITEM*>( item ) ) )
+                return fmt::format( "item {} is in a group that doesn't list it", item->m_Uuid.AsStdString() );
+        }
+
+        for( const EDA_GROUP* group : groups )
+        {
+            const std::string id = static_cast<const SCH_GROUP*>( group )->m_Uuid.AsStdString();
+
+            for( const EDA_ITEM* member : group->GetItems() )
+            {
+                if( !items.contains( member ) )
+                    return fmt::format( "group {} lists an item that is not on its sheet", id );
+
+                if( member->GetParentGroup() != group )
+                    return fmt::format( "group {} lists item {}, which is in no group or another", id,
+                                        member->m_Uuid.AsStdString() );
+            }
+        }
+    }
+
+    return std::string();
+}
+
+
 HANDLER_RESULT<commands::SavedDocumentResponse>
 API_HANDLER_SCH::handleSaveDocumentToString( const HANDLER_CONTEXT<commands::SaveDocumentToString>& aCtx )
 {
@@ -804,6 +859,12 @@ API_HANDLER_SCH::handleSaveDocumentToString( const HANDLER_CONTEXT<commands::Sav
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
         e.set_error_message( "schematic has no top-level sheet to save" );
         return tl::unexpected( e );
+    }
+
+    if( wxLog::IsAllowedTraceMask( wxT( "KICAD_SCH_GROUPS" ) ) )
+    {
+        if( const std::string fault = groupFault( *schematic() ); !fault.empty() )
+            return tl::unexpected( MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, fault ) );
     }
 
     auto format =
@@ -1532,6 +1593,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
 
     SCH_COMMIT* commit = static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) );
     bool        connectivityChanged = false;   // an in-place symbol update invalidated the net graph
+    bool        groupsChanged = false;
     EDA_ITEM*   container = targetScreen;
 
     if( containerResult->has_value() )
@@ -1986,6 +2048,8 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 continue;
             }
 
+            groupsChanged = true;
+
             if( aCreate )
             {
                 group->ReplaceItems( members, *commit, targetScreen );
@@ -2188,6 +2252,10 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
         pushCurrentCommit( aClientName, aCreate ? _( "Created items via API" )
                                                 : _( "Modified items via API" ) );
     }
+    else if( groupsChanged )
+    {
+        commit->PutOnScreens();
+    }
 
     return ItemRequestStatus::IRS_OK;
 }
@@ -2198,6 +2266,7 @@ void API_HANDLER_SCH::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& a
 {
     SCH_SHEET_LIST hierarchy = schematic()->Hierarchy();
     SCH_COMMIT* commit = static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) );
+    bool        groupsChanged = false;
 
     for( auto& [id, status] : aItemsToDelete )
     {
@@ -2219,11 +2288,29 @@ void API_HANDLER_SCH::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& a
         {
             commit->Modify( group, path.LastScreen() );
             group->RemoveItem( item );
+            groupsChanged = true;
+        }
+
+        if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item ) )
+        {
+            // They leave it, so somebody else's edit of one must not go unnoticed
+            const std::vector<EDA_ITEM*> members( group->GetItems().begin(), group->GetItems().end() );
+
+            for( EDA_ITEM* member : members )
+            {
+                if( ( commit->GetStatus( member, path.LastScreen() ) & CHT_TYPE ) != CHT_REMOVE )
+                    commit->Modify( member, path.LastScreen() );
+            }
+
+            groupsChanged = true;
         }
 
         // To the commit removing its own addition is to forget it, so take it off the sheet here
         if( ( commit->GetStatus( item, path.LastScreen() ) & ( CHT_TYPE | CHT_DONE ) ) == ( CHT_ADD | CHT_DONE ) )
         {
+            if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item ) )
+                group->RemoveAll();
+
             SCH_WIRING_EDIT( *commit, path.LastScreen(), frame() ).Remove( item );
         }
         else
@@ -2238,6 +2325,8 @@ void API_HANDLER_SCH::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& a
 
     if( !m_activeClients.contains( aClientName ) )
         pushCurrentCommit( aClientName, _( "Deleted items via API" ) );
+    else if( groupsChanged )
+        commit->PutOnScreens();
 }
 
 
