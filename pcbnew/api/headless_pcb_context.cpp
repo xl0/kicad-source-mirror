@@ -302,10 +302,15 @@ bool HEADLESS_PCB_CONTEXT::RevertToSaved()
     if( !reloaded )
         return false;
 
-    m_board = std::move( reloaded );
-    m_board->SetProject( m_project );
+    m_board.swap( reloaded );
     m_toolManager->SetEnvironment( m_board.get(), nullptr, nullptr, GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ),
                                    nullptr );
+
+    // The generators' router holds the items of the old board
+    m_toolManager->ResetTools( TOOL_BASE::MODEL_RELOAD );
+
+    reloaded.reset();
+    m_board->SetProject( m_project );
     SetContentModified( false );
 
     return true;

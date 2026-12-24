@@ -272,6 +272,9 @@ protected:
 
     void onCommitReverted() override;
 
+    void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                            int aCommitFlags = 0 ) override;
+
     HANDLER_RESULT<commands::GetDocumentModifiedStateResponse>
     handleGetDocumentModifiedState( const HANDLER_CONTEXT<commands::GetDocumentModifiedState>& aCtx ) override;
 
@@ -287,7 +290,7 @@ private:
     /// @return an error if they could not be, and the board must not be written
     std::optional<ApiResponseStatus> refillStaleZones();
 
-    /// Zones were filled around edits of a commit still open then: its revert leaves them stale
+    /// Zones were filled around edits of a commit that is still open: its revert leaves them stale
     bool m_filledInCommit = false;
 
     /// @return an error if the board cannot lose a layer now: that frees items, which a dialog or an open

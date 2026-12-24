@@ -607,9 +607,17 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
                 aList->SetPickedItemStatus( UNDO_REDO::DELETED, ii );
 
                 if( FOOTPRINT* parentFP = boardItem->GetParentFootprint() )
+                {
+                    // BOARD::Remove() does this itself
+                    if( EDA_GROUP* parentGroup = boardItem->GetParentGroup() )
+                        parentGroup->RemoveItem( boardItem );
+
                     parentFP->Remove( boardItem );
+                }
                 else
+                {
                     GetModel()->Remove( boardItem, REMOVE_MODE::BULK );
+                }
 
                 if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( boardItem ) )
                     group->RemoveAll();

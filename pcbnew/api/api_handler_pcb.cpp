@@ -1942,12 +1942,21 @@ void API_HANDLER_PCB::onModified()
 }
 
 
+void API_HANDLER_PCB::pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                                         int aCommitFlags )
+{
+    API_HANDLER_BOARD::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
+    m_filledInCommit &= !m_commits.empty();
+}
+
+
 void API_HANDLER_PCB::onCommitReverted()
 {
     if( !m_filledInCommit )
         return;
 
-    m_filledInCommit = false;
+    // The fill below goes around the edits of the others' commits
+    m_filledInCommit = !m_commits.empty();
 
     for( ZONE* zone : board()->Zones() )
     {
