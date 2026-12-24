@@ -23,6 +23,7 @@
 
 #include <tools/sch_tool_base.h>
 #include <sch_base_frame.h>
+#include <map>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -209,9 +210,9 @@ private:
 
     std::vector<HIDDEN_JUNCTION> m_hiddenJunctions;
 
-    /// Ends (STARTPOINT or ENDPOINT) of lines that were unconnected before the move.
+    /// Ends (STARTPOINT or ENDPOINT) of lines that were unconnected before the move, and where they were.
     /// The lines are only for comparison, they may be gone.
-    std::set<std::pair<const SCH_LINE*, EDA_ITEM_FLAGS>> m_freeLineEnds;
+    std::map<std::pair<const SCH_LINE*, EDA_ITEM_FLAGS>, VECTOR2I> m_freeLineEnds;
 
     VECTOR2I              m_moveOffset;
 
