@@ -912,4 +912,65 @@ BOOST_AUTO_TEST_CASE( FailedRebindKeepsCheckouts, *boost::unit_test::preconditio
 }
 
 
+/**
+ * The schematic of a project is found by its list of top-level sheets, none of which need be named after
+ * the project.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26231
+ */
+BOOST_AUTO_TEST_CASE( SchematicFoundByTopLevelSheets )
+{
+    fs::create_directories( m_tempDir / "project" / "sub" );
+    fs::create_directories( m_tempDir / "other" );
+
+    auto full =
+            [&]( const char* aFile )
+            {
+                return wxFileName( wxString( ( m_tempDir / aFile ).string() ) ).GetFullPath();
+            };
+
+    auto touch =
+            [&]( const char* aFile )
+            {
+                std::ofstream( m_tempDir / aFile ) << "\n";
+            };
+
+    std::ofstream( m_tempDir / "project" / "proj.kicad_pro" )
+            << R"({ "meta": { "filename": "proj.kicad_pro", "version": 3 }, "schematic": { "top_level_sheets": [
+                    { "uuid": "11111111-1111-4111-8111-111111111111", "name": "1", "filename": "page1.kicad_sch" },
+                    { "uuid": "22222222-2222-4222-8222-222222222222", "name": "2", "filename": "sub/page2.kicad_sch" }
+                  ] } })";
+
+    SETTINGS_MANAGER mgr;
+    BOOST_REQUIRE( mgr.LoadProject( full( "project/proj.kicad_pro" ), true ) );
+    PROJECT& project = mgr.Prj();
+
+    // No listed file exists: the file named after the project, legacy only if there is no other
+    touch( "project/proj.sch" );
+    BOOST_CHECK_EQUAL( project.GetSchematicFullName(), full( "project/proj.sch" ) );
+    touch( "project/proj.kicad_sch" );
+    BOOST_CHECK_EQUAL( project.GetSchematicFullName(), full( "project/proj.kicad_sch" ) );
+
+    // The first listed file is missing, the second exists
+    touch( "project/sub/page2.kicad_sch" );
+    BOOST_CHECK_EQUAL( project.GetSchematicFullName(), full( "project/sub/page2.kicad_sch" ) );
+    touch( "project/page1.kicad_sch" );
+    BOOST_CHECK_EQUAL( project.GetSchematicFullName(), full( "project/page1.kicad_sch" ) );
+
+    BOOST_CHECK( project.IsTopLevelSheetFile( full( "project/sub/page2.kicad_sch" ) ) );
+    BOOST_CHECK( !project.IsTopLevelSheetFile( full( "project/proj.kicad_sch" ) ) );
+
+    // A sheet of another project is not ours, whether it has the same name or is even the same file
+    BOOST_CHECK( !project.IsTopLevelSheetFile( full( "other/page1.kicad_sch" ) ) );
+
+#ifndef _WIN32
+    fs::create_symlink( m_tempDir / "project" / "page1.kicad_sch", m_tempDir / "other" / "linked.kicad_sch" );
+    BOOST_CHECK( !project.IsTopLevelSheetFile( full( "other/linked.kicad_sch" ) ) );
+#endif
+
+    // The project object used while none is loaded has no project file
+    BOOST_CHECK( !PROJECT().IsTopLevelSheetFile( full( "project/page1.kicad_sch" ) ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
