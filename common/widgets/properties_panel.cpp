@@ -41,6 +41,8 @@
 #include <wx/dataobj.h>
 #include <wx/settings.h>
 #include <wx/stattext.h>
+#include <wx/textctrl.h>
+#include <wx/textentry.h>
 #include <wx/propgrid/advprops.h>
 #include <wx/menu.h>
 #include <wx/utils.h>
@@ -908,8 +910,13 @@ void PROPERTIES_PANEL::onCharHook( wxKeyEvent& aEvent )
 
     if( aEvent.GetKeyCode() == 'C' && aEvent.GetModifiers() == wxMOD_CONTROL )
     {
-        // Let an open editor run it's own internal copy action
-        if( !m_grid->IsEditorFocused() )
+        // Let an open text editor (of a value or of a label) run its own internal copy action.  This
+        // includes the text control of a read-only property.  Other editors, such as checkboxes and
+        // read-only combo boxes, have none.
+        wxWindow*    focus = wxWindow::FindFocus();
+        wxTextEntry* textEntry = dynamic_cast<wxTextEntry*>( focus );
+
+        if( !dynamic_cast<wxTextCtrl*>( focus ) && !( textEntry && textEntry->IsEditable() ) )
         {
             if( wxPGProperty* prop = m_grid->GetSelectedProperty() )
             {
