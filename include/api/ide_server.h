@@ -32,6 +32,7 @@
 
 #include <json_common.h>
 #include <kicommon.h>
+#include <rc_run_state.h>
 
 class KINNG_WEBSOCKET_SERVER;
 
@@ -65,6 +66,7 @@ struct IDE_DIAGNOSTICS
 
     wxString           filePath;
     wxString           source; ///< "DRC" or "ERC"
+    RC_RUN_STATE       state;
     std::vector<ENTRY> entries;
 };
 
@@ -91,7 +93,7 @@ public:
     /// True when the user is in this editor's window
     virtual bool IdeIsActive() = 0;
 
-    /// Call IDE_SERVER::SelectionChanged soon, whether or not anything changed
+    /// Call IDE_SERVER::Refresh soon
     virtual void IdeRefresh() = 0;
 };
 
@@ -123,8 +125,12 @@ public:
     void RegisterSource( IDE_SOURCE* aSource );
     void DeregisterSource( IDE_SOURCE* aSource );
 
-    /// Tell the agents about the current selection of aSource
+    /// The selection of aSource has changed: note in which editor the user works, and tell the agents. To be
+    /// called without agents too, or the first one would not learn what the user did before it came.
     void SelectionChanged( IDE_SOURCE* aSource );
+
+    /// Tell the agents about the current selection of aSource, which is no news of what the user does
+    void Refresh( IDE_SOURCE* aSource );
 
     /**
      * Write a file for agents to read. It is private to the user and lives in a directory of this process that
@@ -141,13 +147,18 @@ private:
     struct SOURCE_STATE
     {
         IDE_SOURCE*     source;
-        wxString        documentPath; ///< As of the last change, like the rest
+        wxString        documentPath; ///< As of the last change, like the next two; all empty without agents
         IDE_DESCRIPTION normal;
         wxString        brief;
         bool            echo = false; ///< Selected by cross-probing: not what the user did, so not told
     };
 
     using CLIENT_ID = std::uint64_t;
+
+    std::list<SOURCE_STATE>::iterator findSource( IDE_SOURCE* aSource );
+
+    /// Describe the selection anew, if there is anybody to read it
+    void describe( SOURCE_STATE& aState );
 
     void onIdle( wxIdleEvent& aEvent );
 
@@ -180,7 +191,7 @@ private:
     wxString              m_lockFile;            ///< Empty while there is none
     std::vector<wxString> m_lockFolders;         ///< The open projects the lockfile was written for
 
-    wxString             m_filesDir; ///< Empty until needed
+    wxString             m_filesDir; ///< Empty until needed. Its name begins like that of every instance's.
     std::deque<wxString> m_files;
     int                  m_fileNumber = 0;
 };

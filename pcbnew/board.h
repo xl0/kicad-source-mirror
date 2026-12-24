@@ -38,6 +38,7 @@
 #include <netinfo.h>
 #include <pcb_item_containers.h>
 #include <pcb_plot_params.h>
+#include <rc_run_state.h>
 #include <title_block.h>
 #include <zone_settings.h>
 #include <shared_mutex>
@@ -432,6 +433,10 @@ public:
     void IncrementTimeStamp();
 
     int GetTimeStamp() const { return m_timeStamp.load( std::memory_order_acquire ); }
+
+    /// What the DRC markers are worth
+    RC_RUN_STATE GetDrcState() const { return m_drcState; }
+    void         SetDrcState( RC_RUN_STATE aState ) { m_drcState = aState; }
 
     /**
      * Find out if the board is being used to hold a single footprint for editing/viewing.
@@ -1881,6 +1886,7 @@ private:
     /// What is this board being used for
     BOARD_USE           m_boardUse;
     std::atomic<int>    m_timeStamp;                // actually a modification counter
+    RC_RUN_STATE        m_drcState = RC_RUN_STATE::NOT_RUN;
 
     wxString            m_fileName;
 

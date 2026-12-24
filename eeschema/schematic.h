@@ -25,6 +25,7 @@
 #include <erc/erc_exclusion.h>
 #include <erc/erc_settings.h>
 #include <properties/property_mgr.h>
+#include <rc_run_state.h>
 #include <schematic_holder.h>
 #include <sch_rtree.h>
 #include <sch_sheet_path.h>
@@ -571,6 +572,10 @@ public:
     int FixupJunctionsAfterImport( SCH_SCREENS& aScreens,
                                    const std::function<void( SCH_LINE*, SCH_LINE* )>& aOnSplit = {} );
 
+    /// What the ERC markers are worth
+    RC_RUN_STATE GetErcState() const { return m_ercState; }
+    void         SetErcState( RC_RUN_STATE aState ) { m_ercState = aState; }
+
     /**
      * Scan existing markers and record data from any that are Excluded.
      */
@@ -954,6 +959,8 @@ private:
     mutable std::set<KIID> m_unitSplitSymbols;
     mutable std::optional<uint64_t>                       m_packageSuffixesGeneration;
     mutable std::mutex                                    m_packageSuffixesMutex;
+
+    RC_RUN_STATE m_ercState = RC_RUN_STATE::NOT_RUN;
 
     /// Exclusions whose saved identity cannot currently be reconstructed as a marker.
     std::vector<ERC_EXCLUSION> m_unresolvedErcExclusions;
