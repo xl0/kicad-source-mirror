@@ -75,6 +75,9 @@ public:
     /// Returns a list of additional (non-mandatory) symbol fields present in the given library
     std::vector<wxString> GetAvailableExtraFields( const wxString& aNickname );
 
+    /// Returns a list of symbol fields the given library asks to be shown in the symbol chooser by default
+    std::vector<wxString> GetDefaultExtraFields( const wxString& aNickname );
+
     bool SupportsSubLibraries( const wxString& aNickname ) const;
 
     std::vector<SUB_LIBRARY> GetSubLibraries( const wxString& aNickname ) const;
