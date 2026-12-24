@@ -151,6 +151,7 @@ set( QA_PCBNEW_SRCS
     test_pcb_render_settings.cpp
     test_libeval_compiler.cpp
     test_reference_image_load.cpp
+    test_router_drag_grid.cpp
     test_complex_padstack_export.cpp
     test_padstack_clone.cpp
     test_padstack_equality.cpp

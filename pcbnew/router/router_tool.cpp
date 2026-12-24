@@ -2799,6 +2799,11 @@ void ROUTER_TOOL::performDragging( int aMode )
             return;
     }
 
+    GRID_HELPER_GRIDS dragGrid = GRID_WIRES;
+
+    if( m_startItem && m_startItem->Parent() )
+        dragGrid = m_gridHelper->GetItemGrid( m_startItem->Parent() );
+
     bool dragStarted = m_router->StartDragging( m_startSnapPoint, m_startItem, aMode );
 
     if( !dragStarted )
@@ -2828,7 +2833,7 @@ void ROUTER_TOOL::performDragging( int aMode )
 
         if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
         {
-            updateEndItem( *evt );
+            updateEndItem( *evt, dragGrid );
             m_router->Move( m_endSnapPoint, m_endItem );
 
             if( PNS::DRAG_ALGO* dragger = m_router->GetDragger() )
@@ -3093,6 +3098,7 @@ int ROUTER_TOOL::InlineDrag( const TOOL_EVENT& aEvent )
 
     // selection gets cleared in the next action, we need a copy of the selected items.
     std::deque<EDA_ITEM*> selectedItems = selection.GetItems();
+    GRID_HELPER_GRIDS     dragGrid = m_gridHelper->GetSelectionGrid( selection );
 
     BOARD_ITEM* item = static_cast<BOARD_ITEM*>( selection.Front() );
 
@@ -3324,6 +3330,14 @@ int ROUTER_TOOL::InlineDrag( const TOOL_EVENT& aEvent )
 
             if( closestItem->Net() )
                 highlightNets( true, { closestItem->Net() } );
+
+            // The anchor of a pad or of an item with a finer grid would take the others off the grid of the drag
+            if( !footprints.empty()
+                || m_gridHelper->GetGridSize( m_gridHelper->GetItemGrid( closestItem->Parent() ) )
+                           != m_gridHelper->GetGridSize( dragGrid ) )
+            {
+                p = dragStartOnGrid( selectedItems, p0, dragGrid );
+            }
         }
     }
 
@@ -3343,8 +3357,8 @@ int ROUTER_TOOL::InlineDrag( const TOOL_EVENT& aEvent )
         }
         else
         {
-            tweakedMousePos = GetClampedCoords( controls()->GetCursorPosition(),
-                                                COORDS_PADDING ); // Just use current mouse pos
+            // Just use current mouse pos, on the grid the footprint is dragged on
+            tweakedMousePos = m_gridHelper->Align( p0, dragGrid );
         }
 
         // We tweak the mouse position using the value from above, and then use that as the
@@ -3459,7 +3473,7 @@ int ROUTER_TOOL::InlineDrag( const TOOL_EVENT& aEvent )
                 || evt->IsDrag( BUT_LEFT ) )
         {
             hasMouseMoved = true;
-            updateEndItem( *evt );
+            updateEndItem( *evt, dragGrid );
             m_router->Move( m_endSnapPoint, m_endItem );
 
             view()->ClearPreview();
@@ -3557,7 +3571,7 @@ int ROUTER_TOOL::InlineDrag( const TOOL_EVENT& aEvent )
             bool forceFinish = false;
             bool forceCommit = evt->Modifier( MD_CTRL );
 
-            updateEndItem( *evt );
+            updateEndItem( *evt, dragGrid );
             committed = m_router->FixRoute( m_endSnapPoint, m_endItem, forceFinish, forceCommit );
             leaderSegments = m_router->GetLastCommittedLeaderSegments();
 
