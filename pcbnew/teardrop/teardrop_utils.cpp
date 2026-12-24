@@ -520,7 +520,7 @@ int TEARDROP_MANAGER::computeChordThroughShape( PCB_TRACK* aTrack, BOARD_ITEM* a
     proj.reserve( pts.size() );
 
     for( const SHAPE_LINE_CHAIN::INTERSECTION& hit : pts )
-        proj.push_back( ( hit.p - extStart ).Dot( dir ) );
+        proj.push_back( ( VECTOR2D( hit.p ) - VECTOR2D( extStart ) ).Dot( dir ) );
 
     std::sort( proj.begin(), proj.end() );
 
