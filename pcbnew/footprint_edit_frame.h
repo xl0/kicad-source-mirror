@@ -267,10 +267,21 @@ public:
     void DiscardLoadBaseline();
 
     /**
-     * Update the open tab for aOldId, if any, to the renamed footprint aNewId so its label and key
-     * track the rename.
+     * Update the label and key of the active tab to the name aNewId its footprint got. The library file keeps its old
+     * name until the footprint is saved. A board footprint's tab is named from its reference and stays as it is.
      */
-    void RenameFootprintTab( const LIB_ID& aOldId, const LIB_ID& aNewId );
+    void RenameFootprintTab( const LIB_ID& aNewId );
+
+    /**
+     * Return why the library footprint aOldId can't be renamed to aNewId, or an empty string if it can.
+     *
+     * No other tab may hold either name, as it would then disagree with the library, and a later save of it could
+     * delete the renamed footprint. Both names must also be different files, as the old one is deleted after the new
+     * one was saved.
+     *
+     * @param aFootprint is the footprint to be renamed; its own tab does not count.
+     */
+    wxString GetRenameRefusal( const LIB_ID& aOldId, const LIB_ID& aNewId, const FOOTPRINT* aFootprint ) const;
 
     /**
      * Return true if any footprint editor tab has unsaved changes, or with aLibraryOnly any tab holding a
