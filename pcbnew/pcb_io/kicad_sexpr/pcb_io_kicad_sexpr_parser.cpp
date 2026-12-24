@@ -7482,7 +7482,7 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
         case T_at:
             pt.x = parseBoardUnits( "X coordinate" );
             pt.y = parseBoardUnits( "Y coordinate" );
-            pad->SetFPRelativePosition( pt );
+            pad->SetLibraryPosition( pt );
             token = NextTok();
 
             // The pad angle in the file is a board frame absolute value. If it is
