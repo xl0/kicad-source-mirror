@@ -393,6 +393,7 @@ message SchematicPin
   kiapi.common.types.Distance length = 5;
   SchematicPinOrientation orientation = 6;
 
+  // Name, type and shape are the pin's own.  With an active alternate those in effect are in alternates
   kiapi.common.types.ElectricalPinType electrical_type = 7;
   SchematicPinShape shape = 8;
   bool visible = 9;
