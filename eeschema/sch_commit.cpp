@@ -729,7 +729,12 @@ EDA_ITEM* SCH_COMMIT::makeImage( EDA_ITEM* aItem ) const
         }
     }
 
-    return aItem->Clone();
+    EDA_ITEM* image = aItem->Clone();
+
+    // Not every item's clone has it, and undo takes it from the image
+    image->SetParentGroup( aItem->GetParentGroup() );
+
+    return image;
 }
 
 
@@ -782,14 +787,16 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
     std::vector<SCH_ITEM*>  bulkAddedItems;
     std::vector<SCH_ITEM*>  bulkRemovedItems;
     std::vector<SCH_ITEM*>  itemsChanged;
-    std::vector<SCH_GROUP*> groups;
 
-    // Detach added groups before restoring any saved group memberships.
+    std::vector<std::pair<SCH_GROUP*, SCH_SCREEN*>> groups;
+
+    // Detach added groups before restoring any saved group memberships, and modified ones: restored one at a
+    // time, two groups could contain each other for a moment.
     for( int ii = aCheckpoint; ii < (int) m_entries.size(); ++ii )
     {
         COMMIT_LINE& entry = m_entries[ii];
 
-        if( ( entry.m_type & CHT_TYPE ) == CHT_ADD )
+        if( ( entry.m_type & CHT_TYPE ) != CHT_REMOVE )
         {
             if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( entry.m_item ) )
                 group->RemoveAll();
@@ -811,7 +818,7 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
             schematic = item->Schematic();
 
         if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item ); group && changeType != CHT_ADD )
-            groups.push_back( group );
+            groups.emplace_back( group, screen );
 
         switch( changeType )
         {
@@ -931,10 +938,19 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
     }
 
     // Whatever the order of the entries, a member belongs to the group that lists it now
-    for( SCH_GROUP* group : groups )
+    for( const auto& [group, screen] : groups )
     {
         for( EDA_ITEM* member : group->GetItems() )
             member->SetParentGroup( group );
+    }
+
+    // A group in it may have had no members yet when it was put back
+    for( const auto& [group, screen] : groups )
+    {
+        screen->UpdateDisplayBounds( group );
+
+        if( view )
+            view->Update( group );
     }
 
     if( schematic )

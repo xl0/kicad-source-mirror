@@ -23,6 +23,9 @@
 
 #include <commit.h>
 
+#include <memory>
+#include <unordered_map>
+
 class BOARD_ITEM;
 class PCB_SHAPE;
 class ZONE;
@@ -49,7 +52,7 @@ public:
     BOARD_COMMIT( TOOL_MANAGER* aMgr );
     BOARD_COMMIT( TOOL_MANAGER* aMgr, bool aIsBoardEditor, bool aIsFootprintEditor );
 
-    virtual ~BOARD_COMMIT() {}
+    virtual ~BOARD_COMMIT();
 
     BOARD* GetBoard() const;
 
@@ -86,7 +89,8 @@ public:
     void RestoreItem( BOARD_ITEM* aItem );
 
     /**
-     * Remove a child of a footprint on a board as a modification of the footprint, and free it (a field is hidden).
+     * Remove a child of a footprint on a board as a modification of the footprint (a field is hidden).  It is freed
+     * with the commit.
      *
      * Remove() stages the child itself.  With a modification of the footprint in the same commit, whose image has
      * the child too, undo would bring it back twice.
@@ -103,14 +107,24 @@ public:
 
     static EDA_ITEM* MakeImage( EDA_ITEM* aItem );
 
+    /**
+     * Note in \a aReplaced which children of a footprint, just swapped with \a aImage, took the place of those it had:
+     * the image's now, and \a aRemoved.  See PCB_BASE_EDIT_FRAME::ReplaceInUndoRedoLists().
+     */
+    static void NoteReplacedChildren( const BOARD_ITEM* aFootprint, const BOARD_ITEM* aImage,
+                                      const std::vector<std::unique_ptr<BOARD_ITEM>>& aRemoved,
+                                      std::unordered_map<const EDA_ITEM*, EDA_ITEM*>& aReplaced );
+
 protected:
     EDA_ITEM* undoLevelItem( EDA_ITEM* aItem ) const override;
 
     EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override;
 
 private:
-    /// Swaps an item on the board with its image from before the commit, in the view and connectivity too
-    void swapWithImage( BOARD_ITEM* aItem, BOARD_ITEM* aImage );
+    /// Swaps an item on the board with its image from before the commit, in the view and connectivity too.  A
+    /// footprint gets the children of the image: aReplaced receives them, by the ones they stand for
+    void swapWithImage( BOARD_ITEM* aItem, BOARD_ITEM* aImage,
+                        std::unordered_map<const EDA_ITEM*, EDA_ITEM*>& aReplaced );
 
     void propagateDamage( BOARD_ITEM* aItem, std::vector<ZONE*>* aStaleZones,
                           std::vector<BOX2I>& aStaleRuleAreas );
@@ -120,4 +134,7 @@ private:
     bool           m_isBoardEditor;
     bool           m_isFootprintEditor;
     bool           m_pushStagedSideEffects = false;
+
+    /// Taken out of footprints by RemoveFromFootprint(): undo and redo lists may refer to them until the commit ends
+    std::vector<std::unique_ptr<BOARD_ITEM>> m_removedChildren;
 };

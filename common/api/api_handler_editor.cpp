@@ -24,8 +24,12 @@
 
 #include <api/api_enums.h>
 #include <api/api_utils.h>
+#include <api/board/board_types.pb.h>
+#include <api/schematic/schematic_types.pb.h>
 #include <eda_base_frame.h>
+#include <eda_group.h>
 #include <eda_item.h>
+#include <fmt/ranges.h>
 #include <title_block.h>
 #include <wx/wx.h>
 
@@ -270,6 +274,106 @@ std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkForBusy( bool aReadOnl
 }
 
 
+/// @return the positions of aItems, groups after everything else and after the groups they contain
+static std::vector<int> stagingOrder( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aItems )
+{
+    std::vector<int>                                                    order;
+    std::map<int, google::protobuf::RepeatedPtrField<types::KIID>>      members;     // of the group at a position
+    std::multimap<std::string, int>                                     positions;   // of a group's id
+
+    for( int ii = 0; ii < aItems.size(); ++ii )
+    {
+        kiapi::board::types::Group     boardGroup;
+        kiapi::schematic::types::Group schematicGroup;
+
+        if( aItems[ii].UnpackTo( &boardGroup ) )
+        {
+            members[ii] = boardGroup.items();
+            positions.emplace( boardGroup.id().value(), ii );
+        }
+        else if( aItems[ii].UnpackTo( &schematicGroup ) )
+        {
+            members[ii] = schematicGroup.items();
+            positions.emplace( schematicGroup.id().value(), ii );
+        }
+        else
+        {
+            order.push_back( ii );
+        }
+    }
+
+    std::set<int> placed;
+
+    std::function<void( int )> place =
+            [&]( int aPosition )
+            {
+                if( !placed.insert( aPosition ).second )
+                    return;
+
+                for( const types::KIID& member : members[aPosition] )
+                {
+                    auto [begin, end] = positions.equal_range( member.value() );
+
+                    for( auto it = begin; it != end; ++it )
+                        place( it->second );
+                }
+
+                order.push_back( aPosition );
+            };
+
+    for( const auto& [id, position] : positions )
+        place( position );
+
+    return order;
+}
+
+
+HANDLER_RESULT<ItemRequestStatus> API_HANDLER_EDITOR::createUpdateItems( bool aCreate,
+        const std::string& aClientName,
+        const types::ItemHeader& aHeader,
+        const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aItems,
+        std::vector<std::pair<ItemStatus, google::protobuf::Any>>& aResults,
+        const API_CAPABILITY_SET& aActiveCapabilities )
+{
+    const std::vector<int>                                   order = stagingOrder( aItems );
+    google::protobuf::RepeatedPtrField<google::protobuf::Any> items;
+    size_t                                                   handled = 0;
+
+    for( int position : order )
+        items.Add()->CopyFrom( aItems[position] );
+
+    aResults.resize( order.size() );
+
+    return handleCreateUpdateItemsInternal( aCreate, aClientName, aHeader, items,
+            [&]( const ItemStatus& aStatus, const google::protobuf::Any& aItem )
+            {
+                aResults[order[handled++]] = { aStatus, aItem };
+            },
+            aActiveCapabilities );
+}
+
+
+bool API_HANDLER_EDITOR::checkGroupMembers( EDA_GROUP* aGroup, const std::vector<EDA_ITEM*>& aMembers,
+                                            const std::vector<std::string>& aLeftOut, ItemStatus& aStatus )
+{
+    for( EDA_GROUP* group = aGroup; group; group = group->AsEdaItem()->GetParentGroup() )
+    {
+        if( std::ranges::find( aMembers, group->AsEdaItem() ) != aMembers.end() )
+        {
+            aStatus.set_code( ItemStatusCode::ISC_INVALID_DATA );
+            aStatus.set_error_message( fmt::format( "group {} would contain itself",
+                                                    aGroup->AsEdaItem()->m_Uuid.AsStdString() ) );
+            return false;
+        }
+    }
+
+    if( !aLeftOut.empty() )
+        aStatus.set_error_message( fmt::format( "left out, not in the document: {}", fmt::join( aLeftOut, ", " ) ) );
+
+    return true;
+}
+
+
 HANDLER_RESULT<CreateItemsResponse> API_HANDLER_EDITOR::handleCreateItems(
         const HANDLER_CONTEXT<CreateItems>& aCtx )
 {
@@ -285,20 +389,20 @@ HANDLER_RESULT<CreateItemsResponse> API_HANDLER_EDITOR::handleCreateItems(
     if( aCtx.Request.container().value().length() )
         *header.mutable_container() = aCtx.Request.container();
 
-    HANDLER_RESULT<ItemRequestStatus> result = handleCreateUpdateItemsInternal( true,
-            aCtx.ClientName,
-            header, aCtx.Request.items(),
-            [&]( const ItemStatus& aStatus, const google::protobuf::Any& aItem )
-            {
-                ItemCreationResult itemResult;
-                itemResult.mutable_status()->CopyFrom( aStatus );
-                itemResult.mutable_item()->CopyFrom( aItem );
-                response.mutable_created_items()->Add( std::move( itemResult ) );
-            },
-            aCtx.ActiveCapabilities );
+    std::vector<std::pair<ItemStatus, google::protobuf::Any>> itemResults;
+
+    HANDLER_RESULT<ItemRequestStatus> result = createUpdateItems( true, aCtx.ClientName, header, aCtx.Request.items(),
+                                                                  itemResults, aCtx.ActiveCapabilities );
 
     if( !result.has_value() )
         return tl::unexpected( result.error() );
+
+    for( const auto& [status, item] : itemResults )
+    {
+        ItemCreationResult* itemResult = response.add_created_items();
+        itemResult->mutable_status()->CopyFrom( status );
+        itemResult->mutable_item()->CopyFrom( item );
+    }
 
     response.set_status( *result );
     return response;
@@ -313,20 +417,21 @@ HANDLER_RESULT<UpdateItemsResponse> API_HANDLER_EDITOR::handleUpdateItems(
 
     UpdateItemsResponse response;
 
-    HANDLER_RESULT<ItemRequestStatus> result = handleCreateUpdateItemsInternal( false,
-            aCtx.ClientName,
-            aCtx.Request.header(), aCtx.Request.items(),
-            [&]( const ItemStatus& aStatus, const google::protobuf::Any& aItem )
-            {
-                ItemUpdateResult itemResult;
-                itemResult.mutable_status()->CopyFrom( aStatus );
-                itemResult.mutable_item()->CopyFrom( aItem );
-                response.mutable_updated_items()->Add( std::move( itemResult ) );
-            },
-            aCtx.ActiveCapabilities );
+    std::vector<std::pair<ItemStatus, google::protobuf::Any>> itemResults;
+
+    HANDLER_RESULT<ItemRequestStatus> result = createUpdateItems( false, aCtx.ClientName, aCtx.Request.header(),
+                                                                  aCtx.Request.items(), itemResults,
+                                                                  aCtx.ActiveCapabilities );
 
     if( !result.has_value() )
         return tl::unexpected( result.error() );
+
+    for( const auto& [status, item] : itemResults )
+    {
+        ItemUpdateResult* itemResult = response.add_updated_items();
+        itemResult->mutable_status()->CopyFrom( status );
+        itemResult->mutable_item()->CopyFrom( item );
+    }
 
     response.set_status( *result );
     return response;

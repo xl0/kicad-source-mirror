@@ -352,6 +352,32 @@ void UNDO_REDO_CONTAINER::ForgetItems( const std::unordered_set<const EDA_ITEM*>
 }
 
 
+void UNDO_REDO_CONTAINER::ReplaceItems( const std::unordered_map<const EDA_ITEM*, EDA_ITEM*>& aItems )
+{
+    for( PICKED_ITEMS_LIST* cmd : m_CommandsList )
+    {
+        for( unsigned ii = 0; ii < cmd->GetCount(); ++ii )
+        {
+            ITEM_PICKER& picker = cmd->GetItemWrapper( ii );
+            EDA_ITEM*    item = picker.GetItem();
+
+            // More than one step if its parent was swapped more than once
+            for( auto it = aItems.find( item ); it != aItems.end(); it = aItems.find( item ) )
+                item = it->second;
+
+            if( item != picker.GetItem() )
+            {
+                const KIID              groupId = picker.GetGroupId();
+                const std::vector<KIID> members = picker.GetGroupMembers();
+
+                picker.SetItem( item );
+                picker.SetGroupState( groupId, members );
+            }
+        }
+    }
+}
+
+
 void UNDO_REDO_CONTAINER::PushCommand( PICKED_ITEMS_LIST* aItem )
 {
     m_CommandsList.push_back( aItem );
