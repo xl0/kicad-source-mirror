@@ -133,6 +133,7 @@ public:
     std::vector<int> ViewGetLayers() const override;
 
     SEVERITY GetSeverity() const override;
+    SEVERITY GetUnexcludedSeverity() const override;
 
     double Similarity( const BOARD_ITEM& aBoardItem ) const override
     {
