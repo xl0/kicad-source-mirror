@@ -190,6 +190,7 @@ set( QA_PCBNEW_SRCS
     test_pns_meander_self_intersection.cpp
     test_pns_via_layer_span.cpp
     test_pns_via_without_moving.cpp
+    test_pns_via_on_via.cpp
     test_pns_rule_sizes.cpp
     test_pns_diff_pair_pth.cpp
     test_variant.cpp
