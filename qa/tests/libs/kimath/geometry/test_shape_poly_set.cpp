@@ -163,4 +163,18 @@ BOOST_AUTO_TEST_CASE( GetNeighbourIndexes_MultiOutline )
     BOOST_TEST( !ok );
 }
 
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25815
+BOOST_AUTO_TEST_CASE( HugeOutlineNotSelfIntersecting )
+{
+    SHAPE_POLY_SET strip;
+
+    strip.NewOutline();
+    strip.Append( 0, -2000000000 );
+    strip.Append( 1000, -2000000000 );
+    strip.Append( 1000, 2000000000 );
+    strip.Append( 0, 2000000000 );
+
+    BOOST_CHECK( !strip.IsSelfIntersecting() );
+}
+
 BOOST_AUTO_TEST_SUITE_END()
