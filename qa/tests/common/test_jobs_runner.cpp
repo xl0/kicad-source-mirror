@@ -370,6 +370,55 @@ BOOST_AUTO_TEST_CASE( ExecuteBuiltinVariables )
 }
 
 
+// cmd.exe reads no backslash escapes, so a backslash before a variable is a path separator there.
+// A POSIX shell keeps the escape.
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22093
+BOOST_AUTO_TEST_CASE( ExecuteBackslashBeforeVariable )
+{
+    wxSetEnv( wxS( "KICAD_TEST_NAME" ), wxS( "RealName" ) );
+    wxSetEnv( wxS( "KICAD_TEST_DIR" ), wxS( "C:\\work\\" ) );
+
+    wxString python = GetExecuteBuiltinVariables( nullptr )[EXEC_PYTHON_VAR_NAME];
+
+    struct CASE
+    {
+        wxString command;
+        wxString separator; ///< expected where a backslash is a path separator
+        wxString escape;    ///< expected where a backslash is an escape
+    };
+
+    const std::vector<CASE> cases = {
+        { wxS( "copy temp\\${KICAD_TEST_NAME}.txt ${KICAD_TEST_DIR}${KICAD_TEST_NAME}-copied.txt" ),
+          wxS( "copy temp\\RealName.txt C:\\work\\RealName-copied.txt" ),
+          wxS( "copy temp\\${KICAD_TEST_NAME}.txt C:\\work\\RealName-copied.txt" ) },
+        { wxS( "dir \\\\server\\$(KICAD_TEST_NAME)" ),
+          wxS( "dir \\\\server\\RealName" ),
+          wxS( "dir \\\\server\\$(KICAD_TEST_NAME)" ) },
+        { wxS( "tools\\${KICAD_PYTHON}" ),
+          wxS( "tools\\" ) + python,
+          wxS( "tools\\${KICAD_PYTHON}" ) },
+        { wxS( "dir temp\\${KICAD_TEST_UNDEFINED}" ),
+          wxS( "dir temp\\${KICAD_TEST_UNDEFINED}" ),
+          wxS( "dir temp\\${KICAD_TEST_UNDEFINED}" ) },
+    };
+
+    for( const CASE& c : cases )
+    {
+        BOOST_CHECK_EQUAL( ExpandExecuteCommand( c.command, nullptr, false ), c.separator );
+        BOOST_CHECK_EQUAL( ExpandExecuteCommand( c.command, nullptr, true ), c.escape );
+
+#ifdef __WXMSW__
+        BOOST_CHECK_EQUAL( ExpandExecuteCommand( c.command, nullptr ), c.separator );
+#else
+        BOOST_CHECK_EQUAL( ExpandExecuteCommand( c.command, nullptr ), c.escape );
+#endif
+    }
+
+    wxUnsetEnv( wxS( "KICAD_TEST_NAME" ) );
+    wxUnsetEnv( wxS( "KICAD_TEST_DIR" ) );
+}
+
+
 // The bundled interpreter is found in a later tool directory, not only beside the executable
 BOOST_AUTO_TEST_CASE( BundledPythonLookup )
 {
