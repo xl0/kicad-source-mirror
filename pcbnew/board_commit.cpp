@@ -264,6 +264,46 @@ void BOARD_COMMIT::RestoreItem( BOARD_ITEM* aItem )
 }
 
 
+void BOARD_COMMIT::RemoveFromFootprint( BOARD_ITEM* aItem )
+{
+    FOOTPRINT*   footprint = aItem->GetParentFootprint();
+    KIGFX::VIEW* view = m_toolMgr->GetView();   // null in headless sessions
+
+    wxCHECK( footprint, /* void */ );
+
+    // The commit itself leaves out what it added
+    Modify( footprint );
+
+    if( aItem->Type() == PCB_FIELD_T )
+    {
+        static_cast<PCB_FIELD*>( aItem )->SetVisible( false );
+        return;
+    }
+
+    if( aItem->IsSelected() )
+    {
+        if( PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
+        {
+            selTool->RemoveItemFromSel( aItem, true /* quiet mode */ );
+            m_toolMgr->ProcessEvent( EVENTS::UnselectedEvent );
+        }
+    }
+
+    if( EDA_GROUP* parentGroup = aItem->GetParentGroup() )
+        parentGroup->RemoveItem( aItem );
+
+    if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( aItem ) )
+        group->RemoveAll();
+
+    if( view && view->HasItem( aItem ) )
+        view->Remove( aItem );
+
+    GetBoard()->GetConnectivity()->Remove( aItem );
+    footprint->Remove( aItem );
+    delete aItem;
+}
+
+
 void BOARD_COMMIT::propagateDamage( BOARD_ITEM* aChangedItem, std::vector<ZONE*>* aStaleZones,
                                     std::vector<BOX2I>& aStaleRuleAreas )
 {
