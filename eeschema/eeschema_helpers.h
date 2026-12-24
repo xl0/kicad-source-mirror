@@ -41,19 +41,23 @@ class EESCHEMA_HELPERS
 public:
     static void              SetSchEditFrame( SCH_EDIT_FRAME* aSchEditFrame );
     // A root reporter requests strict root-input validation before loader recovery.
+    // aSheetErrors: for callers that will save the schematic.  A sub-sheet that cannot be read then fails
+    // the load, with the reason in it; otherwise it is left as far as it was read.
     static SCHEMATIC*        LoadSchematic( const wxString& aFileName, bool aSetActive,
                                             bool aForceDefaultProject,
                                             PROJECT* aProject = nullptr,
                                             bool aCalculateConnectivity = true,
                                             REPORTER* aRootReporter = nullptr,
-                                            PROGRESS_REPORTER* aProgressReporter = nullptr );
+                                            PROGRESS_REPORTER* aProgressReporter = nullptr,
+                                            wxString* aSheetErrors = nullptr );
     static SCHEMATIC*        LoadSchematic( const wxString& aFileName,
                                             SCH_IO_MGR::SCH_FILE_T aFormat,
                                             bool aSetActive, bool aForceDefaultProject,
                                             PROJECT* aProject = nullptr,
                                             bool aCalculateConnectivity = true,
                                             REPORTER* aRootReporter = nullptr,
-                                            PROGRESS_REPORTER* aProgressReporter = nullptr );
+                                            PROGRESS_REPORTER* aProgressReporter = nullptr,
+                                            wxString* aSheetErrors = nullptr );
 
 private:
     static SCH_EDIT_FRAME*   s_SchEditFrame;

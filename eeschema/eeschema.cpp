@@ -1240,15 +1240,19 @@ bool IFACE::HandleApiOpenDocument( const DOCUMENT_SPEC& aSpec,
     }
 
     SCHEMATIC* schematic = nullptr;
+    wxString   sheetErrors;
 
     try
     {
-        schematic = EESCHEMA_HELPERS::LoadSchematic( schPath.GetFullPath(), false, false, project );
+        // A save writes every sheet: one that was only half read must not get that far
+        schematic = EESCHEMA_HELPERS::LoadSchematic( schPath.GetFullPath(), false, false, project, true, nullptr,
+                                                     nullptr, &sheetErrors );
 
         if( !schematic )
         {
             if( aError )
-                *aError = wxS( "Failed to load schematic" );
+                *aError = wxS( "Failed to load schematic" ) + ( sheetErrors.IsEmpty() ? wxString()
+                                                                                      : wxS( ": " ) + sheetErrors );
 
             return false;
         }
