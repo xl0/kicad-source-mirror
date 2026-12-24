@@ -573,7 +573,13 @@ void PCB_EDIT_FRAME::SetCurrentVariant( const wxString& aVariantName )
 
     // Rules expand ${VARIANT} and ${VARIANT_DESC} at compile time
     if( GetBoard()->GetCurrentVariant() != previousVariant )
+    {
         recompileDesignRules();
+
+        // The parity with the schematic depends on the variant as well
+        if( GetBoard()->GetDrcState() == RC_RUN_STATE::CURRENT )
+            GetBoard()->SetDrcState( RC_RUN_STATE::OUTDATED );
+    }
 
     if( PCB_DRAW_PANEL_GAL* canvas = dynamic_cast<PCB_DRAW_PANEL_GAL*>( GetCanvas() ) )
     {

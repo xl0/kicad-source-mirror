@@ -45,6 +45,7 @@
 #include <pcb_edit_frame.h>
 #include <pcbnew_settings.h>
 #include <netlist_reader/pcb_netlist.h>
+#include <connectivity/connectivity_algo.h>
 #include <connectivity/connectivity_data.h>
 #include <reporter.h>
 #include <settings/settings_manager.h>
@@ -67,7 +68,7 @@ BOARD_NETLIST_UPDATER::BOARD_NETLIST_UPDATER( PCB_EDIT_FRAME* aFrame, BOARD* aBo
 BOARD_NETLIST_UPDATER::BOARD_NETLIST_UPDATER( TOOL_MANAGER* aToolManager, BOARD* aBoard ) :
     m_frame( nullptr ),
     m_settings( GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) ),
-    m_commit( aToolManager ),
+    m_commit( aToolManager, true, false ),   // always a board; without a frame this can't be told
     m_board( aBoard ),
     m_reporter( &NULL_REPORTER::GetInstance() )
 {
@@ -436,8 +437,20 @@ FOOTPRINT* BOARD_NETLIST_UPDATER::replaceFootprint( NETLIST& aNetlist, FOOTPRINT
              // Expand the footprint pad layers
              newFootprint->FixUpPadsForBoard( m_board );
 
-             m_board->ExchangeFootprint( aFootprint, newFootprint, m_commit,
-                                         m_frame->GetPcbNewSettings()->m_FlipDirection, true );
+             m_board->ExchangeFootprint( aFootprint, newFootprint, m_commit, m_settings->m_FlipDirection, true );
+
+             // The copper was connected to the old pads, which stay on their nets
+             for( PAD* pad : aFootprint->Pads() )
+             {
+                 if( PAD* newPad = newFootprint->FindPadByNumber( pad->GetNumber() ) )
+                     m_exchangedPads[pad] = newPad;
+             }
+
+             for( PAD* pad : newFootprint->Pads() )
+             {
+                 if( const PAD* oldPad = aFootprint->FindPadByNumber( pad->GetNumber() ) )
+                     m_oldPadNets[pad] = oldPad->GetNetname();
+             }
 
              msg.Printf( _( "Changed %s footprint from '%s' to '%s'."),
                          aFootprint->GetReference(),
@@ -1268,6 +1281,18 @@ bool BOARD_NETLIST_UPDATER::updateComponentPadConnections( FOOTPRINT* aFootprint
                 }
             }
 
+            m_connectedNets.insert( netName );
+
+            auto oldNet = m_oldPadNets.find( pad );
+
+            if( oldNet != m_oldPadNets.end() && !oldNet->second.IsEmpty() )
+            {
+                if( oldNet->second == netName )
+                    m_keptNets.insert( netName );
+                else
+                    m_padNetMoves[ oldNet->second ][ netName ]++;
+            }
+
             NETINFO_ITEM* netinfo = m_board->FindNet( netName );
 
             if( netinfo && !m_isDryRun )
@@ -1302,8 +1327,6 @@ bool BOARD_NETLIST_UPDATER::updateComponentPadConnections( FOOTPRINT* aFootprint
 
                 if( !pad->GetNetname().IsEmpty() )
                 {
-                    m_oldToNewNets[ pad->GetNetname() ] = netName;
-
                     if( m_isDryRun )
                     {
                         msg.Printf( _( "Reconnect %s pin %s from %s to %s."),
@@ -1827,6 +1850,104 @@ void BOARD_NETLIST_UPDATER::cacheCopperZoneConnections()
 
         m_zoneConnectionsCache[ zone ] = m_board->GetConnectivity()->GetConnectedPads( zone );
     }
+
+    auto isLoose =
+            []( const BOARD_CONNECTED_ITEM* aItem )
+            {
+                return aItem->IsType( { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T, PCB_SHAPE_T } )
+                       && !aItem->GetParentFootprint();
+            };
+
+    std::shared_ptr<CN_CONNECTIVITY_ALGO> connectivity = m_board->GetConnectivity()->GetConnectivityAlgo();
+    std::set<const BOARD_CONNECTED_ITEM*> seen;
+    std::map<ZONE*, std::set<PAD*>>       reachedPads;
+
+    for( BOARD_CONNECTED_ITEM* item : m_board->AllConnectedItems() )
+    {
+        if( item->Type() == PCB_PAD_T )
+            m_oldPadNets[static_cast<PAD*>( item )] = item->GetNetname();
+
+        if( item->GetNetCode() <= 0 || !isLoose( item ) || !seen.insert( item ).second )
+            continue;
+
+        LOOSE_COPPER& copper = m_looseCopper.emplace_back();
+        copper.items.push_back( item );
+
+        for( size_t ii = 0; ii < copper.items.size(); ii++ )
+        {
+            for( CN_ITEM* part : connectivity->ItemEntry( copper.items[ii] ).GetItems() )
+            {
+                for( CN_ITEM* neighbour : part->ConnectedItems() )
+                {
+                    if( !neighbour->Valid() || neighbour->Parent()->GetNetCode() != item->GetNetCode() )
+                        continue;
+
+                    BOARD_CONNECTED_ITEM* other = neighbour->Parent();
+
+                    if( other->Type() == PCB_PAD_T )
+                        copper.pads.insert( static_cast<PAD*>( other ) );
+                    else if( other->Type() == PCB_ZONE_T )
+                        copper.zones.insert( static_cast<ZONE*>( other ) );
+                    else if( isLoose( other ) && seen.insert( other ).second )
+                        copper.items.push_back( other );
+                }
+            }
+        }
+
+        for( ZONE* zone : copper.zones )
+            reachedPads[zone].insert( copper.pads.begin(), copper.pads.end() );
+    }
+
+    for( const auto& [zone, pads] : reachedPads )
+    {
+        if( m_zoneConnectionsCache[zone].empty() )
+            m_zoneConnectionsCache[zone].assign( pads.begin(), pads.end() );
+    }
+}
+
+
+std::map<KIID, wxString> BOARD_NETLIST_UPDATER::copperNets() const
+{
+    std::map<KIID, wxString> nets;
+
+    for( const BOARD_CONNECTED_ITEM* item : m_board->AllConnectedItems() )
+    {
+        if( item->Type() != PCB_PAD_T && item->IsOnCopperLayer() )
+            nets[item->m_Uuid] = item->GetNetname();
+    }
+
+    return nets;
+}
+
+
+void BOARD_NETLIST_UPDATER::reportCopperNetChanges( const std::map<KIID, wxString>& aNetsBefore )
+{
+    std::map<wxString, int> lost;
+
+    for( const auto& [id, net] : copperNets() )
+    {
+        auto before = aNetsBefore.find( id );
+
+        if( before == aNetsBefore.end() || before->second == net )
+            continue;
+
+        m_copperNetChangedCount++;
+
+        if( net.IsEmpty() )
+        {
+            m_copperNetLostCount++;
+            lost[before->second]++;
+        }
+    }
+
+    for( const auto& [net, count] : lost )
+    {
+        m_reporter->Report( wxString::Format( _( "%d tracks, vias, shapes and zones of net %s are left without "
+                                                 "a net." ),
+                                              count, EscapeHTML( UnescapeString( net ) ) ),
+                            RPT_SEVERITY_WARNING );
+        ++m_warningCount;
+    }
 }
 
 
@@ -1846,12 +1967,206 @@ bool BOARD_NETLIST_UPDATER::updateCopperZoneNets( NETLIST& aNetlist )
         }
     }
 
+    // The net with the most votes.  The other one is for a tie, or if there are none.
+    auto mostFrequent =
+            []( const std::map<wxString, int>& aVotes, const wxString& aOtherwise ) -> wxString
+            {
+                auto best = std::max_element( aVotes.begin(), aVotes.end(),
+                                              []( const auto& a, const auto& b )
+                                              {
+                                                  return a.second < b.second;
+                                              } );
+                auto otherwise = aVotes.find( aOtherwise );
+
+                if( best == aVotes.end() || ( otherwise != aVotes.end() && otherwise->second == best->second ) )
+                    return aOtherwise;
+
+                return best->first;
+            };
+
+    // A net that no pad stays on was renamed, also if another net has its name now.  It takes most of
+    // its pads along; one that was moved elsewhere as well must not decide.
+    for( const auto& [oldNet, votes] : m_padNetMoves )
+    {
+        if( !m_keptNets.count( oldNet ) )
+            m_oldToNewNets[oldNet] = mostFrequent( votes, wxEmptyString );
+    }
+
+    auto renamed =
+            [&]( const wxString& aNetName, const wxString& aOtherwise ) -> wxString
+            {
+                auto it = m_oldToNewNets.find( aNetName );
+                return it != m_oldToNewNets.end() ? it->second : aOtherwise;
+            };
+
+    // Of a pad that was on the board before the update
+    auto newPadNet =
+            [&]( PAD* aPad ) -> wxString
+            {
+                auto exchanged = m_exchangedPads.find( aPad );
+                return getNetname( exchanged != m_exchangedPads.end() ? exchanged->second : aPad );
+            };
+
+    // Where some of these pads went, if they left that net
+    auto votesOf =
+            [&]( const auto& aPads, const wxString& aOldNet )
+            {
+                std::map<wxString, int> votes;
+
+                for( PAD* pad : aPads )
+                {
+                    const wxString padNet = newPadNet( pad );
+
+                    if( !padNet.IsEmpty() && padNet != aOldNet )
+                        votes[padNet]++;
+                }
+
+                return votes;
+            };
+
+    // The net that most of the zone's pads have been updated to, or else the one that its net was
+    // renamed to (for zones on internal layers), or empty.
+    // While this won't always be the right net, the dead net is guaranteed to be wrong.
+    auto newZoneNet =
+            [&]( ZONE* aZone )
+            {
+                return mostFrequent( votesOf( m_zoneConnectionsCache[aZone], aZone->GetNetname() ),
+                                     renamed( aZone->GetNetname(), wxEmptyString ) );
+            };
+
+    // If the pads of a net went to several nets, each piece of its copper goes with the pads it touches,
+    // or else with the zones
+    std::map<const BOARD_CONNECTED_ITEM*, wxString> looseCopperNets;
+
+    for( const LOOSE_COPPER& copper : m_looseCopper )
+    {
+        const wxString oldNet = copper.items.front()->GetNetname();
+
+        if( !m_oldToNewNets.count( oldNet ) || m_padNetMoves[oldNet].size() < 2 )
+            continue;
+
+        std::map<wxString, int> votes = votesOf( copper.pads, oldNet );
+
+        if( votes.empty() )
+        {
+            for( ZONE* zone : copper.zones )
+                votes[newZoneNet( zone )]++;
+        }
+
+        for( const BOARD_CONNECTED_ITEM* item : copper.items )
+            looseCopperNets[item] = mostFrequent( votes, m_oldToNewNets[oldNet] );
+    }
+
+    // Via stitch areas go with their vias, and take the net that they guard from its copper inside them
+    std::map<PCB_VIA_STITCH*, std::pair<wxString, wxString>> stitchNets;
+
+    for( PCB_GENERATOR* generator : m_board->Generators() )
+    {
+        PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( generator );
+
+        if( !stitch )
+            continue;
+
+        std::map<wxString, int> votes;
+        std::map<wxString, int> guardedVotes;
+
+        for( const auto& [item, newNet] : looseCopperNets )
+        {
+            if( item->GetParentGroup() == stitch )
+            {
+                votes[newNet]++;
+            }
+            else if( item->GetNetname() == stitch->GetGuardedNetName()
+                     && ( stitch->HitTest( item->GetPosition() )
+                          || stitch->HitTest( item->GetBoundingBox(), false ) ) )  // Finds the edges only
+            {
+                guardedVotes[newNet]++;
+            }
+        }
+
+        stitchNets[stitch] = { mostFrequent( votes, renamed( stitch->GetNetName(), stitch->GetNetName() ) ),
+                               mostFrequent( guardedVotes, renamed( stitch->GetGuardedNetName(),
+                                                                    stitch->GetGuardedNetName() ) ) };
+    }
+
+    auto newCopperNet =
+            [&]( const BOARD_CONNECTED_ITEM* aItem ) -> wxString
+            {
+                const wxString oldNet = aItem->GetNetname();
+
+                // Copper inside a footprint belongs to the footprint's pads.  An extra footprint's stay.
+                if( const FOOTPRINT* footprint = aItem->GetParentFootprint() )
+                {
+                    std::vector<PAD*> pads;
+                    bool              padStays = false;
+
+                    for( PAD* pad : footprint->Pads() )
+                    {
+                        auto it = m_oldPadNets.find( pad );
+
+                        if( it != m_oldPadNets.end() && it->second == oldNet )
+                        {
+                            pads.push_back( pad );
+                            padStays |= getNetname( pad ) == oldNet;
+                        }
+                    }
+
+                    if( padStays )
+                        return oldNet;
+
+                    if( !pads.empty() )
+                        return mostFrequent( votesOf( pads, oldNet ), renamed( oldNet, oldNet ) );
+                }
+
+                auto it = looseCopperNets.find( aItem );
+                return it != looseCopperNets.end() ? it->second : renamed( oldNet, oldNet );
+            };
+
+    // Tracks and shapes get the net of the pads they touch when the commit is pushed, but only where
+    // those pads agree.  Elsewhere they would stay on the old net and lose it when that is removed.
+    std::map<std::pair<wxString, wxString>, int> reconnected;
+
+    for( BOARD_CONNECTED_ITEM* item : m_board->AllConnectedItems() )
+    {
+        const bool ownZone = item->Type() == PCB_ZONE_T && item->GetParentFootprint();
+
+        if( item->GetNetCode() <= 0 || !( ownZone || item->IsType( { PCB_TRACE_T, PCB_ARC_T, PCB_SHAPE_T } ) ) )
+            continue;
+
+        const wxString oldNet = item->GetNetname();
+        const wxString newNet = newCopperNet( item );
+
+        if( newNet == oldNet )
+            continue;
+
+        reconnected[{ oldNet, newNet }]++;
+
+        if( m_isDryRun )
+            continue;
+
+        NETINFO_ITEM* netinfo = m_board->FindNet( newNet );
+
+        m_commit.Modify( item );
+        item->SetNet( netinfo ? netinfo : m_addedNets.at( newNet ) );
+    }
+
+    for( const auto& [nets, count] : reconnected )
+    {
+        msg.Printf( m_isDryRun ? _( "Reconnect %d tracks and shapes from %s to %s." )
+                               : _( "Reconnected %d tracks and shapes from %s to %s." ),
+                    count,
+                    EscapeHTML( UnescapeString( nets.first ) ),
+                    EscapeHTML( UnescapeString( nets.second ) ) );
+
+        m_reporter->Report( msg, RPT_SEVERITY_ACTION );
+    }
+
     for( PCB_TRACK* via : m_board->Tracks() )
     {
         if( via->Type() != PCB_VIA_T )
             continue;
 
-        if( netlistNetnames.count( via->GetNetname() ) == 0 )
+        if( m_oldToNewNets.count( via->GetNetname() ) || !netlistNetnames.count( via->GetNetname() ) )
         {
             wxString updatedNetname = wxEmptyString;
 
@@ -1859,7 +2174,7 @@ bool BOARD_NETLIST_UPDATER::updateCopperZoneNets( NETLIST& aNetlist )
             // (this is useful for stitching vias that don't connect to tracks)
             if( m_oldToNewNets.count( via->GetNetname() ) )
             {
-                updatedNetname = m_oldToNewNets[via->GetNetname()];
+                updatedNetname = newCopperNet( via );
             }
 
             if( !updatedNetname.IsEmpty() )
@@ -1906,54 +2221,39 @@ bool BOARD_NETLIST_UPDATER::updateCopperZoneNets( NETLIST& aNetlist )
         }
     }
 
-    // Board connectivity net names are not the same as schematic connectivity net names.
-    // Footprints that contain multiple overlapping pads with the same number are suffixed
-    // with "_N" for internal use.  Somewhere along the line, these pseudo net names were
-    // exposed in the zone net name list.
-    auto isInNetlist = [&]( const wxString& aNetName ) -> bool
-    {
-        if( netlistNetnames.count( aNetName ) )
-            return true;
+    // As the user sees it
+    auto positionOf =
+            [&]( const ZONE* aZone ) -> std::pair<wxString, wxString>
+            {
+                VECTOR2I pt = aZone->GetPosition();
 
-        // If the zone net name is a pseudo net name, check if the root net name is in the net
-        // list.  If so, then this is a valid net.
-        for( const wxString& netName : netlistNetnames )
-        {
-            if( aNetName.StartsWith( netName ) )
-                return true;
-        }
+                if( m_settings )
+                {
+                    if( m_settings->m_Display.m_DisplayInvertXAxis )
+                        pt.x *= -1;
 
-        return false;
-    };
+                    if( m_settings->m_Display.m_DisplayInvertYAxis )
+                        pt.y *= -1;
+                }
 
-    // Test copper zones to detect "dead" nets (nets without any pad):
+                if( m_frame )
+                    return { m_frame->MessageTextFromValue( pt.x ), m_frame->MessageTextFromValue( pt.y ) };
+
+                return { EDA_UNIT_UTILS::UI::MessageTextFromValue( pcbIUScale, EDA_UNITS::MM, pt.x ),
+                         EDA_UNIT_UTILS::UI::MessageTextFromValue( pcbIUScale, EDA_UNITS::MM, pt.y ) };
+            };
+
+    // Test copper zones to detect "dead" nets (nets without any pad).
+    // Board connectivity net names are not the same as schematic connectivity net names: pads that
+    // are not connected can have a "_N" suffix.  So ask for the nets of the pads, not of the netlist.
     for( ZONE* zone : m_board->Zones() )
     {
         if( !zone->IsOnCopperLayer() || zone->GetIsRuleArea() )
             continue;
 
-        if( !isInNetlist( zone->GetNetname() ) )
+        if( m_oldToNewNets.count( zone->GetNetname() ) || !m_connectedNets.count( zone->GetNetname() ) )
         {
-            // Look for a pad in the zone's connected-pad-cache which has been updated to
-            // a new net and use that. While this won't always be the right net, the dead
-            // net is guaranteed to be wrong.
-            wxString updatedNetname = wxEmptyString;
-
-            for( PAD* pad : m_zoneConnectionsCache[ zone ] )
-            {
-                if( getNetname( pad ) != zone->GetNetname() )
-                {
-                    updatedNetname = getNetname( pad );
-                    break;
-                }
-            }
-
-            // Take zone name from name change map if it didn't match to a new pad
-            // (this is useful for zones on internal layers)
-            if( updatedNetname.IsEmpty() && m_oldToNewNets.count( zone->GetNetname() ) )
-            {
-                updatedNetname = m_oldToNewNets[ zone->GetNetname() ];
-            }
+            const wxString updatedNetname = newZoneNet( zone );
 
             if( !updatedNetname.IsEmpty() )
             {
@@ -2011,6 +2311,10 @@ bool BOARD_NETLIST_UPDATER::updateCopperZoneNets( NETLIST& aNetlist )
             }
             else
             {
+                // Nothing tells which net it should be on.  Keep the one it was given, and say so.
+                if( !m_isDryRun )
+                    zone->GetNet()->SetIsCurrent( true );
+
                 if( !zone->GetZoneName().IsEmpty() )
                 {
                     msg.Printf( _( "Copper zone '%s' has no pads connected." ),
@@ -2018,59 +2322,60 @@ bool BOARD_NETLIST_UPDATER::updateCopperZoneNets( NETLIST& aNetlist )
                 }
                 else
                 {
-                    wxString layerNames = zone->LayerMaskDescribe();
-                    VECTOR2I         pt = zone->GetPosition();
-
-                    if( m_settings )
-                    {
-                        if( m_settings->m_Display.m_DisplayInvertXAxis )
-                            pt.x *= -1;
-
-                        if( m_settings->m_Display.m_DisplayInvertYAxis )
-                            pt.y *= -1;
-                    }
+                    const auto [x, y] = positionOf( zone );
 
                     msg.Printf( _( "Copper zone on %s at (%s, %s) has no pads connected to net \"%s\"." ),
-                                EscapeHTML( layerNames ),
-                                m_frame ? m_frame->MessageTextFromValue( pt.x )
-                                        : EDA_UNIT_UTILS::UI::MessageTextFromValue( pcbIUScale,
-                                                                                    EDA_UNITS::MM,
-                                                                                    pt.x ),
-                                m_frame ? m_frame->MessageTextFromValue( pt.y )
-                                        : EDA_UNIT_UTILS::UI::MessageTextFromValue( pcbIUScale,
-                                                                                    EDA_UNITS::MM,
-                                                                                    pt.y ),
-                                zone->GetNetname() );
+                                EscapeHTML( zone->LayerMaskDescribe() ), x, y, zone->GetNetname() );
                 }
 
                 m_reporter->Report( msg, RPT_SEVERITY_WARNING );
                 ++m_warningCount;
             }
         }
+        else
+        {
+            // Other pads stay on the net, so it isn't clear whether the zone should.
+            const std::vector<PAD*>& pads = m_zoneConnectionsCache[zone];
+            const wxString           padNet = mostFrequent( votesOf( pads, zone->GetNetname() ), wxEmptyString );
+
+            if( padNet.IsEmpty() || std::any_of( pads.begin(), pads.end(),
+                                                 [&]( PAD* aPad )
+                                                 {
+                                                     return newPadNet( aPad ) == zone->GetNetname();
+                                                 } ) )
+            {
+                continue;
+            }
+
+            if( !zone->GetZoneName().IsEmpty() )
+            {
+                msg.Printf( _( "Copper zone '%s' stays on net %s, but the pads connected to it moved to %s." ),
+                            EscapeHTML( zone->GetZoneName() ),
+                            EscapeHTML( UnescapeString( zone->GetNetname() ) ),
+                            EscapeHTML( UnescapeString( padNet ) ) );
+            }
+            else
+            {
+                const auto [x, y] = positionOf( zone );
+
+                msg.Printf( _( "Copper zone on %s at (%s, %s) stays on net %s, but the pads connected to it "
+                               "moved to %s." ),
+                            EscapeHTML( zone->LayerMaskDescribe() ), x, y,
+                            EscapeHTML( UnescapeString( zone->GetNetname() ) ),
+                            EscapeHTML( UnescapeString( padNet ) ) );
+            }
+
+            m_reporter->Report( msg, RPT_SEVERITY_WARNING );
+            ++m_warningCount;
+        }
     }
 
-    auto renamed =
-            [&]( const wxString& aNetName ) -> wxString
-            {
-                if( aNetName.IsEmpty() || netlistNetnames.count( aNetName ) )
-                    return aNetName;
-
-                auto it = m_oldToNewNets.find( aNetName );
-                return it != m_oldToNewNets.end() ? it->second : aNetName;
-            };
-
-    // Via stitch areas follow a renamed net the same way their loose vias do
-    for( PCB_GENERATOR* generator : m_board->Generators() )
+    for( const auto& [stitch, newNets] : stitchNets )
     {
-        PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( generator );
-
-        if( !stitch )
-            continue;
-
-        const wxString netName = stitch->GetNetName();
-        const wxString guardedName = stitch->GetGuardedNetName();
-        const wxString newNetName = renamed( netName );
-        const wxString newGuardedName = renamed( guardedName );
+        const wxString  netName = stitch->GetNetName();
+        const wxString  guardedName = stitch->GetGuardedNetName();
+        const wxString& newNetName = newNets.first;
+        const wxString& newGuardedName = newNets.second;
 
         if( newNetName == netName && newGuardedName == guardedName )
             continue;
@@ -2312,6 +2617,7 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
     wxString   msg;
     std::unordered_set<wxString> sheetPaths;
     std::unordered_set<FOOTPRINT*> usedFootprints;
+    std::unordered_set<FOOTPRINT*> droppedVariantFootprints;
 
     m_errorCount = 0;
     m_warningCount = 0;
@@ -2323,6 +2629,8 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
         lastPreexistingFootprint = m_board->Footprints().back();
 
     cacheCopperZoneConnections();
+
+    const std::map<KIID, wxString> netsBefore = copperNets();
 
     // First mark all nets (except <no net>) as stale; we'll update those which are current
     // in the following two loops. Also prepare the component class manager for updates.
@@ -2505,6 +2813,20 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
         else if( !matchingFootprints.empty() )
             baseFootprint = matchingFootprints.front();
 
+        // With the symbol's own footprint on the board, the others which variants have put there (marked
+        // DNP, or still with variant data) and which nothing in the schematic selects now are left over.
+        if( hasBaseFpid && baseFootprint )
+        {
+            for( FOOTPRINT* footprint : matchingFootprints )
+            {
+                if( ( footprint->IsDNP() || !footprint->GetVariants().empty() )
+                    && !isExpectedFpid( footprint->GetFPID() ) )
+                {
+                    droppedVariantFootprints.insert( footprint );
+                }
+            }
+        }
+
         if( !baseFootprint && m_replaceFootprints && !matchingFootprints.empty() )
         {
             FOOTPRINT* replaceCandidate = nullptr;
@@ -2548,7 +2870,18 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
         }
 
         if( !baseFootprint && ( hasBaseFpid || expectedFpids.empty() ) )
+        {
+            const int newFootprints = m_newFootprintsCount;
+
             baseFootprint = addNewFootprint( component, baseFpid );
+
+            // A dry run has no pads to go through, but knows that they are to come
+            if( !baseFootprint && m_newFootprintsCount > newFootprints )
+            {
+                for( unsigned ii = 0; ii < component->GetNetCount(); ii++ )
+                    m_connectedNets.insert( component->GetNet( ii ).GetNetName() );
+            }
+        }
 
         if( baseFootprint )
         {
@@ -2631,7 +2964,7 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
                 }
                 else
                 {
-                    matched = true;
+                    matched = !m_deleteUnusedFootprints || !droppedVariantFootprints.count( footprint );
                 }
             }
         }
@@ -2699,7 +3032,8 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
         m_board->GetComponentClassManager().FinishNetlistUpdate();
         m_board->SynchronizeComponentClasses( sheetPaths );
 
-        m_board->BuildConnectivity();
+        // Connectivity is brought up to date by the push.  Rebuilt here, where pads are on nets that
+        // are not on the board yet, it would put the copper back on the old nets, and not undoably.
         testConnectivity( aNetlist, footprintMap );
 
         for( NETINFO_ITEM* net : m_board->GetNetInfo() )
@@ -2803,6 +3137,8 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
         // (the auto refills rebuild the connectivity with incomplete data)
         // * it is useless because zones will be refilled after placing new footprints
         m_commit.Push( _( "Update Netlist" ), m_newFootprintsCount ? ZONE_FILL_OP  : 0 );
+
+        reportCopperNetChanges( netsBefore );
 
         m_board->GetConnectivity()->RefreshNetcodeMap( m_board );
 

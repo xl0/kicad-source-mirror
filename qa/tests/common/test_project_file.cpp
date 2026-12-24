@@ -24,9 +24,11 @@
 
 #include <qa_utils/file_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
+#include <local_history.h>
 #include <mdw/client/mdw_project_file.h>
 #include <project/project_file.h>
 #include <project/project_local_settings.h>
+#include <settings/common_settings.h>
 #include <settings/settings_manager.h>
 #include <wildcards_and_files_ext.h>
 #include <wx/filename.h>
@@ -35,6 +37,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -909,6 +912,98 @@ BOOST_AUTO_TEST_CASE( FailedRebindKeepsCheckouts, *boost::unit_test::preconditio
         BOOST_CHECK_EQUAL( manager.Prj().GetLocalSettings().GetWorkspaceItemId( schematic ), item );
         BOOST_CHECK_EQUAL( MDW_SAVE_GUARD::CheckinBase( manager.Prj(), schematic, item ), wxS( "7001" ) );
     }
+}
+
+
+/**
+ * The schematic of a project is found by its list of top-level sheets, none of which need be named after
+ * the project.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26231
+ */
+BOOST_AUTO_TEST_CASE( SchematicFoundByTopLevelSheets )
+{
+    fs::path projectDir = m_tempDir / "project";
+    fs::path otherDir = m_tempDir / "other";
+    fs::create_directories( projectDir / "sub" );
+    fs::create_directories( otherDir );
+
+    auto touch = []( const fs::path& aPath )
+    {
+        std::ofstream( aPath ) << "\n";
+    };
+
+    auto full = []( const fs::path& aPath )
+    {
+        return wxFileName( wxString( aPath.string() ) ).GetFullPath();
+    };
+
+    std::ofstream( projectDir / "proj.kicad_pro" )
+            << R"({ "meta": { "filename": "proj.kicad_pro", "version": 3 }, "schematic": { "top_level_sheets": [
+                    { "uuid": "11111111-1111-4111-8111-111111111111", "name": "1", "filename": "page1.kicad_sch" },
+                    { "uuid": "22222222-2222-4222-8222-222222222222", "name": "2", "filename": "sub/page2.kicad_sch" }
+                  ] } })";
+
+    SETTINGS_MANAGER mgr;
+    BOOST_REQUIRE( mgr.LoadProject( full( projectDir / "proj.kicad_pro" ), true ) );
+    PROJECT& project = mgr.Prj();
+    BOOST_REQUIRE_EQUAL( project.GetProjectFile().GetTopLevelSheets().size(), 2 );
+
+    // No listed file exists: the file named after the project, legacy only if there is no other
+    BOOST_CHECK_EQUAL( project.GetSchematicFullName(), full( projectDir / "proj.kicad_sch" ) );
+    touch( projectDir / "proj.sch" );
+    BOOST_CHECK_EQUAL( project.GetSchematicFullName(), full( projectDir / "proj.sch" ) );
+    touch( projectDir / "proj.kicad_sch" );
+    BOOST_CHECK_EQUAL( project.GetSchematicFullName(), full( projectDir / "proj.kicad_sch" ) );
+
+    // The first listed file is missing, the second exists
+    touch( projectDir / "sub" / "page2.kicad_sch" );
+    BOOST_CHECK_EQUAL( project.GetSchematicFullName(), full( projectDir / "sub" / "page2.kicad_sch" ) );
+
+    touch( projectDir / "page1.kicad_sch" );
+    BOOST_CHECK_EQUAL( project.GetSchematicFullName(), full( projectDir / "page1.kicad_sch" ) );
+
+    BOOST_CHECK( project.IsTopLevelSheetFile( full( projectDir / "page1.kicad_sch" ) ) );
+    BOOST_CHECK( project.IsTopLevelSheetFile( full( projectDir / "sub" / "page2.kicad_sch" ) ) );
+    BOOST_CHECK( !project.IsTopLevelSheetFile( full( projectDir / "page2.kicad_sch" ) ) );
+    BOOST_CHECK( !project.IsTopLevelSheetFile( full( projectDir / "proj.kicad_sch" ) ) );
+
+    // A sheet of another project is not ours, whether it has the same name or is even the same file
+    touch( otherDir / "page1.kicad_sch" );
+    BOOST_CHECK( !project.IsTopLevelSheetFile( full( otherDir / "page1.kicad_sch" ) ) );
+
+#ifndef _WIN32
+    fs::create_symlink( projectDir / "page1.kicad_sch", otherDir / "linked.kicad_sch" );
+    BOOST_CHECK( !project.IsTopLevelSheetFile( full( otherDir / "linked.kicad_sch" ) ) );
+#endif
+
+    // Autosaves kept outside the project map back to it from the project's directory, wherever the
+    // first sheet is
+    fs::path autosaveDir = m_tempDir / "autosave";
+    fs::create_directories( autosaveDir / "sub" );
+    touch( autosaveDir / "proj.kicad_sch" );
+    touch( autosaveDir / "sub" / "page2.kicad_sch" );
+
+    std::map<wxString, wxString> sources;
+
+    for( const auto& [autosave, source] : LOCAL_HISTORY::CollectAutosaveFilePairs(
+                 full( autosaveDir / "" ), project.GetProjectDirectory(), BACKUP_LOCATION::USER_DIR ) )
+    {
+        sources[autosave] = source;
+    }
+
+    BOOST_CHECK_EQUAL( sources.size(), 2 );
+    BOOST_CHECK_EQUAL( sources[full( autosaveDir / "proj.kicad_sch" )], full( projectDir / "proj.kicad_sch" ) );
+    BOOST_CHECK_EQUAL( sources[full( autosaveDir / "sub" / "page2.kicad_sch" )],
+                       full( projectDir / "sub" / "page2.kicad_sch" ) );
+
+    // An ordinary project lists nothing
+    project.GetProjectFile().GetTopLevelSheets().clear();
+    BOOST_CHECK_EQUAL( project.GetSchematicFullName(), full( projectDir / "proj.kicad_sch" ) );
+    BOOST_CHECK( !project.IsTopLevelSheetFile( full( projectDir / "page1.kicad_sch" ) ) );
+
+    // Nor does the project object used while none is loaded, which has no project file
+    BOOST_CHECK( !PROJECT().IsTopLevelSheetFile( full( projectDir / "page1.kicad_sch" ) ) );
 }
 
 

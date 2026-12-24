@@ -28,6 +28,7 @@
 
 #include <convert_basic_shapes_to_polygon.h>
 #include <geometry/arc_chord_params.h>
+#include <geometry/convex_hull.h>
 #include <geometry/geometry_utils.h>
 #include <geometry/shape_arc.h>         // for SHAPE_ARC
 #include <geometry/shape_line_chain.h>  // for SHAPE_LINE_CHAIN
@@ -244,6 +245,8 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
 {
     assert( aInflate >= 0 );
     outline.NewOutline();
+    bool     keptSharpCorner = false;
+    bool     convex = true;
     VECTOR2I incoming = aCorners[0].m_position - aCorners.back().m_position;
 
     for( int n = 0, count = aCorners.size(); n < count; n++ )
@@ -251,6 +254,9 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
         ROUNDED_CORNER& cur = aCorners[n];
         ROUNDED_CORNER& next = aCorners[( n + 1 ) % count];
         VECTOR2I        outgoing = next.m_position - cur.m_position;
+
+        if( incoming.Cross( outgoing ) < 0 )
+            convex = false;
 
         if( !( aInflate || cur.m_radius ) )
         {
@@ -338,7 +344,15 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
                     {
                         OPT_VECTOR2I intersect = outlineIn.IntersectLines( SEG( prevPt, pt ) );
 
-                        wxCHECK_RET( intersect, wxT( "No solutions exist!" ) );
+                        // With a radius of a few nm, rounding can put prevPt on this side of the
+                        // outline too, or even on pt.  Keep the sharp corner in this case.
+                        if( !intersect )
+                        {
+                            keptSharpCorner = true;
+                            angPos = endAngle;
+                            break;
+                        }
+
                         outline.Append( *intersect );
                         outline.Append( pt );
                         arcEnd = SEG( cornerPosition, arcCenter ).ReflectPoint( *intersect );
@@ -361,6 +375,20 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
         }
 
         incoming = outgoing;
+    }
+
+    // At this scale, rounding can also make the outline retrace or cross itself at any corner.
+    // Simplify() rounds again and can leave or make crossings of 1 nm.  The hull has none, but
+    // would fill the notch of a trapezoid with both deltas set, which can be concave.
+    if( keptSharpCorner && convex )
+    {
+        std::vector<VECTOR2I> hull;
+        BuildConvexHull( hull, outline );
+        outline = SHAPE_POLY_SET( SHAPE_LINE_CHAIN( hull, true ) );
+    }
+    else if( keptSharpCorner )
+    {
+        outline.Simplify();
     }
 }
 
@@ -692,6 +720,15 @@ void TransformArcToPolygon( SHAPE_POLY_SET& aBuffer, const VECTOR2I& aStart, con
     {
         // Not an arc but essentially a straight line with a small error
         TransformOvalToPolygon( aBuffer, aStart, aEnd, aWidth + distanceToMid, aError, aErrorLoc );
+        return;
+    }
+
+    // Ends which coincide, or differ only by rounding, give no usable chord.  The arc is a full circle,
+    // and CalcArcCenter() uses the same limit to put its center halfway between start and mid.
+    if( aStart.Distance( aEnd ) < 2.0 )
+    {
+        TransformRingToPolygon( aBuffer, CalcArcCenter( aStart, aMid, aEnd ),
+                                KiROUND( aStart.Distance( aMid ) / 2.0 ), aWidth, aError, aErrorLoc );
         return;
     }
 

@@ -28,6 +28,7 @@
 #include <kiid.h>
 #include <project.h>
 #include <stroke_params.h>
+#include <wx/filename.h>
 #include <wx/log.h>
 
 const wxChar* const traceApi = wxT( "KICAD_API" );
@@ -202,6 +203,15 @@ KICOMMON_API BOX2I UnpackBox2( const types::Box2& aInput, const EDA_IU_SCALE& aS
 }
 
 
+KICOMMON_API BOX2I CenterBoxOn( const BOX2I& aBox, const VECTOR2I& aCenter )
+{
+    const VECTOR2I half( std::max( aBox.GetRight() - aCenter.x, aCenter.x - aBox.GetLeft() ),
+                         std::max( aBox.GetBottom() - aCenter.y, aCenter.y - aBox.GetTop() ) );
+
+    return BOX2I( aCenter - half, half * 2 );
+}
+
+
 KICOMMON_API void PackDistance( types::Distance& aOutput, int aInput, const EDA_IU_SCALE& aScale )
 {
     aOutput.set_value_nm( aScale.IUToNm( aInput ) );
@@ -241,11 +251,17 @@ KICOMMON_API SHAPE_LINE_CHAIN UnpackPolyLine( const types::PolyLine& aInput, con
 {
     SHAPE_LINE_CHAIN slc;
 
+    // Closed before the points go in, as the file parser does: closing afterwards would merge a
+    // repeated closing point, and the footprint would no longer match its library
+    slc.SetClosed( aInput.closed() );
+
     for( const types::PolyLineNode& node : aInput.nodes() )
     {
+        // Repeated points stay, as the file parser keeps them: a symbol drawn with one differs from its
+        // library otherwise
         if( node.has_point() )
         {
-            slc.Append( UnpackVector2( node.point(), aScale ) );
+            slc.Append( UnpackVector2( node.point(), aScale ), /* aAllowDuplication = */ true );
         }
         else if( node.has_arc() )
         {
@@ -255,8 +271,6 @@ KICOMMON_API SHAPE_LINE_CHAIN UnpackPolyLine( const types::PolyLine& aInput, con
                                    0 ) );
         }
     }
-
-    slc.SetClosed( aInput.closed() );
 
     return slc;
 }
@@ -410,6 +424,13 @@ KICOMMON_API void PackProject( types::ProjectSpecifier& aOutput, const PROJECT& 
 {
     aOutput.set_name( aInput.GetProjectName().ToUTF8() );
     aOutput.set_path( aInput.GetProjectPath().ToUTF8() );
+}
+
+
+KICOMMON_API bool IsProjectPath( const std::string& aPath, const PROJECT& aProject )
+{
+    return wxFileName::DirName( wxString::FromUTF8( aPath ) )
+            .SameAs( wxFileName::DirName( aProject.GetProjectPath() ) );
 }
 
 #if defined( __MINGW32__ )

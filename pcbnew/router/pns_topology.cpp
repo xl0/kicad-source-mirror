@@ -22,7 +22,6 @@
 #include <wx/log.h>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <stack>
 
@@ -632,6 +631,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
     struct STATE
     {
         VECTOR2I        endpoint;
+        int             layer; ///< Layer of the line that ends at endpoint
         ITEM_SET        pathItems;
         int64_t         pathLength;
         std::set<ITEM*> visited;
@@ -641,6 +641,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
 
     STATE initial;
     initial.endpoint = aStartFromBack ? aStartLine.CLastPoint() : aStartLine.CPoint( 0 );
+    initial.layer = aStartLine.Layer();
     initial.pathLength = 0;
     initial.visited = aVisited;
     stateStack.push( std::move( initial ) );
@@ -660,130 +661,133 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
 
         ITEM_SET hits = m_world->HitTest( current.endpoint );
 
-        SOLID* pad = nullptr;
+        // HitTest ignores layers. An item on another layer is connected only through vias and pads at the
+        // endpoint, possibly several stacked ones: collect the layers that can be reached from the line.
+        PNS_LAYER_RANGE reached( current.layer );
+
+        for( bool grown = true; grown; )
+        {
+            const PNS_LAYER_RANGE before = reached;
+
+            for( const ITEM* item : hits.CItems() )
+            {
+                if( item->OfKind( ITEM::VIA_T | ITEM::SOLID_T ) && item->Net() == net && !item->IsVirtual()
+                    && item->Layers().Overlaps( reached ) )
+                {
+                    reached.Merge( item->Layers() );
+                }
+            }
+
+            grown = reached != before;
+        }
+
+        // Everything connected at the endpoint counts as one node, visited or not. Otherwise the path would depend
+        // on the item through which the walk came here.
+        SOLID*            pad = nullptr;
+        std::vector<VIA*> vias;
 
         for( ITEM* item : hits )
         {
-            if( item->OfKind( ITEM::SOLID_T ) && item->Net() == net && !current.visited.contains( item ) )
-            {
+            if( item->Net() != net || item->IsVirtual() || !item->Layers().Overlaps( reached ) )
+                continue;
+
+            if( item->OfKind( ITEM::VIA_T ) )
+                vias.push_back( static_cast<VIA*>( item ) );
+            else if( item->OfKind( ITEM::SOLID_T ) && ( !pad || current.visited.contains( pad ) ) )
                 pad = static_cast<SOLID*>( item );
-                break;
-            }
         }
 
+        std::vector<LINE> continuations;
+        std::set<ITEM*>   visited = current.visited;
+
+        auto addContinuation =
+                [&]( const LINE& aLine )
+                {
+                    for( LINKED_ITEM* link : aLine.Links() )
+                        visited.insert( link );
+
+                    continuations.push_back( aLine );
+                };
+
+        // Continue through an in-line pad so tuning spans the whole net.
         if( pad )
         {
-            if( current.pathLength > best.m_length )
-            {
-                best.m_length = current.pathLength;
-                best.m_items = current.pathItems;
-                best.m_endPad = pad;
-            }
-
-            // Continue through an in-line pad so tuning spans the whole net.
-            current.visited.insert( pad );
-
             for( ITEM* item : hits )
             {
-                if( !item->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T ) )
-                    continue;
-
-                if( item->Net() != net || current.visited.contains( item ) )
-                    continue;
-
-                LINE contLine = m_world->AssembleLine( static_cast<LINKED_ITEM*>( item ), nullptr, false, true );
-
-                VECTOR2I ep = current.endpoint;
-                bool     startNear = ( contLine.CPoint( 0 ) - ep ).SquaredEuclideanNorm()
-                                 <= ( contLine.CLastPoint() - ep ).SquaredEuclideanNorm();
-
-                STATE nextState;
-                nextState.endpoint = startNear ? contLine.CLastPoint() : contLine.CPoint( 0 );
-                nextState.pathItems = current.pathItems;
-                nextState.pathItems.Add( contLine );
-                nextState.pathLength = current.pathLength + contLine.CLine().Length();
-                nextState.visited = current.visited;
-
-                for( LINKED_ITEM* link : contLine.Links() )
-                    nextState.visited.insert( link );
-
-                stateStack.push( std::move( nextState ) );
-            }
-
-            continue;
-        }
-
-        VIA* via = nullptr;
-
-        for( ITEM* item : hits )
-        {
-            if( item->OfKind( ITEM::VIA_T ) && item->Net() == net && !item->IsVirtual()
-                && !current.visited.contains( item ) )
-            {
-                via = static_cast<VIA*>( item );
-                break;
+                if( item->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T ) && item->Net() == net && !visited.contains( item )
+                    && item->Layers().Overlaps( reached ) )
+                {
+                    addContinuation( m_world->AssembleLine( static_cast<LINKED_ITEM*>( item ), nullptr, false, true ) );
+                }
             }
         }
 
-        if( via )
+        // Tracks may also end elsewhere in a via.
+        if( continuations.empty() )
         {
-            current.visited.insert( via );
-
-            std::vector<LINE> continuations = findLinesFromVia( aRouterIface, via, current.visited );
-
-            for( LINE& contLine : continuations )
+            for( VIA* via : vias )
             {
-                VECTOR2I ep = current.endpoint;
-                bool     startNearVia = ( contLine.CPoint( 0 ) - ep ).SquaredEuclideanNorm()
-                                    <= ( contLine.CLastPoint() - ep ).SquaredEuclideanNorm();
+                if( current.visited.contains( via ) )
+                    continue;
 
-                VECTOR2I forwardEndpoint = startNearVia ? contLine.CLastPoint() : contLine.CPoint( 0 );
+                for( const LINE& line : findLinesFromVia( aRouterIface, via, visited ) )
+                    addContinuation( line );
+            }
+        }
 
-                int64_t contLength = contLine.CLine().Length();
+        // Of two branches of the same length take the one that ends on a pad.
+        if( ( pad || continuations.empty() )
+            && ( current.pathLength > best.m_length
+                 || ( current.pathLength == best.m_length && pad && !best.m_endPad ) ) )
+        {
+            best.m_length = current.pathLength;
+            best.m_items = current.pathItems;
+            best.m_endPad = pad;
+
+            if( !pad && !vias.empty() )
+                best.m_items.Add( vias.front() );
+        }
+
+        // All continuations count as visited for each other: a path must not come back to this node through one
+        // of them and leave through the next.
+        visited.insert( vias.begin(), vias.end() );
+
+        if( pad )
+            visited.insert( pad );
+
+        for( const LINE& contLine : continuations )
+        {
+            const VECTOR2I ep = current.endpoint;
+            const bool     startNear = ( contLine.CPoint( 0 ) - ep ).SquaredEuclideanNorm()
+                                   <= ( contLine.CLastPoint() - ep ).SquaredEuclideanNorm();
+
+            STATE nextState;
+            nextState.endpoint = startNear ? contLine.CLastPoint() : contLine.CPoint( 0 );
+            nextState.layer = contLine.Layer();
+            nextState.pathItems = current.pathItems;
+            nextState.pathLength = current.pathLength + contLine.CLine().Length();
+            nextState.visited = visited;
+
+            // One via stands for the whole stack: its height is taken between the lines next to it in the path.
+            // In a pad, tracks on the same layer are joined without it.
+            if( !vias.empty() && ( !pad || contLine.Layer() != current.layer ) )
+            {
+                VIA* via = vias.front();
+                nextState.pathItems.Add( via );
 
                 if( const BOARD_ITEM* parent = via->Parent(); parent && parent->Type() == PCB_VIA_T )
                 {
-                    const PCB_VIA*      pcbVia = static_cast<const PCB_VIA*>( parent );
-                    SHAPE_LINE_CHAIN    clipped = contLine.Line();
-                    const PCB_LAYER_ID  pcbLayer = aRouterIface->GetBoardLayerFromPNSLayer( contLine.Layer() );
+                    const PCB_VIA*     pcbVia = static_cast<const PCB_VIA*>( parent );
+                    SHAPE_LINE_CHAIN   clipped = contLine.CLine();
+                    const PCB_LAYER_ID pcbLayer = aRouterIface->GetBoardLayerFromPNSLayer( contLine.Layer() );
 
                     LENGTH_DELAY_CALCULATION::OptimiseTraceInVia( clipped, pcbVia, pcbLayer );
-                    contLength = clipped.Length();
-                }
-
-                STATE nextState;
-                nextState.endpoint = forwardEndpoint;
-                nextState.pathItems = current.pathItems;
-                nextState.pathItems.Add( via );
-                nextState.pathItems.Add( contLine );
-                nextState.pathLength = current.pathLength + contLength;
-                nextState.visited = current.visited;
-
-                for( LINKED_ITEM* link : contLine.Links() )
-                    nextState.visited.insert( link );
-
-                stateStack.push( std::move( nextState ) );
-            }
-
-            if( continuations.empty() )
-            {
-                if( current.pathLength > best.m_length )
-                {
-                    best.m_length = current.pathLength;
-                    best.m_items = current.pathItems;
-                    best.m_items.Add( via );
-                    best.m_endPad = nullptr;
+                    nextState.pathLength = current.pathLength + clipped.Length();
                 }
             }
-        }
-        else
-        {
-            if( current.pathLength > best.m_length )
-            {
-                best.m_length = current.pathLength;
-                best.m_items = current.pathItems;
-                best.m_endPad = nullptr;
-            }
+
+            nextState.pathItems.Add( contLine );
+            stateStack.push( std::move( nextState ) );
         }
     }
 
@@ -869,6 +873,16 @@ const ITEM_SET TOPOLOGY::AssembleTuningPath( ROUTER_IFACE* aRouterIface, ITEM* a
     wxLogTrace( wxT( "PNS_TUNE" ), wxT( "AssembleTuningPath: walking LEFT from (%d,%d)" ), l.CPoint( 0 ).x,
                 l.CPoint( 0 ).y );
     WALK_RESULT left = walkTuningPath( aRouterIface, l, false, visited );
+
+    // The other half of the path must not use the same tracks again.
+    for( ITEM* item : left.m_items )
+    {
+        if( item->Kind() == ITEM::LINE_T )
+        {
+            const std::vector<LINKED_ITEM*>& links = static_cast<LINE*>( item )->Links();
+            visited.insert( links.begin(), links.end() );
+        }
+    }
 
     wxLogTrace( wxT( "PNS_TUNE" ), wxT( "AssembleTuningPath: walking RIGHT from (%d,%d)" ), l.CLastPoint().x,
                 l.CLastPoint().y );
@@ -1049,7 +1063,8 @@ bool TOPOLOGY::AssembleDiffPair( ITEM* aStart, DIFF_PAIR& aPair )
     NET_HANDLE   coupledNet = m_world->GetRuleResolver()->DpCoupledNet( refNet );
     LINKED_ITEM* startItem = dynamic_cast<LINKED_ITEM*>( aStart );
 
-    if( !coupledNet || !startItem )
+    // A via is a LINKED_ITEM too, but there is no line to assemble from it
+    if( !coupledNet || !startItem || !startItem->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T ) )
         return false;
 
     LINE lp = m_world->AssembleLine( startItem, nullptr, false, false, false );
@@ -1192,47 +1207,6 @@ bool TOPOLOGY::AssembleDiffPair( ITEM* aStart, DIFF_PAIR& aPair )
     return true;
 }
 
-namespace
-{
-
-using CLUSTER_ORDER_KEY = std::array<int64_t, 8>;
-
-
-CLUSTER_ORDER_KEY clusterOrderKey( const ITEM* aItem, int aLayer, RULE_RESOLVER* aResolver )
-{
-    const SHAPE* shape = aItem->Shape( aLayer );
-    const BOX2I  bbox = shape ? shape->BBox() : BOX2I();
-
-    return { aItem->Kind(), aItem->Layers().Start(), aItem->Layers().End(), aResolver->NetCode( aItem->Net() ),
-             bbox.GetX(), bbox.GetY(), bbox.GetWidth(), bbox.GetHeight() };
-}
-
-
-// Parentless items that tie here too are identical copies, so their order cannot change the result
-bool clusterOrderTieLess( const ITEM* aA, const ITEM* aB )
-{
-    const int count = aA->AnchorCount();
-
-    if( count != aB->AnchorCount() )
-        return count < aB->AnchorCount();
-
-    for( int i = 0; i < count; i++ )
-    {
-        const VECTOR2I anchorA = aA->Anchor( i );
-        const VECTOR2I anchorB = aB->Anchor( i );
-
-        if( anchorA != anchorB )
-            return anchorA < anchorB;
-    }
-
-    const KIID& idA = aA->Parent() ? aA->Parent()->m_Uuid : niluuid;
-    const KIID& idB = aB->Parent() ? aB->Parent()->m_Uuid : niluuid;
-
-    return idA < idB;
-}
-
-} // namespace
-
 
 const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, double aAreaExpansionLimit,
                                                   NET_HANDLE aExcludedNet, int aOverrideClearance,
@@ -1264,7 +1238,7 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
     std::unordered_set<ITEM*> processed;
 
     RULE_RESOLVER* resolver = m_world->GetRuleResolver();
-    std::vector<std::pair<CLUSTER_ORDER_KEY, const OBSTACLE*>> sortedObstacles;
+    std::vector<std::pair<ITEM_ORDER_KEY, const OBSTACLE*>> sortedObstacles;
 
     // Members that only collide through an exempt pair join but never expand, so a same-net run
     // cannot pull in its whole neighbourhood
@@ -1295,16 +1269,13 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
             if( aAreaExpansionLimit <= 0.0 && processed.count( obs.m_item ) && !leaves.count( obs.m_item ) )
                 continue;
 
-            sortedObstacles.emplace_back( clusterOrderKey( obs.m_item, aLayer, resolver ), &obs );
+            sortedObstacles.emplace_back( ITEM_ORDER_KEY( obs.m_item, aLayer, resolver ), &obs );
         }
 
         std::sort( sortedObstacles.begin(), sortedObstacles.end(),
                    []( const auto& aA, const auto& aB )
                    {
-                       if( aA.first != aB.first )
-                           return aA.first < aB.first;
-
-                       return clusterOrderTieLess( aA.second->m_item, aB.second->m_item );
+                       return aA.first < aB.first;
                    } );
 
         for( const auto& [key, obsPtr] : sortedObstacles )

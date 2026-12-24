@@ -34,6 +34,7 @@ set( QA_PCBNEW_SRCS
     test_bbox_3d.cpp
     test_creepage_groove_order.cpp
     test_3d_viewer_layer_presets.cpp
+    test_align_distribute_tool.cpp
     test_array_pad_name_provider.cpp
     test_barcode_load_save.cpp
     test_extruded_body_load_save.cpp
@@ -43,6 +44,7 @@ set( QA_PCBNEW_SRCS
     test_board_loader.cpp
     test_project_file_implicit_save.cpp
     test_board_item.cpp
+    test_board_stackup.cpp
     test_drill_chart.cpp
     test_board_commit.cpp
     test_board_downgrade.cpp
@@ -96,6 +98,7 @@ set( QA_PCBNEW_SRCS
     test_issue24901.cpp
     test_issue24967.cpp
     test_issue25010.cpp
+    test_issue25220.cpp
     test_issue25880.cpp
     test_issue26111.cpp
     test_issue25110_bezier_line_style.cpp
@@ -145,6 +148,7 @@ set( QA_PCBNEW_SRCS
     test_plot_job_color_theme.cpp
     test_plot_pad_mask.cpp
     test_plot_footprint_scaled_text.cpp
+    test_pcb_text.cpp
     test_pcb_textbox.cpp
     test_pcb_table.cpp
     test_prettifier.cpp
@@ -161,8 +165,10 @@ set( QA_PCBNEW_SRCS
     test_step_model_color_transfer.cpp
     test_step_export_embedded_alternates.cpp
     test_step_export_degenerate_bspline.cpp
+    test_board_netlist_updater_copper_nets.cpp
     test_board_netlist_updater_fpid_change.cpp
     test_board_netlist_updater_nested_groups.cpp
+    test_board_netlist_updater_no_connect_netclass.cpp
     test_netlist_group_instances.cpp
     test_step_export_modified_board.cpp
     test_pdf_output_path.cpp
@@ -183,7 +189,13 @@ set( QA_PCBNEW_SRCS
     test_multichannel.cpp
     test_pns_tuning_path_through_pad.cpp
     test_pns_diff_pair_tuning_width.cpp
+    test_pns_meander_spacing.cpp
+    test_pns_start_item_width.cpp
     test_pns_via_layer_span.cpp
+    test_pns_end_on_other_layer.cpp
+    test_pns_via_on_via.cpp
+    test_pns_diff_pair_gap.cpp
+    test_pns_diff_pair_finish.cpp
     test_pns_rule_sizes.cpp
     test_variant.cpp
     test_text_variable_resolution.cpp
@@ -249,6 +261,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_stub_length.cpp
     drc/test_drc_tuner_agreement.cpp
     drc/test_drc_length_item_order.cpp
+    drc/test_drc_length_marker_items.cpp
     drc/test_drc_skew_arc.cpp
     drc/test_drc_linewidth.cpp
     drc/test_drc_text_dims.cpp
@@ -277,6 +290,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_hole_to_hole_npth_slot_issue24541.cpp
     drc/test_drc_npth_slot_clearance_issue24799.cpp
     drc/test_drc_issue24264.cpp
+    drc/test_drc_exclusion_severity.cpp
     drc/test_drc_issue23868.cpp
     drc/test_drc_issue24211.cpp
     drc/test_drc_physical_clearance.cpp
@@ -333,6 +347,7 @@ set( QA_PCBNEW_SRCS
     pcb_io/odbpp/test_odbpp_rout.cpp
     test_fab_pin.cpp
     test_fab_stackup.cpp
+    test_tuning_profiles_stackup_change.cpp
     test_fab_pad_geometry.cpp
     pcb_io/odbpp/odb_test_utils.cpp
 

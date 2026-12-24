@@ -392,25 +392,40 @@ void LIB_SYMBOL::Serialize( kiapi::schematic::types::SchematicSymbol& aOutput, b
     GetField( FIELD_T::DATASHEET )->Serialize( *def.mutable_datasheet_field(), schIUScale );
     GetField( FIELD_T::DESCRIPTION )->Serialize( *def.mutable_description_field(), schIUScale );
 
+    auto addItem =
+            [&]( const SCH_ITEM& aItem )
+            {
+                SchematicSymbolChild* item = def.add_items();
+                item->mutable_unit()->set_unit( aItem.GetUnit() );
+                item->mutable_body_style()->set_style( aItem.GetBodyStyle() );
+                item->set_is_private( aItem.IsPrivate() );
+                aItem.Serialize( *item->mutable_item() );
+            };
+
+    // Fields in their own order, which is all a client gets to know of it
+    std::vector<SCH_FIELD*> fields;
+    GetFields( fields );
+
+    for( const SCH_FIELD* field : fields )
+    {
+        if( !field->IsMandatory() )
+            addItem( *field );
+    }
+
     for( const SCH_ITEM& drawItem : GetDrawItems() )
     {
-        if( drawItem.Type() == SCH_FIELD_T && static_cast<const SCH_FIELD&>( drawItem ).IsMandatory() )
-            continue;
-
-        if( aSkipPins && drawItem.Type() == SCH_PIN_T )
-            continue;
-
-        SchematicSymbolChild* item = def.add_items();
-        item->mutable_unit()->set_unit( drawItem.GetUnit() );
-        item->mutable_body_style()->set_style( drawItem.GetBodyStyle() );
-        item->set_is_private( drawItem.IsPrivate() );
-        drawItem.Serialize( *item->mutable_item() );
+        if( drawItem.Type() != SCH_FIELD_T && !( aSkipPins && drawItem.Type() == SCH_PIN_T ) )
+            addItem( drawItem );
     }
 
     def.set_unit_count( GetUnitCount() );
 
-    for( int bodyStyle = BODY_STYLE::BASE; bodyStyle <= GetBodyStyleCount(); ++bodyStyle )
-        def.add_body_style()->set_name( GetBodyStyleDescription( bodyStyle, false ).ToUTF8() );
+    // A symbol with a single body style sends none: it has no name, and one sent would come back as a name
+    if( IsMultiBodyStyle() )
+    {
+        for( int bodyStyle = BODY_STYLE::BASE; bodyStyle <= GetBodyStyleCount(); ++bodyStyle )
+            def.add_body_style()->set_name( GetBodyStyleDescription( bodyStyle, false ).ToUTF8() );
+    }
 
     def.set_keywords( GetKeyWords().ToUTF8() );
 
@@ -542,18 +557,31 @@ bool LIB_SYMBOL::Deserialize( const kiapi::schematic::types::SchematicSymbol& aI
         AddDrawItem( schItem, false );
     }
 
+    // As every reader does: a later sort would pair the pins that share a number the other way round
+    m_drawings.sort();
+
     if( def.unit_count() > 0 )
         SetUnitCount( def.unit_count(), false );
 
-    if( def.body_style_size() > 0 )
+    // One body style is no body style (older clients send it named "?"); De Morgan's pair is sent
+    // under the names GetBodyStyleDescription gives it. Either way the symbol must come back as the
+    // library has it, or ERC finds it different from its library.
+    if( def.body_style_size() > 1 )
     {
         std::vector<wxString> bodyStyleNames;
 
         for( const SchematicBodyStyle& bodyStyle : def.body_style() )
             bodyStyleNames.emplace_back( wxString::FromUTF8( bodyStyle.name() ) );
 
-        SetBodyStyleNames( bodyStyleNames );
-        SetBodyStyleCount( static_cast<int>( bodyStyleNames.size() ), false, false );
+        if( bodyStyleNames == std::vector<wxString>{ wxS( "Standard" ), wxS( "Alternate" ) } )
+        {
+            SetHasDeMorganBodyStyles( true );
+        }
+        else
+        {
+            SetBodyStyleNames( bodyStyleNames );
+            SetBodyStyleCount( static_cast<int>( bodyStyleNames.size() ), false, false );
+        }
     }
 
     if( !def.keywords().empty() )

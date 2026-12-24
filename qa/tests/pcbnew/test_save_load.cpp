@@ -177,8 +177,10 @@ BOOST_AUTO_TEST_CASE( SavedPolyMatchesLibraryWithoutClosingVertex )
     FOOTPRINT*                 placed = triangle->GetParentFootprint();
     std::unique_ptr<FOOTPRINT> library( static_cast<FOOTPRINT*>( placed->Duplicate( false ) ) );
 
-    // Resyncing from the board polygon gives the points the old writer saved
-    triangle->SetPolyShape( SHAPE_POLY_SET( triangle->GetPolyShape() ) );
+    // The points the old writer saved
+    SHAPE_POLY_SET saved( triangle->GetPolyShape() );
+    saved.RemoveVertex( saved.TotalVertices() - 1 );
+    triangle->SetPolyShape( saved );
 
     BOOST_REQUIRE_EQUAL( triangle->GetLibPoly().TotalVertices(), 3 );
     BOOST_CHECK( !placed->FootprintNeedsUpdate( library.get(), BOARD_ITEM::COMPARE_FLAGS::DRC ) );

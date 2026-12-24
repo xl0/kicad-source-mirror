@@ -21,6 +21,8 @@
 #ifndef KICAD_API_HANDLER_EDITOR_H
 #define KICAD_API_HANDLER_EDITOR_H
 
+#include <chrono>
+
 #include <api/api_handler.h>
 #include <api/common/commands/editor_commands.pb.h>
 #include <base_units.h>
@@ -35,6 +37,7 @@ using kiapi::common::types::ItemRequestStatus;
 using kiapi::common::commands::ItemDeletionStatus;
 
 class EDA_BASE_FRAME;
+class EDA_GROUP;
 class TITLE_BLOCK;
 
 /**
@@ -51,6 +54,36 @@ public:
     /// A failed request's own commit (one the client did not begin) is reverted and dropped, so
     /// that its edits do not stay in the document and the next request does not push them
     void onRequestFailed( const std::string& aClientName ) override;
+
+    /// Drops the commits that were begun over the connection
+    bool onConnectionClosed( std::uint32_t aConnection ) override;
+
+    /**
+     * Prepares for an undo or redo by the person.  It must not meet a client's commit that is under way: what that has
+     * put on the document or taken off belongs to the commit, and an undo step may be about the same items.
+     *
+     * Commits that no client has used for some seconds are dropped, so that one that hangs can't keep undo away; the
+     * client is told at its next edit.
+     *
+     * @return false if a client is at work.
+     */
+    bool ReadyForUndo();
+
+    /**
+     * Prepares for an edit of these items by the person.  Open commits of clients that touch one of them are dropped as a
+     * whole; the person is told now, the clients at their next edit.
+     *
+     * To be called before a tool takes hold of its items or their images: the drop takes back what the commit has changed
+     * and takes away what it has added.  So read the selection after it.  Not for actions that only read, such as Copy.
+     *
+     * @param aItems are those that the tool will change, also those that a drag pulls along.
+     * @param aDropped is set to true if a commit was dropped, and what the caller knew of the items is out of date.
+     * @return false if the tool must not start.
+     */
+    bool ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped = nullptr );
+
+    /// Forgets all commits, whose items are about to be freed with the document.  To be called before that.
+    void ForgetCommits();
 
 protected:
     /// The files a save of the open document writes, the main one first, for documents that can be
@@ -77,6 +110,9 @@ protected:
     /// The state to report for the document or the part of it in @p aFiles
     commands::DocumentModifiedState documentState( const std::vector<wxString>& aFiles, bool aModified ) const;
 
+    /// @return true if documentState() tells of changes that are not in the document's files
+    bool hasUnsavedChanges( bool aModified ) const;
+
     HANDLER_RESULT<google::protobuf::Empty> handleConvertDocument(
             const HANDLER_CONTEXT<commands::ConvertDocument>& aCtx );
 
@@ -88,9 +124,10 @@ protected:
 
     /**
      * Checks if the editor can accept commands
+     * @param aReadOnly the request only reads the document: allowed while a modal dialog waits
      * @return an error status if busy, std::nullopt if not busy
      */
-    virtual std::optional<ApiResponseStatus> checkForBusy();
+    virtual std::optional<ApiResponseStatus> checkForBusy( bool aReadOnly = false );
 
     HANDLER_RESULT<commands::BeginCommitResponse> handleBeginCommit(
         const HANDLER_CONTEXT<commands::BeginCommit>& aCtx );
@@ -98,9 +135,62 @@ protected:
     HANDLER_RESULT<commands::EndCommitResponse> handleEndCommit(
         const HANDLER_CONTEXT<commands::EndCommit>& aCtx );
 
-    COMMIT* getCurrentCommit( const std::string& aClientName );
+    /// Throws if the client's commit has ended without them, until they begin another or end it, too, so that the rest
+    /// of it isn't taken for edits of their own.
+    virtual COMMIT* getCurrentCommit( const std::string& aClientName );
 
-    virtual void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage );
+    /// @return whether the commit has changed, added or deleted the item, or something that is one with it for undo.
+    virtual bool commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const;
+
+    /// What to call an item in a message.
+    std::string describe( const EDA_ITEM* aItem ) const;
+
+    /// @param aCommitFlags are those of COMMIT::Push()
+    virtual void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                                    int aCommitFlags = 0 );
+
+    /**
+     * Push the client's commit and refill the zones that its changes touch, in the same undo command.
+     * @return false, and leave the commit open, in an editor without zones to fill
+     */
+    virtual bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) { return false; }
+
+    HANDLER_RESULT<commands::UndoCommitResponse> handleUndoCommit(
+        const HANDLER_CONTEXT<commands::UndoCommit>& aCtx );
+
+    HANDLER_RESULT<commands::RedoCommitResponse> handleRedoCommit(
+        const HANDLER_CONTEXT<commands::RedoCommit>& aCtx );
+
+    /**
+     * Undo or redo the last command if it is the commit named.
+     *
+     * @param aId is the commit's ID, or empty to go by the message
+     * @return the ID and message of the commit
+     */
+    HANDLER_RESULT<std::pair<KIID, wxString>> undoRedoCommit( const types::ItemHeader& aHeader,
+                                                              const std::string& aId, const wxString& aMessage,
+                                                              bool aUndo );
+
+    HANDLER_RESULT<commands::UnsavedChangesResponse> handleGetUnsavedChanges(
+        const HANDLER_CONTEXT<commands::GetUnsavedChanges>& aCtx );
+
+    HANDLER_RESULT<commands::SetHighlightedNetsResponse> handleSetHighlightedNets(
+        const HANDLER_CONTEXT<commands::SetHighlightedNets>& aCtx );
+
+    HANDLER_RESULT<commands::EditorViewResponse> handleGetEditorView(
+        const HANDLER_CONTEXT<commands::GetEditorView>& aCtx );
+
+    /**
+     * Fill in what only this kind of editor has, such as the active layer.  Called with a frame only.
+     * @return the same in words, in whole lines
+     */
+    virtual std::string describeView( commands::EditorViewResponse& aView ) { return {}; }
+
+    /// Flags for COMMIT::Push() when a client's commit ends
+    virtual int commitFlags() const { return 0; }
+
+    /// Called after a client's commit was reverted, because it was dropped or its request failed
+    virtual void onCommitReverted() {}
 
     HANDLER_RESULT<commands::CreateItemsResponse> handleCreateItems(
         const HANDLER_CONTEXT<commands::CreateItems>& aCtx );
@@ -152,6 +242,23 @@ protected:
      */
     virtual const EDA_IU_SCALE& getIuScale() const { return pcbIUScale; }
 
+    /// Runs handleCreateUpdateItemsInternal; aResults receives the status and state of each item, in the order of aItems
+    HANDLER_RESULT<ItemRequestStatus> createUpdateItems( bool aCreate,
+        const std::string& aClientName,
+        const types::ItemHeader& aHeader,
+        const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aItems,
+        std::vector<std::pair<commands::ItemStatus, google::protobuf::Any>>& aResults,
+        const API_CAPABILITY_SET& aActiveCapabilities );
+
+    /**
+     * Checks the members a request gives a group.
+     * @param aLeftOut ids of those that are not in the document; aStatus tells the client
+     * @return false, with an error in aStatus, if the group would contain itself
+     */
+    static bool checkGroupMembers( EDA_GROUP* aGroup, const std::vector<EDA_ITEM*>& aMembers,
+                                   const std::vector<std::string>& aLeftOut, commands::ItemStatus& aStatus );
+
+    /// aItemHandler is called once for each item, in their order. Groups come after what they contain.
     virtual HANDLER_RESULT<ItemRequestStatus> handleCreateUpdateItemsInternal( bool aCreate,
         const std::string& aClientName,
         const types::ItemHeader &aHeader,
@@ -179,10 +286,52 @@ protected:
 
     virtual void onModified() {}
 
+    /// See BASE_SCREEN::GetTimesUnmodified()
+    virtual unsigned timesUnmodified();
+
+    /// Mark the document as modified: the file has an edit whose commit was open when it was saved, so that
+    /// the document can lose the edit without a command that tells of it
+    virtual void onEditSavedEarly();
+
+    /// Call the above if there were edits and the document was saved since the client's BeginCommit
+    void noteSavedEdit( const std::string& aClientName, bool aEdited );
+
+    /// @return true if Undo would take the command with this ID next.  Never without a frame.
+    bool isLastCommand( const KIID& aId ) const;
+
+    /// Take back what the client's open commit did so far, and forget the commit
+    void dropCommit( const std::string& aClientName );
+
+    /// The connection of the request being handled, 0 without a server
+    std::uint32_t connection() const;
+
+    /// Keep for the client why its last commit has ended, see m_endedCommits
+    void noteEnded( const std::string& aClientName, const std::string& aReason );
+
+    /**
+     * Several programs may use one name, to wait for each other's commits.  None may edit in that of another.
+     *
+     * @return why the client can neither edit nor end a commit over this connection, std::nullopt if they can
+     */
+    std::optional<std::string> refusal( const std::string& aClientName ) const;
+
 protected:
     std::map<std::string, std::pair<KIID, std::unique_ptr<COMMIT>>> m_commits;
 
     std::set<std::string> m_activeClients;
+
+    /// The connection over which each client began its last commit, 0 without a server
+    std::map<std::string, std::uint32_t> m_commitConnections;
+
+    /// timesUnmodified() when each client began its last commit
+    std::map<std::string, unsigned> m_commitTimesUnmodified;
+
+    /// When each client last used its commit
+    std::map<std::string, std::chrono::steady_clock::time_point> m_commitUsed;
+
+    /// Clients whose commit has ended without them, the connections over which they began it, and why it ended.  Until they
+    /// begin another over that connection or end it, too.
+    std::map<std::pair<std::string, std::uint32_t>, std::string> m_endedCommits;
 
     EDA_BASE_FRAME* m_frame;
 };

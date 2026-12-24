@@ -352,6 +352,10 @@ void BOARD_ITEM::SwapItemData( BOARD_ITEM* aImage )
     EDA_GROUP* imageGroup = aImage->GetParentGroup();
     BOARD*     board = GetBoard();
 
+    // A group has members, not children: they stay on the board, whichever group lists them
+    if( Type() == PCB_GROUP_T || Type() == PCB_GENERATOR_T )
+        board = nullptr;
+
     // Evict children from the item-by-id cache before the swap moves them to the
     // image.  The image is typically deleted after the swap (undo/redo, commit revert),
     // which would leave the cache holding dangling pointers to the destroyed children.

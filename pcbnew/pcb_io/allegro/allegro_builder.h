@@ -388,6 +388,7 @@ private:
     void createTables();
     void createPlaneVoidAreas();
     void applyZoneFills();
+    void unfillNegativePlanes();
     void enablePadTeardrops();
     void applyConstraintSets();
     void applyNetConstraints();

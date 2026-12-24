@@ -183,12 +183,12 @@ PCB_MARKER* PCB_MARKER::FromProto( const kiapi::board::DrcMarker& aMsg )
 
     PCB_MARKER* marker = new PCB_MARKER( drcItem, pos, layer );
 
-    KIID mainId = aMsg.items_size() > 0 ? KIID( aMsg.items( 0 ).value() ) : niluuid;
-    KIID auxId  = aMsg.items_size() > 1 ? KIID( aMsg.items( 1 ).value() ) : niluuid;
-    KIID aux2Id = aMsg.items_size() > 2 ? KIID( aMsg.items( 2 ).value() ) : niluuid;
-    KIID aux3Id = aMsg.items_size() > 3 ? KIID( aMsg.items( 3 ).value() ) : niluuid;
+    std::vector<KIID> ids;
 
-    marker->GetRCItem()->SetItems( mainId, auxId, aux2Id, aux3Id );
+    for( const kiapi::common::types::KIID& id : aMsg.items() )
+        ids.emplace_back( id.value() );
+
+    marker->GetRCItem()->SetItems( ids );
 
     return marker;
 }
@@ -413,6 +413,17 @@ SEVERITY PCB_MARKER::GetSeverity() const
     if( IsExcluded() )
         return RPT_SEVERITY_EXCLUSION;
 
+    DRC_RULE* rule = static_cast<DRC_ITEM*>( m_rcItem.get() )->GetViolatingRule();
+
+    if( rule && rule->m_Severity == RPT_SEVERITY_EXCLUSION )
+        return RPT_SEVERITY_EXCLUSION;
+
+    return GetUnexcludedSeverity();
+}
+
+
+SEVERITY PCB_MARKER::GetUnexcludedSeverity() const
+{
     DRC_ITEM* item = static_cast<DRC_ITEM*>( m_rcItem.get() );
 
     if( item->GetErrorCode() == DRCE_GENERIC_WARNING )
@@ -422,7 +433,7 @@ SEVERITY PCB_MARKER::GetSeverity() const
 
     DRC_RULE* rule = item->GetViolatingRule();
 
-    if( rule && rule->m_Severity != RPT_SEVERITY_UNDEFINED )
+    if( rule && rule->m_Severity != RPT_SEVERITY_UNDEFINED && rule->m_Severity != RPT_SEVERITY_EXCLUSION )
         return rule->m_Severity;
 
     return GetBoard()->GetDesignSettings().GetSeverity( item->GetErrorCode() );

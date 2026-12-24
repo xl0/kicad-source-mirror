@@ -205,6 +205,12 @@ public:
     virtual void OnCharHook( wxKeyEvent& aKeyEvent );
 
     /**
+     * Keep the keyboard focus over a time in which the frame is disabled, as it is under a progress
+     * dialog and in wxSafeYield().  Otherwise hotkeys are dead afterwards on GTK.
+     */
+    bool Enable( bool aEnable = true ) override;
+
+    /**
      * The #TOOL_DISPATCHER needs these to work around some issues in wxWidgets where the menu
      * events aren't captured by the menus themselves.
      */
@@ -677,6 +683,32 @@ public:
     virtual wxString GetUndoActionDescription() const;
     virtual wxString GetRedoActionDescription() const;
 
+    /// @return the command that Undo or Redo would take next, or nullptr
+    const PICKED_ITEMS_LIST* GetLastCommand( UNDO_REDO_LIST aList ) const;
+
+    /// What makes the open document differ from its state when it was last saved
+    struct UNSAVED_CHANGES
+    {
+        /// Undo commands made since the save, the last one first.  If commands from before the save
+        /// were undone instead, those, the last one undone first.
+        std::vector<const PICKED_ITEMS_LIST*> commands;
+        bool                                  undone = false;       ///< See commands
+        bool                                  otherByApi = false;   ///< Changes that cannot be undone
+        bool                                  otherByUser = false;  ///< Changes that cannot be undone
+        bool                                  otherOnOpening = false;   ///< Such as KiCad made on opening the file
+    };
+
+    /// For frames with one document.  The pointers are valid until the undo list changes.
+    UNSAVED_CHANGES GetUnsavedChanges() const;
+
+    /// To be called before the API changes the document in place, so that what an earlier change did
+    /// without telling is not taken for the API's
+    void NoteChangesSoFar();
+
+    /// To be called when a file has been opened: what KiCad changed meanwhile, to repair or migrate it,
+    /// is neither the user's work nor the API's, whoever asked for the file
+    void NoteFileOpened();
+
     int GetMaxUndoItems() const { return m_undoRedoCountMax; }
 
     /**
@@ -935,6 +967,21 @@ private:
 
     UNDO_REDO_CONTAINER     m_undoList;          // Objects list for the undo command (old data)
     UNDO_REDO_CONTAINER     m_redoList;          // Objects list for the redo command (old data)
+
+    /// If the document is still as it was saved, remember that this is the state of the last command
+    void noteSavedState();
+
+    /// Keep in m_otherChange... that unsaved commands were made, before they are taken off the lists
+    /// @param aCount number of the oldest undo commands, or -1 for both lists
+    void noteForgottenCommands( int aCount = -1 );
+
+    KIID                    m_savedCommand = niluuid;       ///< Last undo command when the document was saved
+    bool                    m_otherChangeByApi = false;     ///< Since then, a change without an undo command
+    bool                    m_otherChangeByUser = false;
+    bool                    m_otherChangeOnOpening = false;
+    KIID                    m_seenUndoCommand = niluuid;    ///< Last undo command in the last OnModify()
+    KIID                    m_seenRedoCommand = niluuid;    ///< Last redo command in the last OnModify()
+    KIID                    m_newApiCommand = niluuid;      ///< OnModify() is yet to be called for it
 
     wxString                m_mruPath;           // Most recently used path.
 

@@ -29,6 +29,7 @@
 #include <pgm_base.h>
 #include <lib_symbol.h>
 #include <sch_io/sch_io.h>
+#include <sch_io/sch_io_wire_detour.h>
 #include <schematic.h>
 #include <sch_sheet.h>
 #include <sch_screen.h>
@@ -807,4 +808,59 @@ BOOST_AUTO_TEST_CASE( WireOverForeignPinKeepsNetsSeparate )
     BOOST_CHECK_EQUAL( eagleNetOf( sheets, wxS( "R5" ), wxS( "1" ) ), eagleNetOf( sheets, wxS( "R6" ), wxS( "2" ) ) );
     BOOST_CHECK_EQUAL( eagleNetOf( sheets, wxS( "R7" ), wxS( "1" ) ), eagleNetOf( sheets, wxS( "R8" ), wxS( "2" ) ) );
     BOOST_CHECK_NE( eagleNetOf( sheets, wxS( "R5" ), wxS( "1" ) ), eagleNetOf( sheets, wxS( "R7" ), wxS( "1" ) ) );
+}
+
+
+// wires of two Eagle nets drawn over each other must not join the nets in KiCad
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26038
+BOOST_AUTO_TEST_CASE( OverlaidWiresKeepNetsSeparate )
+{
+    const wxFileName eagleFn = getEagleTestSchematic( "issue26038_overlaid_wires.sch" );
+    BOOST_REQUIRE( wxFileExists( eagleFn.GetFullPath() ) );
+
+    std::unique_ptr<SCHEMATIC> schematic;
+    loadEagleSchematic( eagleFn, wxS( "eagle_overlaid_wires" ), schematic );
+
+    schematic->FixupJunctionsAfterImport();
+
+    const SCH_SHEET_LIST sheets = schematic->BuildSheetListSortedByPageNumbers();
+    schematic->ConnectionGraph()->Recalculate( sheets, true );
+
+    auto netOf = [&]( const wxString& aRef, const wxString& aPinNumber )
+    {
+        return eagleNetOf( sheets, aRef, aPinNumber );
+    };
+
+    // Vertical wires
+    BOOST_CHECK_EQUAL( netOf( wxS( "R6" ), wxS( "2" ) ), netOf( wxS( "R8" ), wxS( "1" ) ) );
+    BOOST_CHECK_EQUAL( netOf( wxS( "R5" ), wxS( "2" ) ), netOf( wxS( "R7" ), wxS( "1" ) ) );
+    BOOST_CHECK_NE( netOf( wxS( "R5" ), wxS( "2" ) ), netOf( wxS( "R6" ), wxS( "2" ) ) );
+
+    // Horizontal wires
+    BOOST_CHECK_EQUAL( netOf( wxS( "R10" ), wxS( "2" ) ), netOf( wxS( "R11" ), wxS( "1" ) ) );
+    BOOST_CHECK_EQUAL( netOf( wxS( "R9" ), wxS( "2" ) ), netOf( wxS( "R12" ), wxS( "1" ) ) );
+    BOOST_CHECK_NE( netOf( wxS( "R9" ), wxS( "2" ) ), netOf( wxS( "R10" ), wxS( "2" ) ) );
+
+    // One net has a junction on the shared stretch
+    BOOST_CHECK_EQUAL( netOf( wxS( "R14" ), wxS( "2" ) ), netOf( wxS( "R15" ), wxS( "1" ) ) );
+    BOOST_CHECK_EQUAL( netOf( wxS( "R14" ), wxS( "2" ) ), netOf( wxS( "R16" ), wxS( "2" ) ) );
+    BOOST_CHECK_EQUAL( netOf( wxS( "R13" ), wxS( "2" ) ), netOf( wxS( "R17" ), wxS( "1" ) ) );
+    BOOST_CHECK_NE( netOf( wxS( "R13" ), wxS( "2" ) ), netOf( wxS( "R14" ), wxS( "2" ) ) );
+}
+
+
+// overlaid wires that also share an end cannot be separated, which has to be reported
+BOOST_AUTO_TEST_CASE( OverlaidWiresWithCommonEndFail )
+{
+    const SEG wire( VECTOR2I( 0, 0 ), VECTOR2I( schIUScale.MilsToIU( 1000 ), 0 ) );
+
+    for( int lengthMils : { 50, 500 } )
+    {
+        SCH_IO_WIRE_DETOUR detour;
+        detour.AddWire( wire, 1 );
+        detour.AddWire( SEG( VECTOR2I( 0, 0 ), VECTOR2I( schIUScale.MilsToIU( lengthMils ), 0 ) ), 2 );
+
+        BOOST_CHECK( detour.Route( wire, 1 ).Failed );
+    }
 }

@@ -765,6 +765,16 @@ private:
      */
     int parseMajorVersion() const;
 
+    /**
+     * Read the LEVEL column of a piece header (*LINES*, *PARTDECAL*).
+     *
+     * Files written before V9.4 have PIECETYPE CORNERS WIDTHHGHT LEVEL, later ones have a
+     * LINESTYLE column before LEVEL.
+     *
+     * @param aPiece is positioned after WIDTHHGHT, and is left after LEVEL.
+     */
+    int readPieceLevel( std::istream& aPiece ) const;
+
     PARAMETERS m_parameters;
     std::vector<PART> m_parts;
     std::vector<NET> m_nets;
@@ -794,6 +804,7 @@ private:
     FILE_HEADER m_file_header;                   ///< Parsed file header info
     bool m_is_basic_units = false;
     bool m_has_font_lines = true;                ///< True if text/label entries include a font line
+    bool m_has_piece_linestyle = true;           ///< True if piece headers have a LINESTYLE column before LEVEL
 
     std::string m_current_section;
     std::optional<std::string> m_pushed_line;

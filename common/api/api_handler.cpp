@@ -18,13 +18,31 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_change_scope.h>
 #include <api/api_handler.h>
+#include <pgm_base.h>
+#include <wx/evtloop.h>
 #include <wx/wx.h>
+#include <fmt/format.h>
 
 using kiapi::common::ApiRequest, kiapi::common::ApiResponse, kiapi::common::ApiResponseStatus;
 
 
 const wxString API_HANDLER::m_defaultCommitMessage = _( "Modification from API" );
+
+
+std::optional<ApiResponseStatus> API_HANDLER::CheckForDialog()
+{
+    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+
+    if( !Pgm().IsGUI() || !loop || loop == wxTheApp->GetMainLoop() )
+        return std::nullopt;
+
+    ApiResponseStatus e;
+    e.set_status( ApiStatusCode::AS_BUSY );
+    e.set_error_message( "KiCad has a dialog open and cannot respond to API requests right now" );
+    return e;
+}
 
 
 API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
@@ -55,12 +73,25 @@ API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
             return tl::unexpected( *refused );
 
         REQUEST_HANDLER& handler = it->second.Handler;
-        API_RESULT       result = handler( aMsg );
+        API_CHANGE_SCOPE changeScope;
 
-        if( !result )
+        // An exception must end the request with an error, not the program
+        try
+        {
+            API_RESULT result = handler( aMsg );
+
+            if( !result )
+                onRequestFailed( aMsg.header().client_name() );
+
+            return result;
+        }
+        catch( const std::exception& ex )
+        {
             onRequestFailed( aMsg.header().client_name() );
-
-        return result;
+            status.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
+            status.set_error_message( fmt::format( "{} failed: {}", typeName, ex.what() ) );
+            return tl::unexpected( status );
+        }
     }
 
     status.set_status( ApiStatusCode::AS_UNHANDLED );

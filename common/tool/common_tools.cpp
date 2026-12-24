@@ -101,6 +101,20 @@ int COMMON_TOOLS::SelectionTool( const TOOL_EVENT& aEvent )
 }
 
 
+VECTOR2D COMMON_TOOLS::GetArrowKeyOrigin( const KIGFX::VC_SETTINGS& aSettings, const SELECTION& aSelection,
+                                          const VECTOR2D& aCursor )
+{
+    if( !aSelection.HasReferencePoint() )
+        return aCursor;
+
+    // The pointer is only warped to the nearest pixel, and the view may have moved under it since
+    if( aSettings.m_lastKeyboardCursorPositionValid )
+        return aSettings.m_lastKeyboardCursorPosition;
+
+    return aSelection.GetReferencePoint();
+}
+
+
 int COMMON_TOOLS::CursorControl( const TOOL_EVENT& aEvent )
 {
     ACTIONS::CURSOR_EVENT_TYPE   type = aEvent.Parameter<ACTIONS::CURSOR_EVENT_TYPE>();
@@ -113,14 +127,8 @@ int COMMON_TOOLS::CursorControl( const TOOL_EVENT& aEvent )
         gridSize = getView()->GetGAL()->GetGridSize();
 
     bool     mirroredX = getView()->IsMirroredX();
-    VECTOR2D cursor = getViewControls()->GetCursorPosition( false );
-
-    SELECTION& selection = m_frame->GetCurrentSelection();
-
-    if( !getViewControls()->GetSettings().m_lastKeyboardCursorPositionValid && selection.HasReferencePoint() )
-    {
-        cursor = selection.GetReferencePoint();
-    }
+    VECTOR2D cursor = GetArrowKeyOrigin( getViewControls()->GetSettings(), m_frame->GetCurrentSelection(),
+                                         getViewControls()->GetCursorPosition( false ) );
 
     switch( type )
     {

@@ -41,6 +41,7 @@ set( QA_COMMON_SRCS
     test_collector.cpp
     test_color4d.cpp
     test_commit.cpp
+    test_common_tools.cpp
     test_compatibility_report.cpp
     test_coroutine.cpp
     test_filter_kruskal.cpp
@@ -71,9 +72,12 @@ set( QA_COMMON_SRCS
     test_drawing_sheet_reactive.cpp
     test_file_history.cpp
     test_filename_resolver.cpp
+    test_font_cache.cpp
     test_frame_close_block.cpp
     test_hashtables.cpp
     test_hotkey_store.cpp
+    test_ide_files.cpp
+    test_ide_text.cpp
     test_increment.cpp
     test_inplace_function.cpp
     test_io_error.cpp
@@ -158,6 +162,7 @@ set( QA_COMMON_SRCS
 
     transline_calculations/test_coax.cpp
     transline_calculations/test_coplanar.cpp
+    transline_calculations/test_dielectric_average.cpp
     transline_calculations/test_dielectric_selector.cpp
     transline_calculations/test_djordjevic_sarkar.cpp
     transline_calculations/test_djordjevic_sarkar_integration.cpp

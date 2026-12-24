@@ -181,13 +181,13 @@ bool PackSymbol( kiapi::schematic::types::SchematicSymbolInstance* aOutput, cons
 
     kiapi::schematic::types::SchematicSymbol* def = aOutput->mutable_definition();
 
-    std::vector<const SCH_PIN*> pins = aInput->GetPins( &aPath );
+    auto byUuid = []( const SCH_PIN* a, const SCH_PIN* b )
+                  {
+                      return a->m_Uuid < b->m_Uuid;
+                  };
 
-    std::ranges::sort( pins,
-                       []( const SCH_PIN* a, const SCH_PIN* b )
-                       {
-                           return a->m_Uuid < b->m_Uuid;
-                       } );
+    std::vector<const SCH_PIN*> pins = aInput->GetPins( &aPath );
+    std::ranges::sort( pins, byUuid );
 
     for( const SCH_PIN* pin : pins )
     {
@@ -201,21 +201,19 @@ bool PackSymbol( kiapi::schematic::types::SchematicSymbolInstance* aOutput, cons
     // Also include the pins from non-placed units
     if( const LIB_SYMBOL* lib = aInput->GetLibSymbolRef().get() )
     {
-        std::set<wxString> placedNumbers;
+        // Every library pin goes in, those of the body style not shown too (De Morgan's other
+        // style has the same numbers), or the definition comes back short of them
+        std::set<std::tuple<wxString, int, int>> placed;
 
         for( const SCH_PIN* pin : pins )
-            placedNumbers.insert( pin->GetNumber() );
+            placed.emplace( pin->GetNumber(), pin->GetUnit(), pin->GetBodyStyle() );
 
-        for( const SCH_PIN* libPin : lib->GetGraphicalPins( ALL_UNITS, ALL_BODY_STYLES ) )
+        std::vector<SCH_PIN*> libPins = lib->GetGraphicalPins( ALL_UNITS, ALL_BODY_STYLES );
+        std::ranges::sort( libPins, byUuid );
+
+        for( const SCH_PIN* libPin : libPins )
         {
-            if( libPin->GetBodyStyle() != ALL_BODY_STYLES
-                    && aInput->GetBodyStyle() != ALL_BODY_STYLES
-                    && aInput->GetBodyStyle() != libPin->GetBodyStyle() )
-            {
-                continue;
-            }
-
-            if( placedNumbers.count( libPin->GetNumber() ) )
+            if( placed.contains( { libPin->GetNumber(), libPin->GetUnit(), libPin->GetBodyStyle() } ) )
                 continue;
 
             kiapi::schematic::types::SchematicSymbolChild* item = def->add_items();
@@ -720,6 +718,7 @@ ResolveFocusItems( SCHEMATIC& aSchematic, const std::vector<KIID>& aIds, const s
     }
 
     std::optional<BOX2I>     bbox;
+    std::optional<BOX2I>     bodies;    // The same without the fields of symbols
     std::vector<std::string> missing;
 
     for( const KIID& id : aIds )
@@ -744,10 +743,21 @@ ResolveFocusItems( SCHEMATIC& aSchematic, const std::vector<KIID>& aIds, const s
                                                                        "sheet to focus" ) );
         }
 
+        const BOX2I itemBox = item->GetBoundingBox();
+        const BOX2I body = item->Type() == SCH_SYMBOL_T
+                                   ? static_cast<SCH_SYMBOL*>( item )->GetBodyAndPinsBoundingBox()
+                                   : itemBox;
+
         if( bbox )
-            bbox->Merge( item->GetBoundingBox() );
+        {
+            bbox->Merge( itemBox );
+            bodies->Merge( body );
+        }
         else
-            bbox = item->GetBoundingBox();
+        {
+            bbox = itemBox;
+            bodies = body;
+        }
     }
 
     if( !missing.empty() )
@@ -757,5 +767,5 @@ ResolveFocusItems( SCHEMATIC& aSchematic, const std::vector<KIID>& aIds, const s
                                                                                 fmt::join( missing, ", " ) ) ) );
     }
 
-    return SCH_FOCUS_TARGET{ *sheet, *bbox };
+    return SCH_FOCUS_TARGET{ *sheet, CenterBoxOn( *bbox, bodies->Centre() ) };
 }

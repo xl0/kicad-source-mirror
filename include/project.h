@@ -305,6 +305,22 @@ public:
     virtual const wxString AbsolutePath( const wxString& aFileName ) const;
 
     /**
+     * Return the full path of the file to open for this project's schematic.
+     *
+     * This is the first top-level sheet listed in the project whose file can be read, as none of them
+     * need be named after the project.  Otherwise it is the file named after the project, which may not
+     * exist; it has the legacy extension if only the legacy file exists.
+     */
+    wxString GetSchematicFullName() const;
+
+    /**
+     * Check if a file is one of the top-level sheets listed in this project.
+     *
+     * @param aFullName is the full path of the file.
+     */
+    bool IsTopLevelSheetFile( const wxString& aFullName ) const;
+
+    /**
      * Fetches the footprint library adapter from the PCB editor instance
      */
     virtual FOOTPRINT_LIBRARY_ADAPTER* FootprintLibAdapter( KIWAY& aKiway );

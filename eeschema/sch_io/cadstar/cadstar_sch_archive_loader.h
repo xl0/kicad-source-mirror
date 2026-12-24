@@ -162,6 +162,13 @@ private:
 
     void loadSheets();
     void loadHierarchicalSheetPins();
+
+    /**
+     * Older designs store parts without a part definition.  Build the gates and pins of such parts
+     * from the symbols placed for them, so that all the gates end up in one library symbol.
+     */
+    void inferMissingPartDefinitions();
+
     void loadPartsLibrary();
     void loadSchematicSymbolInstances();
     void loadBusses();

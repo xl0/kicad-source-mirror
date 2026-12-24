@@ -14,23 +14,26 @@
  * General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License along
- * with this program. If not, see <http://www.gnu.org/licenses/>.
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef BORROWED_SCHEMATIC_SETTINGS_H
-#define BORROWED_SCHEMATIC_SETTINGS_H
+#ifndef BORROWED_SETTINGS_H_
+#define BORROWED_SETTINGS_H_
 
 #include <erc/erc_settings.h>
 #include <project/project_file.h>
 #include <schematic_settings.h>
 
-/// A schematic bound to a project replaces its ERC and schematic settings, so an open editor's are put back
+
+/// A schematic bound to a project replaces its ERC and schematic settings, and one loaded from an old file adds its
+/// bus aliases to the project, so an open editor's are put back
 struct BORROWED_SETTINGS
 {
     explicit BORROWED_SETTINGS( PROJECT_FILE& aFile ) :
             m_file( aFile ),
             m_erc( aFile.m_ErcSettings ),
-            m_schematic( aFile.m_SchematicSettings )
+            m_schematic( aFile.m_SchematicSettings ),
+            m_busAliases( aFile.m_BusAliases )
     {
     }
 
@@ -40,11 +43,13 @@ struct BORROWED_SETTINGS
         delete m_file.m_SchematicSettings;
         m_file.m_ErcSettings = m_erc;
         m_file.m_SchematicSettings = m_schematic;
+        m_file.m_BusAliases = m_busAliases;
     }
 
-    PROJECT_FILE&       m_file;
-    ERC_SETTINGS*       m_erc;
-    SCHEMATIC_SETTINGS* m_schematic;
+    PROJECT_FILE&                             m_file;
+    ERC_SETTINGS*                             m_erc;
+    SCHEMATIC_SETTINGS*                       m_schematic;
+    std::map<wxString, std::vector<wxString>> m_busAliases;
 };
 
-#endif // BORROWED_SCHEMATIC_SETTINGS_H
+#endif // BORROWED_SETTINGS_H_

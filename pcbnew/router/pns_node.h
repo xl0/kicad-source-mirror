@@ -23,6 +23,7 @@
 #ifndef __PNS_NODE_H
 #define __PNS_NODE_H
 
+#include <array>
 #include <vector>
 #include <list>
 #include <set>
@@ -263,6 +264,25 @@ private:
 };
 
 /**
+ * Sort key that orders items by kind, layers, net and geometry, then by parent UUID.
+ *
+ * OBSTACLES follows heap addresses, which differ from run to run. Use this order wherever the choice
+ * between obstacles changes the result.
+ */
+class ITEM_ORDER_KEY
+{
+public:
+    ITEM_ORDER_KEY( const ITEM* aItem, int aLayer, RULE_RESOLVER* aResolver );
+
+    bool operator<( const ITEM_ORDER_KEY& aOther ) const;
+
+private:
+    const ITEM*            m_item;
+    std::array<int64_t, 8> m_key;
+};
+
+
+/**
  * Keep the router "world" - i.e. all the tracks, vias, solids in a hierarchical and indexed way.
  *
  * Features:
@@ -413,8 +433,18 @@ public:
      */
     bool Add( std::unique_ptr<SEGMENT> aSegment, bool aAllowRedundant = false );
     void Add( std::unique_ptr<SOLID>   aSolid );
-    void Add( std::unique_ptr<VIA>     aVia );
     bool Add( std::unique_ptr<ARC>     aArc, bool aAllowRedundant = false );
+
+    /**
+     * Add a via to the current node.
+     *
+     * Redundant vias are allowed by default, as existing and dragged vias must not get lost.
+     *
+     * @param aAllowRedundant if false, the via is not added where an existing via of the same net
+     *                        already connects all of its layers.
+     * @return true if added
+     */
+    bool Add( std::unique_ptr<VIA> aVia, bool aAllowRedundant = true );
 
     void Add( LINE& aLine, bool aAllowRedundant = false );
 
@@ -610,6 +640,8 @@ private:
     ARC* findRedundantArc( const VECTOR2I& A, const VECTOR2I& B, const PNS_LAYER_RANGE& lr,
                            NET_HANDLE aNet );
     ARC* findRedundantArc( ARC* aSeg );
+
+    VIA* findRedundantVia( const VIA* aVia );
 
     /// Scan the joint map, forming a line starting from segment (current).
     void followLine( LINKED_ITEM* aCurrent, bool aScanDirection, int& aPos, int aLimit,

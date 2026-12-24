@@ -22,6 +22,7 @@
 #include <wx/app.h>
 #include <wx/datetime.h>
 #include <wx/event.h>
+#include <wx/evtloop.h>
 #include <wx/stdpaths.h>
 
 #include <advanced_config.h>
@@ -30,6 +31,7 @@
 #include <api/api_task_scheduler.h>
 #include <api/api_utils.h> // traceApi
 #include <api/api_server.h>
+#include <api/ide_server.h>
 #include <kiid.h>
 #include <kinng.h>
 #include <paths.h>
@@ -70,6 +72,8 @@ KICAD_API_SERVER::KICAD_API_SERVER( bool aAutoStart ) :
 {
     if( !aAutoStart )
         return;
+
+    m_ideServer = std::make_shared<IDE_SERVER>();
 
     if( !Pgm().GetCommonSettings()->m_Api.enable_server )
     {
@@ -171,6 +175,17 @@ void KICAD_API_SERVER::Start()
     m_server = std::make_unique<KINNG_REQUEST_SERVER>(
             fmt::format( "ipc://{}", socket.GetFullPath().ToStdString() ) );
     m_server->SetCallback( [&]( std::string* aRequest ) { onApiRequest( aRequest ); } );
+    m_server->SetConnectionClosedCallback(
+            [this]( std::uint32_t aConnection )
+            {
+                // To the main thread, behind the last request that came over the connection
+                CallAfter(
+                        [this, aConnection]()
+                        {
+                            m_closedConnections.push_back( aConnection );
+                            reportClosedConnections();
+                        } );
+            } );
 
     if( !m_server->Start() )
     {
@@ -251,6 +266,87 @@ std::string KICAD_API_SERVER::SocketPath() const
 }
 
 
+void KICAD_API_SERVER::ServeQueuedRequests()
+{
+    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+
+    // Inside a yield wx may put events off instead of handling them, and the queue would never empty
+    if( loop && loop->IsYielding() )
+        return;
+
+    for( ;; )
+    {
+        {
+            wxCriticalSectionLocker lock( m_pendingEventsLock );
+
+            if( !m_pendingEvents || m_pendingEvents->IsEmpty() )
+                return;
+        }
+
+        ProcessPendingEvents(); // handles one event
+    }
+}
+
+
+std::uint32_t KICAD_API_SERVER::CurrentConnection() const
+{
+    return m_server ? m_server->CurrentConnection() : 0;
+}
+
+
+int KICAD_API_SERVER::ConnectionCount() const
+{
+    return m_server ? m_server->ConnectionCount() : 0;
+}
+
+
+bool KICAD_API_SERVER::MayHaveUnsavedChanges() const
+{
+    return std::any_of( m_handlers.begin(), m_handlers.end(),
+                        []( API_HANDLER* aHandler )
+                        {
+                            return aHandler->mayHaveUnsavedChanges();
+                        } );
+}
+
+
+void KICAD_API_SERVER::reportClosedConnections()
+{
+    if( m_closedConnections.empty() )
+        return;
+
+    if( !API_TASK_SCHEDULER::Instance().AnyTaskRunning() )
+    {
+        std::erase_if( m_closedConnections,
+                       [this]( std::uint32_t aConnection )
+                       {
+                           bool done = true;
+
+                           for( API_HANDLER* handler : m_handlers )
+                               done &= handler->onConnectionClosed( aConnection );
+
+                           return done;
+                       } );
+    }
+
+    if( m_closedConnections.empty() )
+        return;
+
+    if( !m_closedConnectionsTimer )
+    {
+        m_closedConnectionsTimer = std::make_unique<wxTimer>( this );
+        Bind( wxEVT_TIMER,
+              [this]( wxTimerEvent& )
+              {
+                  reportClosedConnections();
+              },
+              m_closedConnectionsTimer->GetId() );
+    }
+
+    m_closedConnectionsTimer->StartOnce( 500 );
+}
+
+
 void KICAD_API_SERVER::onApiRequest( std::string* aRequest )
 {
     if( !m_readyToReply.load( std::memory_order_acquire ) )
@@ -275,6 +371,9 @@ void KICAD_API_SERVER::onApiRequest( std::string* aRequest )
 
 void KICAD_API_SERVER::handleApiEvent( wxCommandEvent& aEvent )
 {
+    // Before the next client meets what a closed one left behind.  Without a window no timer runs either.
+    reportClosedConnections();
+
     std::string& requestString = *static_cast<std::string*>( aEvent.GetClientData() );
     handleApiRequestString( requestString );
 }

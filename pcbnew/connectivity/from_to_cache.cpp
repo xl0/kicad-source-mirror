@@ -90,8 +90,61 @@ static int64_t routedLength( const CN_ITEM* aItem )
 }
 
 
+// Distance between the centrelines of two touching items, 0 where they are joined properly
+static int64_t centrelineGap( const CN_ITEM* aItem, const CN_ITEM* aOther )
+{
+    const BOARD_CONNECTED_ITEM* a = aItem->Parent();
+    const BOARD_CONNECTED_ITEM* b = aOther->Parent();
+
+    // Graphics have no centreline, and are costed separately
+    if( a->Type() == PCB_SHAPE_T || b->Type() == PCB_SHAPE_T )
+        return 0;
+
+    auto distance =
+            []( const VECTOR2I& aPt, const BOARD_CONNECTED_ITEM* aTo ) -> int64_t
+            {
+                if( aTo->Type() == PCB_ARC_T )
+                {
+                    const PCB_ARC*  arc = static_cast<const PCB_ARC*>( aTo );
+                    const SHAPE_ARC centreline( arc->GetStart(), arc->GetMid(), arc->GetEnd(), 0 );
+
+                    return ( centreline.NearestPoint( aPt ) - aPt ).EuclideanNorm();
+                }
+
+                if( aTo->Type() == PCB_TRACE_T )
+                {
+                    const PCB_TRACK* track = static_cast<const PCB_TRACK*>( aTo );
+
+                    return SEG( track->GetStart(), track->GetEnd() ).Distance( aPt );
+                }
+
+                return ( aTo->GetPosition() - aPt ).EuclideanNorm();
+            };
+
+    auto closestEnd =
+            [&]( const BOARD_CONNECTED_ITEM* aFrom, const BOARD_CONNECTED_ITEM* aTo ) -> int64_t
+            {
+                if( aFrom->Type() == PCB_TRACE_T || aFrom->Type() == PCB_ARC_T )
+                {
+                    const PCB_TRACK* track = static_cast<const PCB_TRACK*>( aFrom );
+
+                    return std::min( distance( track->GetStart(), aTo ), distance( track->GetEnd(), aTo ) );
+                }
+
+                return distance( aFrom->GetPosition(), aTo );
+            };
+
+    return std::min( closestEnd( a, b ), closestEnd( b, a ) );
+}
+
+
 static PATH_STATUS shortestPathBetweenNodes( CN_ITEM* u, CN_ITEM* v, std::vector<CN_ITEM*>& outPath )
 {
+    // Track width bridges short tracks, which would then be missing from the measured length. A gap must cost
+    // more than the tracks that fill it, but not so much that a track leading away from a pad or via is put on
+    // the path because it runs closer to the centre than the one that ends there.
+    constexpr int GAP_COST = 2;
+
     // Copper graphics count first because length DRC cannot measure them
     using COST = std::pair<int, int64_t>;
 
@@ -118,7 +171,7 @@ static PATH_STATUS shortestPathBetweenNodes( CN_ITEM* u, CN_ITEM* v, std::vector
 
     open.emplace( COST(), u );
 
-    // Overlapping copper makes loops, so keep the shortest route and break ties in a stable order
+    // Overlapping copper makes loops, so keep the cheapest route and break ties in a stable order
     while( !open.empty() )
     {
         auto [cost, item] = open.top();
@@ -143,7 +196,7 @@ static PATH_STATUS shortestPathBetweenNodes( CN_ITEM* u, CN_ITEM* v, std::vector
                 continue;
 
             COST nextCost = { cost.first + ( next->Parent()->Type() == PCB_SHAPE_T ),
-                              cost.second + routedLength( next ) };
+                              cost.second + routedLength( next ) + GAP_COST * centrelineGap( item, next ) };
             auto it = reached.find( next );
 
             if( it == reached.end() || nextCost < it->second.cost

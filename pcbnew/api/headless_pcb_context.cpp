@@ -166,6 +166,7 @@ wxString HEADLESS_PCB_CONTEXT::GetCurrentFileName() const
 void HEADLESS_PCB_CONTEXT::SetContentModified( bool aModified )
 {
     m_contentModified = aModified;
+    m_timesUnmodified += !aModified;
 
     // The editor does this from OnModify
     if( aModified && m_board )
@@ -188,7 +189,7 @@ bool HEADLESS_PCB_CONTEXT::SaveBoard( wxString& aError )
     if( fileName.IsEmpty() || !BOARD_LOADER::SaveBoard( fileName, *m_board ) )
         return false;
 
-    m_contentModified = false;
+    SetContentModified( false );
 
     wxFileName pro = fileName;
     pro.SetExt( FILEEXT::ProjectFileExtension );
@@ -238,7 +239,7 @@ bool HEADLESS_PCB_CONTEXT::SaveBoardAs( const wxString& aFileName, wxString& aEr
     }
 
     m_board->SetFileName( outPath );
-    m_contentModified = false;
+    SetContentModified( false );
 
     trackFile();
 
@@ -384,11 +385,16 @@ bool HEADLESS_PCB_CONTEXT::RevertToSaved( wxString& aError )
     if( !reloaded )
         return false;
 
-    m_board = std::move( reloaded );
-    m_board->SetProject( m_project );
+    m_board.swap( reloaded );
     m_toolManager->SetEnvironment( m_board.get(), nullptr, nullptr, GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ),
                                    nullptr );
-    m_contentModified = false;
+
+    // The generators' router holds the items of the old board
+    m_toolManager->ResetTools( TOOL_BASE::MODEL_RELOAD );
+
+    reloaded.reset();
+    m_board->SetProject( m_project );
+    SetContentModified( false );
     trackFile();
 
     return true;

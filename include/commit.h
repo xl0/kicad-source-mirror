@@ -131,6 +131,12 @@ public:
     /// Revert the commit by restoring the modified items state.
     virtual void Revert() = 0;
 
+    /**
+     * For RevertToCheckpoint(), which drops what was staged since.
+     *
+     * Only good while all that was staged since are items the commit did not have before: staging the removal of one it
+     * had modified or added, Unstage() and Unmodify() discard earlier entries, which no checkpoint can bring back.
+     */
     int Checkpoint() { return (int) m_entries.size(); }
     virtual void RevertToCheckpoint( int aCheckpoint ) = 0;
 

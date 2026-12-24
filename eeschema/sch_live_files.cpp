@@ -28,7 +28,7 @@
 #include <advanced_config.h>
 #include <api/api_handler_sch.h>
 #include <api/sch_api_save.h>
-#include <borrowed_schematic_settings.h>
+#include <borrowed_settings.h>
 #include <ki_exception.h>
 #include <kiface_base.h>
 #include <kiplatform/io.h>
@@ -378,6 +378,18 @@ public:
             m_frame.Kiway().LocalHistory().RemoveAutosaveFiles( project.GetProjectPath(), files );
 
         return true;
+    }
+
+    wxString SaveError() const override
+    {
+        const wxString file = SCH_SCREENS( m_frame.Schematic().Root() ).FindFileWrittenTwice();
+
+        if( file.IsEmpty() )
+            return wxEmptyString;
+
+        return wxString::Format( _( "Your edits could not be saved: two sheets with different contents are both to be "
+                                    "saved to '%s'." ),
+                                 file );
     }
 
     void SyncProject() override { SCH_API_SAVE::SyncProjectFile( m_frame.Schematic(), m_frame.Prj() ); }

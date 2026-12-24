@@ -947,6 +947,7 @@ void DRC_ENGINE::RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aT
 
     DRC_PROVIDER::Init();
 
+    m_board->SetDrcState( RC_RUN_STATE::CANCELLED ); // Until the end is reached
     m_board->IncrementTimeStamp();      // Invalidate all caches...
 
     DRC_CACHE_GENERATOR cacheGenerator;
@@ -986,6 +987,9 @@ void DRC_ENGINE::RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aT
         providerTimer.Stop();
         wxLogTrace( traceDrcProfile, "DRC provider '%s' took %0.3f ms", provider->GetName(), providerTimer.msecs() );
     }
+
+    if( !IsCancelled() )
+        m_board->SetDrcState( RC_RUN_STATE::CURRENT );
 
     timer.Stop();
     wxLogTrace( traceDrcProfile, "DRC took %0.3f ms", timer.msecs() );

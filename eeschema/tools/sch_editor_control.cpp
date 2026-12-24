@@ -1996,7 +1996,7 @@ int SCH_EDITOR_CONTROL::Undo( const TOOL_EVENT& aEvent )
 {
     wxCHECK( m_frame, 0 );
 
-    if( m_frame->GetUndoCommandCount() <= 0 )
+    if( m_frame->GetUndoCommandCount() <= 0 || !m_frame->ReadyForUndo() )
         return 0;
 
     // Inform tools that undo command was issued
@@ -2026,7 +2026,7 @@ int SCH_EDITOR_CONTROL::Redo( const TOOL_EVENT& aEvent )
 {
     wxCHECK( m_frame, 0 );
 
-    if( m_frame->GetRedoCommandCount() == 0 )
+    if( m_frame->GetRedoCommandCount() == 0 || !m_frame->ReadyForUndo() )
         return 0;
 
     // Inform tools that undo command was issued
@@ -2803,16 +2803,16 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
                     const_cast<KIID&>( pin->m_Uuid ) = KIID();
                     pin->SetConnectivityDirty();
                 }
+            }
 
-                for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
+            for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
+            {
+                // Ignore symbols from a non-existant library.
+                if( source )
                 {
-                    // Ignore symbols from a non-existant library.
-                    if( source )
-                    {
-                        SCH_REFERENCE schReference( symbol, sheetPath );
-                        schReference.SetSheetNumber( sheetPath.GetPageNumberAsInt() );
-                        pastedSymbols[sheetPath].AddItem( schReference );
-                    }
+                    SCH_REFERENCE schReference( symbol, sheetPath );
+                    schReference.SetSheetNumber( sheetPath.GetPageNumberAsInt() );
+                    pastedSymbols[sheetPath].AddItem( schReference );
                 }
             }
         }
@@ -3097,24 +3097,29 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
     }
 
     std::map<SCH_SHEET_PATH, SCH_REFERENCE_LIST> annotatedSymbols;
+    std::set<std::pair<wxString, int>>           seenRefs;
+
+    auto collectAnnotatedSymbols =
+            [&]( const SCH_SHEET_PATH& aPath )
+            {
+                if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS )
+                {
+                    annotatedSymbols[aPath] = pastedSymbols[aPath];
+                }
+                else
+                {
+                    SortPastedReferences( pastedSymbols[aPath], existingRefsSet, seenRefs, annotatedSymbols[aPath],
+                                          existingRefs );
+                }
+            };
 
     // Update the list of symbol instances that satisfy the annotation criteria.
     for( const SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
     {
-        for( size_t i = 0; i < pastedSymbols[sheetPath].GetCount(); i++ )
-        {
-            if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS || pastedSymbols[sheetPath][i].AlwaysAnnotate() )
-                annotatedSymbols[sheetPath].AddItem( pastedSymbols[sheetPath][i] );
-        }
+        collectAnnotatedSymbols( sheetPath );
 
         for( const SCH_SHEET_PATH& pastedSheetPath : pastedSheets[sheetPath] )
-        {
-            for( size_t i = 0; i < pastedSymbols[pastedSheetPath].GetCount(); i++ )
-            {
-                if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS || pastedSymbols[pastedSheetPath][i].AlwaysAnnotate() )
-                    annotatedSymbols[pastedSheetPath].AddItem( pastedSymbols[pastedSheetPath][i] );
-            }
-        }
+            collectAnnotatedSymbols( pastedSheetPath );
     }
 
     if( !annotatedSymbols.empty() )

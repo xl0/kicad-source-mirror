@@ -365,12 +365,37 @@ PAD& PAD::operator=( const PAD &aOther )
     SetSimElectricalType( aOther.GetSimElectricalType() );
     SetPadToDieLength( aOther.GetPadToDieLength() );
     SetPadToDieDelay( aOther.GetPadToDieDelay() );
-    SetPosition( aOther.GetPosition() );
+
+    // Under the same footprint transform the library position is copied as it is: taken back
+    // from the board position it would be rounded a second time (a nanometre at odd angles)
+    const FOOTPRINT* mine = GetParentFootprint();
+    const FOOTPRINT* theirs = aOther.GetParentFootprint();
+
+    if( mine && theirs && mine->GetTransform() == theirs->GetTransform() )
+    {
+        m_libPos = aOther.m_libPos;
+        SetDirty();
+    }
+    else
+    {
+        SetPosition( aOther.GetPosition() );
+    }
     SetNumber( aOther.GetNumber() );
     SetPinType( aOther.GetPinType() );
     SetPinFunction( aOther.GetPinFunction() );
     SetSubRatsnest( aOther.GetSubRatsnest() );
     m_effectiveBoundingRadius = aOther.m_effectiveBoundingRadius;
+
+    std::map<PCB_LAYER_ID, ZONE_LAYER_OVERRIDE> overrides;
+
+    // Never hold both mutexes: two pads being assigned to each other would deadlock
+    {
+        std::unique_lock<std::mutex> otherLock( aOther.m_dataMutex );
+        overrides = aOther.m_zoneLayerOverrides;
+    }
+
+    std::unique_lock<std::mutex> cacheLock( m_dataMutex );
+    m_zoneLayerOverrides = std::move( overrides );
 
     return *this;
 }
@@ -1873,8 +1898,8 @@ bool PAD::IsOnCopperLayer() const
     if( GetAttribute() == PAD_ATTRIB::NPTH )
     {
         // NPTH pads have no plated hole cylinder.  If their annular ring size is 0 or
-        // negative, then they have no annular ring either.
-        bool hasAnnularRing = true;
+        // negative on every layer, then they have no annular ring either.
+        bool hasAnnularRing = false;
 
         Padstack().ForEachUniqueLayer(
                 [&]( PCB_LAYER_ID aLayer )
@@ -1885,31 +1910,31 @@ bool PAD::IsOnCopperLayer() const
                         // Note: dx == dy is not guaranteed for circle pads (or holes?) in legacy boards
                         if( IsRound( aLayer ) && IsRoundDrill() )
                         {
-                            if( m_padStack.Size( aLayer ).x <= m_padStack.Drill().size.x )
-                                hasAnnularRing = false;
+                            if( m_padStack.Size( aLayer ).x > m_padStack.Drill().size.x )
+                                hasAnnularRing = true;
                         }
                         else if( IsRoundDrill() )
                         {
-                            if( m_padStack.Size( aLayer ).x <= m_padStack.Drill().size.x
-                                && m_padStack.Size( aLayer ).y <= m_padStack.Drill().size.x )
+                            if( m_padStack.Size( aLayer ).x > m_padStack.Drill().size.x
+                                || m_padStack.Size( aLayer ).y > m_padStack.Drill().size.x )
                             {
-                                hasAnnularRing = false;
+                                hasAnnularRing = true;
                             }
                         }
                         else if( IsRound( aLayer ) )
                         {
-                            if( m_padStack.Size( aLayer ).x <= m_padStack.Drill().size.x
-                                && m_padStack.Size( aLayer ).x <= m_padStack.Drill().size.y )
+                            if( m_padStack.Size( aLayer ).x > m_padStack.Drill().size.x
+                                || m_padStack.Size( aLayer ).x > m_padStack.Drill().size.y )
                             {
-                                hasAnnularRing = false;
+                                hasAnnularRing = true;
                             }
                         }
                         else
                         {
-                            if( m_padStack.Size( aLayer ).x <= m_padStack.Drill().size.x
-                                && m_padStack.Size( aLayer ).y <= m_padStack.Drill().size.y )
+                            if( m_padStack.Size( aLayer ).x > m_padStack.Drill().size.x
+                                || m_padStack.Size( aLayer ).y > m_padStack.Drill().size.y )
                             {
-                                hasAnnularRing = false;
+                                hasAnnularRing = true;
                             }
                         }
                     }
@@ -1917,6 +1942,7 @@ bool PAD::IsOnCopperLayer() const
                     {
                         // We could subtract the hole polygon from the shape polygon for these, but it
                         // would be expensive and we're probably well out of the common use cases....
+                        hasAnnularRing = true;
                     }
                 } );
 
@@ -3001,7 +3027,6 @@ void PAD::ImportSettingsFrom( const PAD& aMasterPad )
                 Padstack().ZoneConnection( layer ) = aMasterPad.GetLocalZoneConnection( layer );
 
                 Padstack().ThermalSpokeWidth( layer ) = aMasterPad.Padstack().ThermalSpokeWidth( layer );
-                Padstack().ThermalSpokeAngle( layer ) = aMasterPad.Padstack().ThermalSpokeAngle( layer );
                 Padstack().ThermalGap( layer ) = aMasterPad.Padstack().ThermalGap( layer );
             } );
 

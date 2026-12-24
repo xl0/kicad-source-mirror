@@ -99,4 +99,49 @@ BOOST_AUTO_TEST_CASE( NumericSuffixNeedsTheSchematic )
 }
 
 
+// A symbol whose variants use different footprints has one board footprint for each, all with its reference
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23178
+BOOST_AUTO_TEST_CASE( VariantFootprintsShareTheReference )
+{
+    const wxString symbol = wxS( "/11111111-1111-1111-1111-111111111111" );
+    const wxString other = wxS( "/22222222-2222-2222-2222-222222222222" );
+
+    BOARD board;
+
+    auto add =
+            [&]( const wxString& aPath, const wxString& aFootprint )
+            {
+                FOOTPRINT* footprint = new FOOTPRINT( &board );
+                footprint->SetPath( KIID_PATH( aPath ) );
+                footprint->SetFPID( LIB_ID( wxS( "Capacitor_SMD" ), aFootprint ) );
+                footprint->SetReference( wxS( "C3" ) );
+                board.Add( footprint, ADD_MODE::APPEND );
+                return footprint->m_Uuid;
+            };
+
+    KIID base = add( symbol, wxS( "C_0603" ) );
+    KIID variant = add( symbol, wxS( "C_0805" ) );
+    KIID duplicate = add( symbol, wxS( "C_0805" ) );
+    KIID stranger = add( other, wxS( "C_1206" ) );
+    KIID unlinked = add( wxEmptyString, wxS( "C_0603" ) );
+    KIID unlinked2 = add( wxEmptyString, wxS( "C_0805" ) );
+
+    SHEET_REF_SUFFIXES rootOnly;
+    rootOnly[wxS( "/" )] = SHEET_REF_SUFFIX();
+
+    for( const SHEET_REF_SUFFIXES* suffixes : { (const SHEET_REF_SUFFIXES*) nullptr, &std::as_const( rootOnly ) } )
+    {
+        std::map<KIID, FOOTPRINT_REF_SPLIT> splits = SplitRefSuffixes( board.Footprints(), suffixes, false );
+
+        BOOST_CHECK( splits[base].Shared && splits[variant].Shared );
+        BOOST_CHECK( splits[base].Representative == base && splits[variant].Representative == base );
+
+        // Copies of the same footprint, other symbols and unlinked footprints are still told apart
+        for( const KIID& id : { duplicate, stranger, unlinked, unlinked2 } )
+            BOOST_CHECK( !splits[id].Shared && splits[id].Representative == id );
+    }
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

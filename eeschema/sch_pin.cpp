@@ -449,8 +449,10 @@ void SCH_PIN::Serialize( google::protobuf::Any& aContainer ) const
     PackDistance( *pin.mutable_length(), GetLength(), schIUScale );
     pin.set_orientation( ToProtoEnum<PIN_ORIENTATION, SchematicPinOrientation>( GetOrientation() ) );
 
-    pin.set_electrical_type( ToProtoEnum<ELECTRICAL_PINTYPE, types::ElectricalPinType>( GetType() ) );
-    pin.set_shape( ToProtoEnum<GRAPHIC_PINSHAPE, SchematicPinShape>( GetShape() ) );
+    // As the name: the pin's own, not those of an active alternate, which are among the alternates
+    const SCH_PIN* base = m_alt.IsEmpty() || !m_libPin ? this : m_libPin;
+    pin.set_electrical_type( ToProtoEnum<ELECTRICAL_PINTYPE, types::ElectricalPinType>( base->GetType() ) );
+    pin.set_shape( ToProtoEnum<GRAPHIC_PINSHAPE, SchematicPinShape>( base->GetShape() ) );
     pin.set_visible( IsVisible() );
 
     PackDistance( *pin.mutable_name_text_size(), GetNameTextSize(), schIUScale );
@@ -469,10 +471,9 @@ void SCH_PIN::Serialize( google::protobuf::Any& aContainer ) const
 
     kiapi::common::PackCustomProperties( pin.mutable_custom_properties(), *this );
 
-    if( m_numberDisplay != PIN_NUMBER_DISPLAY::INHERIT )
-        pin.set_number_display( ToProtoEnum<PIN_NUMBER_DISPLAY, SchematicPinNumberDisplay>( m_numberDisplay ) );
-
-    pin.set_stack_icon_on_name( m_stackIconOnName );
+    // What the pin shows: a placed symbol's pins stand in for the library's in its definition
+    pin.set_number_display( ToProtoEnum<PIN_NUMBER_DISPLAY, SchematicPinNumberDisplay>( GetNumberDisplay() ) );
+    pin.set_stack_icon_on_name( GetStackIconOnName() );
 
     if( !aContainer.PackFrom( pin ) )
         wxFAIL_MSG( wxT( "Failed to pack SCH_PIN" ) );

@@ -520,6 +520,7 @@ bool DIALOG_BOARD_REANNOTATE::BuildFootprintList( std::vector<REFDES_INFO>& aBad
         fpData.Uuid         = footprint->m_Uuid;
         fpData.RefDesString = footprint->GetReference();
         fpData.FPID         = footprint->GetFPID();
+        fpData.Path         = footprint->GetPath();
         fpData.x            = useFPLocation ? footprint->GetPosition().x
                                             : footprint->Reference().GetPosition().x;
         fpData.y            = useFPLocation ? footprint->GetPosition().y
@@ -585,8 +586,8 @@ bool DIALOG_BOARD_REANNOTATE::BuildFootprintList( std::vector<REFDES_INFO>& aBad
             m_backFootprints.push_back( fpData );
     }
 
-    // Copies on reused sheets share one base, so any copy in scope renumbers all of them and a locked
-    // or explicitly excluded copy holds the whole group
+    // Copies on reused sheets and the footprints of one symbol's variants share one base, so any copy in
+    // scope renumbers all of them and a locked or explicitly excluded copy holds the whole group
     std::map<KIID, ACTION_CODE> groupActions;
     std::set<KIID>              scopedGroups;
     std::set<KIID>              heldGroups;
@@ -694,6 +695,13 @@ bool DIALOG_BOARD_REANNOTATE::BuildFootprintList( std::vector<REFDES_INFO>& aBad
             {
                 if( m_changeArray[i].NewRefDes == m_changeArray[j].NewRefDes )
                 {
+                    // Variants of one symbol can use different footprints, all with its reference
+                    if( !m_changeArray[i].Path.empty() && m_changeArray[i].Path == m_changeArray[j].Path
+                        && m_changeArray[i].FPID != m_changeArray[j].FPID )
+                    {
+                        continue;
+                    }
+
                     ShowReport( wxString::Format( _( "Duplicate instances of %s" ), m_changeArray[j].NewRefDes ),
                                 RPT_SEVERITY_ERROR );
 
@@ -768,6 +776,8 @@ void DIALOG_BOARD_REANNOTATE::BuildChangeArray( std::vector<REFDES_INFO>& aFootp
         change.Front           = fpData.Front;
         change.Suffix          = fpData.Suffix;
         change.Representative  = fpData.Representative;
+        change.Path            = fpData.Path;
+        change.FPID            = fpData.FPID;
 
         if( fpData.RefDesString.IsEmpty() )
             fpData.Action = EMPTY_REFDES;
@@ -779,7 +789,7 @@ void DIALOG_BOARD_REANNOTATE::BuildChangeArray( std::vector<REFDES_INFO>& aFootp
             continue;
         }
 
-        // A copy on a reused sheet takes the base its representative is given
+        // A copy on a reused sheet or for another variant takes the base its representative is given
         if( change.Action == UPDATE_REFDES && fpData.Representative != fpData.Uuid )
         {
             m_changeArray.push_back( change );

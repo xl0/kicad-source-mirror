@@ -20,7 +20,10 @@
 
 #include "pcb_generator.h"
 
+#include <algorithm>
+
 #include <board.h>
+#include <commit.h>
 #include <properties/property.h>
 #include <properties/property_mgr.h>
 
@@ -56,6 +59,37 @@ PCB_GENERATOR* PCB_GENERATOR::DeepClone() const
     }
 
     return newGenerator;
+}
+
+
+void PCB_GENERATOR::RemoveEmptied( const BOARD& aBoard, COMMIT& aCommit )
+{
+    std::unordered_set<EDA_ITEM*> removed;
+
+    for( const auto& [item, changeType] : aCommit.StagedItems() )
+    {
+        if( ( changeType & CHT_TYPE ) == CHT_REMOVE )
+            removed.insert( item );
+    }
+
+    for( PCB_GENERATOR* generator : aBoard.Generators() )
+    {
+        // Via stitching has an outline of its own and stays useful without vias
+        if( generator->GetGeneratorType() != wxT( "tuning_pattern" )
+            && generator->GetGeneratorType() != wxT( "via_stack" ) )
+        {
+            continue;
+        }
+
+        if( std::ranges::all_of( generator->GetItems(),
+                                 [&]( EDA_ITEM* aMember )
+                                 {
+                                     return removed.contains( aMember );
+                                 } ) )
+        {
+            aCommit.Remove( generator );
+        }
+    }
 }
 
 

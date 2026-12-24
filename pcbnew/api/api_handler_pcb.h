@@ -59,6 +59,8 @@ public:
 
     bool HandleInternalApiRequest( const std::string& aRequest, std::string& aResponse ) override;
 
+    bool mayHaveUnsavedChanges() override;
+
 protected:
     virtual bool processApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest,
                                     std::string& aResponse );
@@ -86,6 +88,8 @@ private:
 
     HANDLER_RESULT<BoardEnabledLayersResponse> handleSetBoardEnabledLayers(
             const HANDLER_CONTEXT<SetBoardEnabledLayers>& aCtx );
+
+    HANDLER_RESULT<BoardStackupResponse> handleUpdateBoardStackup( const HANDLER_CONTEXT<UpdateBoardStackup>& aCtx );
 
     HANDLER_RESULT<BoardDesignRulesResponse> handleGetBoardDesignRules(
             const HANDLER_CONTEXT<GetBoardDesignRules>& aCtx );
@@ -263,7 +267,16 @@ protected:
 
     void onModified() override;
 
+    unsigned timesUnmodified() override { return pcbContext()->GetTimesUnmodified(); }
+
+    bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
+
     void onNetSettingsChanged() override;
+
+    void onCommitReverted() override;
+
+    void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                            int aCommitFlags = 0 ) override;
 
     HANDLER_RESULT<commands::GetDocumentModifiedStateResponse>
     handleGetDocumentModifiedState( const HANDLER_CONTEXT<commands::GetDocumentModifiedState>& aCtx ) override;
@@ -275,6 +288,17 @@ private:
 
     HANDLER_RESULT<std::vector<ZONE*>>
     resolveZonesToFill( const google::protobuf::RepeatedPtrField<kiapi::common::types::KIID>& aZoneIds ) const;
+
+    /// Headless: refills the zones edits have marked stale, before the board is written
+    /// @return an error if they could not be, and the board must not be written
+    std::optional<ApiResponseStatus> refillStaleZones();
+
+    /// Zones were filled around edits of a commit that is still open: its revert leaves them stale
+    bool m_filledInCommit = false;
+
+    /// @return an error if the board cannot lose a layer now: that frees items, which a dialog or an open
+    ///         commit may point to
+    std::optional<ApiResponseStatus> checkForLayerChange();
 };
 
 #endif //KICAD_API_HANDLER_PCB_H

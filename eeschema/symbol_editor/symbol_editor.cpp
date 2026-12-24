@@ -1330,61 +1330,94 @@ void SYMBOL_EDIT_FRAME::UpdateAfterSymbolProperties( wxString* aOldName )
 }
 
 
-void SYMBOL_EDIT_FRAME::DeleteSymbolFromLibrary()
+std::vector<LIB_ID>
+SYMBOL_EDIT_FRAME::confirmSymbolsToDelete( const std::vector<LIB_ID>&                                 aSelection,
+                                           const std::function<int( const LIB_ID&, wxArrayString& )>& aConfirm )
 {
-    std::vector<LIB_ID> toDelete = GetSelectedLibIds();
+    std::vector<LIB_ID> toDelete;
 
-    if( toDelete.empty() )
-        toDelete.emplace_back( GetTargetLibId() );
-
-    // A derived symbol selected together with its base is already gone once the base is removed
+    // A derived symbol selected together with its base is removed along with the base
     std::set<LIB_ID> removedWithBase;
 
-    for( LIB_ID& libId : toDelete )
+    for( const LIB_ID& libId : aSelection )
     {
         if( removedWithBase.count( libId ) )
             continue;
 
         wxArrayString derived;
+        int           answer = aConfirm( libId, derived );
+
+        if( answer == wxID_CANCEL )
+            return {};
+
+        if( answer != wxID_YES )
+            continue;
+
+        toDelete.push_back( libId );
+
+        for( const wxString& derivedName : derived )
+            removedWithBase.emplace( libId.GetLibNickname().wx_str(), derivedName );
+    }
+
+    return toDelete;
+}
+
+
+void SYMBOL_EDIT_FRAME::DeleteSymbolFromLibrary()
+{
+    std::vector<LIB_ID> selection = GetSelectedLibIds();
+
+    if( selection.empty() )
+        selection.emplace_back( GetTargetLibId() );
+
+    auto confirm =
+            [&]( const LIB_ID& aLibId, wxArrayString& aDerived ) -> int
+            {
+                m_libMgr->GetDerivedSymbolNames( aLibId.GetLibItemName(), aLibId.GetLibNickname(), aDerived );
+
+                // Deleting a base deletes what derives from it, so none of them may be released
+                if( RefuseReleasedChange( aLibId.GetLibNickname(), aLibId.GetLibItemName() )
+                    || std::any_of( aDerived.begin(), aDerived.end(),
+                                    [&]( const wxString& aName )
+                                    {
+                                        return RefuseReleasedChange( aLibId.GetLibNickname(), aName );
+                                    } ) )
+                {
+                    return wxID_NO;
+                }
+
+                if( m_libMgr->IsSymbolModified( aLibId.GetLibItemName(), aLibId.GetLibNickname() )
+                    && !IsOK( this, wxString::Format( _( "The symbol '%s' has been modified.\n"
+                                                         "Do you want to remove it from the library?" ),
+                                                      aLibId.GetUniStringLibItemName() ) ) )
+                {
+                    return wxID_NO;
+                }
+
+                if( aDerived.empty() )
+                    return wxID_YES;
+
+                wxString msg = _( "Deleting a base symbol will delete all symbols derived from it.\n\n" );
+
+                msg += aLibId.GetLibItemName().wx_str() + _( " (base)\n" );
+
+                for( const wxString& name : aDerived )
+                    msg += name + wxT( "\n" );
+
+                KICAD_MESSAGE_DIALOG dlg( this, msg, _( "Warning" ), wxYES_NO | wxICON_WARNING | wxCENTER );
+                dlg.SetExtendedMessage( wxT( " " ) );
+                dlg.SetYesNoLabels( _( "Delete All Listed Symbols" ), _( "Cancel" ) );
+                dlg.SetEscapeId( wxID_NO );
+
+                // The No button is labeled Cancel, and Escape and the close button return wxID_CANCEL on GTK
+                return dlg.ShowModal() == wxID_YES ? wxID_YES : wxID_CANCEL;
+            };
+
+    for( const LIB_ID& libId : confirmSymbolsToDelete( selection, confirm ) )
+    {
+        // Symbols deleted ahead of their base are no longer among these
+        wxArrayString derived;
         m_libMgr->GetDerivedSymbolNames( libId.GetLibItemName(), libId.GetLibNickname(), derived );
-
-        // Deleting a base deletes what derives from it, so none of them may be released
-        if( RefuseReleasedChange( libId.GetLibNickname(), libId.GetLibItemName() )
-            || std::any_of( derived.begin(), derived.end(),
-                            [&]( const wxString& aName )
-                            {
-                                return RefuseReleasedChange( libId.GetLibNickname(), aName );
-                            } ) )
-        {
-            continue;
-        }
-
-        if( m_libMgr->IsSymbolModified( libId.GetLibItemName(), libId.GetLibNickname() )
-            && !IsOK( this, wxString::Format( _( "The symbol '%s' has been modified.\n"
-                                                 "Do you want to remove it from the library?" ),
-                                              libId.GetUniStringLibItemName() ) ) )
-        {
-            continue;
-        }
-
-        if( !derived.empty() )
-        {
-            wxString msg = _( "Deleting a base symbol will delete all symbols derived from it.\n\n" );
-
-            msg += libId.GetLibItemName().wx_str() + _( " (base)\n" );
-
-            for( const wxString& name : derived )
-                msg += name + wxT( "\n" );
-
-            KICAD_MESSAGE_DIALOG dlg( this, msg, _( "Warning" ), wxYES_NO | wxICON_WARNING | wxCENTER );
-            dlg.SetExtendedMessage( wxT( " " ) );
-            dlg.SetYesNoLabels( _( "Delete All Listed Symbols" ), _( "Cancel" ) );
-            dlg.SetEscapeId( wxID_NO );
-
-            // Escape and the close button return wxID_CANCEL on GTK
-            if( dlg.ShowModal() != wxID_YES )
-                continue;
-        }
 
         // Close only the tabs for the symbol being deleted and the symbols derived from it,
         // which are removed along with it. The other open tabs stay put.
@@ -1394,9 +1427,6 @@ void SYMBOL_EDIT_FRAME::DeleteSymbolFromLibrary()
             closeSymbolTab( LIB_ID( libId.GetLibNickname().wx_str(), derivedName ) );
 
         m_libMgr->RemoveSymbol( libId.GetLibItemName(), libId.GetLibNickname() );
-
-        for( const wxString& derivedName : derived )
-            removedWithBase.emplace( libId.GetLibNickname().wx_str(), derivedName );
     }
 
     m_treePane->GetLibTree()->RefreshLibTree();

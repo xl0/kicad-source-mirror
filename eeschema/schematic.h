@@ -25,6 +25,7 @@
 #include <erc/erc_exclusion.h>
 #include <erc/erc_settings.h>
 #include <properties/property_mgr.h>
+#include <rc_run_state.h>
 #include <schematic_holder.h>
 #include <sch_rtree.h>
 #include <sch_sheet_path.h>
@@ -350,6 +351,21 @@ public:
     bool IsInstancePathInProject( const KIID_PATH& aPath ) const;
 
     /**
+     * Test if instance data was stored by another project sharing the file.
+     *
+     * Data under a stale root UUID still belongs to this project if it carries its name.
+     */
+    bool IsForeignInstance( const KIID_PATH& aPath, const wxString& aProjectName ) const;
+
+    /**
+     * Test if any symbol has instance data of this project.
+     *
+     * If not, the file was opened outside of its project, such as a subsheet on its own, and the data of the
+     * other project is all there is.
+     */
+    bool HasOwnInstances() const;
+
+    /**
      * Replace the top level sheets, rebuilding the hierarchy and connectivity around them.
      *
      * Each sheet is parented to the root sheet rather than the root screen, so the schematic
@@ -576,6 +592,10 @@ public:
      */
     int FixupJunctionsAfterImport( SCH_SCREENS& aScreens,
                                    const std::function<void( SCH_LINE*, SCH_LINE* )>& aOnSplit = {} );
+
+    /// What the ERC markers are worth
+    RC_RUN_STATE GetErcState() const { return m_ercState; }
+    void         SetErcState( RC_RUN_STATE aState ) { m_ercState = aState; }
 
     /**
      * Scan existing markers and record data from any that are Excluded.
@@ -962,6 +982,8 @@ private:
     mutable std::set<KIID> m_unitSplitSymbols;
     mutable std::optional<uint64_t>                       m_packageSuffixesGeneration;
     mutable std::mutex                                    m_packageSuffixesMutex;
+
+    RC_RUN_STATE m_ercState = RC_RUN_STATE::NOT_RUN;
 
     /// Exclusions whose saved identity cannot currently be reconstructed as a marker.
     std::vector<ERC_EXCLUSION> m_unresolvedErcExclusions;

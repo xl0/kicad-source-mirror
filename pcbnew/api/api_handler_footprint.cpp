@@ -168,6 +168,9 @@ HANDLER_RESULT<Empty> API_HANDLER_FOOTPRINT::handleOpenLibraryItem(
         return tl::unexpected( e );
     }
 
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
     FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &frame()->Prj() );
 
     wxString libraryName = aCtx.Request.identifier().library_nickname();
@@ -226,8 +229,7 @@ HANDLER_RESULT<GetOpenDocumentsResponse> API_HANDLER_FOOTPRINT::handleGetOpenDoc
 
     if( !project().IsNullProject() )
     {
-        doc.mutable_project()->set_name( project().GetProjectName().ToStdString() );
-        doc.mutable_project()->set_path( project().GetProjectDirectory().ToStdString() );
+        kiapi::common::PackProject( *doc.mutable_project(), project() );
     }
 
     response.mutable_documents()->Add( std::move( doc ) );
@@ -242,6 +244,9 @@ HANDLER_RESULT<Empty> API_HANDLER_FOOTPRINT::handleSaveDocument(
 
     if( !footprint )
         return tl::unexpected( footprint.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
 
     if( !footprintContext()->SaveFootprint( *footprint ) )
     {
@@ -262,6 +267,9 @@ HANDLER_RESULT<Empty> API_HANDLER_FOOTPRINT::handleSaveCopyOfDocument(
 
     if( !footprint )
         return tl::unexpected( footprint.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
 
     if( !aCtx.Request.has_library_id() )
     {
@@ -318,6 +326,14 @@ HANDLER_RESULT<Empty> API_HANDLER_FOOTPRINT::handleRevertDocument(
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    if( aCtx.Request.only_if_unmodified() && frame()->IsContentModified() )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( "not reverted: the document has unsaved changes" );
+        return tl::unexpected( e );
+    }
+
     frame()->RevertFootprint( /* aSkipConfirmation = */ true );
 
     return Empty();
@@ -351,7 +367,7 @@ HANDLER_RESULT<GetItemsResponse> API_HANDLER_FOOTPRINT::handleGetItems( const HA
         return tl::unexpected( e );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     GetItemsResponse response;

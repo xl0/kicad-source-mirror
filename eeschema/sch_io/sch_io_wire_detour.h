@@ -61,8 +61,9 @@ public:
     /**
      * Detour a wire around foreign items lying on it and register the result as the wire's geometry.
      *
-     * Wire ends count as items.  A detour never lands on another net's item or wire, and is not made where a branch
-     * of the same net joins the replaced stretch.
+     * Wire ends count as items, and a wire drawn over this one is avoided along the whole shared stretch.  A detour
+     * never lands on another net's item or wire, and is not made where a branch of the same net joins the replaced
+     * stretch.
      */
     RESULT Route( const SEG& aWire, int aNet );
 

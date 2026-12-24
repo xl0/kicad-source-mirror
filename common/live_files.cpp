@@ -1544,7 +1544,10 @@ bool LIVE_FILES::SaveNow()
     if( documentSaved )
         writeOwedProject();
 
-    m_saveError = documentSaved ? ProjectSaveError( m_frame.Prj() ) : _( "The document could not be saved." );
+    m_saveError = documentSaved ? ProjectSaveError( m_frame.Prj() ) : m_document->SaveError();
+
+    if( !documentSaved && m_saveError.IsEmpty() )
+        m_saveError = _( "The document could not be saved." );
 
     if( !m_saveError.IsEmpty() )
     {

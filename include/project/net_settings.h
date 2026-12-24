@@ -181,6 +181,13 @@ public:
     /// @brief Current chain-derived patterns, grouped by the editor that produced them.
     const auto& GetChainPatternAssignments() const { return m_netClassChainPatternAssignments; }
 
+    /// @brief Sets the board nets that stand in for a schematic net, as board net -> schematic net
+    ///
+    /// The board gives every pad of a no-connect pin its own net, which the schematic knows nothing
+    /// of. Such a net also gets the netclasses assigned to the schematic net.
+    /// Calling this method will reset the effective netclass calculation caches.
+    void SetNoConnectNetSources( std::map<wxString, wxString>&& aSources );
+
     /// @brief Clears the net cache and cached bus classes derived from that net
     void ClearCacheForNet( const wxString& netName );
 
@@ -381,6 +388,11 @@ private:
     std::map<NET_CHAIN_SOURCE,
              std::vector<std::pair<std::unique_ptr<EDA_COMBINED_MATCHER>, wxString>>>
             m_netClassChainPatternAssignments;
+
+    /// @brief Board-only no-connect nets and the schematic net each one stands in for
+    ///
+    /// Not serialised — derived from the pads by BOARD::SynchronizeNetsAndNetClasses().
+    std::map<wxString, wxString> m_noConnectNetSources;
 
     /// @brief Map of netclass names to netclass definitions for
     // composite (multiple netclass assignment / missing defaults) netclasses

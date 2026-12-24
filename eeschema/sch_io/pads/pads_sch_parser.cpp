@@ -917,15 +917,23 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
         SYMBOL_DEF symbol;
         i = parseSymbolDef( aLines, i, symbol );
 
+        symbol.sheet_number = m_currentSheet;
+
         if( !symbol.name.empty() )
             m_symbolDefs.push_back( std::move( symbol ) );
 
         i++;
     }
 
-    // Resolve pin lengths from pin-decal geometry. The SHORT/LONG name heuristic covers only
-    // standard decals; custom names need their length measured from the graphics.
-    std::map<std::string, double> pinDecalLengths;
+    // Resolve pin lengths and directions from pin-decal geometry. The SHORT/LONG/VRT name heuristic
+    // covers only standard decals; custom ones need to be measured from the graphics.
+    struct PIN_DECAL_LINE
+    {
+        double length;
+        POINT  direction;
+    };
+
+    std::map<std::string, PIN_DECAL_LINE> pinDecalLines;
 
     for( const auto& sym : m_symbolDefs )
     {
@@ -944,14 +952,14 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
             const auto& last = graphic.points.back().coord;
             double dx = last.x - first.x;
             double dy = last.y - first.y;
-            pinDecalLengths[sym.name] = std::sqrt( dx * dx + dy * dy );
+            pinDecalLines[sym.name] = { std::sqrt( dx * dx + dy * dy ), { first.x + last.x, first.y + last.y } };
             break;
         }
     }
 
     for( auto& sym : m_symbolDefs )
     {
-        if( sym.is_pin_decal )
+        if( sym.is_pin_decal || sym.sheet_number != m_currentSheet )
             continue;
 
         for( auto& pin : sym.pins )
@@ -959,10 +967,15 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
             if( pin.pin_decal_name.empty() )
                 continue;
 
-            auto it = pinDecalLengths.find( pin.pin_decal_name );
+            auto it = pinDecalLines.find( pin.pin_decal_name );
 
-            if( it != pinDecalLengths.end() )
-                pin.length = it->second;
+            if( it == pinDecalLines.end() )
+                continue;
+
+            pin.length = it->second.length;
+
+            if( it->second.direction.x != 0.0 || it->second.direction.y != 0.0 )
+                pin.direction = it->second.direction;
         }
     }
 
@@ -1275,6 +1288,10 @@ size_t PADS_SCH_PARSER::parseSymbolDef( const std::vector<std::string>& aLines, 
                 pin.length = 100.0;
             else if( pin.pin_decal_name.find( "LONG" ) != std::string::npos )
                 pin.length = 300.0;
+
+            // Vertical pin decals (PINVRTS) are drawn downwards
+            if( pin.pin_decal_name.find( "VRT" ) != std::string::npos )
+                pin.direction = { 0.0, -1.0 };
         }
 
         idx++;
@@ -2638,6 +2655,25 @@ const SYMBOL_DEF* PADS_SCH_PARSER::GetSymbolDef( const std::string& aName ) cons
     }
 
     return nullptr;
+}
+
+
+std::vector<SYMBOL_DEF> PADS_SCH_PARSER::GetSymbolDefsForSheet( int aSheetNumber ) const
+{
+    std::vector<SYMBOL_DEF>       result;
+    std::map<std::string, size_t> indexByName;
+
+    for( const SYMBOL_DEF& sym : m_symbolDefs )
+    {
+        auto [it, inserted] = indexByName.emplace( sym.name, result.size() );
+
+        if( inserted )
+            result.push_back( sym );
+        else if( sym.sheet_number == aSheetNumber && result[it->second].sheet_number != aSheetNumber )
+            result[it->second] = sym;
+    }
+
+    return result;
 }
 
 

@@ -532,6 +532,49 @@ const wxString PROJECT::AbsolutePath( const wxString& aFileName ) const
 }
 
 
+wxString PROJECT::GetSchematicFullName() const
+{
+    if( m_projectFile )
+    {
+        for( const TOP_LEVEL_SHEET_INFO& info : m_projectFile->GetTopLevelSheets() )
+        {
+            wxFileName listed( info.filename );
+            listed.MakeAbsolute( GetProjectPath() );
+
+            if( listed.IsFileReadable() )
+                return listed.GetFullPath();
+        }
+    }
+
+    wxFileName schematic( GetProjectPath(), GetProjectName(), FILEEXT::KiCadSchematicFileExtension );
+    wxFileName legacy( GetProjectPath(), GetProjectName(), FILEEXT::LegacySchematicFileExtension );
+
+    if( !schematic.FileExists() && legacy.FileExists() )
+        return legacy.GetFullPath();
+
+    return schematic.GetFullPath();
+}
+
+
+bool PROJECT::IsTopLevelSheetFile( const wxString& aFullName ) const
+{
+    if( !m_projectFile )
+        return false;
+
+    for( const TOP_LEVEL_SHEET_INFO& info : m_projectFile->GetTopLevelSheets() )
+    {
+        wxFileName listed( info.filename );
+        listed.MakeAbsolute( GetProjectPath() );
+
+        // Not SameAs(), which follows links: another project may link to a sheet of this one
+        if( listed.GetFullPath().IsSameAs( aFullName, wxFileName::IsCaseSensitive() ) )
+            return true;
+    }
+
+    return false;
+}
+
+
 FOOTPRINT_LIBRARY_ADAPTER* PROJECT::FootprintLibAdapter( KIWAY& aKiway )
 {
     KIFACE* kiface = aKiway.KiFACE( KIWAY::FACE_PCB );

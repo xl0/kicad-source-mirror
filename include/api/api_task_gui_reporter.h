@@ -20,10 +20,12 @@
 #ifndef KICAD_API_TASK_GUI_REPORTER_H
 #define KICAD_API_TASK_GUI_REPORTER_H
 
+#include <api/api_server.h>
+#include <pgm_base.h>
 #include <widgets/wx_progress_reporters.h>
 
 /**
- * A WX_PROGRESS_REPORTER for GUI-session async API tasks.  Drains API events during UI updates,
+ * A WX_PROGRESS_REPORTER for GUI-session async API tasks.  Serves queued API requests during UI updates,
  * which lets the API server answer status and result queries from API clients while a task runs.
  */
 class API_TASK_GUI_PROGRESS_REPORTER : public WX_PROGRESS_REPORTER
@@ -35,7 +37,17 @@ public:
     {}
 
 protected:
-    long drainCategories() const override { return wxEVT_CATEGORY_TIMER | wxEVT_CATEGORY_THREAD; }
+    bool updateUI() override
+    {
+        const bool result = WX_PROGRESS_REPORTER::updateUI();
+
+        // Directly: a yield filtered by category never runs wx's pending events, where requests wait.
+        // While a task runs the server answers only what is allowed during one.
+        if( KICAD_API_SERVER* server = Pgm().ApiServerOrNull() )
+            server->ServeQueuedRequests();
+
+        return result;
+    }
 };
 
 #endif //KICAD_API_TASK_GUI_REPORTER_H

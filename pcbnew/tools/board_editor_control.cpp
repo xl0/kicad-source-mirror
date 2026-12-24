@@ -968,6 +968,10 @@ int BOARD_EDITOR_CONTROL::ShowEeschema( const TOOL_EVENT& aEvent )
     wxFileName      schematic( project.GetProjectPath(), project.GetProjectName(),
                                FILEEXT::KiCadSchematicFileExtension );
 
+    // A separate process finds the project by the name of the schematic file
+    if( !Kiface().IsSingle() )
+        schematic = project.GetSchematicFullName();
+
     if( !schematic.FileExists() )
     {
         wxFileName legacySchematic( project.GetProjectPath(), project.GetProjectName(),

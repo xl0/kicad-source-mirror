@@ -22,12 +22,13 @@
 #define KICAD_API_HANDLER_SCH_LIBRARIES_H
 
 #include <api/api_handler_libraries.h>
+#include <api/common/commands/library_commands.pb.h>
 
 
 class API_HANDLER_SCH_LIBRARIES : public API_HANDLER_LIBRARIES
 {
 public:
-    API_HANDLER_SCH_LIBRARIES() : API_HANDLER_LIBRARIES( LIBRARY_TABLE_TYPE::SYMBOL ) {}
+    API_HANDLER_SCH_LIBRARIES();
 
 protected:
     LIBRARY_MANAGER_ADAPTER* adapterForProject( PROJECT& aProject ) const override;
@@ -36,6 +37,13 @@ protected:
 
     std::vector<wxString> getItemNames( LIBRARY_MANAGER_ADAPTER& aAdapter,
                                         const wxString& aNickname ) const override;
+
+private:
+    HANDLER_RESULT<kiapi::common::types::LibraryCommandStatus>
+    handleSaveLibraryItem( const HANDLER_CONTEXT<kiapi::common::commands::SaveLibraryItem>& aCtx );
+
+    HANDLER_RESULT<kiapi::common::types::LibraryCommandStatus>
+    handleDeleteLibraryItem( const HANDLER_CONTEXT<kiapi::common::commands::DeleteLibraryItem>& aCtx );
 };
 
 #endif //KICAD_API_HANDLER_SCH_LIBRARIES_H

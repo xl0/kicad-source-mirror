@@ -19,12 +19,21 @@
  */
 
 #include <api/api_handler_editor.h>
+#include <wx/app.h>
+#include <wx/evtloop.h>
 
+#include <api/api_change_scope.h>
 #include <api/api_enums.h>
+#include <api/api_server.h>
 #include <api/api_utils.h>
-#include <eda_base_frame.h>
+#include <api/board/board_types.pb.h>
+#include <api/schematic/schematic_types.pb.h>
+#include <base_screen.h>
+#include <eda_draw_frame.h>
+#include <eda_group.h>
 #include <eda_item.h>
 #include <live_files.h>
+#include <fmt/ranges.h>
 #include <title_block.h>
 #include <tracked_files.h>
 #include <wx/wx.h>
@@ -38,6 +47,11 @@ API_HANDLER_EDITOR::API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame ) :
 {
     registerHandler<BeginCommit, BeginCommitResponse>( &API_HANDLER_EDITOR::handleBeginCommit );
     registerHandler<EndCommit, EndCommitResponse>( &API_HANDLER_EDITOR::handleEndCommit );
+    registerHandler<UndoCommit, UndoCommitResponse>( &API_HANDLER_EDITOR::handleUndoCommit );
+    registerHandler<RedoCommit, RedoCommitResponse>( &API_HANDLER_EDITOR::handleRedoCommit );
+    registerHandler<GetUnsavedChanges, UnsavedChangesResponse>( &API_HANDLER_EDITOR::handleGetUnsavedChanges );
+    registerHandler<SetHighlightedNets, SetHighlightedNetsResponse>( &API_HANDLER_EDITOR::handleSetHighlightedNets );
+    registerHandler<GetEditorView, EditorViewResponse>( &API_HANDLER_EDITOR::handleGetEditorView );
     registerHandler<CreateItems, CreateItemsResponse>( &API_HANDLER_EDITOR::handleCreateItems );
     registerHandler<UpdateItems, UpdateItemsResponse>( &API_HANDLER_EDITOR::handleUpdateItems );
     registerHandler<DeleteItems, DeleteItemsResponse>( &API_HANDLER_EDITOR::handleDeleteItems );
@@ -78,11 +92,18 @@ HANDLER_RESULT<BeginCommitResponse> API_HANDLER_EDITOR::handleBeginCommit(
 
     BeginCommitResponse response;
 
+    if( m_frame )
+        m_frame->NoteChangesSoFar();
+
     KIID id;
     m_commits[aCtx.ClientName] = std::make_pair( id, createCommit() );
+    m_commitTimesUnmodified[aCtx.ClientName] = timesUnmodified();
     response.mutable_id()->set_value( id.AsStdString() );
 
     m_activeClients.insert( aCtx.ClientName );
+    m_endedCommits.erase( { aCtx.ClientName, connection() } );
+    m_commitUsed[aCtx.ClientName] = std::chrono::steady_clock::now();
+    m_commitConnections[aCtx.ClientName] = connection();
 
     return response;
 }
@@ -103,6 +124,16 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    if( std::optional<std::string> reason = refusal( aCtx.ClientName ) )
+    {
+        m_endedCommits.erase( { aCtx.ClientName, connection() } );
+
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( *reason );
+        return tl::unexpected( e );
+    }
+
     if( !m_commits.count( aCtx.ClientName ) )
     {
         ApiResponseStatus e;
@@ -116,7 +147,6 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
 
     const std::pair<KIID, std::unique_ptr<COMMIT>>& pair = m_commits.at( aCtx.ClientName );
     const KIID& id = pair.first;
-    const std::unique_ptr<COMMIT>& commit = pair.second;
 
     EndCommitResponse response;
 
@@ -125,9 +155,8 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
     {
     case kiapi::common::commands::CMA_DROP:
     {
-        commit->Revert();
-        m_commits.erase( aCtx.ClientName );
         m_activeClients.erase( aCtx.ClientName );
+        dropCommit( aCtx.ClientName );
         break;
     }
 
@@ -142,7 +171,20 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
             return tl::unexpected( e );
         }
 
-        pushCurrentCommit( aCtx.ClientName, wxString( aCtx.Request.message().c_str(), wxConvUTF8 ) );
+        const wxString message( aCtx.Request.message().c_str(), wxConvUTF8 );
+
+        if( !aCtx.Request.refill_zones() )
+        {
+            pushCurrentCommit( aCtx.ClientName, message );
+        }
+        else if( !pushAndRefillZones( aCtx.ClientName, message ) )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( "refill_zones is for boards only; the commit is still open" );
+            return tl::unexpected( e );
+        }
+
         break;
     }
 
@@ -164,6 +206,40 @@ bool API_HANDLER_EDITOR::HasOpenCommit() const
 }
 
 
+bool API_HANDLER_EDITOR::onConnectionClosed( std::uint32_t aConnection )
+{
+    for( auto it = m_commitConnections.begin(); it != m_commitConnections.end(); )
+    {
+        const std::string client = it->first;
+
+        if( it->second != aConnection )
+        {
+            ++it;
+            continue;
+        }
+
+        if( m_activeClients.contains( client ) )
+        {
+            if( checkForBusy() )
+                return false;
+
+            m_activeClients.erase( client );
+            onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
+        }
+
+        it = m_commitConnections.erase( it );
+    }
+
+    std::erase_if( m_endedCommits,
+                   [&]( const auto& aEnded )
+                   {
+                       return aEnded.first.second == aConnection;
+                   } );
+
+    return true;
+}
+
+
 void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
 {
     auto it = m_commits.find( aClientName );
@@ -171,15 +247,199 @@ void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
     if( it == m_commits.end() || m_activeClients.count( aClientName ) )
         return;
 
-    it->second.second->Revert();
-    m_commits.erase( it );
+    // Handle() doesn't catch what is thrown here: it would end KiCad
+    try
+    {
+        dropCommit( aClientName );
+    }
+    catch( const std::exception& )
+    {
+        m_commits.erase( aClientName );
+    }
+}
+
+
+void API_HANDLER_EDITOR::dropCommit( const std::string& aClientName )
+{
+    COMMIT*    commit = m_commits.at( aClientName ).second.get();
+    const bool edited = !commit->Empty();
+
+    commit->Revert();
+    m_commits.erase( aClientName );
+    onCommitReverted();
+    noteSavedEdit( aClientName, edited );
+}
+
+
+void API_HANDLER_EDITOR::noteSavedEdit( const std::string& aClientName, bool aEdited )
+{
+    // A commit for a single request has no entry; nobody can have saved in between
+    auto begun = m_commitTimesUnmodified.find( aClientName );
+
+    if( begun == m_commitTimesUnmodified.end() )
+        return;
+
+    const bool saved = begun->second != timesUnmodified();
+    m_commitTimesUnmodified.erase( begun );
+
+    if( aEdited && saved )
+    {
+        API_CHANGE_SCOPE changeScope;
+        onEditSavedEarly();
+    }
+}
+
+
+unsigned API_HANDLER_EDITOR::timesUnmodified()
+{
+    const EDA_DRAW_FRAME* frame = dynamic_cast<const EDA_DRAW_FRAME*>( m_frame );
+
+    return frame && frame->GetScreen() ? frame->GetScreen()->GetTimesUnmodified() : 0;
+}
+
+
+void API_HANDLER_EDITOR::onEditSavedEarly()
+{
+    if( m_frame )
+        m_frame->OnModify();
+    else
+        onModified();
+}
+
+
+bool API_HANDLER_EDITOR::ReadyForUndo()
+{
+    const auto quietSince = std::chrono::steady_clock::now() - std::chrono::seconds( 10 );
+
+    for( const std::string& client : m_activeClients )
+    {
+        if( !m_commits.at( client ).second->Empty() && m_commitUsed[client] > quietSince )
+            return false;
+    }
+
+    for( const std::string& client : std::set<std::string>( m_activeClients ) )
+    {
+        if( m_commits.at( client ).second->Empty() )
+            continue;
+
+        m_activeClients.erase( client );
+        onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
+        noteEnded( client, "the commit was dropped, as it was not used for a while and the person wanted to undo or redo "
+                           "something: nothing of it is in the document" );
+    }
+
+    return true;
+}
+
+
+bool API_HANDLER_EDITOR::ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped )
+{
+    // Client and item.  Drops may free items, so ask for all of them first.
+    std::vector<std::pair<std::string, std::string>> touched;
+
+    for( const std::string& client : m_activeClients )
+    {
+        for( const EDA_ITEM* item : aItems )
+        {
+            if( commitTouches( *m_commits.at( client ).second, item ) )
+            {
+                touched.emplace_back( client, describe( item ) );
+                break;
+            }
+        }
+    }
+
+    for( const auto& [client, item] : touched )
+    {
+        m_activeClients.erase( client );
+        onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
+        noteEnded( client, fmt::format( "the commit was dropped, as the person has begun to edit {}: nothing of it is in "
+                                        "the document", item ) );
+
+        if( aDropped )
+            *aDropped = true;
+    }
+
+    if( !touched.empty() && m_frame )
+    {
+        m_frame->ShowInfoBarMsg( wxString::Format( _( "Unfinished changes of another program were taken back, as you "
+                                                      "began to edit %s." ),
+                                                   wxString::FromUTF8( touched.front().second ) ),
+                                 true );
+    }
+
+    return true;
+}
+
+
+bool API_HANDLER_EDITOR::commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const
+{
+    return std::ranges::any_of( aCommit.StagedItems(),
+                                [&]( const std::pair<EDA_ITEM*, int>& aStaged )
+                                {
+                                    return aStaged.first == aItem;
+                                } );
+}
+
+
+std::string API_HANDLER_EDITOR::describe( const EDA_ITEM* aItem ) const
+{
+    UNITS_PROVIDER units( getIuScale(), EDA_UNITS::MM );
+
+    return aItem->GetItemDescription( &units, false ).utf8_string();
+}
+
+
+void API_HANDLER_EDITOR::ForgetCommits()
+{
+    for( const std::string& client : m_activeClients )
+        noteEnded( client, "the commit has ended with the document it was about" );
+
+    m_commits.clear();
+    m_activeClients.clear();
+    m_commitTimesUnmodified.clear();
+}
+
+
+std::uint32_t API_HANDLER_EDITOR::connection() const
+{
+    return apiServer() ? apiServer()->CurrentConnection() : 0;
+}
+
+
+void API_HANDLER_EDITOR::noteEnded( const std::string& aClientName, const std::string& aReason )
+{
+    m_endedCommits[{ aClientName, m_commitConnections[aClientName] }] = aReason;
+}
+
+
+std::optional<std::string> API_HANDLER_EDITOR::refusal( const std::string& aClientName ) const
+{
+    if( auto ended = m_endedCommits.find( { aClientName, connection() } ); ended != m_endedCommits.end() )
+        return ended->second;
+
+    if( m_activeClients.contains( aClientName ) && m_commitConnections.at( aClientName ) != connection() )
+    {
+        return fmt::format( "the open commit of the client {} was begun over another connection, and only that one can edit "
+                            "in it or end it: nothing was changed", aClientName );
+    }
+
+    return std::nullopt;
 }
 
 
 COMMIT* API_HANDLER_EDITOR::getCurrentCommit( const std::string& aClientName )
 {
+    if( std::optional<std::string> reason = refusal( aClientName ) )
+        throw std::runtime_error( *reason );
+
+    m_commitUsed[aClientName] = std::chrono::steady_clock::now();
+
     if( !m_commits.count( aClientName ) )
     {
+        if( m_frame )
+            m_frame->NoteChangesSoFar();
+
         KIID id;
         m_commits[aClientName] = std::make_pair( id, createCommit() );
     }
@@ -189,16 +449,24 @@ COMMIT* API_HANDLER_EDITOR::getCurrentCommit( const std::string& aClientName )
 
 
 void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
-                                            const wxString& aMessage )
+                                            const wxString& aMessage, int aCommitFlags )
 {
     auto it = m_commits.find( aClientName );
 
     if( it == m_commits.end() )
         return;
 
-    it->second.second->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage );
+    // Out of the map before the push: one that throws halfway has given its copies away, and must
+    // be neither reverted (onRequestFailed) nor pushed again
+    API_CHANGE_SCOPE        changeScope( it->second.first );
+    std::unique_ptr<COMMIT> commit = std::move( it->second.second );
     m_commits.erase( it );
     m_activeClients.erase( aClientName );
+
+    // Before the push, or it would pass for a part of the new command: undoing that does not change the file
+    noteSavedEdit( aClientName, !commit->Empty() );
+
+    commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, aCommitFlags | commitFlags() );
 }
 
 
@@ -240,20 +508,131 @@ HANDLER_RESULT<std::optional<KIID>> API_HANDLER_EDITOR::validateItemHeaderDocume
 }
 
 
-std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkForBusy()
+std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkForBusy( bool aReadOnly )
 {
     if( !m_frame )
         return std::nullopt;
 
-    if( !m_frame->CanAcceptApiCommands() )
+    // A modal dialog runs an event loop of its own, and on GTK a plain wxDialog does not disable the
+    // frame: an edit would land under it. A quasi-modal dialog disables the frame.
+    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+    const bool       dialog = ( loop && wxTheApp && loop != wxTheApp->GetMainLoop() ) || !m_frame->IsEnabled();
+
+    if( !dialog && m_frame->CanAcceptApiCommands() )
+        return std::nullopt;
+
+    // While a dialog waits in its loop the document is consistent: a read may go through, not while
+    // an operation yields from inside its work. An enabled frame that refuses is in the middle of an
+    // operation (a drag, a route): no reads then either.  Nor is there a whole document during a load.
+    const bool loading = m_frame->GetLiveFiles() && m_frame->GetLiveFiles()->IsLoading();
+
+    if( aReadOnly && dialog && !loading && loop && !loop->IsYielding() )
+        return std::nullopt;
+
+    ApiResponseStatus e;
+    e.set_status( ApiStatusCode::AS_BUSY );
+    e.set_error_message( "KiCad is busy and cannot respond to API requests right now" );
+    return e;
+}
+
+
+/// @return the positions of aItems, groups after everything else and after the groups they contain
+static std::vector<int> stagingOrder( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aItems )
+{
+    std::vector<int>                                                    order;
+    std::map<int, google::protobuf::RepeatedPtrField<types::KIID>>      members;     // of the group at a position
+    std::multimap<std::string, int>                                     positions;   // of a group's id
+
+    for( int ii = 0; ii < aItems.size(); ++ii )
     {
-        ApiResponseStatus e;
-        e.set_status( ApiStatusCode::AS_BUSY );
-        e.set_error_message( "KiCad is busy and cannot respond to API requests right now" );
-        return e;
+        kiapi::board::types::Group     boardGroup;
+        kiapi::schematic::types::Group schematicGroup;
+
+        if( aItems[ii].UnpackTo( &boardGroup ) )
+        {
+            members[ii] = boardGroup.items();
+            positions.emplace( boardGroup.id().value(), ii );
+        }
+        else if( aItems[ii].UnpackTo( &schematicGroup ) )
+        {
+            members[ii] = schematicGroup.items();
+            positions.emplace( schematicGroup.id().value(), ii );
+        }
+        else
+        {
+            order.push_back( ii );
+        }
     }
 
-    return std::nullopt;
+    std::set<int> placed;
+
+    std::function<void( int )> place =
+            [&]( int aPosition )
+            {
+                if( !placed.insert( aPosition ).second )
+                    return;
+
+                for( const types::KIID& member : members[aPosition] )
+                {
+                    auto [begin, end] = positions.equal_range( member.value() );
+
+                    for( auto it = begin; it != end; ++it )
+                        place( it->second );
+                }
+
+                order.push_back( aPosition );
+            };
+
+    for( const auto& [id, position] : positions )
+        place( position );
+
+    return order;
+}
+
+
+HANDLER_RESULT<ItemRequestStatus> API_HANDLER_EDITOR::createUpdateItems( bool aCreate,
+        const std::string& aClientName,
+        const types::ItemHeader& aHeader,
+        const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aItems,
+        std::vector<std::pair<ItemStatus, google::protobuf::Any>>& aResults,
+        const API_CAPABILITY_SET& aActiveCapabilities )
+{
+    const std::vector<int>                                   order = stagingOrder( aItems );
+    google::protobuf::RepeatedPtrField<google::protobuf::Any> items;
+    size_t                                                   handled = 0;
+
+    for( int position : order )
+        items.Add()->CopyFrom( aItems[position] );
+
+    aResults.resize( order.size() );
+
+    return handleCreateUpdateItemsInternal( aCreate, aClientName, aHeader, items,
+            [&]( const ItemStatus& aStatus, const google::protobuf::Any& aItem )
+            {
+                aResults[order[handled++]] = { aStatus, aItem };
+            },
+            aActiveCapabilities );
+}
+
+
+bool API_HANDLER_EDITOR::checkGroupMembers( EDA_GROUP* aGroup, const std::vector<EDA_ITEM*>& aMembers,
+                                            const std::vector<std::string>& aLeftOut, ItemStatus& aStatus )
+{
+    for( EDA_GROUP* group = aGroup; group; group = group->AsEdaItem()->GetParentGroup() )
+    {
+        if( std::ranges::find( aMembers, group->AsEdaItem() ) != aMembers.end() )
+        {
+            aStatus.set_code( ItemStatusCode::ISC_INVALID_DATA );
+            aStatus.set_error_message( fmt::format( "group {} would contain itself",
+                                                    aGroup->AsEdaItem()->m_Uuid.AsStdString() ) );
+            return false;
+        }
+    }
+
+    if( !aLeftOut.empty() )
+        aStatus.set_error_message( fmt::format( "left out, not in the document: {}", fmt::join( aLeftOut, ", " ) ) );
+
+    return true;
 }
 
 
@@ -272,20 +651,20 @@ HANDLER_RESULT<CreateItemsResponse> API_HANDLER_EDITOR::handleCreateItems(
     if( aCtx.Request.container().value().length() )
         *header.mutable_container() = aCtx.Request.container();
 
-    HANDLER_RESULT<ItemRequestStatus> result = handleCreateUpdateItemsInternal( true,
-            aCtx.ClientName,
-            header, aCtx.Request.items(),
-            [&]( const ItemStatus& aStatus, const google::protobuf::Any& aItem )
-            {
-                ItemCreationResult itemResult;
-                itemResult.mutable_status()->CopyFrom( aStatus );
-                itemResult.mutable_item()->CopyFrom( aItem );
-                response.mutable_created_items()->Add( std::move( itemResult ) );
-            },
-            aCtx.ActiveCapabilities );
+    std::vector<std::pair<ItemStatus, google::protobuf::Any>> itemResults;
+
+    HANDLER_RESULT<ItemRequestStatus> result = createUpdateItems( true, aCtx.ClientName, header, aCtx.Request.items(),
+                                                                  itemResults, aCtx.ActiveCapabilities );
 
     if( !result.has_value() )
         return tl::unexpected( result.error() );
+
+    for( const auto& [status, item] : itemResults )
+    {
+        ItemCreationResult* itemResult = response.add_created_items();
+        itemResult->mutable_status()->CopyFrom( status );
+        itemResult->mutable_item()->CopyFrom( item );
+    }
 
     response.set_status( *result );
     return response;
@@ -300,20 +679,21 @@ HANDLER_RESULT<UpdateItemsResponse> API_HANDLER_EDITOR::handleUpdateItems(
 
     UpdateItemsResponse response;
 
-    HANDLER_RESULT<ItemRequestStatus> result = handleCreateUpdateItemsInternal( false,
-            aCtx.ClientName,
-            aCtx.Request.header(), aCtx.Request.items(),
-            [&]( const ItemStatus& aStatus, const google::protobuf::Any& aItem )
-            {
-                ItemUpdateResult itemResult;
-                itemResult.mutable_status()->CopyFrom( aStatus );
-                itemResult.mutable_item()->CopyFrom( aItem );
-                response.mutable_updated_items()->Add( std::move( itemResult ) );
-            },
-            aCtx.ActiveCapabilities );
+    std::vector<std::pair<ItemStatus, google::protobuf::Any>> itemResults;
+
+    HANDLER_RESULT<ItemRequestStatus> result = createUpdateItems( false, aCtx.ClientName, aCtx.Request.header(),
+                                                                  aCtx.Request.items(), itemResults,
+                                                                  aCtx.ActiveCapabilities );
 
     if( !result.has_value() )
         return tl::unexpected( result.error() );
+
+    for( const auto& [status, item] : itemResults )
+    {
+        ItemUpdateResult* itemResult = response.add_updated_items();
+        itemResult->mutable_status()->CopyFrom( status );
+        itemResult->mutable_item()->CopyFrom( item );
+    }
 
     response.set_status( *result );
     return response;
@@ -472,12 +852,13 @@ std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkRequest( const std::st
 {
     // One missing here is not lost: the document's files are not written in any case
     static const std::set<std::string> changes = {
-        "AddEmbeddedFiles", "AddVariant", "BeginCommit", "CopyVariant", "CreateItems", "DeleteItems", "DeleteVariant",
-        "FlipItems", "ImportNetlist", "ImportSpecctraSession", "InteractiveMoveItems", "ParseAndCreateItemsFromString",
-        "PlaceFootprintFromLibrary", "PlaceSymbolFromLibrary", "RefillZones", "RenameVariant", "SetBoardDesignRules",
-        "SetBoardEnabledLayers", "SetBoardOrigin", "SetBoardPlotSettings", "SetCustomDesignRules", "SetEmbeddedFiles",
-        "SetPageSettings", "SetTitleBlockInfo", "SetVariantDescription", "StartRefillZonesTask",
-        "UpdateBoardFromSchematic", "UpdateItems", "UpdateSchematicFromBoard"
+        "AddEmbeddedFiles", "AddVariant", "AutoplaceFields", "BeginCommit", "ConnectPins", "CopyVariant", "CreateItems",
+        "DeleteItems", "DeleteVariant", "FlipItems", "ImportNetlist", "ImportSpecctraSession", "InteractiveMoveItems",
+        "MoveItems", "ParseAndCreateItemsFromString", "PlaceFootprintFromLibrary", "PlaceSymbolFromLibrary",
+        "RefillZones", "RenameVariant", "SetBoardDesignRules", "SetBoardEnabledLayers", "SetBoardOrigin",
+        "SetBoardPlotSettings", "SetCustomDesignRules", "SetEmbeddedFiles", "SetPageSettings", "SetTitleBlockInfo",
+        "SetVariantDescription", "StartRefillZonesTask", "UpdateBoardFromSchematic", "UpdateBoardStackup",
+        "UpdateItems", "UpdateSchematicFromBoard"
     };
 
     if( !changes.contains( aTypeName ) || !isReadOnly() )
@@ -573,6 +954,14 @@ DocumentModifiedState API_HANDLER_EDITOR::documentState( const std::vector<wxStr
 }
 
 
+bool API_HANDLER_EDITOR::hasUnsavedChanges( bool aModified ) const
+{
+    const DocumentModifiedState state = documentState( documentFiles(), aModified );
+
+    return state == DocumentModifiedState::DMS_MODIFIED || state == DocumentModifiedState::DMS_CONFLICT;
+}
+
+
 HANDLER_RESULT<GetDocumentModifiedStateResponse>
 API_HANDLER_EDITOR::handleGetDocumentModifiedState( const HANDLER_CONTEXT<GetDocumentModifiedState>& aCtx )
 {
@@ -651,6 +1040,9 @@ API_HANDLER_EDITOR::handleSetTitleBlockInfo( const HANDLER_CONTEXT<SetTitleBlock
 
     if( !documentValidation )
         return tl::unexpected( documentValidation.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
 
     if( !aCtx.Request.has_title_block() )
     {
@@ -735,6 +1127,9 @@ HANDLER_RESULT<types::PageSettings> API_HANDLER_EDITOR::handleSetPageSettings(
 
     if( !documentValidation )
         return tl::unexpected( documentValidation.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
 
     if( !aCtx.Request.has_page_settings() )
     {

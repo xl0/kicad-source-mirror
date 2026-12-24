@@ -52,6 +52,7 @@
 #include <router/pns_solid.h>
 #include <router/pns_topology.h>
 #include <router/pns_via.h>
+#include <router/pns_walkaround.h>
 
 static bool isCopper( const PNS::ITEM* aItem )
 {
@@ -2302,4 +2303,79 @@ BOOST_AUTO_TEST_CASE( PNSNodeFreesHolesOfItsViasAndSolids )
     }
 
     BOOST_CHECK_EQUAL( holesAlive, 0 );
+}
+
+
+/**
+ * Obstacles at the same distance have to be picked by their geometry. By heap address, the same
+ * route would take another side of an obstacle after a restart.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26308
+ */
+BOOST_FIXTURE_TEST_CASE( PNSNearestObstacleTieIgnoresAddresses, PNS_TEST_FIXTURE )
+{
+    PNS::NET_HANDLE net = reinterpret_cast<PNS::NET_HANDLE>( 1 );
+    PNS::NET_HANDLE obstacleNet = reinterpret_cast<PNS::NET_HANDLE>( 2 );
+
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    m_router->LoadSettings( &settings );
+
+    // Two parallel tracks with a gap too narrow for the head between them
+    const SEG upper( VECTOR2I( 3000000, -350000 ), VECTOR2I( 6000000, -350000 ) );
+    const SEG lower( VECTOR2I( 3000000, 350000 ), VECTOR2I( 6000000, 350000 ) );
+
+    auto makeHead = [&]( int aStartX, int aEndX )
+    {
+        PNS::LINE head;
+        head.SetWidth( 200000 );
+        head.SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+        head.SetNet( net );
+        head.Line().Append( VECTOR2I( aStartX, 0 ) );
+        head.Line().Append( VECTOR2I( aEndX, 0 ) );
+        return head;
+    };
+
+    const PNS::LINE crossing = makeHead( 0, 11000000 );
+    const PNS::LINE inside = makeHead( 4000000, 5000000 ); // does not intersect the hulls
+
+    std::vector<SEG>              nearestToCrossing;
+    std::vector<SEG>              nearestToInside;
+    std::vector<SHAPE_LINE_CHAIN> walked;
+
+    // Whatever the addresses of the two tracks are, the second pass has them the other way round
+    for( bool swap : { false, true } )
+    {
+        std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+        PNS::SEGMENT* tracks[2] = { makeTestTrack( upper.A, upper.B, obstacleNet ),
+                                    makeTestTrack( upper.A, upper.B, obstacleNet ) };
+
+        std::sort( std::begin( tracks ), std::end( tracks ), std::less<PNS::SEGMENT*>() );
+        tracks[swap ? 0 : 1]->SetEnds( lower.A, lower.B );
+
+        for( PNS::SEGMENT* track : tracks )
+        {
+            track->SetWidth( 200000 );
+            world->AddRaw( track );
+        }
+
+        PNS::NODE::OPT_OBSTACLE obstacle = world->NearestObstacle( &crossing );
+        BOOST_REQUIRE( obstacle );
+        nearestToCrossing.push_back( static_cast<PNS::SEGMENT*>( obstacle->m_item )->Seg() );
+
+        obstacle = world->NearestObstacle( &inside );
+        BOOST_REQUIRE( obstacle );
+        nearestToInside.push_back( static_cast<PNS::SEGMENT*>( obstacle->m_item )->Seg() );
+
+        PNS::WALKAROUND walkaround( world.get(), m_router );
+        walkaround.SetAllowedPolicies( { PNS::WALKAROUND::WP_SHORTEST } );
+
+        const PNS::WALKAROUND::RESULT result = walkaround.Route( crossing );
+        BOOST_REQUIRE_EQUAL( result.status[PNS::WALKAROUND::WP_SHORTEST], PNS::WALKAROUND::ST_DONE );
+        walked.push_back( result.lines[PNS::WALKAROUND::WP_SHORTEST].CLine() );
+    }
+
+    BOOST_CHECK( nearestToCrossing[0] == nearestToCrossing[1] );
+    BOOST_CHECK( nearestToInside[0] == nearestToInside[1] );
+    BOOST_CHECK_MESSAGE( walked[0].CompareGeometry( walked[1] ),
+                         walked[0].Format() << " differs from " << walked[1].Format() );
 }

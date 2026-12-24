@@ -70,6 +70,17 @@ KICOMMON_API bool AskOverrideLock( wxWindow* aParent, const wxString& aMessage )
 KICOMMON_API bool HandleUnsavedChanges( wxWindow* aParent, const wxString& aMessage,
                                         const std::function<bool()>& aSaveFunction );
 
+/**
+ * While one of these exists, HandleUnsavedChanges() and UnsavedChangesDialog() show nothing and answer
+ * "Discard Changes": for closing a window on behalf of a program that has already said so.
+ */
+class KICOMMON_API DISCARD_UNSAVED_CHANGES
+{
+public:
+    DISCARD_UNSAVED_CHANGES();
+    ~DISCARD_UNSAVED_CHANGES();
+};
+
 /** Return the result code from the last call to HandleUnsavedChanges(): wxID_YES, wxID_NO or
  *  wxID_CANCEL (or -1 if none yet). */
 KICOMMON_API int GetLastUnsavedChangesResponse();

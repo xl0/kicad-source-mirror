@@ -19,7 +19,7 @@
 
 #include "mdw_placed_parts.h"
 
-#include <borrowed_schematic_settings.h>
+#include <borrowed_settings.h>
 #include <diff_merge/sym_digest.h>
 #include <json_common.h>
 #include <mdw_part_field.h>
@@ -30,7 +30,6 @@
 #include <sch_sheet.h>
 #include <sch_symbol.h>
 #include <schematic.h>
-#include <schematic_settings.h>
 #include <wx_filename.h>
 
 #include <wx/filename.h>

@@ -130,3 +130,106 @@ def test_jobset_run_unknown_job_type(tmp_path):
     # negative returncode), and the unknown job reported by name.
     assert exitcode > 0
     assert "Unsupported job type 'special_from_the_future'" in stdout
+
+
+@pytest.mark.parametrize("hop_over_size, hops", [(0, 0), (2, 1)])
+def test_jobset_plot_uses_project_hop_over(tmp_path, hop_over_size, hops):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25861
+
+    A schematic plot in a jobset draws hop-overs as set in the project, also when the jobset was
+    saved by a version that stored "show_hop_over": false without offering a choice.
+    """
+    source_dir = Path(__file__).resolve().parent.parent.parent / "data" / "cli" / "jobset_hop_over"
+    work_dir = tmp_path / "jobset_hop_over"
+    shutil.copytree(source_dir, work_dir)
+
+    project_file = work_dir / "jobset_hop_over.kicad_pro"
+    project = json.loads(project_file.read_text(encoding="utf-8"))
+    project["schematic"]["drawing"]["hop_over_size_choice"] = hop_over_size
+    project_file.write_text(json.dumps(project), encoding="utf-8")
+
+    def count_hops(svg):
+        return len(re.findall(r"<path d=\"M\S+ \S+ A", svg.read_text(encoding="utf-8")))
+
+    command = [
+        utils.kicad_cli(),
+        "jobset", "run",
+        "--file", "jobset_hop_over.kicad_jobset",
+        "jobset_hop_over.kicad_pro",
+    ]
+
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
+
+    assert exitcode == 0, stdout + stderr
+    assert count_hops(work_dir / "out" / "jobset_hop_over.svg") == hops
+
+    # Outside of jobsets they are drawn on request only
+    for args, expected in (([], 0), (["--draw-hop-over"], hops)):
+        command = [utils.kicad_cli(), "sch", "export", "svg", *args, "-e", "-o", "cli", "jobset_hop_over.kicad_sch"]
+        stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
+
+        assert exitcode == 0, stdout + stderr
+        assert count_hops(work_dir / "cli" / "jobset_hop_over.svg") == expected
+
+
+def test_jobset_run_malformed_file(tmp_path):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23141
+
+    A jobset with a syntax error used to load as an empty one, which replaced the file on disk
+    and let the run succeed without doing anything.
+    """
+    source_dir = Path(__file__).resolve().parent.parent.parent / "data" / "cli" / "jobset_unknown_type"
+    work_dir = tmp_path / "jobset_malformed"
+    shutil.copytree(source_dir, work_dir)
+
+    jobset = work_dir / "jobset_unknown_type.kicad_jobset"
+    malformed = '{\n  "jobs": [\n    1,\n  ]\n}\n'
+    jobset.write_text(malformed)
+
+    command = [
+        utils.kicad_cli(),
+        "jobset", "run",
+        "--file", str(jobset),
+        "jobset_unknown_type.kicad_pro",
+    ]
+
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
+
+    assert jobset.exists()
+    assert jobset.read_text() == malformed
+    assert exitcode == 3
+    assert "line 4" in stderr
+
+
+@pytest.mark.parametrize("has_schematic, revision", [(True, "S1"), (False, "B2")])
+def test_jobset_special_jobs_use_title_block(tmp_path, has_schematic, revision):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26108
+
+    Special jobs left ${REVISION} and the other title block variables of the command alone, and
+    took them for empty in output paths. They come from the schematic, or from the board of a
+    project without one.
+    """
+    source_dir = Path(__file__).resolve().parent.parent.parent / "data" / "cli" / "jobset_title_block"
+    work_dir = tmp_path / "jobset_title_block"
+    shutil.copytree(source_dir, work_dir)
+    (work_dir / f"notes_{revision}.txt").write_text("notes")
+
+    if not has_schematic:
+        (work_dir / "jobset_title_block.kicad_sch").unlink()
+
+    command = [
+        utils.kicad_cli(),
+        "jobset", "run",
+        "--file", "jobset_title_block.kicad_jobset",
+        "jobset_title_block.kicad_pro",
+    ]
+
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
+
+    assert f"echo rev={revision} title=Demo name=jobset_title_block" in stdout
+    assert exitcode == 0, stdout + stderr
+
+    out = work_dir / "out"
+    assert (out / f"log_{revision}.txt").read_text().startswith(f"rev={revision} title=Demo")
+    assert (out / f"copy_{revision}" / f"notes_{revision}.txt").exists()
+    assert (out / f"archive_{revision}.zip").exists()

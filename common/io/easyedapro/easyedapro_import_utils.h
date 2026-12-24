@@ -59,6 +59,9 @@ nlohmann::json ReadProjectOrDeviceFile( const wxString& aZipFileName );
 void IterateZipFiles( const wxString&                                                         aFileName,
         std::function<bool( const wxString&, const wxString&, wxInputStream& )> aCallback );
 
+/**
+ * Parse a file with one JSON value per line. Empty lines are skipped.
+ */
 std::vector<nlohmann::json> ParseJsonLines( wxInputStream& aInput, const wxString& aSource );
 
 /**

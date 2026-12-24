@@ -26,6 +26,7 @@
 #include <eda_item_flags.h>
 #include <functional>
 #include <kiid.h>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <wx/string.h>
@@ -190,6 +191,9 @@ public:
      */
     void ReversePickersListOrder();
 
+    /// Sort the pickers by the rank they are given.  Those of the same rank keep their order.
+    void SortPickers( const std::function<int( const ITEM_PICKER& )>& aRank );
+
     /**
      * @return The picker of a picked item.
      * @param aIdx Index of the picker in the picked list if this picker does not exist,
@@ -285,7 +289,28 @@ public:
     wxString GetDescription() const                     { return m_description; }
     void SetDescription( const wxString& aDescription ) { m_description = aDescription; }
 
+    /// The ID stays with the command as it moves between the undo and the redo list.  For a commit
+    /// made through the API it is the commit's.  niluuid until the command is put in a list.
+    const KIID& GetId() const           { return m_id; }
+    void SetId( const KIID& aId )       { m_id = aId; }
+
+    /// Made through the API, not by the user
+    bool IsMadeByApi() const            { return m_madeByApi; }
+    void SetMadeByApi( bool aByApi )    { m_madeByApi = aByApi; }
+
+    /// Made by KiCad itself while it opened the file, neither through the API nor by the user
+    bool IsMadeOnOpening() const        { return m_madeOnOpening; }
+    void SetMadeOnOpening()             { m_madeOnOpening = true; m_madeByApi = false; }
+
+    /// For a command in the redo list: undone through the API, not by the user
+    bool IsUndoneByApi() const          { return m_undoneByApi; }
+    void SetUndoneByApi( bool aByApi )  { m_undoneByApi = aByApi; }
+
 private:
+    KIID                     m_id = niluuid;
+    bool                     m_madeByApi = false;
+    bool                     m_madeOnOpening = false;
+    bool                     m_undoneByApi = false;
     wxString                 m_description;
     std::vector<ITEM_PICKER> m_ItemsList;
 };
@@ -316,6 +341,11 @@ public:
      * system.  Commands left with no pickers are removed.
      */
     void ForgetItems( const std::unordered_set<const EDA_ITEM*>& aItems );
+
+    /**
+     * Let every picker that refers to a key of \a aItems refer to its value, which took its place in the document.
+     */
+    void ReplaceItems( const std::unordered_map<const EDA_ITEM*, EDA_ITEM*>& aItems );
 
     std::vector <PICKED_ITEMS_LIST*> m_CommandsList;   // the list of possible undo/redo commands
 };

@@ -27,6 +27,8 @@
 
 #include <schematic.h>
 #include <sch_bitmap.h>
+#include <sch_label.h>
+#include <sch_line.h>
 #include <sch_plotter.h>
 #include <sch_render_settings.h>
 #include <sch_sheet.h>
@@ -178,6 +180,88 @@ BOOST_AUTO_TEST_CASE( TestPlotImageAboveSheetBackground )
     BOOST_REQUIRE( bitmap != std::string::npos );
 
     BOOST_CHECK_MESSAGE( bitmap > fill, "image is plotted under the sheet background fill" );
+}
+
+
+/**
+ * "Change to Global Label" etc. must only reverse a label whose text would otherwise end up on its wire
+ * (or, for a local label, off it).
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26251
+ */
+BOOST_AUTO_TEST_CASE( ConvertedLabelOrientation )
+{
+    const VECTOR2I pos( schIUScale.MilsToIU( 3000 ), schIUScale.MilsToIU( 3000 ) );
+    const int      stub = schIUScale.MilsToIU( 50 );
+    const int      run = schIUScale.MilsToIU( 1000 );
+
+    const std::vector<std::pair<SPIN_STYLE::SPIN, VECTOR2I>> directions = {
+        { SPIN_STYLE::LEFT, VECTOR2I( -1, 0 ) },
+        { SPIN_STYLE::UP, VECTOR2I( 0, -1 ) },
+        { SPIN_STYLE::RIGHT, VECTOR2I( 1, 0 ) },
+        { SPIN_STYLE::BOTTOM, VECTOR2I( 0, 1 ) }
+    };
+
+    struct CASE
+    {
+        std::string      name;
+        std::vector<int> wirePoints; ///< distances from the label, positive in the direction of the text
+        bool             reverseToHanging;
+        bool             reverseToLocal;
+    };
+
+    const std::vector<CASE> cases = {
+        { "no wire", {}, false, false },
+        { "text off a stub", { 0, -stub }, false, false },
+        { "text off a long wire", { 0, -run }, false, true },
+        { "text off a long wire in two parts", { 0, -stub, -run }, false, true },
+        { "text on a stub", { 0, stub }, true, false },
+        { "text on a long wire", { run, 0 }, true, false },
+        { "label within a wire", { -run, run }, false, false },
+        { "label between two wires", { -run, 0, run }, false, false }
+    };
+
+    for( const auto& [spin, dir] : directions )
+    {
+        SPIN_STYLE reversed = SPIN_STYLE( spin ).MirrorX().MirrorY();
+
+        for( const CASE& c : cases )
+        {
+            SCH_SCREEN screen( m_schematic.get() );
+
+            for( size_t i = 1; i < c.wirePoints.size(); ++i )
+            {
+                SCH_LINE* wire = new SCH_LINE( pos + dir * c.wirePoints[i - 1], LAYER_WIRE );
+                wire->SetEndPoint( pos + dir * c.wirePoints[i] );
+                screen.Append( wire );
+            }
+
+            SCH_LABEL       local( pos, wxT( "IOX_CS2" ) );
+            SCH_GLOBALLABEL global( pos, wxT( "IOX_CS2" ) );
+            SCH_HIERLABEL   hier( pos, wxT( "IOX_CS2" ) );
+
+            for( SCH_LABEL_BASE* label : std::vector<SCH_LABEL_BASE*>{ &local, &global, &hier } )
+                label->SetSpinStyle( spin );
+
+            BOOST_TEST_CONTEXT( c.name << ", orientation " << static_cast<int>( spin ) )
+            {
+                auto check =
+                        [&]( const SCH_LABEL_BASE& aLabel, KICAD_T aNewType, bool aReverse )
+                        {
+                            SPIN_STYLE result = screen.GetConvertedLabelOrientation( aLabel, aNewType );
+                            SPIN_STYLE expected = aReverse ? reversed : SPIN_STYLE( spin );
+
+                            BOOST_CHECK_EQUAL( static_cast<int>( result ), static_cast<int>( expected ) );
+                        };
+
+                check( local, SCH_GLOBAL_LABEL_T, c.reverseToHanging );
+                check( local, SCH_HIER_LABEL_T, c.reverseToHanging );
+                check( global, SCH_LABEL_T, c.reverseToLocal );
+                check( hier, SCH_LABEL_T, c.reverseToLocal );
+                check( global, SCH_HIER_LABEL_T, false );
+            }
+        }
+    }
 }
 
 

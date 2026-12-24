@@ -24,13 +24,19 @@
 #include <tuple>
 
 #include <api/api_handler_common.h>
+#include <api/api_server.h>
 #include <api/api_task_scheduler.h>
 #include <build_version.h>
+#include <confirm.h>
+#include <eda_base_frame.h>
 #include <eda_shape.h>
 #include <eda_text.h>
+#include <frame_type.h>
 #include <gestfich.h>
 #include <geometry/shape_compound.h>
 #include <google/protobuf/empty.pb.h>
+#include <kiway.h>
+#include <kiway_player.h>
 #include <paths.h>
 #include <pgm_base.h>
 #include <api/api_plugin.h>
@@ -39,6 +45,11 @@
 #include <project/project_file.h>
 #include <settings/settings_manager.h>
 #include <tracked_files.h>
+#include <tool/tool_manager.h>
+#include <wildcards_and_files_ext.h>
+#include <wx/app.h>
+#include <wx/evtloop.h>
+#include <wx/filename.h>
 #include <wx/string.h>
 
 using namespace kiapi::common::commands;
@@ -49,7 +60,8 @@ using google::protobuf::Empty;
 API_HANDLER_COMMON::API_HANDLER_COMMON() :
         API_HANDLER()
 {
-    registerHandler<commands::GetVersion, GetVersionResponse>( &API_HANDLER_COMMON::handleGetVersion );
+    registerHandler<commands::GetVersion, GetVersionResponse>( &API_HANDLER_COMMON::handleGetVersion,
+                                                               true );
     registerHandler<GetKiCadBinaryPath, PathResponse>(
             &API_HANDLER_COMMON::handleGetKiCadBinaryPath );
     registerHandler<GetPaths, GetPathsResponse>( &API_HANDLER_COMMON::handleGetPaths );
@@ -58,7 +70,7 @@ API_HANDLER_COMMON::API_HANDLER_COMMON() :
     registerHandler<GetNetClassAssignments, NetClassAssignmentsResponse>(
             &API_HANDLER_COMMON::handleGetNetClassAssignments );
     registerHandler<SetNetClassAssignments, Empty>( &API_HANDLER_COMMON::handleSetNetClassAssignments );
-    registerHandler<Ping, Empty>( &API_HANDLER_COMMON::handlePing );
+    registerHandler<Ping, Empty>( &API_HANDLER_COMMON::handlePing, true );
     registerHandler<GetTextExtents, types::Box2>( &API_HANDLER_COMMON::handleGetTextExtents );
     registerHandler<GetTextAsShapes, GetTextAsShapesResponse>(
             &API_HANDLER_COMMON::handleGetTextAsShapes );
@@ -80,6 +92,53 @@ API_HANDLER_COMMON::API_HANDLER_COMMON() :
             &API_HANDLER_COMMON::handleCreateDocument );
     registerHandler<tasks::GetTaskStatus, tasks::TaskStatusResponse>(
             &API_HANDLER_COMMON::handleGetTaskStatus, true );
+    registerHandler<OpenEditor, OpenEditorResponse>(
+            &API_HANDLER_COMMON::handleOpenEditor );
+    registerHandler<CloseEditor, Empty>(
+            &API_HANDLER_COMMON::handleCloseEditor );
+    registerHandler<GetOpenDocuments, GetOpenDocumentsResponse>(
+            &API_HANDLER_COMMON::handleGetOpenDocuments );
+    registerHandler<QuitServer, Empty>( &API_HANDLER_COMMON::handleQuitServer );
+}
+
+
+HANDLER_RESULT<GetOpenDocumentsResponse>
+API_HANDLER_COMMON::handleGetOpenDocuments( const HANDLER_CONTEXT<GetOpenDocuments>& aCtx )
+{
+    if( aCtx.Request.type() != types::DOCTYPE_PROJECT )
+        return tl::unexpected( kiapi::common::MakeResponseStatus( ApiStatusCode::AS_UNHANDLED ) );
+
+    GetOpenDocumentsResponse response;
+    const PROJECT&           project = Pgm().GetSettingsManager().Prj();
+
+    if( !project.IsNullProject() )
+    {
+        types::DocumentSpecifier* document = response.add_documents();
+        document->set_type( types::DOCTYPE_PROJECT );
+        kiapi::common::PackProject( *document->mutable_project(), project );
+    }
+
+    return response;
+}
+
+
+HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleQuitServer( const HANDLER_CONTEXT<QuitServer>& aCtx )
+{
+    if( !m_quitHandler )
+    {
+        return tl::unexpected( kiapi::common::MakeResponseStatus(
+                ApiStatusCode::AS_UNIMPLEMENTED, "QuitServer is only for servers without a window" ) );
+    }
+
+    if( !aCtx.Request.force() && apiServer()->MayHaveUnsavedChanges() )
+    {
+        return tl::unexpected( kiapi::common::MakeResponseStatus(
+                ApiStatusCode::AS_BAD_REQUEST, "an open document has, or may have, unsaved changes; save or close "
+                                               "it, or set force to discard them" ) );
+    }
+
+    m_quitHandler();
+    return Empty();
 }
 
 
@@ -157,7 +216,7 @@ tl::expected<bool, ApiResponseStatus> API_HANDLER_COMMON::validateProject( const
         return tl::unexpected( e );
     }
 
-    if( !aProject.path().empty() && aProject.path() != prj.GetProjectPath().utf8_string() )
+    if( !aProject.path().empty() && !kiapi::common::IsProjectPath( aProject.path(), prj ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
@@ -206,6 +265,9 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetNetClasses( const HANDLER_CON
 {
     if( tl::expected<bool, ApiResponseStatus> result = validateProject( aCtx.Request.project(), true ); !result )
         return tl::unexpected( result.error() );
+
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
 
     std::shared_ptr<NET_SETTINGS>& netSettings = Pgm().GetSettingsManager().Prj().GetProjectFile().m_NetSettings;
 
@@ -287,6 +349,9 @@ API_HANDLER_COMMON::handleSetNetClassAssignments( const HANDLER_CONTEXT<SetNetCl
 {
     if( tl::expected<bool, ApiResponseStatus> result = validateProject( aCtx.Request.project() ); !result )
         return tl::unexpected( result.error() );
+
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
 
     std::shared_ptr<NET_SETTINGS>& netSettings = Pgm().GetSettingsManager().Prj().GetProjectFile().m_NetSettings;
 
@@ -631,6 +696,9 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetTextVariables(
         return tl::unexpected( e );
     }
 
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
+
     const project::TextVariables& newVars = aCtx.Request.variables();
     std::map<wxString, wxString>& vars = project.GetTextVars();
 
@@ -758,4 +826,166 @@ HANDLER_RESULT<tasks::TaskStatusResponse> API_HANDLER_COMMON::handleGetTaskStatu
     }
 
     return *status;
+}
+
+
+/// An editor the project manager can open in its own process
+struct EDITOR_WINDOW
+{
+    FRAME_T     frame;
+    const char* openAction; ///< The project manager's action that opens it
+    std::string extension;  ///< Of the project's file it edits; empty for the library editors
+};
+
+
+static HANDLER_RESULT<EDITOR_WINDOW> editorWindow( kiapi::common::types::FrameType aFrame )
+{
+    switch( aFrame )
+    {
+    case kiapi::common::types::FT_SCHEMATIC_EDITOR:
+        return EDITOR_WINDOW{ FRAME_SCH, "kicad.Control.editSchematic", FILEEXT::KiCadSchematicFileExtension };
+
+    case kiapi::common::types::FT_PCB_EDITOR:
+        return EDITOR_WINDOW{ FRAME_PCB_EDITOR, "kicad.Control.editPCB", FILEEXT::KiCadPcbFileExtension };
+
+    case kiapi::common::types::FT_SYMBOL_EDITOR:
+        return EDITOR_WINDOW{ FRAME_SCH_SYMBOL_EDITOR, "kicad.Control.editSymbols", "" };
+
+    case kiapi::common::types::FT_FOOTPRINT_EDITOR:
+        return EDITOR_WINDOW{ FRAME_FOOTPRINT_EDITOR, "kicad.Control.editFootprints", "" };
+
+    default:
+        return tl::unexpected( kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST,
+                                                                  "not an editor that can be opened or closed" ) );
+    }
+}
+
+
+/// The project manager's window, when it is in a state to open and close editors
+static HANDLER_RESULT<EDA_BASE_FRAME*> projectManager()
+{
+    // kicad-cli's app is a console one: it has no top window to ask for
+    EDA_BASE_FRAME* frame =
+            Pgm().IsGUI() ? dynamic_cast<EDA_BASE_FRAME*>( wxTheApp->GetTopWindow() ) : nullptr;
+
+    // A standalone editor's Kiway would open the other editor inside it
+    if( !frame || frame->GetFrameType() != KICAD_MAIN_FRAME_T )
+    {
+        return tl::unexpected( kiapi::common::MakeResponseStatus( ApiStatusCode::AS_UNIMPLEMENTED,
+                                                                  "this needs KiCad's project manager" ) );
+    }
+
+    // Under a dialog, or inside a load that yields, an editor may be half open or still in use
+    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+
+    if( !loop || loop != wxTheApp->GetMainLoop() || loop->IsYielding() )
+    {
+        return tl::unexpected( kiapi::common::MakeResponseStatus(
+                ApiStatusCode::AS_BUSY, "KiCad is busy and cannot respond to API requests right now" ) );
+    }
+
+    return frame;
+}
+
+
+HANDLER_RESULT<OpenEditorResponse> API_HANDLER_COMMON::handleOpenEditor( const HANDLER_CONTEXT<OpenEditor>& aCtx )
+{
+    HANDLER_RESULT<EDITOR_WINDOW> editor = editorWindow( aCtx.Request.frame() );
+
+    if( !editor )
+        return tl::unexpected( editor.error() );
+
+    HANDLER_RESULT<EDA_BASE_FRAME*> manager = projectManager();
+
+    if( !manager )
+        return tl::unexpected( manager.error() );
+
+    PROJECT&   project = Pgm().GetSettingsManager().Prj();
+    const bool hasDocument = !editor->extension.empty();
+
+    // What the action would ask the user about
+    if( hasDocument && project.IsNullProject() )
+    {
+        return tl::unexpected(
+                kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, "no project is open" ) );
+    }
+
+    KIWAY_PLAYER* player = ( *manager )->Kiway().Player( editor->frame, false );
+
+    if( hasDocument && !player )
+    {
+        wxFileName fn( project.GetProjectFullName() );
+        fn.SetExt( editor->extension );
+
+        if( !fn.FileExists() )
+        {
+            return tl::unexpected( kiapi::common::MakeResponseStatus(
+                    ApiStatusCode::AS_BAD_REQUEST,
+                    fmt::format( "the project has no {}", fn.GetFullName().ToStdString( wxConvUTF8 ) ) ) );
+        }
+    }
+
+    ( *manager )->GetToolManager()->RunAction( editor->openAction );
+    player = ( *manager )->Kiway().Player( editor->frame, false );
+
+    if( !player || !player->IsVisible() )
+    {
+        return tl::unexpected(
+                kiapi::common::MakeResponseStatus( ApiStatusCode::AS_INTERNAL_ERROR, "the editor did not open" ) );
+    }
+
+    OpenEditorResponse response;
+
+    if( hasDocument )
+    {
+        types::DocumentSpecifier* doc = response.mutable_document();
+        kiapi::common::PackProject( *doc->mutable_project(), project );
+
+        if( editor->frame == FRAME_PCB_EDITOR )
+        {
+            doc->set_type( types::DOCTYPE_PCB );
+            doc->set_board_filename( wxFileName( player->GetCurrentFileName() ).GetFullName().ToUTF8() );
+        }
+        else
+        {
+            doc->set_type( types::DOCTYPE_SCHEMATIC );
+        }
+    }
+
+    return response;
+}
+
+
+HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleCloseEditor( const HANDLER_CONTEXT<CloseEditor>& aCtx )
+{
+    HANDLER_RESULT<EDITOR_WINDOW> editor = editorWindow( aCtx.Request.frame() );
+
+    if( !editor )
+        return tl::unexpected( editor.error() );
+
+    HANDLER_RESULT<EDA_BASE_FRAME*> manager = projectManager();
+
+    if( !manager )
+        return tl::unexpected( manager.error() );
+
+    KIWAY&        kiway = ( *manager )->Kiway();
+    KIWAY_PLAYER* player = kiway.Player( editor->frame, false );
+
+    std::optional<DISCARD_UNSAVED_CHANGES> discard;
+
+    if( aCtx.Request.force() )
+        discard.emplace();
+
+    // False when the user kept the editor open (the save prompt was cancelled)
+    if( !kiway.PlayerClose( editor->frame, aCtx.Request.force() ) )
+    {
+        return tl::unexpected(
+                kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, "the editor was not closed" ) );
+    }
+
+    // Closed, the window waits for idle time to be deleted, and holds the lock on its file until then: an
+    // OpenEditor coming first would ask the user whether to override it
+    delete player;
+
+    return Empty();
 }

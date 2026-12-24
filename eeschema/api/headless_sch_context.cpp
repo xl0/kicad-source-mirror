@@ -219,10 +219,17 @@ bool HEADLESS_SCH_CONTEXT::RevertToSaved( wxString& aError )
         return false;
 
     TRACKED_FILES::READS reads;
-    SCHEMATIC*           reloaded = EESCHEMA_HELPERS::LoadSchematic( fileName, false, false, m_project );
+    wxString             sheetErrors;
+    SCHEMATIC*           reloaded = EESCHEMA_HELPERS::LoadSchematic( fileName, false, false, m_project, true, nullptr,
+                                                                     nullptr, &sheetErrors );
 
     if( !reloaded )
+    {
+        // The failed one took the project's schematic settings away with it, and this one stays open
+        schematic->SetProject( m_project );
+        aError = sheetErrors;
         return false;
+    }
 
     delete schematic;
     *m_schematicSlot = reloaded;

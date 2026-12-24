@@ -30,7 +30,6 @@
 
 
 class PCB_SELECTION_TOOL;
-class BOARD_COMMIT;
 
 class ALIGN_DISTRIBUTE_TOOL : public TOOL_INTERACTIVE
 {
@@ -85,6 +84,31 @@ public:
      */
     int DistributeItems( const TOOL_EVENT& aEvent );
 
+    /**
+     * Get the moves which give an even spacing between the centers of the items' bounding boxes.
+     *
+     * @note Using the centers of bounding box of items can give unsatisfactory visual results
+     *       since items of differing widths will be placed with different gaps. Is only used
+     *       if items overlap
+     *
+     * @param aItems are the items with their bounding boxes; sorted by this function.
+     * @return the items that have to move, with their offsets. Never has the two outermost items.
+     */
+    static std::vector<std::pair<BOARD_ITEM*, VECTOR2I>>
+    GetMovesForDistributeCenters( bool aIsXAxis, std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems );
+
+    /**
+     * Get the moves which give an even spacing between the items' bounding boxes in the x or y axis.
+     *
+     * @note If the total item widths exceed the available space, the overlaps will be
+     *       distributed evenly.
+     *
+     * @param aItems are the items with their bounding boxes; sorted by this function.
+     * @return the items that have to move, with their offsets. Never has the two outermost items.
+     */
+    static std::vector<std::pair<BOARD_ITEM*, VECTOR2I>>
+    GetMovesForDistributeGaps( bool aIsXAxis, std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems );
+
     /// Set up handlers for various events.
     void setTransitions() override;
 
@@ -119,27 +143,6 @@ private:
      *       the view is mirrored!
      */
     int doAlignRight();
-
-    /**
-     * Distribute selected items using an even spacing between the centers of their bounding
-     * boxes.
-     *
-     * @note Using the centers of bounding box of items can give unsatisfactory visual results
-     *       since items of differing widths will be placed with different gaps. Is only used
-     *       if items overlap
-     */
-    void doDistributeCenters( bool aIsXAxis, std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
-                              BOARD_COMMIT& aCommit ) const;
-
-    /**
-     * Distributes selected items using an even spacing between their bounding boxe
-     * in the x or y axis.
-     *
-     * @note If the total item widths exceed the available space, the overlaps will be
-     *       distributed evenly.
-     */
-    void doDistributeGaps( bool aIsXAxis, std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
-                           BOARD_COMMIT& aCommit ) const;
 
 private:
     PCB_SELECTION_TOOL*  m_selectionTool;

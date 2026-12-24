@@ -993,6 +993,9 @@ void PCB_BASE_FRAME::OnModify()
     GetScreen()->SetContentModified();
     GetBoard()->IncrementTimeStamp();
 
+    if( GetBoard()->GetDrcState() == RC_RUN_STATE::CURRENT )
+        GetBoard()->SetDrcState( RC_RUN_STATE::OUTDATED );
+
     if( m_isClosing )
         return;
 

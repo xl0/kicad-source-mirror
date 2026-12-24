@@ -145,6 +145,25 @@ void SETTINGS_MANAGER::ClearFileHistory()
 }
 
 
+/// Tell the user when a file just loaded is broken.  A log error is a dialog in the GUI, once it is idle.
+static void reportParseError( const JSON_SETTINGS* aSettings, const wxString& aDirectory )
+{
+    if( aSettings->GetParseError().IsEmpty() )
+        return;
+
+    wxString path = aSettings->GetFullFilename();
+
+    if( !aDirectory.IsEmpty() )
+        path = wxFileName( aDirectory, path ).GetFullPath();
+
+    // With several messages, the dialog outside its details shows only the start of the last one
+    wxLogError( _( "Settings are not being saved: damaged or unreadable file '%s'.\n%s\n"
+                   "Default settings are in use. Repair the file or move it away, then open the project or "
+                   "start KiCad again." ),
+                path, aSettings->GetParseError() );
+}
+
+
 JSON_SETTINGS* SETTINGS_MANAGER::registerSettings( JSON_SETTINGS* aSettings, bool aLoadNow )
 {
     std::unique_ptr<JSON_SETTINGS> ptr( aSettings );
@@ -155,7 +174,12 @@ JSON_SETTINGS* SETTINGS_MANAGER::registerSettings( JSON_SETTINGS* aSettings, boo
                 ptr->GetFullFilename() );
 
     if( aLoadNow )
-        ptr->LoadFromFile( GetPathForSettingsFile( ptr.get() ) );
+    {
+        wxString path = GetPathForSettingsFile( ptr.get() );
+
+        ptr->LoadFromFile( path );
+        reportParseError( ptr.get(), path );
+    }
 
     m_settings.push_back( std::move( ptr ) );
     return m_settings.back().get();
@@ -181,6 +205,7 @@ static void reloadFromFile( JSON_SETTINGS* aSettings, const wxString& aPath )
         aSettings->SaveToFile( aPath );
 
     aSettings->LoadFromFile( aPath );
+    reportParseError( aSettings, aPath );
 }
 
 
@@ -1479,10 +1504,22 @@ bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
     aProject->GetLocalSettings().SetReadOnly( !aWriteFiles );
 
     project->SetFilename( fn.GetName() );
-    project->SaveToFile( fn.GetPath(), true );
 
-    // SaveToFile() also returns false when there is nothing to write
-    if( project->LastSaveFailed() )
+    bool failed = false;
+
+    // The new project gets the broken file rather than defaults that look like its settings
+    if( project->GetParseError().IsEmpty() )
+    {
+        // SaveToFile() also returns false when there is nothing to write
+        project->SaveToFile( fn.GetPath(), true );
+        failed = project->LastSaveFailed();
+    }
+    else if( aWriteFiles )
+    {
+        failed = !wxCopyFile( oldName, newName, /* overwrite = */ false );
+    }
+
+    if( failed )
     {
         project->SetFilename( oldFilename );
         project->SetReadOnly( fileWasReadOnly );
@@ -1559,6 +1596,7 @@ bool SETTINGS_MANAGER::loadProjectFile( PROJECT& aProject )
     wxString path( fullFn.GetPath() );
 
     bool success = file->LoadFromFile( path );
+    reportParseError( file, path );
 
     SyncGlobalFieldNameTemplatesToProjects();
 
@@ -1593,8 +1631,8 @@ bool SETTINGS_MANAGER::unloadProjectFile( PROJECT* aProject, bool aSave )
         wxString projectPath = aProject->GetProjectPath();
 
         // The project stays loaded when its file cannot be saved, so this has to be settled before
-        // the local settings it still points at are released
-        if( aSave )
+        // the local settings it still points at are released.  A broken file is never saved.
+        if( aSave && file->GetParseError().IsEmpty() )
         {
             ( *it )->SaveToFile( projectPath );
 

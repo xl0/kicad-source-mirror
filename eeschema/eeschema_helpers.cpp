@@ -20,7 +20,9 @@
 #include "eeschema_helpers.h"
 
 #include <algorithm>
+#include <optional>
 
+#include <borrowed_settings.h>
 #include <connection_graph.h>
 #include <locale_io.h>
 #include <libraries/legacy_symbol_library.h>
@@ -55,18 +57,18 @@ void EESCHEMA_HELPERS::SetSchEditFrame( SCH_EDIT_FRAME* aSchEditFrame )
 SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName, bool aSetActive,
                                             bool aForceDefaultProject, PROJECT* aProject,
                                             bool aCalculateConnectivity, REPORTER* aRootReporter,
-                                            PROGRESS_REPORTER* aProgressReporter )
+                                            PROGRESS_REPORTER* aProgressReporter, wxString* aSheetErrors )
 {
     if( aFileName.EndsWith( FILEEXT::KiCadSchematicFileExtension ) )
         return LoadSchematic( aFileName, SCH_IO_MGR::SCH_KICAD, aSetActive, aForceDefaultProject,
-                              aProject, aCalculateConnectivity, aRootReporter, aProgressReporter );
+                              aProject, aCalculateConnectivity, aRootReporter, aProgressReporter, aSheetErrors );
     else if( aFileName.EndsWith( FILEEXT::LegacySchematicFileExtension ) )
         return LoadSchematic( aFileName, SCH_IO_MGR::SCH_LEGACY, aSetActive, aForceDefaultProject,
-                              aProject, aCalculateConnectivity, aRootReporter, aProgressReporter );
+                              aProject, aCalculateConnectivity, aRootReporter, aProgressReporter, aSheetErrors );
 
     // as fall back for any other kind use the legacy format
     return LoadSchematic( aFileName, SCH_IO_MGR::SCH_LEGACY, aSetActive, aForceDefaultProject, aProject,
-                          aCalculateConnectivity, aRootReporter, aProgressReporter );
+                          aCalculateConnectivity, aRootReporter, aProgressReporter, aSheetErrors );
 }
 
 
@@ -93,7 +95,7 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
                                             bool aForceDefaultProject,
                                             PROJECT* aProject,
                                             bool aCalculateConnectivity, REPORTER* aRootReporter,
-                                            PROGRESS_REPORTER* aProgressReporter )
+                                            PROGRESS_REPORTER* aProgressReporter, wxString* aSheetErrors )
 {
     wxFileName pro = aFileName;
     pro.SetExt( FILEEXT::ProjectFileExtension );
@@ -130,8 +132,16 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
     }
 
     // Board cannot be loaded without a project, so create the default project
+    std::optional<BORROWED_SETTINGS> borrowedSettings;
+
     if( !project || aForceDefaultProject )
+    {
         project = &mgr.Prj();
+
+        // The file is not part of this project, so nothing in it may reach an open schematic's settings
+        if( project->GetProjectFile().m_SchematicSettings )
+            borrowedSettings.emplace( project->GetProjectFile() );
+    }
 
     IO_RELEASER<SCH_IO> pi( SCH_IO_MGR::FindPlugin( aFormat ) );
     pi->SetProgressReporter( aProgressReporter );
@@ -277,6 +287,13 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
         return nullptr;
     }
 
+    if( aSheetErrors && !pi->GetError().IsEmpty() )
+    {
+        *aSheetErrors = pi->GetError();
+        schematic->SetProject( nullptr );
+        return nullptr;
+    }
+
     SCH_SHEET_LIST sheetList = schematic->BuildSheetListSortedByPageNumbers();
     SCH_SCREENS    screens( schematic->Root() );
 
@@ -373,7 +390,9 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
     {
         SCH_COMMIT dummyCommit( &toolManager );
         schematic->CleanUpConnections( &dummyCommit, GLOBAL_CLEANUP );
-        dummyCommit.Push( _( "Schematic Cleanup" ), SKIP_UNDO | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
+        // As the editor does on loading (files-io.cpp): the clean-up is no edit of the user's
+        dummyCommit.Push( _( "Schematic Cleanup" ),
+                          SKIP_UNDO | SKIP_SET_DIRTY | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
     }
 
     schematic->SetSheetNumberAndCount();

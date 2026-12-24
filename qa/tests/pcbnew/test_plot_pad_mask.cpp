@@ -387,4 +387,79 @@ BOOST_AUTO_TEST_CASE( CustomPadstackCustomPadMaskCoversAggregate )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26325
+// An NPTH pad with an annular ring on one side only must be plotted on that side, and only there.
+BOOST_AUTO_TEST_CASE( NpthRingOnOneSideIsPlotted )
+{
+    const int drill = pcbIUScale.mmToIU( 3.2 );
+    const int ring = pcbIUScale.mmToIU( 6.0 );
+
+    auto isPlotted =
+            []( BOARD& aBoard, PCB_LAYER_ID aLayer ) -> bool
+            {
+                GERBER_PLOTTER         plotter;
+                SIMPLE_RENDER_SETTINGS renderSettings;
+                plotter.SetRenderSettings( &renderSettings );
+
+                wxString gbrPath = wxFileName::CreateTempFileName( wxT( "kicad_gbr_26325" ) );
+                BOOST_REQUIRE( plotter.OpenFile( gbrPath ) );
+
+                plotter.SetViewport( VECTOR2I( 0, 0 ), pcbIUScale.IU_PER_MILS / 10, 1.0, false );
+                BOOST_REQUIRE( plotter.StartPlot( wxT( "1" ) ) );
+
+                PCB_PLOT_PARAMS plotOpts;
+                plotOpts.SetFormat( PLOT_FORMAT::GERBER );
+
+                PlotOneBoardLayer( &aBoard, &plotter, aLayer, plotOpts, true );
+
+                BOOST_REQUIRE( plotter.EndPlot() );
+
+                wxString content;
+                wxFFile  file( gbrPath, wxT( "rb" ) );
+                BOOST_REQUIRE( file.IsOpened() && file.ReadAll( &content ) );
+                file.Close();
+                wxRemoveFile( gbrPath );
+
+                return content.Contains( wxT( "D03*" ) );
+            };
+
+    for( PADSTACK::MODE mode : { PADSTACK::MODE::FRONT_INNER_BACK, PADSTACK::MODE::CUSTOM } )
+    {
+        for( const auto& [frontSize, backSize] : { std::pair( drill, ring ), std::pair( ring, drill ),
+                                                   std::pair( ring, ring ), std::pair( drill, drill ) } )
+        {
+            BOOST_TEST_CONTEXT( "mode " << static_cast<int>( mode ) << " front " << frontSize << " back " << backSize )
+            {
+                BOARD      board;
+                FOOTPRINT* footprint = new FOOTPRINT( &board );
+                board.Add( footprint );
+
+                PAD* pad = new PAD( footprint );
+                pad->SetAttribute( PAD_ATTRIB::NPTH );
+                pad->SetLayerSet( PAD::UnplatedHoleMask() );
+                pad->SetDrillSize( VECTOR2I( drill, drill ) );
+                pad->Padstack().SetMode( mode );
+
+                for( PCB_LAYER_ID layer : { F_Cu, B_Cu } )
+                    pad->SetShape( layer, PAD_SHAPE::CIRCLE );
+
+                if( mode == PADSTACK::MODE::FRONT_INNER_BACK )
+                {
+                    pad->SetShape( PADSTACK::INNER_LAYERS, PAD_SHAPE::CIRCLE );
+                    pad->SetSize( PADSTACK::INNER_LAYERS, VECTOR2I( drill, drill ) );
+                }
+
+                pad->SetSize( F_Cu, VECTOR2I( frontSize, frontSize ) );
+                pad->SetSize( B_Cu, VECTOR2I( backSize, backSize ) );
+                footprint->Add( pad );
+
+                BOOST_CHECK_EQUAL( pad->IsOnCopperLayer(), frontSize > drill || backSize > drill );
+                BOOST_CHECK_EQUAL( isPlotted( board, F_Cu ), frontSize > drill );
+                BOOST_CHECK_EQUAL( isPlotted( board, B_Cu ), backSize > drill );
+            }
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

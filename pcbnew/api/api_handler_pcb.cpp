@@ -19,6 +19,7 @@
  */
 
 #include <magic_enum.hpp>
+#include <map>
 #include <memory>
 #include <pgm_base.h>
 #include <properties/property.h>
@@ -26,6 +27,7 @@
 
 #include <common.h>
 #include <fmt.h>
+#include <api/api_change_scope.h>
 #include <api/api_handler_pcb.h>
 #include <api/api_pcb_annotation.h>
 #include <api/api_pcb_utils.h>
@@ -104,6 +106,7 @@
 
 #include <specctra_import_export/specctra.h>
 #include <reporter.h>
+#include <richio.h>
 #include <api/board/board_rules.pb.h>
 #include <connectivity/connectivity_data.h>
 #include <google/protobuf/util/json_util.h>
@@ -143,6 +146,7 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
     registerHandler<GetItems, GetItemsResponse>( &API_HANDLER_PCB::handleGetItems );
 
     registerHandler<SetBoardEnabledLayers, BoardEnabledLayersResponse>( &API_HANDLER_PCB::handleSetBoardEnabledLayers );
+    registerHandler<UpdateBoardStackup, BoardStackupResponse>( &API_HANDLER_PCB::handleUpdateBoardStackup );
     registerHandler<GetBoardDesignRules, BoardDesignRulesResponse>( &API_HANDLER_PCB::handleGetBoardDesignRules );
     registerHandler<SetBoardDesignRules, BoardDesignRulesResponse>( &API_HANDLER_PCB::handleSetBoardDesignRules );
     registerHandler<GetCustomDesignRules, CustomRulesResponse>( &API_HANDLER_PCB::handleGetCustomDesignRules );
@@ -380,11 +384,40 @@ HANDLER_RESULT<GetOpenDocumentsResponse> API_HANDLER_PCB::handleGetOpenDocuments
     doc.set_type( DocumentType::DOCTYPE_PCB );
     doc.set_board_filename( fn.GetFullName() );
 
-    doc.mutable_project()->set_name( project().GetProjectName().ToStdString() );
-    doc.mutable_project()->set_path( project().GetProjectDirectory().ToStdString() );
+    kiapi::common::PackProject( *doc.mutable_project(), project() );
 
     response.mutable_documents()->Add( std::move( doc ) );
     return response;
+}
+
+
+std::optional<ApiResponseStatus> API_HANDLER_PCB::refillStaleZones()
+{
+    // Headless, edits only mark the zones they hit (BOARD_COMMIT::Push). In the GUI the editor refills as
+    // its settings say.
+    if( frame() || std::ranges::none_of( board()->Zones(),
+                                         []( const ZONE* aZone )
+                                         {
+                                             return !aZone->GetIsRuleArea() && aZone->NeedRefill();
+                                         } ) )
+    {
+        return std::nullopt;
+    }
+
+    TOOL_MANAGER* mgr = toolManager();
+
+    if( !mgr->FindTool( ZONE_FILLER_TOOL_NAME ) )
+        mgr->RegisterTool( new ZONE_FILLER_TOOL );
+
+    m_filledInCommit = !m_commits.empty();
+
+    if( mgr->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, nullptr, true ) )
+        return std::nullopt;
+
+    ApiResponseStatus e;
+    e.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
+    e.set_error_message( "not saved: the zones could not be refilled" );
+    return e;
 }
 
 
@@ -407,6 +440,9 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocument(
 
     if( std::optional<ApiResponseStatus> refused = checkForSave() )
         return tl::unexpected( *refused );
+
+    if( std::optional<ApiResponseStatus> error = refillStaleZones() )
+        return tl::unexpected( *error );
 
     wxString error;
 
@@ -449,6 +485,9 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocumentAs( const HANDLER_CONTE
     }
 
     wxFileName oldBoardFile( pcbContext()->GetCurrentFileName() );
+
+    if( std::optional<ApiResponseStatus> error = refillStaleZones() )
+        return tl::unexpected( *error );
 
     wxString error;
 
@@ -514,6 +553,9 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveCopyOfDocument(
 
     BOARD* board = this->board();
 
+    if( std::optional<ApiResponseStatus> error = refillStaleZones() )
+        return tl::unexpected( *error );
+
     if( board->GetFileName().Matches( boardPath.GetFullPath() ) )
     {
         wxString error;
@@ -567,6 +609,14 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRevertDocument(
 
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
+
+    if( aCtx.Request.only_if_unmodified() && hasUnsavedChanges( pcbContext()->IsContentModified() ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( "not reverted: the document has unsaved changes" );
+        return tl::unexpected( e );
+    }
 
     wxString error;
 
@@ -644,7 +694,7 @@ HANDLER_RESULT<GetItemsResponse> API_HANDLER_PCB::handleGetItems( const HANDLER_
         return tl::unexpected( e );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     GetItemsResponse response;
@@ -763,11 +813,29 @@ HANDLER_RESULT<GetItemsResponse> API_HANDLER_PCB::handleGetItems( const HANDLER_
 }
 
 
+std::optional<ApiResponseStatus> API_HANDLER_PCB::checkForLayerChange()
+{
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return busy;
+
+    if( m_commits.empty() )
+        return std::nullopt;
+
+    ApiResponseStatus error;
+    error.set_status( ApiStatusCode::AS_BUSY );
+    error.set_error_message( "cannot change the board's layers while a commit is open" );
+    return error;
+}
+
+
 HANDLER_RESULT<BoardEnabledLayersResponse> API_HANDLER_PCB::handleSetBoardEnabledLayers(
         const HANDLER_CONTEXT<SetBoardEnabledLayers>& aCtx )
 {
     if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() ); !documentValidation )
         return tl::unexpected( documentValidation.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForLayerChange() )
+        return tl::unexpected( *busy );
 
     if( aCtx.Request.copper_layer_count() < 2 || aCtx.Request.copper_layer_count() % 2 != 0 )
     {
@@ -801,6 +869,9 @@ HANDLER_RESULT<BoardEnabledLayersResponse> API_HANDLER_PCB::handleSetBoardEnable
     board->SetEnabledLayers( enabled );
     board->SetVisibleLayers( board->GetVisibleLayers() | changedLayers );
 
+    if( BOARD_DESIGN_SETTINGS& settings = board->GetDesignSettings(); settings.m_HasStackup )
+        settings.GetStackupDescriptor().SynchronizeWithBoard( &settings );
+
     LSEQ removedLayers;
 
     for( PCB_LAYER_ID layer_id : previousEnabled )
@@ -817,6 +888,10 @@ HANDLER_RESULT<BoardEnabledLayersResponse> API_HANDLER_PCB::handleSetBoardEnable
 
         for( PCB_LAYER_ID layer_id : removedLayers )
             modified |= board->RemoveAllItemsOnLayer( layer_id );
+
+        // UndoRedoList may have stale copies of pointers deleted above
+        if( frame() )
+            frame()->ClearUndoRedoList();
     }
 
     if( enabled != previousEnabled || modified )
@@ -827,6 +902,216 @@ HANDLER_RESULT<BoardEnabledLayersResponse> API_HANDLER_PCB::handleSetBoardEnable
     response.set_copper_layer_count( copperLayerCount );
     board::PackLayerSet( *response.mutable_layers(), enabled );
 
+    return response;
+}
+
+
+// Format a stackup error for an API response, using only applicable indices.
+static std::string formatStackupError( const std::string& aPrefix, const BOARD_STACKUP::VALIDATION_ERROR& aError )
+{
+    std::string location;
+
+    if( aError.m_StackupItemIndex >= 0 )
+    {
+        location = fmt::format( "item {}, ", aError.m_StackupItemIndex );
+
+        if( aError.m_SublayerIndex >= 0 )
+            location += fmt::format( "sublayer {}, ", aError.m_SublayerIndex );
+    }
+
+    return fmt::format( "{}: {}{}: {}", aPrefix, location, aError.m_FieldName.ToStdString(),
+                        aError.m_ErrorMessage.ToStdString() );
+}
+
+
+HANDLER_RESULT<BoardStackupResponse>
+API_HANDLER_PCB::handleUpdateBoardStackup( const HANDLER_CONTEXT<UpdateBoardStackup>& aCtx )
+{
+    if( auto document = validateDocument( aCtx.Request.board() ); !document )
+        return tl::unexpected( document.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForLayerChange() )
+        return tl::unexpected( *busy );
+
+    // The proposed stackup stays in a separate object until it is validated
+    BOARD_STACKUP newStackup;
+
+    if( auto decodeError = newStackup.Deserialize( aCtx.Request.stackup() ) )
+    {
+        ApiResponseStatus error;
+        error.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        error.set_error_message( formatStackupError( "Malformed board stackup", *decodeError ) );
+        return tl::unexpected( error );
+    }
+
+    // The entries as the client was sent them
+    BOARD_STACKUP current = board()->GetStackupOrDefault();
+    current.SynchronizeWithBoard( &board()->GetDesignSettings() );
+
+    // Silk, mask and paste layers the message leaves out keep their entries, each at its place: dropped, the
+    // layers would be disabled and everything on them deleted.
+    std::set<PCB_LAYER_ID> sent;
+    {
+
+        for( const BOARD_STACKUP_ITEM* item : newStackup.GetList() )
+        {
+            if( item->GetType() != BS_ITEM_TYPE_DIELECTRIC )
+                sent.insert( item->GetBrdLayerId() );
+        }
+
+        std::vector<BOARD_STACKUP_ITEM*> list;
+
+        for( const BOARD_STACKUP_ITEM* item : newStackup.GetList() )
+            list.push_back( new BOARD_STACKUP_ITEM( *item ) );
+
+        // From the bottom up, so that the layer below is there already. Copper is always sent.
+        PCB_LAYER_ID below = UNDEFINED_LAYER;
+
+        for( const BOARD_STACKUP_ITEM* item : current.GetList() | std::views::reverse )
+        {
+            const bool kept = item->GetType() == BS_ITEM_TYPE_SILKSCREEN || item->GetType() == BS_ITEM_TYPE_SOLDERMASK
+                              || item->GetType() == BS_ITEM_TYPE_SOLDERPASTE;
+
+            if( kept && !sent.contains( item->GetBrdLayerId() ) )
+            {
+                auto it = std::ranges::find( list, below, &BOARD_STACKUP_ITEM::GetBrdLayerId );
+                list.insert( below == UNDEFINED_LAYER ? list.end() : it, new BOARD_STACKUP_ITEM( *item ) );
+            }
+
+            if( kept || item->GetBrdLayerId() == B_Cu || item->GetBrdLayerId() == F_Cu )
+                below = item->GetBrdLayerId();
+        }
+
+        newStackup.RemoveAll();
+
+        for( BOARD_STACKUP_ITEM* item : list )
+            newStackup.Add( item );
+    }
+
+    // Replace physical layers with the ones from the newStackup while keeping layers like Edge.Cuts.
+    LSET enabled = board()->GetEnabledLayers() & ~BOARD_STACKUP::StackupAllowedBrdLayers();
+
+    for( const BOARD_STACKUP_ITEM* item : newStackup.GetList() )
+    {
+        if( item->IsEnabled() && IsValidLayer( item->GetBrdLayerId() ) )
+            enabled.set( item->GetBrdLayerId() );
+    }
+
+    const auto errors = newStackup.Validate( enabled );
+
+    if( !errors.empty() )
+    {
+        ApiResponseStatus error;
+        error.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        // We can only report one error, so only the first error is reported to the API caller
+        error.set_error_message( formatStackupError( "Invalid board stackup", errors.front() ) );
+        return tl::unexpected( error );
+    }
+
+    // Layers are referenced by their name in board files, so names must be unique across all enabled
+    // layers, including non-physical layers such as Edge.Cuts.
+    std::map<PCB_LAYER_ID, wxString> layerNames;
+
+    for( PCB_LAYER_ID layer : enabled )
+        layerNames[layer] = board()->GetLayerName( layer );
+
+    for( const BOARD_STACKUP_ITEM* item : newStackup.GetList() )
+    {
+        if( !item->IsEnabled() || !sent.contains( item->GetBrdLayerId() ) )
+            continue;
+
+        // SetLayerName() restores the default name when called with an empty name
+        layerNames[item->GetBrdLayerId()] =
+                item->GetLayerName().IsEmpty() ? LSET::Name( item->GetBrdLayerId() ) : item->GetLayerName();
+    }
+
+    std::map<wxString, PCB_LAYER_ID> layersByName;
+
+    for( const auto& [layer, name] : layerNames )
+    {
+        if( auto [it, inserted] = layersByName.emplace( name, layer ); !inserted )
+        {
+            ApiResponseStatus error;
+            error.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            error.set_error_message( fmt::format( "Invalid board stackup: layer name '{}' is used by both {} and {}",
+                                                  name.ToStdString(), LSET::Name( it->second ).ToStdString(),
+                                                  LSET::Name( layer ).ToStdString() ) );
+            return tl::unexpected( error );
+        }
+    }
+
+    if( !aCtx.Request.delete_items() )
+    {
+        for( PCB_LAYER_ID layer : LSET( board()->GetEnabledLayers() & ~enabled ) )
+        {
+            if( board()->HasItemsOnLayer( layer ) )
+            {
+                ApiResponseStatus error;
+                error.set_status( ApiStatusCode::AS_BAD_REQUEST );
+                error.set_error_message( fmt::format( "the stackup has no layer {}, which has items on it; set "
+                                                      "delete_items to delete them",
+                                                      board()->GetLayerName( layer ).ToStdString() ) );
+                return tl::unexpected( error );
+            }
+        }
+    }
+
+    newStackup.RemoveDisabledLayers();
+    const int thickness = newStackup.BuildBoardThicknessFromStackup();
+
+    // The board's thickness follows its layers, as Board Setup sets it, but only when they change: a
+    // stackup sent back as read leaves the board as it was
+    STRING_FORMATTER before, after;
+    current.FormatBoardStackup( &before, board() );
+    newStackup.FormatBoardStackup( &after, board() );
+    const bool layersChanged = before.GetString() != after.GetString();
+
+    BoardStackupResponse response;
+
+    if( !layersChanged && enabled == board()->GetEnabledLayers()
+        && std::ranges::all_of( layerNames,
+                                [&]( const auto& aName )
+                                {
+                                    return board()->GetLayerName( aName.first ) == aName.second;
+                                } ) )
+    {
+        board::PackBoardStackup( *board(), *response.mutable_stackup() );
+        return response;
+    }
+
+    // Validation must finish before changing layers, which may delete board items.
+    if( enabled != board()->GetEnabledLayers() )
+    {
+        HANDLER_CONTEXT<SetBoardEnabledLayers> layerCtx = { aCtx.ClientName, SetBoardEnabledLayers(),
+                                                            aCtx.ActiveCapabilities };
+
+        *layerCtx.Request.mutable_board() = aCtx.Request.board();
+        layerCtx.Request.set_copper_layer_count( ( enabled & LSET::AllCuMask() ).count() );
+        board::PackLayerSet( *layerCtx.Request.mutable_layers(), enabled );
+
+        if( auto result = handleSetBoardEnabledLayers( layerCtx ); !result )
+            return tl::unexpected( result.error() );
+    }
+
+    for( const BOARD_STACKUP_ITEM* item : newStackup.GetList() )
+    {
+        if( sent.contains( item->GetBrdLayerId() ) )
+            board()->SetLayerName( item->GetBrdLayerId(), item->GetLayerName() );
+    }
+
+    BOARD_DESIGN_SETTINGS& settings = board()->GetDesignSettings();
+    settings.GetStackupDescriptor().Swap( newStackup );
+
+    if( layersChanged )
+        settings.SetBoardThickness( thickness );
+
+    settings.m_HasStackup = true;
+
+    // Thickness changes affect backdrill lengths, so the drill model must be regenerated
+    board()->BumpDrillModelGeneration();
+    onModified();
+
+    board::PackBoardStackup( *board(), *response.mutable_stackup() );
     return response;
 }
 
@@ -1074,6 +1359,9 @@ HANDLER_RESULT<BoardDesignRulesResponse> API_HANDLER_PCB::handleSetBoardDesignRu
 
     if( !documentValidation )
         return tl::unexpected( documentValidation.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
 
     BOARD_DESIGN_SETTINGS newSettings( board()->GetDesignSettings() );
     const kiapi::board::BoardDesignRules& rules = aCtx.Request.rules();
@@ -1372,6 +1660,9 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
     if( !documentValidation )
         return tl::unexpected( documentValidation.error() );
 
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
     wxString rulesPath = board()->GetDesignRulesPath();
 
     if( aCtx.Request.rules_size() == 0 )
@@ -1520,6 +1811,8 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSetBoardOrigin(
             frame()->CallAfter(
                     [f, origin]()
                     {
+                        API_CHANGE_SCOPE changeScope;
+
                         // gridSetOrigin takes ownership and frees this
                         VECTOR2D*     dorigin = new VECTOR2D( origin );
                         TOOL_MANAGER* mgr = f->GetToolManager();
@@ -1545,7 +1838,8 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSetBoardOrigin(
             frame()->CallAfter(
                     [f, origin]()
                     {
-                        TOOL_MANAGER* mgr = f->GetToolManager();
+                        API_CHANGE_SCOPE changeScope;
+                        TOOL_MANAGER*    mgr = f->GetToolManager();
                         mgr->RunAction( PCB_ACTIONS::drillSetOrigin, origin );
                         f->Refresh();
                     } );
@@ -1649,13 +1943,50 @@ void API_HANDLER_PCB::setDrawingSheetFileName( const wxString& aFileName )
 
 void API_HANDLER_PCB::onModified()
 {
-    pcbContext()->SetContentModified();
-
+    // The frame's OnModify() sets the flag, after it noted the state it finds
     if( frame() )
     {
+        frame()->NoteChangesSoFar();
         frame()->Refresh();
         frame()->OnModify();
         frame()->UpdateUserInterface();
+    }
+    else
+    {
+        pcbContext()->SetContentModified();
+    }
+}
+
+
+void API_HANDLER_PCB::pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                                         int aCommitFlags )
+{
+    API_HANDLER_BOARD::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
+    m_filledInCommit &= !m_commits.empty();
+}
+
+
+void API_HANDLER_PCB::onCommitReverted()
+{
+    if( !m_filledInCommit )
+        return;
+
+    // The fill below goes around the edits of the others' commits
+    m_filledInCommit = !m_commits.empty();
+
+    for( ZONE* zone : board()->Zones() )
+    {
+        if( !zone->GetIsRuleArea() )
+            zone->SetNeedRefill( true );
+    }
+
+    // Headless, the next save fills them (refillStaleZones)
+    if( frame() )
+    {
+        frame()->CallAfter( [mgr = toolManager()]()
+                            {
+                                mgr->RunAction( PCB_ACTIONS::zoneFillAll );
+                            } );
     }
 }
 
@@ -1755,7 +2086,7 @@ HANDLER_RESULT<GetItemsResponse> API_HANDLER_PCB::handleGetConnectedItems(
         return tl::unexpected( e );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     std::vector<KICAD_T> types = parseRequestedItemTypes( aCtx.Request.types() );
@@ -1822,7 +2153,7 @@ HANDLER_RESULT<GetItemsResponse> API_HANDLER_PCB::handleGetItemsByNet(
         return tl::unexpected( e );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     std::vector<KICAD_T> types = parseRequestedItemTypes( aCtx.Request.types() );
@@ -1877,7 +2208,7 @@ HANDLER_RESULT<GetItemsResponse> API_HANDLER_PCB::handleGetItemsByNetClass(
         return tl::unexpected( e );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     std::vector<KICAD_T> types = parseRequestedItemTypes( aCtx.Request.types() );
@@ -2006,6 +2337,33 @@ HANDLER_RESULT<std::vector<ZONE*>> API_HANDLER_PCB::resolveZonesToFill(
 }
 
 
+bool API_HANDLER_PCB::mayHaveUnsavedChanges()
+{
+    return !m_commits.empty() || hasUnsavedChanges( pcbContext()->IsContentModified() );
+}
+
+
+bool API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
+{
+    auto       it = m_commits.find( aClientName );
+    const bool changed = it != m_commits.end() && !it->second.second->Empty();
+
+    pushCurrentCommit( aClientName, aMessage, CALLER_FILLS_ZONES );
+
+    // The fill is appended to the last undo command, which now would be another's
+    if( !changed )
+        return true;
+
+    // Should the filling fail, the edits stand all the same and the zones are still marked as stale
+    if( frame() )
+        toolManager()->RunAction( PCB_ACTIONS::zoneFillDirty );
+    else
+        refillStaleZones();
+
+    return true;
+}
+
+
 HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<RefillZones>& aCtx )
 {
     if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() ); !documentValidation )
@@ -2014,6 +2372,23 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    KIID commitId;
+
+    if( aCtx.Request.has_commit_id() )
+    {
+        const wxString id = wxString::FromUTF8( aCtx.Request.commit_id().value() );
+
+        if( !KIID::SniffTest( id ) )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( fmt::format( "'{}' is not a valid commit_id", id.ToStdString() ) );
+            return tl::unexpected( e );
+        }
+
+        commitId = KIID( id );
+    }
+
     TOOL_MANAGER* mgr = toolManager();
 
     // A frame's tool manager always carries the zone filler tool; headless sessions start with a
@@ -2021,12 +2396,15 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
     if( !mgr->FindTool( ZONE_FILLER_TOOL_NAME ) )
         mgr->RegisterTool( new ZONE_FILLER_TOOL );
 
+    m_filledInCommit |= !m_commits.empty();
+
     if( aCtx.Request.zones().empty() )
     {
         if( frame() )
         {
-            frame()->CallAfter( [mgr]()
+            frame()->CallAfter( [mgr, commitId]()
                                 {
+                                    API_CHANGE_SCOPE changeScope( commitId );
                                     mgr->RunAction( PCB_ACTIONS::zoneFillAll );
                                 } );
         }
@@ -2063,13 +2441,17 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
             return tl::unexpected( e );
         }
 
+        API_CHANGE_SCOPE changeScope( commitId );
         commit->Push( _( "Fill Zone(s)" ), SKIP_CONNECTIVITY | ZONE_FILL_OP );
 
         // Push skipped connectivity, so run the same post-fill refresh as the interactive fill
         mgr->GetTool<ZONE_FILLER_TOOL>()->PostFillRefresh( frame() == nullptr );
     }
 
-    onModified();
+    // A frame hears of it from the commit
+    if( !frame() )
+        onModified();
+
     return Empty();
 }
 
@@ -2149,6 +2531,8 @@ HANDLER_RESULT<ForwardAnnotationResponse> API_HANDLER_PCB::handleUpdateBoardFrom
 
     WX_STRING_REPORTER reporter;
     ANNOTATION_RESULT  result;
+    const KIID         commitId;
+    API_CHANGE_SCOPE   changeScope( commitId );
 
     ApplySchematicNetlist( *pcbContext(), netlistResult.netlist(), aCtx.Request.settings(), result, reporter );
 
@@ -2156,7 +2540,12 @@ HANDLER_RESULT<ForwardAnnotationResponse> API_HANDLER_PCB::handleUpdateBoardFrom
     response.set_error_count( result.errorCount );
     response.set_warning_count( result.warningCount );
     response.set_new_footprint_count( result.newFootprintCount );
+    response.set_copper_net_changed_count( result.copperNetChangedCount );
+    response.set_copper_net_lost_count( result.copperNetLostCount );
     response.set_report( reporter.GetMessages().ToUTF8() );
+
+    if( isLastCommand( commitId ) )
+        response.mutable_commit_id()->set_value( commitId.AsStdString() );
 
     return response;
 }
@@ -2210,6 +2599,8 @@ HANDLER_RESULT<ImportNetlistResponse> API_HANDLER_PCB::handleImportNetlist( cons
     }
 
     ANNOTATION_RESULT result;
+    const KIID        commitId;
+    API_CHANGE_SCOPE  changeScope( commitId );
     ApplyNetlist( *ctx, netlist, settings, result, reporter );
 
     ImportNetlistResponse response;
@@ -2217,6 +2608,12 @@ HANDLER_RESULT<ImportNetlistResponse> API_HANDLER_PCB::handleImportNetlist( cons
     response.set_error_count( result.errorCount );
     response.set_warning_count( result.warningCount );
     response.set_new_footprint_count( result.newFootprintCount );
+    response.set_copper_net_changed_count( result.copperNetChangedCount );
+    response.set_copper_net_lost_count( result.copperNetLostCount );
+
+    if( isLastCommand( commitId ) )
+        response.mutable_commit_id()->set_value( commitId.AsStdString() );
+
     return response;
 }
 
@@ -3394,7 +3791,7 @@ HANDLER_RESULT<VariantsResponse> API_HANDLER_PCB::handleGetVariants( const HANDL
     if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.document() ); !documentValidation )
         return tl::unexpected( documentValidation.error() );
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     BOARD* board = pcbContext()->GetBoard();

@@ -23,6 +23,9 @@
 
 #include <commit.h>
 
+#include <memory>
+#include <unordered_map>
+
 class BOARD_ITEM;
 class PCB_SHAPE;
 class ZONE;
@@ -40,6 +43,9 @@ class TOOL_BASE;
 #define ZONE_FILL_OP       0x0010
 #define SKIP_TEARDROPS     0x0020
 #define SKIP_ENTERED_GROUP 0x0040
+/// Note the zones that need a refill, whatever the user's preference is.  The caller has them filled:
+/// with a frame by PCB_ACTIONS::zoneFillDirty, else those with ZONE::NeedRefill().
+#define CALLER_FILLS_ZONES 0x0080
 
 class BOARD_COMMIT : public COMMIT
 {
@@ -49,7 +55,7 @@ public:
     BOARD_COMMIT( TOOL_MANAGER* aMgr );
     BOARD_COMMIT( TOOL_MANAGER* aMgr, bool aIsBoardEditor, bool aIsFootprintEditor );
 
-    virtual ~BOARD_COMMIT() {}
+    virtual ~BOARD_COMMIT();
 
     BOARD* GetBoard() const;
 
@@ -77,6 +83,23 @@ public:
      */
     bool RemoveOrDiscard( BOARD_ITEM* aItem );
 
+    /**
+     * Put back what \a aItem was before this commit modified it, if it did.
+     *
+     * To be called before the item is removed: staging the removal discards the modification's image, and
+     * undo or Revert() would bring the item back as edited.  Frees the children \a aItem has until then.
+     */
+    void RestoreItem( BOARD_ITEM* aItem );
+
+    /**
+     * Remove a child of a footprint on a board as a modification of the footprint (a field is hidden).  It is freed
+     * with the commit.
+     *
+     * Remove() stages the child itself.  With a modification of the footprint in the same commit, whose image has
+     * the child too, undo would bring it back twice.
+     */
+    void RemoveFromFootprint( BOARD_ITEM* aItem );
+
     virtual EDA_ITEM* ResolveItem( KIID& aID ) override;
 
     /**
@@ -87,18 +110,37 @@ public:
 
     static EDA_ITEM* MakeImage( EDA_ITEM* aItem );
 
+    /**
+     * Note in \a aReplaced which children of a footprint, just swapped with \a aImage, took the place of those it had:
+     * the image's now, and \a aRemoved.  See PCB_BASE_EDIT_FRAME::ReplaceInUndoRedoLists().
+     */
+    static void NoteReplacedChildren( const BOARD_ITEM* aFootprint, const BOARD_ITEM* aImage,
+                                      const std::vector<std::unique_ptr<BOARD_ITEM>>& aRemoved,
+                                      std::unordered_map<const EDA_ITEM*, EDA_ITEM*>& aReplaced );
+
 protected:
     EDA_ITEM* undoLevelItem( EDA_ITEM* aItem ) const override;
 
     EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override;
 
 private:
+    /// Swaps an item on the board with its image from before the commit, in the view and connectivity too.  A
+    /// footprint gets the children of the image: aReplaced receives them, by the ones they stand for
+    void swapWithImage( BOARD_ITEM* aItem, BOARD_ITEM* aImage,
+                        std::unordered_map<const EDA_ITEM*, EDA_ITEM*>& aReplaced );
+
     void propagateDamage( BOARD_ITEM* aItem, std::vector<ZONE*>* aStaleZones,
                           std::vector<BOX2I>& aStaleRuleAreas );
+
+    /// Let the board's embedded files follow those of the footprints in this commit, see UpdateBoardEmbeddedFiles().
+    void updateBoardEmbeddedFiles( PICKED_ITEMS_LIST& aUndoList, int aCommitFlags );
 
 private:
     TOOL_MANAGER*  m_toolMgr;
     bool           m_isBoardEditor;
     bool           m_isFootprintEditor;
     bool           m_pushStagedSideEffects = false;
+
+    /// Taken out of footprints by RemoveFromFootprint(): undo and redo lists may refer to them until the commit ends
+    std::vector<std::unique_ptr<BOARD_ITEM>> m_removedChildren;
 };

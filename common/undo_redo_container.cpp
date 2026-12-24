@@ -19,6 +19,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
+
 #include <eda_item.h>
 #include <eda_group.h>
 #include <undo_redo_container.h>
@@ -298,6 +300,16 @@ void PICKED_ITEMS_LIST::ReversePickersListOrder()
 }
 
 
+void PICKED_ITEMS_LIST::SortPickers( const std::function<int( const ITEM_PICKER& )>& aRank )
+{
+    std::stable_sort( m_ItemsList.begin(), m_ItemsList.end(),
+                      [&]( const ITEM_PICKER& a, const ITEM_PICKER& b )
+                      {
+                          return aRank( a ) < aRank( b );
+                      } );
+}
+
+
 UNDO_REDO_CONTAINER::UNDO_REDO_CONTAINER()
 {
 }
@@ -349,6 +361,32 @@ void UNDO_REDO_CONTAINER::ForgetItems( const std::unordered_set<const EDA_ITEM*>
                        delete cmd;
                        return true;
                    } );
+}
+
+
+void UNDO_REDO_CONTAINER::ReplaceItems( const std::unordered_map<const EDA_ITEM*, EDA_ITEM*>& aItems )
+{
+    for( PICKED_ITEMS_LIST* cmd : m_CommandsList )
+    {
+        for( unsigned ii = 0; ii < cmd->GetCount(); ++ii )
+        {
+            ITEM_PICKER& picker = cmd->GetItemWrapper( ii );
+            EDA_ITEM*    item = picker.GetItem();
+
+            // More than one step if its parent was swapped more than once
+            for( auto it = aItems.find( item ); it != aItems.end(); it = aItems.find( item ) )
+                item = it->second;
+
+            if( item != picker.GetItem() )
+            {
+                const KIID              groupId = picker.GetGroupId();
+                const std::vector<KIID> members = picker.GetGroupMembers();
+
+                picker.SetItem( item );
+                picker.SetGroupState( groupId, members );
+            }
+        }
+    }
 }
 
 

@@ -80,6 +80,9 @@ KICOMMON_API void PackBox2( types::Box2& aOutput, const BOX2I& aInput, const EDA
 
 KICOMMON_API BOX2I UnpackBox2( const types::Box2& aInput, const EDA_IU_SCALE& aScale = pcbIUScale );
 
+/// @return the smallest box that contains aBox and has aCenter in its middle
+KICOMMON_API BOX2I CenterBoxOn( const BOX2I& aBox, const VECTOR2I& aCenter );
+
 KICOMMON_API void PackPolyLine( types::PolyLine& aOutput, const SHAPE_LINE_CHAIN& aSlc,
                                 const EDA_IU_SCALE& aScale = pcbIUScale );
 
@@ -121,6 +124,9 @@ KICOMMON_API void UnpackCustomProperties( const google::protobuf::RepeatedPtrFie
                                           EDA_ITEM& aItem );
 
 KICOMMON_API void PackProject( types::ProjectSpecifier& aOutput, const PROJECT& aInput );
+
+/// True if aPath names aProject's directory, with or without a trailing separator
+KICOMMON_API bool IsProjectPath( const std::string& aPath, const PROJECT& aProject );
 
 extern const KICOMMON_API std::string KiwayClientName;
 extern const KICOMMON_API std::string StandaloneCrossProbeClientName;

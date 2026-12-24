@@ -209,10 +209,21 @@ public:
                 if( ( p1.y >= aPt.y ) == ( p2.y >= aPt.y ) )
                     continue;
 
-                const VECTOR2I diff = p2 - p1;
-                const int d = rescale( diff.x, ( aPt.y - p1.y ), diff.y );
+                // Most edges are entirely left or right of the point: no need for the slow division
+                if( aPt.x >= std::max( p1.x, p2.x ) )
+                    continue;
 
-                if( aPt.x - p1.x < d )
+                if( aPt.x < std::min( p1.x, p2.x ) )
+                {
+                    crossings[seg.outlineIdx]++;
+                    continue;
+                }
+
+                // The differences can be larger than an int
+                const VECTOR2L diff = VECTOR2L( p2 ) - VECTOR2L( p1 );
+                const VECTOR2L offset = VECTOR2L( aPt ) - VECTOR2L( p1 );
+
+                if( offset.x < rescale( diff.x, offset.y, diff.y ) )
                     crossings[seg.outlineIdx]++;
             }
 

@@ -28,6 +28,8 @@
 #include <pcbnew_utils/board_file_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
+#include <pcbnew/pcb_io/allegro/allegro_builder.h>
+#include <pcbnew/pcb_io/allegro/convert/allegro_parser.h>
 #include <pcbnew/pcb_io/allegro/pcb_io_allegro.h>
 
 #include <board.h>
@@ -47,6 +49,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <fstream>
@@ -563,6 +566,208 @@ BOOST_AUTO_TEST_CASE( PlaneCopperIsAZone )
     }
 
     BOOST_CHECK_GT( filledPlanes, 0 );
+    BOOST_CHECK_EQUAL( coveredVias, 0 );
+}
+
+
+/**
+ * Import a board as if the given etch layers were negative planes: without the voids of their shapes.
+ */
+static void importWithNegativeLayers( const std::string& aFile, const std::set<int>& aSubclasses, BOARD& aBoard,
+                                      REPORTER& aReporter )
+{
+    std::ifstream     file( AllegroBoardFile( aFile ), std::ios::binary );
+    std::vector<char> data( ( std::istreambuf_iterator<char>( file ) ), std::istreambuf_iterator<char>() );
+
+    BOOST_REQUIRE( !data.empty() );
+
+    ALLEGRO::FILE_STREAM stream( reinterpret_cast<const uint8_t*>( data.data() ), data.size() );
+    ALLEGRO::PARSER      parser( stream, nullptr );
+    parser.EndAtUnknownBlock( false );
+
+    std::unique_ptr<ALLEGRO::BRD_DB> db = parser.Parse();
+
+    BOOST_REQUIRE( db );
+
+    for( const std::unique_ptr<ALLEGRO::BLOCK_BASE>& block : db->m_Blocks )
+    {
+        if( block->GetBlockType() != ALLEGRO::BLK_0x28_SHAPE::BLOCK_TYPE_CODE )
+            continue;
+
+        ALLEGRO::BLK_0x28_SHAPE& shape =
+                static_cast<ALLEGRO::BLOCK<ALLEGRO::BLK_0x28_SHAPE>&>( *block ).GetData();
+
+        if( shape.m_Layer.m_Class == ALLEGRO::LAYER_INFO::CLASS::ETCH
+            && aSubclasses.contains( shape.m_Layer.m_Subclass ) )
+        {
+            shape.m_FirstKeepoutPtr = 0;
+        }
+    }
+
+    auto mapLayers = []( const std::vector<INPUT_LAYER_DESC>& aLayers )
+    {
+        std::map<wxString, PCB_LAYER_ID> mapping;
+
+        for( const INPUT_LAYER_DESC& desc : aLayers )
+            mapping.emplace( desc.Name, desc.AutoMapLayer );
+
+        return mapping;
+    };
+
+    ALLEGRO::BOARD_BUILDER builder( *db, aBoard, aReporter, nullptr, mapLayers );
+
+    BOOST_REQUIRE( builder.BuildBoard() );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26206
+ *
+ * The shapes of a negative plane layer have no voids round the pins and vias of other nets. They must
+ * not become the fill of the zone, while the fills of positive layers are kept, also those of a zone
+ * that is on layers of both kinds.
+ */
+BOOST_AUTO_TEST_CASE( NegativePlanesAreNotFilledSolid )
+{
+    struct TEST_CASE
+    {
+        std::string   m_File;
+        std::set<int> m_Negative; ///< etch subclasses, 1 is In1.Cu; all are positive in the file
+        bool          m_Mixed;    ///< a zone is on a negative and on a filled positive layer
+    };
+
+    const std::vector<TEST_CASE> cases = {
+        { "CutiePi_V2_3_v166/CutiePi_V2_3.brd", {}, false },
+        // One GND zone is on both In1.Cu and In4.Cu
+        { "CutiePi_V2_3_v166/CutiePi_V2_3.brd", { 1 }, true },
+        { "CutiePi_V2_3_v166/CutiePi_V2_3.brd", { 1, 4 }, false },
+        // The only zone of L4_GND_2 is also on L2_GND_1
+        { "EVK_SOM/EVK_SOM.brd", { 1, 3, 4, 5, 6 }, false },
+        // One zone is on six layers, both outer ones included
+        { "ABX00162_UNOQ/20250806_UNOQ.brd", { 6 }, true },
+    };
+
+    auto filledArea = []( const BOARD& aBoard, PCB_LAYER_ID aLayer )
+    {
+        double area = 0.0;
+
+        for( const ZONE* zone : aBoard.Zones() )
+        {
+            if( !zone->GetIsRuleArea() && zone->HasFilledPolysForLayer( aLayer ) )
+                area += zone->GetFilledPolysList( aLayer )->Area();
+        }
+
+        return area;
+    };
+
+    for( const TEST_CASE& testCase : cases )
+    {
+        BOOST_TEST_CONTEXT( testCase.m_File << " with " << testCase.m_Negative.size() << " negative layers" )
+        {
+            BOARD              original;
+            BOARD              board;
+            CAPTURING_REPORTER reporter;
+
+            importWithNegativeLayers( testCase.m_File, {}, original, NULL_REPORTER::GetInstance() );
+            importWithNegativeLayers( testCase.m_File, testCase.m_Negative, board, reporter );
+
+            LSET negative;
+
+            for( int subclass : testCase.m_Negative )
+                negative.set( static_cast<PCB_LAYER_ID>( In1_Cu + 2 * ( subclass - 1 ) ) );
+
+            for( PCB_LAYER_ID layer : LSET::AllCuMask( board.GetCopperLayerCount() ) )
+            {
+                BOOST_TEST_CONTEXT( "Layer " << board.GetLayerName( layer ) )
+                {
+                    const wxString warning =
+                            wxString::Format( "Layer '%s' is a negative plane", board.GetLayerName( layer ) );
+
+                    const bool warned = std::ranges::any_of( reporter.GetMessages(),
+                                                             [&]( const CAPTURING_REPORTER::MESSAGE& aMessage )
+                                                             {
+                                                                 return aMessage.text.StartsWith( warning );
+                                                             } );
+
+                    BOOST_CHECK_EQUAL( warned, negative.Contains( layer ) );
+
+                    if( !negative.Contains( layer ) )
+                        BOOST_CHECK_CLOSE( filledArea( board, layer ), filledArea( original, layer ), 1e-6 );
+                }
+            }
+
+            bool mixed = false;
+
+            for( ZONE* zone : board.Zones() )
+            {
+                // Some boards have shapes without a net that lie over the real planes
+                if( zone->GetIsRuleArea() || zone->IsTeardropArea() || zone->GetNetCode() <= 0
+                    || ( zone->GetLayerSet() & negative ).none() )
+                {
+                    continue;
+                }
+
+                bool isFilled = false;
+
+                for( PCB_LAYER_ID layer : zone->GetLayerSet() )
+                {
+                    if( zone->HasFilledPolysForLayer( layer ) && !zone->GetFilledPolysList( layer )->IsEmpty() )
+                    {
+                        isFilled = true;
+                        BOOST_CHECK( !negative.Contains( layer ) );
+                    }
+                }
+
+                mixed |= isFilled;
+                BOOST_CHECK( zone->NeedRefill() );
+                BOOST_CHECK_EQUAL( zone->IsFilled(), isFilled );
+            }
+
+            BOOST_CHECK_EQUAL( mixed, testCase.m_Mixed );
+        }
+    }
+}
+
+
+/**
+ * Test that KiCad's own fill of a negative plane is clear of the vias of other nets.
+ */
+BOOST_AUTO_TEST_CASE( NegativePlanesCanBeFilled )
+{
+    BOARD board;
+
+    importWithNegativeLayers( "CutiePi_V2_3_v166/CutiePi_V2_3.brd", { 1, 4 }, board, NULL_REPORTER::GetInstance() );
+    KI_TEST::FillZones( &board );
+
+    int checkedVias = 0;
+    int coveredVias = 0;
+
+    for( ZONE* zone : board.Zones() )
+    {
+        for( PCB_LAYER_ID layer : { In1_Cu, In4_Cu } )
+        {
+            if( zone->GetIsRuleArea() || !zone->IsOnLayer( layer ) )
+                continue;
+
+            BOOST_CHECK( !zone->GetFilledPolysList( layer )->IsEmpty() );
+
+            for( PCB_TRACK* track : board.Tracks() )
+            {
+                if( track->Type() != PCB_VIA_T || track->GetNetCode() == zone->GetNetCode()
+                    || !track->IsOnLayer( layer ) || !zone->Outline()->Contains( track->GetPosition() ) )
+                {
+                    continue;
+                }
+
+                checkedVias++;
+
+                if( zone->GetFilledPolysList( layer )->Collide( track->GetEffectiveShape( layer ).get() ) )
+                    coveredVias++;
+            }
+        }
+    }
+
+    BOOST_CHECK_GT( checkedVias, 0 );
     BOOST_CHECK_EQUAL( coveredVias, 0 );
 }
 
@@ -1392,6 +1597,99 @@ BOOST_AUTO_TEST_CASE( PadstackAperturePads )
 
     // All 19 signal pads are this way.
     BOOST_CHECK_EQUAL( apertureCount, 19 );
+}
+
+
+/**
+ * Test that a padstack with copper on both outer layers and no drill gives an SMD pad on each side.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26207
+ */
+BOOST_AUTO_TEST_CASE( TwoSidedPadstackWithoutDrill )
+{
+    std::unique_ptr<BOARD> board = LoadAllegroBoard( "mainBoard/mainBoard.brd" );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    // Both pins use the padstack R66_36
+    FOOTPRINT* fp = board->FindFootprintByReference( wxS( "C4" ) );
+
+    BOOST_REQUIRE( fp != nullptr );
+    BOOST_CHECK_EQUAL( fp->Pads().size(), 4 );
+
+    for( const wxString& number : { wxS( "1" ), wxS( "2" ) } )
+    {
+        BOOST_TEST_CONTEXT( "Pad " << number )
+        {
+            const PAD* top = nullptr;
+            const PAD* bottom = nullptr;
+
+            for( const PAD* pad : fp->Pads() )
+            {
+                if( pad->GetNumber() != number )
+                    continue;
+
+                BOOST_CHECK( pad->GetAttribute() == PAD_ATTRIB::SMD );
+                ( pad->IsOnLayer( B_Cu ) ? bottom : top ) = pad;
+            }
+
+            BOOST_REQUIRE( top && bottom );
+            BOOST_CHECK( ( top->GetLayerSet() & LSET::AllCuMask() ) == LSET( { F_Cu } ) );
+            BOOST_CHECK( ( bottom->GetLayerSet() & LSET::AllCuMask() ) == LSET( { B_Cu } ) );
+            BOOST_CHECK( !top->IsOnLayer( B_Mask ) && !bottom->IsOnLayer( F_Mask ) );
+            BOOST_CHECK_EQUAL( bottom->GetPosition(), top->GetPosition() );
+            BOOST_CHECK( bottom->GetOrientation() == top->GetOrientation() );
+            BOOST_CHECK_EQUAL( bottom->GetSize( B_Cu ), top->GetSize( F_Cu ) );
+            BOOST_CHECK_EQUAL( bottom->GetNetCode(), top->GetNetCode() );
+        }
+    }
+}
+
+
+/**
+ * Test that a two-pin net tie is still declared when its pins have a pad on each side.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26207
+ */
+BOOST_AUTO_TEST_CASE( TwoSidedPadsAreNetTie )
+{
+    std::ifstream     in( KI_TEST::AllegroBoardFile( "mainBoard/mainBoard.brd" ), std::ios::binary );
+    std::vector<char> data( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
+
+    // Make C4 a net tie: put both pins on the footprint's origin, and pin 2 on another net
+    const auto patch =
+            [&]( size_t aOffset, uint32_t aOld, uint32_t aNew )
+            {
+                uint32_t value = 0;
+
+                BOOST_REQUIRE( aOffset + sizeof( value ) <= data.size() );
+                std::memcpy( &value, &data[aOffset], sizeof( value ) );
+                BOOST_REQUIRE_EQUAL( value, aOld );
+                std::memcpy( &data[aOffset], &aNew, sizeof( aNew ) );
+            };
+
+    patch( 192616, static_cast<uint32_t>( -161 ), 0 ); // X of pin 1 (block 0x0D)
+    patch( 192804, 161, 0 );                           // X of pin 2 (block 0x0D)
+    patch( 177888, 0x0fe78f20, 0x0fe55988 );           // Net assignment of pin 2 (block 0x32)
+
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "allegro_two_sided_net_tie.brd";
+
+    {
+        std::ofstream out( path, std::ios::binary );
+        out.write( data.data(), data.size() );
+    }
+
+    std::unique_ptr<BOARD> board = m_allegroPlugin.LoadBoard( path.string() );
+    std::filesystem::remove( path );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    FOOTPRINT* tie = board->FindFootprintByReference( wxS( "C4" ) );
+
+    BOOST_REQUIRE( tie != nullptr );
+    BOOST_CHECK_EQUAL( tie->Pads().size(), 4 );
+    BOOST_REQUIRE_EQUAL( tie->GetNetTiePadGroups().size(), 1 );
+    BOOST_CHECK_EQUAL( tie->GetNetTiePadGroups()[0], wxS( "1,2" ) );
 }
 
 
@@ -3390,6 +3688,7 @@ BOOST_AUTO_TEST_CASE( UIImportPath_NullBoard )
  * on the bottom of the board, Flip() moves pads to B.Cu. So after import:
  *   - Front footprints should have SMD pads on F.Cu
  *   - Bottom footprints should have SMD pads on B.Cu
+ * Only the second pad of a two-sided padstack is on the other side.
  */
 BOOST_AUTO_TEST_CASE( SmdPadLayerConsistency )
 {
@@ -3419,6 +3718,18 @@ BOOST_AUTO_TEST_CASE( SmdPadLayerConsistency )
                     LSET layers = pad->GetLayerSet();
                     bool hasTopCopper = layers.Contains( F_Cu );
                     bool hasBotCopper = layers.Contains( B_Cu );
+
+                    // A padstack with copper on both sides and no drill has a second pad on the far side
+                    const bool isTwoSided = std::any_of( fp->Pads().begin(), fp->Pads().end(),
+                            [&]( const PAD* aOther )
+                            {
+                                return aOther->GetNumber() == pad->GetNumber()
+                                       && aOther->GetPosition() == pad->GetPosition()
+                                       && aOther->IsOnLayer( onBottom ? B_Cu : F_Cu );
+                            } );
+
+                    if( isTwoSided )
+                        continue;
 
                     if( onBottom && hasTopCopper && !hasBotCopper )
                     {

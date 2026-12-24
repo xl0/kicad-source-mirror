@@ -26,6 +26,162 @@
 #include <project_sch.h>
 #include <settings/settings_manager.h>
 #include <lib_symbol.h>
+#include <api/schematic/schematic_types.pb.h>
+
+using namespace kiapi::common::commands;
+using kiapi::common::types::LibraryCommandStatus;
+using kiapi::common::types::LibraryType;
+
+
+API_HANDLER_SCH_LIBRARIES::API_HANDLER_SCH_LIBRARIES() :
+        API_HANDLER_LIBRARIES( LIBRARY_TABLE_TYPE::SYMBOL )
+{
+    registerHandler<SaveLibraryItem, LibraryCommandStatus>( &API_HANDLER_SCH_LIBRARIES::handleSaveLibraryItem );
+    registerHandler<DeleteLibraryItem, LibraryCommandStatus>( &API_HANDLER_SCH_LIBRARIES::handleDeleteLibraryItem );
+}
+
+
+static LibraryCommandStatus libStatus( LibraryCommandStatus::Code aCode, const wxString& aMessage = wxEmptyString )
+{
+    LibraryCommandStatus status;
+    status.set_code( aCode );
+    status.set_error_message( aMessage.ToUTF8() );
+    return status;
+}
+
+
+// Finds the project's writable symbol library aNickname, loading it if needed; nullptr and aError otherwise
+static SYMBOL_LIBRARY_ADAPTER* writableLib( const wxString& aNickname, LibraryCommandStatus& aError )
+{
+    SYMBOL_LIBRARY_ADAPTER*   adapter = PROJECT_SCH::SymbolLibAdapter( &Pgm().GetSettingsManager().Prj() );
+    std::optional<LIB_STATUS> status = adapter->LoadLibraryEntry( aNickname );
+
+    if( !status )
+    {
+        aError = libStatus( LibraryCommandStatus::LCS_NOT_FOUND,
+                            wxString::Format( "Library '%s' not found", aNickname ) );
+    }
+    else if( status->load_status != LOAD_STATUS::LOADED )
+    {
+        aError = libStatus( LibraryCommandStatus::LCS_ERROR,
+                            wxString::Format( "Library '%s' could not be read: %s", aNickname,
+                                              status->error ? status->error->message : wxString() ) );
+    }
+    else if( !adapter->IsWritable( aNickname ) )
+    {
+        aError = libStatus( LibraryCommandStatus::LCS_READ_ONLY,
+                            wxString::Format( "Library '%s' is read-only", aNickname ) );
+    }
+    else
+    {
+        return adapter;
+    }
+
+    return nullptr;
+}
+
+
+HANDLER_RESULT<LibraryCommandStatus>
+API_HANDLER_SCH_LIBRARIES::handleSaveLibraryItem( const HANDLER_CONTEXT<SaveLibraryItem>& aCtx )
+{
+    if( aCtx.Request.type() != LibraryType::LT_SYMBOL )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
+
+    kiapi::schematic::types::SchematicSymbol def;
+
+    if( !aCtx.Request.item().UnpackTo( &def ) )
+        return libStatus( LibraryCommandStatus::LCS_ERROR, "item is not a SchematicSymbol" );
+
+    if( def.has_extends() )
+        return libStatus( LibraryCommandStatus::LCS_ERROR, "derived symbols cannot be saved" );
+
+    LIB_ID libId = kiapi::common::UnpackLibId( def.id() );
+
+    if( !libId.IsValid() )
+        return libStatus( LibraryCommandStatus::LCS_ERROR, "the symbol needs a library nickname and a name" );
+
+    auto symbol = std::make_unique<LIB_SYMBOL>( libId.GetUniStringLibItemName() );
+
+    if( !symbol->Deserialize( def ) )
+        return libStatus( LibraryCommandStatus::LCS_ERROR, "could not unpack the symbol" );
+
+    symbol->SetName( libId.GetUniStringLibItemName() );    // Deserialize sets the LIB_ID only
+
+    const wxString          nickname = libId.GetUniStringLibNickname();
+    LibraryCommandStatus    error;
+    SYMBOL_LIBRARY_ADAPTER* adapter = writableLib( nickname, error );
+
+    if( !adapter )
+        return error;
+
+    if( !aCtx.Request.overwrite() && adapter->LoadSymbol( libId ) )
+        return libStatus( LibraryCommandStatus::LCS_ALREADY_EXISTS );
+
+    if( adapter->SaveSymbol( nickname, std::move( symbol ) ) != SYMBOL_LIBRARY_ADAPTER::SAVE_OK )
+    {
+        // The plugin's cache took the symbol before the write failed: back to what the file holds
+        adapter->ReloadLibraryEntry( nickname );
+        return libStatus( LibraryCommandStatus::LCS_ERROR, "failed to write the library" );
+    }
+
+    return libStatus( LibraryCommandStatus::LCS_OK );
+}
+
+
+HANDLER_RESULT<LibraryCommandStatus>
+API_HANDLER_SCH_LIBRARIES::handleDeleteLibraryItem( const HANDLER_CONTEXT<DeleteLibraryItem>& aCtx )
+{
+    if( aCtx.Request.type() != LibraryType::LT_SYMBOL )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
+        return tl::unexpected( *busy );
+
+    LIB_ID                  libId = kiapi::common::UnpackLibId( aCtx.Request.id() );
+    const wxString          nickname = libId.GetUniStringLibNickname();
+    const wxString          name = libId.GetUniStringLibItemName();
+    LibraryCommandStatus    error;
+    SYMBOL_LIBRARY_ADAPTER* adapter = writableLib( nickname, error );
+
+    if( !adapter )
+        return error;
+
+    if( !adapter->LoadSymbol( libId ) )
+        return libStatus( LibraryCommandStatus::LCS_NOT_FOUND );
+
+    // The library would delete the symbols derived from it as well
+    for( LIB_SYMBOL* symbol : adapter->GetSymbols( nickname ) )
+    {
+        if( std::shared_ptr<LIB_SYMBOL> parent = symbol->GetParent().lock(); parent && parent->GetName() == name )
+        {
+            return libStatus( LibraryCommandStatus::LCS_ERROR,
+                              wxString::Format( "'%s' derives from it: not deleted", symbol->GetName() ) );
+        }
+    }
+
+    try
+    {
+        adapter->DeleteSymbol( nickname, name );
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        adapter->ReloadLibraryEntry( nickname );
+        return libStatus( LibraryCommandStatus::LCS_ERROR, ioe.What() );
+    }
+
+    return libStatus( LibraryCommandStatus::LCS_OK );
+}
 
 
 LIBRARY_MANAGER_ADAPTER* API_HANDLER_SCH_LIBRARIES::adapterForProject( PROJECT& aProject ) const

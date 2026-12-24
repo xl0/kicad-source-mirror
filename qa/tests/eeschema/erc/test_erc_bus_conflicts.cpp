@@ -21,7 +21,9 @@
 #include <schematic_utils/schematic_file_util.h>
 #include <advanced_config.h>
 #include <connection_graph.h>
+#include <connectivity/conn_navigation.h>
 #include <erc/erc.h>
+#include <erc/erc_report.h>
 #include <erc/erc_settings.h>
 #include <locale_io.h>
 #include <schematic.h>
@@ -200,4 +202,47 @@ BOOST_AUTO_TEST_CASE( ERCBusNetConflictsUsePublishedInstances )
             }
         }
     }
+}
+
+
+BOOST_AUTO_TEST_CASE( ERCBusToBusConflictFollowsMemberBinding )
+{
+    // Test case for https://gitlab.com/kicad/code/kicad/-/issues/25634
+    //
+    // Each bus joins a label to a sheet pin with another prefix. A{X Y} on P{X Y} connects by member
+    // name and B[0..1] on Q[4..5] by position. C{X Y} on R{Z W} connects nothing, and D[0..1] on
+    // S{X Y} mixes a vector with a group.
+    LOCALE_IO locale;
+    auto& enabled = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() ).m_ConnectivityEngine;
+    SCOPED_SET_RESET restore( enabled, true );
+
+    SETTINGS_MANAGER           settings;
+    std::unique_ptr<SCHEMATIC> schematic;
+    KI_TEST::LoadSchematic( settings, "issue25634/issue25634", schematic );
+
+    // Members of the first two buses are one net on both sheets, those of the third are not
+    const SCH_CONNECTIVITY::NAVIGATION_QUERY query( *schematic );
+    BOOST_CHECK_EQUAL( query.NetSheets( wxS( "/A.X" ) ).size(), 2 );
+    BOOST_CHECK_EQUAL( query.NetSheets( wxS( "/B0" ) ).size(), 2 );
+    BOOST_CHECK_EQUAL( query.NetSheets( wxS( "/C.X" ) ).size(), 1 );
+
+    schematic->ConnectionGraph()->RunERC();
+
+    SHEETLIST_ERC_ITEMS_PROVIDER errors( schematic.get() );
+    errors.SetSeverities( RPT_SEVERITY_ERROR | RPT_SEVERITY_WARNING );
+    std::multiset<wxString> flagged;
+
+    for( int i = 0; i < errors.GetCount(); i++ )
+    {
+        std::shared_ptr<RC_ITEM> item = errors.GetItem( i );
+
+        if( item->GetErrorCode() == ERCE_BUS_TO_BUS_CONFLICT )
+        {
+            for( const KIID& id : { item->GetMainItemID(), item->GetAuxItemID() } )
+                flagged.insert( static_cast<SCH_LABEL_BASE*>( schematic->ResolveItem( id ) )->GetText() );
+        }
+    }
+
+    const std::multiset<wxString> expected = { wxS( "C{X Y}" ), wxS( "R{Z W}" ), wxS( "D[0..1]" ), wxS( "S{X Y}" ) };
+    BOOST_CHECK_EQUAL_COLLECTIONS( flagged.begin(), flagged.end(), expected.begin(), expected.end() );
 }

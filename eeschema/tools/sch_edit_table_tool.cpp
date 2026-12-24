@@ -48,7 +48,7 @@ bool SCH_EDIT_TABLE_TOOL::Init()
 
 int SCH_EDIT_TABLE_TOOL::EditTable( const TOOL_EVENT& aEvent )
 {
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( SCH_COLLECTOR::EditableItems );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( SCH_COLLECTOR::EditableItems );
     bool           clearSelection = selection.IsHover();
     SCH_TABLE*     parentTable = nullptr;
 
@@ -226,7 +226,7 @@ SCH_TABLECELL* SCH_EDIT_TABLE_TOOL::copyCell( SCH_TABLECELL* aSource )
 
 const SELECTION& SCH_EDIT_TABLE_TOOL::getTableCellSelection()
 {
-    return m_selectionTool->RequestSelection( { SCH_TABLECELL_T } );
+    return m_selectionTool->RequestSelectionToEdit( { SCH_TABLECELL_T } );
 }
 
 

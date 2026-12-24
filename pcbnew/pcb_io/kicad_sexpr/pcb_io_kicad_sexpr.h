@@ -303,6 +303,7 @@ class FP_CACHE
                                    // m_cache_timestamp against all the files.
     long long m_cache_timestamp;   // A hash of the timestamps for all the footprint
                                    // files.
+    wxString  m_load_error;        // Why some files could not be read; empty if all could.
 
 public:
     FP_CACHE( PCB_IO_KICAD_SEXPR* aOwner, const wxString& aLibraryPath );
@@ -314,6 +315,9 @@ public:
     bool Exists() const { return m_lib_path.IsOk() && m_lib_path.DirExists(); }
 
     boost::ptr_map<wxString, FP_CACHE_ENTRY>& GetFootprints() { return m_footprints; }
+
+    /// The files that Load() left out and why, for callers that find the cache already loaded
+    const wxString& GetLoadError() const { return m_load_error; }
 
     // Most all functions in this class throw IO_ERROR exceptions.  There are no
     // error codes nor user interface calls from here, nor in any PLUGIN.
@@ -496,6 +500,9 @@ protected:
                     const std::map<std::string, UTF8>* aProperties = nullptr, PROJECT* aProject = nullptr ) override;
 
     void validateCache( const wxString& aLibraryPath, bool checkModified = true );
+
+    /// Like validateCache(), but damaged files don't stop the library's other footprints from being edited
+    void validateCacheForEdit( const wxString& aLibraryPath, bool checkModified = true );
 
     const FOOTPRINT* getFootprint( const wxString& aLibraryPath, const wxString& aFootprintName,
                                    const std::map<std::string, UTF8>* aProperties, bool checkModified );

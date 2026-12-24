@@ -2487,7 +2487,8 @@ bool SCH_HIERLABEL::Deserialize( const google::protobuf::Any& aContainer )
     if( !unpackLabel( label, *this ) )
         return false;
 
-    SetShape( FromProtoEnum<LABEL_FLAG_SHAPE, kiapi::schematic::types::SchematicLabelShape>( label.shape() ) );
+    // Not SetShape(), which gives the shape to the labels and sheet pins of the same name too, outside any commit
+    m_shape = FromProtoEnum<LABEL_FLAG_SHAPE, kiapi::schematic::types::SchematicLabelShape>( label.shape() );
 
     return true;
 }

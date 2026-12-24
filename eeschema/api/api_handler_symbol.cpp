@@ -111,7 +111,7 @@ API_HANDLER_SYMBOL::validateDocumentInternal( const DocumentSpecifier& aDocument
             return tl::unexpected( e );
         }
 
-        if( aDocument.project().path().compare( prj.GetProjectPath().ToUTF8() ) != 0 )
+        if( !kiapi::common::IsProjectPath( aDocument.project().path(), prj ) )
         {
             ApiResponseStatus e;
             e.set_status( ApiStatusCode::AS_BAD_REQUEST );
@@ -212,6 +212,9 @@ API_HANDLER_SYMBOL::handleOpenLibraryItem( const HANDLER_CONTEXT<commands::OpenL
         e.set_status( ApiStatusCode::AS_UNHANDLED );
         return tl::unexpected( e );
     }
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
 
     LIB_ID libId = UnpackLibId( aCtx.Request.identifier() );
 
@@ -359,6 +362,14 @@ HANDLER_RESULT<Empty> API_HANDLER_SYMBOL::handleRevertDocument( const HANDLER_CO
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    if( aCtx.Request.only_if_unmodified() && context()->IsContentModified() )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( "not reverted: the document has unsaved changes" );
+        return tl::unexpected( e );
+    }
+
     if( !context()->RevertSymbol() )
     {
         ApiResponseStatus e;
@@ -380,7 +391,7 @@ API_HANDLER_SYMBOL::handleGetItems( const HANDLER_CONTEXT<commands::GetItems>& a
         return tl::unexpected( valid.error() );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     LIB_SYMBOL* symbol = context()->GetCurSymbol();
@@ -446,7 +457,7 @@ API_HANDLER_SYMBOL::handleGetItemsById( const HANDLER_CONTEXT<commands::GetItems
         return tl::unexpected( valid.error() );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     LIB_SYMBOL* symbol = context()->GetCurSymbol();
@@ -763,9 +774,16 @@ void API_HANDLER_SYMBOL::onModified()
 }
 
 
-void API_HANDLER_SYMBOL::pushCurrentCommit( const std::string& aClientName, const wxString& aMessage )
+bool API_HANDLER_SYMBOL::mayHaveUnsavedChanges()
 {
-    API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage );
+    return !m_commits.empty() || context()->IsContentModified();
+}
+
+
+void API_HANDLER_SYMBOL::pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                                            int aCommitFlags )
+{
+    API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
     onModified();
 }
 

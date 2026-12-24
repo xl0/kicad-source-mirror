@@ -83,9 +83,20 @@ SCH_COMMIT::~SCH_COMMIT()
 }
 
 
+void SCH_COMMIT::makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy, BASE_SCREEN* aScreen )
+{
+    if( m_onNewEntry )
+        m_onNewEntry( aItem );
+
+    COMMIT::makeEntry( aItem, aType, aCopy, aScreen );
+}
+
+
 COMMIT& SCH_COMMIT::Stage( EDA_ITEM *aItem, CHANGE_TYPE aChangeType, BASE_SCREEN *aScreen, RECURSE_MODE aRecurse )
 {
     wxCHECK( aItem, *this );
+
+    m_unfinished = true;
 
     if( !m_isLibEditor )
     {
@@ -133,11 +144,44 @@ COMMIT& SCH_COMMIT::Stage( std::vector<EDA_ITEM*> &container, CHANGE_TYPE aChang
 }
 
 
+void SCH_COMMIT::RestoreItem( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
+{
+    COMMIT_LINE* entry = findEntry( aItem, aScreen );
+
+    if( !entry || ( entry->m_type & CHT_TYPE ) != CHT_MODIFY )
+        return;
+
+    // A member that has gone to another group stays there
+    std::vector<std::pair<EDA_ITEM*, EDA_GROUP*>> elsewhere;
+
+    if( SCH_GROUP* image = dynamic_cast<SCH_GROUP*>( entry->m_copy ) )
+    {
+        for( EDA_ITEM* member : image->GetItems() )
+        {
+            if( member->GetParentGroup() && member->GetParentGroup() != static_cast<SCH_GROUP*>( aItem ) )
+                elsewhere.emplace_back( member, member->GetParentGroup() );
+        }
+    }
+
+    SCH_COMMIT modification( m_toolMgr, m_isLibEditor );
+    modification.Modified( aItem, entry->m_copy, aScreen );
+    entry->m_copy = nullptr;   // now the other's
+
+    Unmodify( aItem, aScreen );
+    modification.Revert();
+
+    for( const auto& [member, group] : elsewhere )
+        member->SetParentGroup( group );
+}
+
+
 void SCH_COMMIT::RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
 {
     wxASSERT( !aScreen->CheckIfOnDrawList( aItem ) );
 
-    if( COMMIT_LINE* entry = findEntry( aItem, aScreen ); entry && ( entry->m_type & CHT_TYPE ) == CHT_MODIFY )
+    COMMIT_LINE* entry = findEntry( aItem, aScreen );
+
+    if( entry && ( entry->m_type & CHT_TYPE ) == CHT_MODIFY )
     {
         // Staging REMOVE discards MODIFY, so preserve the original geometry on the removed item
         // before its image is discarded. Cleanup must still skip it until the commit is processed.
@@ -211,6 +255,11 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
     bool                refreshHierarchy = false;
     bool                refSuffixChanged = false;
     SCH_CLEANUP_FLAGS   connectivityCleanUp = NO_CLEANUP;
+
+    std::set<const EDA_ITEM*> unmoved;
+
+    if( aCommitFlags & FINISH_EDIT )
+        unmoved = unmovedItems();
 
     if( Empty() )
     {
@@ -291,27 +340,6 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
         }
     }
 
-    auto stageRemovedGroups =
-            [&]()
-            {
-                // Modify() appends to m_entries, so collect before staging group changes.
-                std::vector<std::pair<EDA_GROUP*, BASE_SCREEN*>> removedItemGroups;
-
-                for( COMMIT_LINE& entry : m_entries )
-                {
-                    SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( entry.m_item );
-                    int       changeType = entry.m_type & CHT_TYPE;
-
-                    wxCHECK2( schItem, continue );
-
-                    if( changeType == CHT_REMOVE && schItem->GetParentGroup() )
-                        removedItemGroups.emplace_back( schItem->GetParentGroup(), entry.m_screen );
-                }
-
-                for( const auto& [group, screen] : removedItemGroups )
-                    Modify( group->AsEdaItem(), screen );
-            };
-
     stageRemovedGroups();
     bool cleanupPending = true;
     std::set<SCH_SCREEN*> touchedScreens;
@@ -328,7 +356,12 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
 
             // Cleanup can replace a MODIFY with REMOVE. Keep its staging separate from processed
             // entries while retaining their undo records, so both phases form one user action.
+            const std::vector<COMMIT_LINE> pushed = m_entries;
             clear();
+
+            if( aCommitFlags & FINISH_EDIT )
+                finishEdit( pushed, unmoved );
+
             // Legacy cleanup stays schematic-wide; only the engine scopes it to the staged screens
             schematic->CleanUpConnections( this, connectivityCleanUp,
                                            ADVANCED_CFG::GetCfg().m_ConnectivityEngine ? connectivityScreens
@@ -444,6 +477,10 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
 
             if( EDA_GROUP* group = schItem->GetParentGroup() )
                 group->RemoveItem( schItem );
+
+            // Members that stay must not point at a group that is freed one day; undo links them again
+            if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( schItem ) )
+                group->RemoveAll();
 
             if( !( changeFlags & CHT_DONE ) )
             {
@@ -573,15 +610,16 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
 
     notifyModel();
 
+    // Before the screens are marked dirty: the frame notes which command the saved state belongs to
+    if( !( aCommitFlags & SKIP_UNDO ) && frame && undoList.GetCount() > 0 )
+        frame->SaveCopyInUndoList( undoList, UNDO_REDO::UNSPECIFIED, false );
+
     // Mark the touched screens dirty so that the state is tracked even in headless API server mode
     if( !( aCommitFlags & SKIP_SET_DIRTY ) )
     {
         for( SCH_SCREEN* screen : touchedScreens )
             screen->SetContentModified();
     }
-
-    if( !( aCommitFlags & SKIP_UNDO ) && frame && undoList.GetCount() > 0 )
-        frame->SaveCopyInUndoList( undoList, UNDO_REDO::UNSPECIFIED, false );
 
     cleanupRemovedItems.clear();
 
@@ -708,7 +746,15 @@ EDA_ITEM* SCH_COMMIT::makeImage( EDA_ITEM* aItem ) const
         }
     }
 
-    return aItem->Clone();
+    if( m_onNewEntry )
+        m_onNewEntry( aItem );
+
+    EDA_ITEM* image = aItem->Clone();
+
+    // Not every item's clone has it, and undo takes it from the image
+    image->SetParentGroup( aItem->GetParentGroup() );
+
+    return image;
 }
 
 
@@ -757,17 +803,20 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
         return;
     }
 
-    SCHEMATIC*             schematic = nullptr;
-    std::vector<SCH_ITEM*> bulkAddedItems;
-    std::vector<SCH_ITEM*> bulkRemovedItems;
-    std::vector<SCH_ITEM*> itemsChanged;
+    SCHEMATIC*              schematic = nullptr;
+    std::vector<SCH_ITEM*>  bulkAddedItems;
+    std::vector<SCH_ITEM*>  bulkRemovedItems;
+    std::vector<SCH_ITEM*>  itemsChanged;
 
-    // Detach added groups before restoring any saved group memberships.
+    std::vector<std::pair<SCH_GROUP*, SCH_SCREEN*>> groups;
+
+    // Detach added groups before restoring any saved group memberships, and modified ones: restored one at a
+    // time, two groups could contain each other for a moment.
     for( int ii = aCheckpoint; ii < (int) m_entries.size(); ++ii )
     {
         COMMIT_LINE& entry = m_entries[ii];
 
-        if( ( entry.m_type & CHT_TYPE ) == CHT_ADD )
+        if( ( entry.m_type & CHT_TYPE ) != CHT_REMOVE )
         {
             if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( entry.m_item ) )
                 group->RemoveAll();
@@ -787,6 +836,9 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
         if( !schematic )
             schematic = item->Schematic();
+
+        if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item ); group && changeType != CHT_ADD )
+            groups.emplace_back( group, screen );
 
         switch( changeType )
         {
@@ -809,7 +861,7 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
             item->ClearFlags( STRUCT_DELETED );
 
-            if( view )
+            if( view && frame && screen == frame->GetScreen() )
                 view->Add( item );
 
             screen->Append( item );
@@ -820,12 +872,19 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
         {
             wxCHECK2( copy, break );
 
-            if( view )
+            // Not if it is on another sheet, or was deleted in the meantime
+            const bool inView = view && view->HasItem( item );
+
+            if( inView )
                 view->Remove( item );
 
             bool unselect = !item->IsSelected();
 
             item->SwapItemData( copy );
+
+            // Members the commit had added
+            if( SCH_GROUP* image = dynamic_cast<SCH_GROUP*>( copy ) )
+                image->RemoveAll();
 
             if( unselect )
             {
@@ -885,7 +944,7 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
             item->SetConnectivityDirty();
 
-            if( view )
+            if( inView )
                 view->Add( item );
 
             itemsChanged.push_back( item );
@@ -899,6 +958,36 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
         delete copy;
         entry.m_copy = nullptr;
+
+        // As in pushSchEdit().  The next operation would take what this one left for its own.
+        const int selected_mask = ( SELECTED | STARTPOINT | ENDPOINT );
+        item->ClearFlags( EDA_ITEM_ALL_FLAGS - selected_mask );
+
+        if( item->Type() != SCH_GROUP_T )
+        {
+            item->RunOnChildren(
+                    [&]( SCH_ITEM* aChild )
+                    {
+                        aChild->ClearFlags( EDA_ITEM_ALL_FLAGS - selected_mask );
+                    },
+                    RECURSE_MODE::NO_RECURSE );
+        }
+    }
+
+    // Whatever the order of the entries, a member belongs to the group that lists it now
+    for( const auto& [group, screen] : groups )
+    {
+        for( EDA_ITEM* member : group->GetItems() )
+            member->SetParentGroup( group );
+    }
+
+    // A group in it may have had no members yet when it was put back
+    for( const auto& [group, screen] : groups )
+    {
+        screen->UpdateDisplayBounds( group );
+
+        if( view )
+            view->Update( group );
     }
 
     if( schematic )
@@ -911,6 +1000,12 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
         if( itemsChanged.size() > 0 )
             schematic->OnItemsChanged( itemsChanged );
+
+        auto isSheet = []( const SCH_ITEM* aItem ) { return aItem->Type() == SCH_SHEET_T; };
+
+        // ApplyStaged() lets others see the hierarchy without a sheet that is back now, or with one that is gone
+        if( std::ranges::any_of( bulkAddedItems, isSheet ) || std::ranges::any_of( bulkRemovedItems, isSheet ) )
+            sheetsChanged( schematic );
     }
 
     if( selTool )

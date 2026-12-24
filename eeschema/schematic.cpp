@@ -184,6 +184,7 @@ void SCHEMATIC::Reset()
 {
     m_importNetMap.reset();
     m_unresolvedErcExclusions.clear();
+    m_ercState = RC_RUN_STATE::NOT_RUN;
     m_connectivity->Clear();
 
     delete m_rootSheet;
@@ -390,7 +391,7 @@ void SCHEMATIC::rebuildHierarchyState( bool aResetConnectionGraph )
     if( m_rootSheet && m_rootSheet->GetScreen() )
     {
         SCH_SCREENS        screens( m_rootSheet );
-        std::set<wxString> variantNames = screens.GetVariantNames();
+        std::set<wxString> variantNames = screens.GetVariantNames( HasOwnInstances() ? this : nullptr );
         m_variantNames.insert( variantNames.begin(), variantNames.end() );
     }
 
@@ -2991,6 +2992,42 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
             }
         }
     }
+
+    // Junctions and bus entries divide the wires and buses they touch.  Only look at what is being
+    // edited, so that cleaning up a schematic nobody has changed (e.g. after loading it) doesn't modify it.
+    std::set<VECTOR2I> breakPoints;
+
+    for( KICAD_T type : { SCH_JUNCTION_T, SCH_BUS_WIRE_ENTRY_T } )
+    {
+        for( SCH_ITEM* item : aScreen->Items().OfType( type ) )
+        {
+            for( const VECTOR2I& pt : item->GetConnectionPoints() )
+            {
+                for( SCH_LINE* line : aScreen->GetBusesAndWires( pt, true ) )
+                {
+                    if( aCommit->GetStatus( item, aScreen ) || aCommit->GetStatus( line, aScreen ) )
+                        breakPoints.insert( pt );
+                }
+            }
+        }
+    }
+
+    for( const VECTOR2I& pt : breakPoints )
+    {
+        for( SCH_LINE* line : aScreen->GetBusesAndWires( pt, true ) )
+        {
+            aCommit->Modify( line, aScreen );
+
+            SCH_LINE* newLine = line->BreakAt( aCommit, pt );
+
+            if( m_schematicHolder )
+                m_schematicHolder->AddToScreen( newLine, aScreen );
+            else
+                aScreen->Append( newLine );
+
+            aCommit->Added( newLine, aScreen );
+        }
+    }
 }
 
 
@@ -3534,6 +3571,32 @@ bool SCHEMATIC::IsInstancePathInProject( const KIID_PATH& aPath ) const
 }
 
 
+bool SCHEMATIC::IsForeignInstance( const KIID_PATH& aPath, const wxString& aProjectName ) const
+{
+    return !IsInstancePathInProject( aPath ) && !( m_project && m_project->GetProjectName() == aProjectName );
+}
+
+
+bool SCHEMATIC::HasOwnInstances() const
+{
+    SCH_SCREENS screens( m_rootSheet );
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+    {
+        for( const SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            for( const SCH_SYMBOL_INSTANCE& instance : static_cast<const SCH_SYMBOL*>( item )->GetInstances() )
+            {
+                if( !IsForeignInstance( instance.m_Path, instance.m_ProjectName ) )
+                    return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+
 void SCHEMATIC::AddTopLevelSheet( SCH_SHEET* aSheet )
 {
     wxCHECK_RET( aSheet, wxS( "Cannot add null sheet!" ) );
@@ -3836,7 +3899,7 @@ void SCHEMATIC::LoadVariants()
     if( m_rootSheet && m_rootSheet->GetScreen() )
     {
         SCH_SCREENS        screens( m_rootSheet );
-        std::set<wxString> variantNames = screens.GetVariantNames();
+        std::set<wxString> variantNames = screens.GetVariantNames( HasOwnInstances() ? this : nullptr );
         m_variantNames.insert( variantNames.begin(), variantNames.end() );
 
         // Register any unknown variants to the project file with empty descriptions

@@ -27,6 +27,7 @@
 
 #include <api/api_handler.h>
 #include <api/common/commands/base_commands.pb.h>
+#include <api/common/commands/editor_commands.pb.h>
 #include <api/common/commands/project_commands.pb.h>
 #include <api/common/tasks.pb.h>
 
@@ -70,6 +71,9 @@ public:
     {
         m_createDocumentHandler = std::move( aHandler );
     }
+
+    /// The handler returns before the server ends, for the response to be sent
+    void SetQuitHandler( std::function<void()> aHandler ) { m_quitHandler = std::move( aHandler ); }
 
 private:
     HANDLER_RESULT<commands::GetVersionResponse> handleGetVersion(
@@ -131,6 +135,18 @@ private:
     /// Refuse to change a project of which only read-only documents are open.
     std::optional<ApiResponseStatus> checkRequest( const std::string& aTypeName, const ApiRequest& aRequest ) override;
 
+    HANDLER_RESULT<commands::OpenEditorResponse> handleOpenEditor(
+        const HANDLER_CONTEXT<commands::OpenEditor>& aCtx );
+
+    HANDLER_RESULT<Empty> handleCloseEditor(
+        const HANDLER_CONTEXT<commands::CloseEditor>& aCtx );
+
+    /// Only for DOCTYPE_PROJECT; the editors' handlers answer for their documents
+    HANDLER_RESULT<commands::GetOpenDocumentsResponse> handleGetOpenDocuments(
+        const HANDLER_CONTEXT<commands::GetOpenDocuments>& aCtx );
+
+    HANDLER_RESULT<Empty> handleQuitServer( const HANDLER_CONTEXT<commands::QuitServer>& aCtx );
+
 private:
     static tl::expected<bool, ApiResponseStatus> validateProject( const ProjectSpecifier& aProject,
                                                                   bool aAllowEmpty = false );
@@ -139,6 +155,7 @@ private:
     CLOSE_ALL_DOCUMENTS_HANDLER m_closeAllDocumentsHandler;
     CLOSE_DOCUMENT_HANDLER m_closeDocumentHandler;
     CREATE_DOCUMENT_HANDLER m_createDocumentHandler;
+    std::function<void()> m_quitHandler;
 };
 
 #endif //KICAD_API_HANDLER_COMMON_H

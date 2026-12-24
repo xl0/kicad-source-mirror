@@ -221,8 +221,10 @@ void FP_CACHE::Load()
 
         m_cache_timestamp = GetTimestamp( m_lib_raw_path );
 
-        if( !cacheError.IsEmpty() )
-            THROW_IO_ERROR( cacheError );
+        m_load_error = cacheError;
+
+        if( !m_load_error.IsEmpty() )
+            THROW_IO_ERROR( m_load_error );
     }
 }
 
@@ -2086,7 +2088,7 @@ void PCB_IO_KICAD_SEXPR::format( const PAD* aPad ) const
                   shapeName( F_Cu ) );
 
     m_out->Print( "(at %s %s)",
-                  formatInternalUnits( aPad->GetFPRelativePosition() ).c_str(),
+                  formatInternalUnits( aPad->GetLibraryPosition() ).c_str(),
                   aPad->GetOrientation().IsZero() ? ""
                                                   : EDA_UNIT_UTILS::FormatAngle( aPad->GetOrientation() ).c_str() );
 
@@ -2683,7 +2685,8 @@ void PCB_IO_KICAD_SEXPR::format( const PCB_TEXT* aText ) const
         prefix = "fp";
         type = "user";
 
-        pos = parentFP->GetTransform().InverseApply( pos );
+        // The position as held, not taken back from the board's frame: that would round it a second time
+        pos = aText->GetLibTextPos();
     }
     else
     {
@@ -4007,6 +4010,24 @@ void PCB_IO_KICAD_SEXPR::validateCache( const wxString& aLibraryPath, bool check
 }
 
 
+void PCB_IO_KICAD_SEXPR::validateCacheForEdit( const wxString& aLibraryPath, bool checkModified )
+{
+    try
+    {
+        validateCache( aLibraryPath, checkModified );
+    }
+    catch( const IO_CANCELLED& )
+    {
+        throw;
+    }
+    catch( const IO_ERROR& )
+    {
+        if( !m_cache->Exists() )
+            throw;
+    }
+}
+
+
 void PCB_IO_KICAD_SEXPR::FootprintEnumerate( wxArrayString& aFootprintNames,
                                              const wxString& aLibPath, bool aBestEfforts,
                                              const std::map<std::string, UTF8>* aProperties )
@@ -4022,6 +4043,10 @@ void PCB_IO_KICAD_SEXPR::FootprintEnumerate( wxArrayString& aFootprintNames,
 
         if( !dir.IsOpened() )
             THROW_IO_ERRORF( _( "Footprint library '%s' not found." ), aLibPath );
+
+        // Only the call that fills the cache throws by itself
+        if( !m_cache->GetLoadError().IsEmpty() )
+            THROW_IO_ERROR( m_cache->GetLoadError() );
     }
     catch( const IO_CANCELLED& )
     {
@@ -4176,7 +4201,7 @@ void PCB_IO_KICAD_SEXPR::FootprintSave( const wxString& aLibraryPath, const FOOT
         }
     }
 
-    validateCache( libPath, !aProperties || !aProperties->contains( "skip_cache_validation" ) );
+    validateCacheForEdit( libPath, !aProperties || !aProperties->contains( "skip_cache_validation" ) );
 
     if( !m_cache->IsWritable() )
     {
@@ -4275,7 +4300,7 @@ void PCB_IO_KICAD_SEXPR::FootprintDelete( const wxString& aLibraryPath,
 {
     init( aProperties );
 
-    validateCache( aLibraryPath );
+    validateCacheForEdit( aLibraryPath );
 
     if( !m_cache->IsWritable() )
         THROW_IO_ERRORF( _( "Library '%s' is read only." ), aLibraryPath.GetData() );

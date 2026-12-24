@@ -232,13 +232,16 @@ private:
 
     /**
      * Compute all teardrop points of the polygon shape
-     * @return true if the polygonal shape was calculated, false if not buildable
      * use m_lengthRatio and m_heightRatio
+     *
+     * @param aFlarePastBend is true to let the flare go past a track bend close to the pad/via, up
+     *                       to the end of the teardrop, false to always end it at the bend
+     * @return true if the polygonal shape was calculated, false if not buildable
      */
     bool computeTeardropPolygon( const TEARDROP_PARAMETERS& aParams,
                                  std::vector<VECTOR2I>& aCorners, PCB_TRACK* aTrack,
                                  PCB_TRACK* aSourceTrack, BOARD_ITEM* aOther,
-                                 const VECTOR2I& aOtherPos ) const;
+                                 const VECTOR2I& aOtherPos, bool aFlarePastBend ) const;
     /**
      * Compute the 2 points on pad/via of the teardrop shape
      *
@@ -247,6 +250,7 @@ private:
      * @param aItem is the via/pad/track used to build the teardrop
      * @param aPos is the via/pad position, or track start or end
      * teardrop height = aViaPad size * aHeightRatio
+     * @param aAxisStart is the track side end of the teardrop's axis; aPts[3] is the other end
      * @param aPts is the buffer that contains initial and final teardrop polygonal shape
      * in aPts:
      * A and B ( aPts[0] and  aPts[1] ) are points on the track
@@ -257,7 +261,7 @@ private:
      */
     bool computeAnchorPoints( const TEARDROP_PARAMETERS& aParams, PCB_LAYER_ID aLayer,
                               BOARD_ITEM* aItem, const VECTOR2I& aPos,
-                              std::vector<VECTOR2I>& aPts ) const;
+                              const VECTOR2I& aAxisStart, std::vector<VECTOR2I>& aPts ) const;
 
     /**
      * Find a track connected to the end of another track

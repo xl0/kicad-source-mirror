@@ -95,6 +95,9 @@ public:
     /// Files() only, see LIVE_FILES::ProjectSaveError() for the project.
     virtual bool Save() = 0;
 
+    /// Why Save() failed, where the document itself is the reason, or empty.
+    virtual wxString SaveError() const { return wxEmptyString; }
+
     /// Bring the project settings the editor holds into the project file object, as a save does.
     virtual void SyncProject() {}
 

@@ -65,7 +65,10 @@ protected:
     std::optional<EDA_ITEM*> getItemFromDocument( const DocumentSpecifier& aDocument,
                                                    const KIID& aId ) override;
 
-    void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage ) override;
+    void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                            int aCommitFlags = 0 ) override;
+
+    std::string describeView( commands::EditorViewResponse& aView ) override;
 
     HANDLER_RESULT<types::ItemRequestStatus> handleCreateUpdateItemsInternal( bool aCreate,
             const std::string& aClientName,
@@ -83,6 +86,13 @@ protected:
     TOOL_MANAGER* toolManager() const { return context()->GetToolManager(); }
 
     std::optional<BOARD_ITEM*> getItemById( const KIID& aId ) const;
+
+    /**
+     * The item of that id as aCommit leaves it.  An update replaces footprints and groups, and until the
+     * push the board still holds the original: a further edit of it, or of a child, would be lost, or
+     * bring the original back beside its replacement.
+     */
+    std::optional<BOARD_ITEM*> getItemById( const KIID& aId, BOARD_COMMIT* aCommit ) const;
 
     static HANDLER_RESULT<std::unique_ptr<BOARD_ITEM>> createItemForType( KICAD_T aType,
                                                           BOARD_ITEM_CONTAINER* aContainer );

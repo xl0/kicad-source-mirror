@@ -536,6 +536,7 @@ void NET_SETTINGS::CopyFrom( NET_SETTINGS& aOther )
     m_compositeNetClasses.clear();
     m_impicitNetClasses.clear();
     m_netClassChainPatternAssignments.clear();
+    m_noConnectNetSources.clear();
     ClearAllCaches();
 }
 
@@ -872,6 +873,13 @@ void NET_SETTINGS::ClearChainPatternAssignments( NET_CHAIN_SOURCE aSource )
 }
 
 
+void NET_SETTINGS::SetNoConnectNetSources( std::map<wxString, wxString>&& aSources )
+{
+    m_noConnectNetSources = std::move( aSources );
+    ClearAllCaches();
+}
+
+
 void NET_SETTINGS::ClearCacheForNet( const wxString& netName )
 {
     std::set<wxString> pending{ netName };
@@ -1081,27 +1089,6 @@ std::shared_ptr<NETCLASS> NET_SETTINGS::GetEffectiveNetClass( const wxString& aN
     // No cache found - build a vector of all netclasses assigned to or matching this net
     std::unordered_set<std::shared_ptr<NETCLASS>> resolvedNetclasses;
 
-    // First find explicit netclass assignments
-    auto it = m_netClassLabelAssignments.find( aNetName );
-
-    if( it != m_netClassLabelAssignments.end() && it->second.size() > 0 )
-    {
-        for( const wxString& netclassName : it->second )
-        {
-            std::shared_ptr<NETCLASS> netclass = getExplicitNetclass( netclassName );
-
-            if( netclass )
-            {
-                resolvedNetclasses.insert( std::move( netclass ) );
-            }
-            else
-            {
-                resolvedNetclasses.insert( getOrAddImplicitNetcless( netclassName ) );
-            }
-        }
-    }
-
-    // Now find any pattern-matched netclass assignments (user + chain-derived)
     auto addNetclassByName = [&]( const wxString& netclassName )
     {
         std::shared_ptr<NETCLASS> netclass = getExplicitNetclass( netclassName );
@@ -1112,36 +1099,47 @@ std::shared_ptr<NETCLASS> NET_SETTINGS::GetEffectiveNetClass( const wxString& aN
             resolvedNetclasses.insert( getOrAddImplicitNetcless( netclassName ) );
     };
 
-    auto applyPatternList =
-            [&]( const std::vector<std::pair<std::unique_ptr<EDA_COMBINED_MATCHER>, wxString>>&
-                         patterns )
-            {
-                for( const auto& [matcher, netclassName] : patterns )
-                {
-                    if( matcher->StartsWith( aNetName ) )
-                        addNetclassByName( netclassName );
-                }
-            };
-
     if( !m_patternIndexValid )
         buildPatternIndex();
 
-    if( auto lit = m_literalPatternIndex.find( aNetName ); lit != m_literalPatternIndex.end() )
+    auto addNetclassesForName = [&]( const wxString& aName )
     {
-        for( const wxString& netclassName : lit->second )
-            addNetclassByName( netclassName );
-    }
+        // First find explicit netclass assignments
+        if( auto it = m_netClassLabelAssignments.find( aName ); it != m_netClassLabelAssignments.end() )
+        {
+            for( const wxString& netclassName : it->second )
+                addNetclassByName( netclassName );
+        }
 
-    for( size_t idx : m_patternsNeedingMatch )
-    {
-        const auto& [matcher, netclassName] = m_netClassPatternAssignments[idx];
+        // Now find any pattern-matched netclass assignments (user + chain-derived)
+        if( auto lit = m_literalPatternIndex.find( aName ); lit != m_literalPatternIndex.end() )
+        {
+            for( const wxString& netclassName : lit->second )
+                addNetclassByName( netclassName );
+        }
 
-        if( matcher->StartsWith( aNetName ) )
-            addNetclassByName( netclassName );
-    }
+        for( size_t idx : m_patternsNeedingMatch )
+        {
+            const auto& [matcher, netclassName] = m_netClassPatternAssignments[idx];
 
-    for( const auto& [source, chainPatterns] : m_netClassChainPatternAssignments )
-        applyPatternList( chainPatterns );
+            if( matcher->StartsWith( aName ) )
+                addNetclassByName( netclassName );
+        }
+
+        for( const auto& [source, chainPatterns] : m_netClassChainPatternAssignments )
+        {
+            for( const auto& [matcher, netclassName] : chainPatterns )
+            {
+                if( matcher->StartsWith( aName ) )
+                    addNetclassByName( netclassName );
+            }
+        }
+    };
+
+    addNetclassesForName( aNetName );
+
+    if( auto it = m_noConnectNetSources.find( aNetName ); it != m_noConnectNetSources.end() )
+        addNetclassesForName( it->second );
 
     // Handle zero resolved netclasses
     if( resolvedNetclasses.size() == 0 )

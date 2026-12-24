@@ -2135,6 +2135,7 @@ BOOST_AUTO_TEST_CASE( Issue25616_BoardDesignRules )
     BOOST_CHECK_EQUAL( bds.m_TrackMinWidth, 150000 );
     BOOST_CHECK_EQUAL( bds.m_HoleToHoleMin, 152400 );
     BOOST_CHECK_EQUAL( bds.m_CopperEdgeClearance, 152400 );
+    BOOST_CHECK( board->m_LegacyCopperEdgeClearanceLoaded );
 
     // The file declares no minimum via rules so KiCad's own values must stand
     BOARD defaults;
@@ -2191,6 +2192,42 @@ BOOST_AUTO_TEST_CASE( Issue26036_TestPointViaKept )
 }
 
 
+/**
+ * Relief rows with spokes at 0 degrees must not get KiCad's default of 45 degrees.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26035
+ */
+BOOST_AUTO_TEST_CASE( Issue26035_ThermalSpokeAngle )
+{
+    PCB_IO_PADS plugin;
+
+    // The same design as in issue 26035
+    wxString filename = KI_TEST::GetPcbnewTestDataDir() + "plugins/pads/issue26036.asc";
+
+    std::unique_ptr<BOARD> board = plugin.LoadBoard( filename, nullptr, nullptr );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    int thermalPads = 0;
+
+    for( FOOTPRINT* footprint : board->Footprints() )
+    {
+        for( PAD* pad : footprint->Pads() )
+        {
+            if( pad->GetLocalZoneConnection( F_Cu ) != ZONE_CONNECTION::THERMAL )
+                continue;
+
+            thermalPads++;
+
+            for( PCB_LAYER_ID layer : { F_Cu, B_Cu } )
+                BOOST_CHECK_EQUAL( pad->GetThermalSpokeAngle( layer ).AsDegrees(), 0.0 );
+        }
+    }
+
+    BOOST_CHECK_EQUAL( thermalPads, 8 );
+}
+
+
 // Imported zones inherit the netclass clearance instead of the board default zone clearance
 BOOST_AUTO_TEST_CASE( Issue26319_ZoneInheritsNetclassClearance )
 {
@@ -2205,6 +2242,79 @@ BOOST_AUTO_TEST_CASE( Issue26319_ZoneInheritsNetclassClearance )
 
     for( ZONE* zone : board->Zones() )
         BOOST_CHECK_EQUAL( zone->GetLocalClearance().value_or( 0 ), 0 );
+}
+
+
+// Files written before V9.4 have no LINESTYLE column before LEVEL in their piece headers. The level
+// was taken for the line style, which put everything on the first inner copper layer.
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25609
+BOOST_AUTO_TEST_CASE( Issue25609_PieceLayersBeforeV94 )
+{
+    PCB_IO_PADS plugin;
+
+    wxString dataDir = KI_TEST::GetPcbnewTestDataDir() + "plugins/pads/";
+
+    std::unique_ptr<BOARD> board = plugin.LoadBoard( dataDir + "synthetic_pre_v94_pieces.asc", nullptr, nullptr );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    std::multiset<std::pair<KICAD_T, PCB_LAYER_ID>> drawings;
+
+    for( BOARD_ITEM* item : board->Drawings() )
+        drawings.emplace( item->Type(), item->GetLayer() );
+
+    BOOST_CHECK_EQUAL( drawings.size(), 3 );
+    BOOST_CHECK_EQUAL( drawings.count( { PCB_SHAPE_T, F_SilkS } ), 1 );
+    BOOST_CHECK_EQUAL( drawings.count( { PCB_SHAPE_T, B_SilkS } ), 1 );
+    BOOST_CHECK_EQUAL( drawings.count( { PCB_DIM_ALIGNED_T, Dwgs_User } ), 1 );
+
+    BOOST_REQUIRE_EQUAL( board->Zones().size(), 2 );
+
+    for( ZONE* zone : board->Zones() )
+    {
+        if( zone->GetIsRuleArea() )
+        {
+            BOOST_CHECK( zone->GetLayerSet() == LSET( { In1_Cu } ) );
+            BOOST_CHECK( zone->GetDoNotAllowVias() );
+            BOOST_CHECK( !zone->GetDoNotAllowTracks() );
+        }
+        else
+        {
+            BOOST_CHECK( zone->GetLayerSet() == LSET( { B_Cu } ) );
+        }
+    }
+
+    BOOST_REQUIRE_EQUAL( board->Footprints().size(), 1 );
+
+    int decalShapes = 0;
+
+    for( BOARD_ITEM* item : board->Footprints().front()->GraphicalItems() )
+    {
+        if( item->Type() != PCB_SHAPE_T )
+            continue;
+
+        // Decal copper on the bottom layer is imported as bottom silkscreen
+        BOOST_CHECK_EQUAL( item->GetLayer(), B_SilkS );
+        decalShapes++;
+    }
+
+    BOOST_CHECK_EQUAL( decalShapes, 2 );
+
+    // The year releases precede V9 despite their larger number
+    board = plugin.LoadBoard( dataDir + "LCORE_2/LCORE_2.asc", nullptr, nullptr );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    int silkShapes = 0;
+
+    for( BOARD_ITEM* item : board->Drawings() )
+    {
+        if( item->Type() == PCB_SHAPE_T && item->GetLayer() == B_SilkS )
+            silkShapes++;
+    }
+
+    BOOST_CHECK_EQUAL( silkShapes, 1454 );
 }
 
 

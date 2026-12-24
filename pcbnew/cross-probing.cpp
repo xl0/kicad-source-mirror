@@ -314,6 +314,20 @@ void PCB_EDIT_FRAME::ExecuteRemoteCommand( const char* cmdline )
 }
 
 
+std::vector<wxString> PCB_EDIT_FRAME::FindNetsToHighlight( const std::vector<wxString>& aNetNames )
+{
+    std::vector<wxString> nets;
+
+    for( const wxString& name : aNetNames )
+    {
+        if( const NETINFO_ITEM* net = GetBoard()->FindNet( name ); net && net->GetNetCode() > 0 )
+            nets.push_back( name );
+    }
+
+    return nets;
+}
+
+
 void PCB_EDIT_FRAME::HandleRemoteNetHighlight( const std::vector<wxString>& aNetNames )
 {
     NETINFO_ITEM* netinfo;

@@ -242,6 +242,7 @@ public:
     {
         wxString python_interpreter;
         bool enable_server;
+        bool enable_ide_server;
     };
 
     struct WORKSPACE

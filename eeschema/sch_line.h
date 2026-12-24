@@ -90,8 +90,16 @@ public:
         return aPoint == m_start || aPoint == m_end;
     }
 
-    int GetAngleFrom( const VECTOR2I& aPoint ) const;
-    int GetReverseAngleFrom( const VECTOR2I& aPoint ) const;
+    /**
+     * Get the exact direction in which this line leaves \a aPoint, as an (x, y) step without common
+     * factor. Two directions are equal only if they are exactly parallel and point the same way.
+     *
+     * @param aPoint is an end of the line, or a point on it; the line must not have zero length.
+     */
+    std::pair<int, int> GetDirectionFrom( const VECTOR2I& aPoint ) const;
+
+    /// Get the direction towards the other end for a point in the middle of the line.
+    std::pair<int, int> GetReverseDirectionFrom( const VECTOR2I& aPoint ) const;
 
     /**
      * Get the angle between the start and end lines.

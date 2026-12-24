@@ -109,6 +109,7 @@ public:
 
     // Lib-frame setters for the parser (board-frame setters bake the parent scale).
     void SetLibTextPos( const VECTOR2I& aPos );
+    VECTOR2I GetLibTextPos() const { return EDA_TEXT::GetTextPos(); }
     void SetLibTextSize( const VECTOR2I& aSize );
     void SetLibTextThickness( int aWidth );
 
@@ -231,7 +232,7 @@ protected:
      * Build a nominally rectangular bounding box for the rendered text.  (It's not a BOX2I
      * because it will be a diamond shape for non-cardinally rotated text.)
      */
-    void buildBoundingHull( SHAPE_POLY_SET* aBuffer, const SHAPE_POLY_SET& aRenderedText, int aClearance ) const;
+    void buildBoundingHull( SHAPE_POLY_SET* aBuffer, const BOX2I& aExtents, int aClearance ) const;
 
     void swapData( BOARD_ITEM* aImage ) override;
 
