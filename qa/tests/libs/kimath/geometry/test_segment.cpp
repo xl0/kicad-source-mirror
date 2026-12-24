@@ -821,6 +821,42 @@ BOOST_AUTO_TEST_CASE( SquaredDistanceLongSegmentRandom )
     }
 }
 
+/**
+ * Products of segments longer than about 3 m do not fit into 64 bits.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25815
+ */
+BOOST_AUTO_TEST_CASE( HugeSegments )
+{
+    // Point beside the segment, beyond its start and beyond its end
+    const SEG diagonal( { -2000000000, -2000000000 }, { 2000000000, 2000000000 } );
+
+    BOOST_CHECK_EQUAL( diagonal.SquaredDistance( VECTOR2I( 1000, -1000 ) ), 2000000 );
+    BOOST_CHECK_EQUAL( diagonal.SquaredDistance( VECTOR2I( -2000001000, -2000001000 ) ), 2000000 );
+    BOOST_CHECK_EQUAL( diagonal.SquaredDistance( VECTOR2I( 2000001000, 2000001000 ) ), 2000000 );
+    BOOST_CHECK( !diagonal.Collide( SEG( { -1999999000, -2000000000 }, { 2000000000, 1999999000 } ), 1 ) );
+
+    // Distances too large for the return type are clamped
+    const SEG      edge( { -2000000000, -2000000000 }, { -2000000000, 2000000000 } );
+    const VECTOR2I farPoint( 2000000000, 0 );
+    int            actual = 0;
+
+    BOOST_CHECK_EQUAL( edge.SquaredDistance( farPoint ), VECTOR2I::ECOORD_MAX );
+    BOOST_CHECK_EQUAL( edge.Distance( farPoint ), std::numeric_limits<int>::max() );
+    BOOST_CHECK( !edge.Collide( SEG( farPoint, farPoint ), 1000 ) );
+    BOOST_CHECK( !edge.Collide( SEG( farPoint, { 2000000000, 1000 } ), 1000, &actual ) );
+    BOOST_CHECK_EQUAL( actual, std::numeric_limits<int>::max() );
+
+    // 98 mm apart
+    const SEG apart( { 1800000000, -1500000000 }, { -1500000000, 1300000000 } );
+    BOOST_CHECK( !apart.Intersects( SEG( { 1900000000, -1500000000 }, { 1300000000, 2000000000 } ) ) );
+
+    // Crossing in the origin
+    const OPT_VECTOR2I crossing = diagonal.Intersect( SEG( { -2000000000, 2000000000 },
+                                                           { 2000000000, -2000000000 } ) );
+    BOOST_REQUIRE( crossing );
+    BOOST_CHECK_EQUAL( *crossing, VECTOR2I( 0, 0 ) );
+}
+
 BOOST_AUTO_TEST_CASE( LineDistanceSided )
 {
     SEG seg( { 0, 0 }, { 10, 0 } );
