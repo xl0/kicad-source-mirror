@@ -25,6 +25,7 @@
 #include <board.h>
 #include <board_tables/generated_table_refresh.h>
 #include <component_classes/component_class_manager.h>
+#include <embedded_files_undo_item.h>
 #include <footprint.h>
 #include <lset.h>
 #include <pad.h>
@@ -235,6 +236,62 @@ void BOARD_COMMIT::propagateDamage( BOARD_ITEM* aChangedItem, std::vector<ZONE*>
                     aStaleZones->push_back( zone );
             }
         }
+    }
+}
+
+
+void BOARD_COMMIT::updateBoardEmbeddedFiles( PICKED_ITEMS_LIST& aUndoList, int aCommitFlags )
+{
+    if( m_isFootprintEditor )
+        return;
+
+    std::map<KIID, const FOOTPRINT*>                                   removed;
+    std::map<wxString, std::shared_ptr<EMBEDDED_FILES::EMBEDDED_FILE>> changedFiles;
+
+    for( const COMMIT_LINE& entry : m_entries )
+    {
+        if( !entry.m_item || entry.m_item->Type() != PCB_FOOTPRINT_T )
+            continue;
+
+        const FOOTPRINT* footprint = static_cast<const FOOTPRINT*>( entry.m_item );
+        const FOOTPRINT* before = nullptr;
+
+        switch( entry.m_type & CHT_TYPE )
+        {
+        case CHT_REMOVE: removed[footprint->m_Uuid] = footprint; break;
+        case CHT_MODIFY: before = static_cast<const FOOTPRINT*>( entry.m_copy ); break;
+
+        // ExchangeFootprint() removes the old footprint, then adds the new one with the same uuid
+        case CHT_ADD: before = removed[footprint->m_Uuid]; break;
+        }
+
+        if( !before )
+            continue;
+
+        for( const auto& [name, file] : footprint->EmbeddedFileMap() )
+        {
+            const EMBEDDED_FILES::EMBEDDED_FILE* oldFile = before->GetEmbeddedFile( name );
+
+            // The board embeds its own fonts
+            if( file->type == EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE::FONT )
+                continue;
+
+            if( !oldFile || oldFile->data_hash != file->data_hash )
+                changedFiles[name] = file;
+        }
+    }
+
+    if( changedFiles.empty() )
+        return;
+
+    auto undoItem = std::make_unique<EMBEDDED_FILES_SWAP_ITEM>( std::move( changedFiles ) );
+    undoItem->Toggle( GetBoard() );
+
+    if( !( aCommitFlags & SKIP_UNDO ) )
+    {
+        ITEM_PICKER itemWrapper( nullptr, undoItem.release(), UNDO_REDO::EMBEDDED_FILES );
+        itemWrapper.SetFlags( UR_TRANSIENT );
+        aUndoList.PushItem( itemWrapper );
     }
 }
 
@@ -474,6 +531,9 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     // add it to the commit anyway (well, as long as we're not trying to remove it).
     if( enteredGroup && GetStatus( enteredGroup ) == 0 )
         Modify( enteredGroup );
+
+    // Before the loop, which hands the copies over to the undo list
+    updateBoardEmbeddedFiles( undoList, aCommitFlags );
 
     for( COMMIT_LINE& entry : m_entries )
     {
