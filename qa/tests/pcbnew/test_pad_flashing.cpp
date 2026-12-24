@@ -163,4 +163,31 @@ BOOST_AUTO_TEST_CASE( TechLayersPullFromAppropriateSide )
     BOOST_CHECK_EQUAL( pad->GetSize( B_Mask ).x, d2 );
 }
 
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26325
+BOOST_AUTO_TEST_CASE( NpthRingOnOneSide )
+{
+    const VECTOR2I drill( pcbIUScale.mmToIU( 3.2 ), pcbIUScale.mmToIU( 3.2 ) );
+    const VECTOR2I ring( pcbIUScale.mmToIU( 6.0 ), pcbIUScale.mmToIU( 6.0 ) );
+
+    BOARD     board;
+    FOOTPRINT footprint( &board );
+    PAD       pad( &footprint );
+
+    pad.SetAttribute( PAD_ATTRIB::NPTH );
+    pad.SetLayerSet( PAD::UnplatedHoleMask() );
+    pad.SetDrillSize( drill );
+    pad.Padstack().SetMode( PADSTACK::MODE::CUSTOM );
+    pad.SetSize( F_Cu, drill );
+    pad.SetSize( B_Cu, ring );
+
+    BOOST_CHECK( pad.IsOnCopperLayer() );
+    BOOST_CHECK( !pad.FlashLayer( F_Cu ) );
+    BOOST_CHECK( pad.FlashLayer( B_Cu ) );
+
+    pad.SetSize( B_Cu, drill );
+
+    BOOST_CHECK( !pad.IsOnCopperLayer() );
+}
+
 BOOST_AUTO_TEST_SUITE_END()
