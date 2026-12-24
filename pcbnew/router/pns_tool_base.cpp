@@ -27,6 +27,7 @@ using namespace std::placeholders;
 #include <gal/graphics_abstraction_layer.h>
 #include <geometry/geometry_utils.h>
 #include <pcb_painter.h>
+#include <pcb_shape.h>
 #include <pcbnew_settings.h>
 #include <view/view_controls.h>
 
@@ -497,6 +498,18 @@ const VECTOR2I TOOL_BASE::snapToItem( ITEM* aItem, const VECTOR2I& aP )
 
         if( solid->AnchorPoints().empty() )
             return solid->Anchor( 0 );
+
+        // The only anchor of a filled shape is its center, but tracks connect anywhere on it
+        if( BOARD_ITEM* parent = solid->Parent(); parent && parent->Type() == PCB_SHAPE_T )
+        {
+            const PCB_SHAPE* shape = static_cast<const PCB_SHAPE*>( parent );
+
+            if( shape->IsSolidFill() )
+            {
+                return m_gridHelper->AlignToFilledShape( aP, *shape,
+                                                         m_router->IsPlacingVia() ? GRID_VIAS : GRID_WIRES );
+            }
+        }
 
         VECTOR2I anchor;
         SEG::ecoord minDist = std::numeric_limits<SEG::ecoord>::max();

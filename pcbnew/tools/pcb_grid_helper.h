@@ -73,6 +73,14 @@ public:
 
     VECTOR2I AlignToArc ( const VECTOR2I& aPoint, const SHAPE_ARC& aSeg );
 
+    /**
+     * Align a point to the grid while keeping it on a filled shape.
+     *
+     * @return the grid point, or the center of the shape if that is nearer to \a aPoint.  When neither is on the
+     *         shape, the point of the shape nearest to \a aPoint.
+     */
+    VECTOR2I AlignToFilledShape( const VECTOR2I& aPoint, const PCB_SHAPE& aShape, GRID_HELPER_GRIDS aGrid );
+
     VECTOR2I SnapToPad( const VECTOR2I& aMousePos, std::deque<PAD*>& aPads );
 
     void OnBoardItemRemoved( BOARD& aBoard, BOARD_ITEM* aRemovedItem ) override;
