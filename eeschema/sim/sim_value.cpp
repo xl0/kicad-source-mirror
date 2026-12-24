@@ -479,5 +479,8 @@ int SIM_VALUE::ToInt( const std::string& aString, int aDefault )
 
 bool SIM_VALUE::Equal( double aLH, const std::string& aRH )
 {
-    return std::abs( aLH - ToDouble( aRH ) ) <= std::numeric_limits<double>::epsilon();
+    double rh = ToDouble( aRH );
+
+    // Evaluated values (see NUMERIC_EVALUATOR) are rounded to 10 significant digits.
+    return std::abs( aLH - rh ) <= std::max( std::numeric_limits<double>::epsilon(), 1e-9 * std::abs( rh ) );
 }

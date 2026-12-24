@@ -270,6 +270,18 @@ bool NUMERIC_EVALUATOR::IsDigit( char ch )
 }
 
 
+size_t NUMERIC_EVALUATOR::ExponentLength( const char* aText )
+{
+    if( *aText != 'e' && *aText != 'E' )
+        return 0;
+
+    size_t start = ( aText[1] == '+' || aText[1] == '-' ) ? 2 : 1;
+    size_t digits = strspn( aText + start, "0123456789" );
+
+    return digits > 0 ? start + digits : 0;
+}
+
+
 NUMERIC_EVALUATOR::Token NUMERIC_EVALUATOR::getToken()
 {
     bool allowInfixNotation = m_defaultUnits == Unit::SI;
@@ -336,6 +348,11 @@ NUMERIC_EVALUATOR::Token NUMERIC_EVALUATOR::getToken()
                     sizeLeft = m_token.inputLen - m_token.pos;
 
                 } while( IsDigit( ch ) || isDecimalSeparator( ch ) );
+
+                size_t exponentLength = ExponentLength( &m_token.input[m_token.pos] );
+                memcpy( &m_token.token[idx], &m_token.input[m_token.pos], exponentLength );
+                idx += exponentLength;
+                m_token.pos += exponentLength;
 
                 m_token.token[ idx ] = 0;
             };
