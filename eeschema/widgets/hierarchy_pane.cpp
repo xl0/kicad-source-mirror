@@ -29,6 +29,7 @@
 
 #include <sch_render_settings.h>
 #include <bitmaps.h>
+#include <hotkeys_basic.h>
 #include <sch_edit_frame.h>
 #include <sch_commit.h>
 #include <connectivity/conn_navigation.h>
@@ -791,7 +792,7 @@ void HIERARCHY_PANE::renameSheet( const SCH_SHEET_PATH& aPath, const wxString& a
 
 void HIERARCHY_PANE::onCharHook( wxKeyEvent& aKeyStroke )
 {
-    int hotkey = aKeyStroke.GetKeyCode();
+    int hotkey = KeyCodeFromKeyEvent( aKeyStroke );
 
     int mods = aKeyStroke.GetModifiers();
 

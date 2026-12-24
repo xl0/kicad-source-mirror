@@ -18,8 +18,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <cctype>
-
 #include <confirm.h>
 #include <widgets/widget_hotkey_list.h>
 #include <tool/tool_event.h>
@@ -188,7 +186,7 @@ protected:
             WXK_RAW_CONTROL
         };
 
-        int key = aEvent.GetKeyCode();
+        int key = KeyCodeFromKeyEvent( aEvent );
 
         for( wxKeyCode skipped_key : skipped_keys )
         {
@@ -196,7 +194,7 @@ protected:
                 return;
         }
 
-        if( key <= 255 && isprint( key ) && !isspace( key ) )
+        if( key > ' ' && key <= 255 && key != WXK_DELETE )
         {
             // Let EVT_CHAR handle this one
             aEvent.DoAllowNextEvent();
@@ -207,6 +205,10 @@ protected:
             // to handle the right key code when releasing the key and therefore
             // closing the dialog
             m_event = aEvent;
+#else
+            // Likewise for GTK and the Ctrl key modifier, but only with non-ASCII keys
+            if( key > 0x7F )
+                m_event = aEvent;
 #endif
             aEvent.Skip();
         }
@@ -687,7 +689,7 @@ bool WIDGET_HOTKEY_LIST::TransferDataFromControl()
 
 long WIDGET_HOTKEY_LIST::MapKeypressToKeycode( const wxKeyEvent& aEvent )
 {
-    long key = aEvent.GetKeyCode();
+    long key = KeyCodeFromKeyEvent( aEvent );
     bool is_tab = aEvent.IsKeyInCategory( WXK_CATEGORY_TAB );
 
     if( key == WXK_ESCAPE )
@@ -705,12 +707,12 @@ long WIDGET_HOTKEY_LIST::MapKeypressToKeycode( const wxKeyEvent& aEvent )
             key += 'A' - 1;
 
         /* Disallow shift for keys that have two keycodes on them (e.g. number and
-         * punctuation keys) leaving only the "letter keys" of A-Z, tab and space
+         * punctuation keys) leaving only the letter keys, tab and space
          * Then, you can have, e.g. Ctrl-5 and Ctrl-% (GB layout)
          * and Ctrl-( and Ctrl-5 (FR layout).
          * Otherwise, you'd have to have to say Ctrl-Shift-5 on a FR layout
          */
-        bool keyIsLetter = key >= 'A' && key <= 'Z';
+        bool keyIsLetter = IsLetterKeyCode( key );
 
         int mods = aEvent.GetModifiers();
 

@@ -23,6 +23,7 @@
 #include <hotkeys_basic.h>
 #include <tool/tool_action.h>
 #include <tool/tool_event.h>
+#include <widgets/widget_hotkey_list.h>
 
 BOOST_AUTO_TEST_SUITE( HotkeyStore )
 
@@ -73,6 +74,57 @@ BOOST_AUTO_TEST_CASE( KeycodeSerialization )
     wxString name = KeyNameFromKeyCode( code );
     int round = KeyCodeFromKeyName( name );
     BOOST_CHECK_EQUAL( code, round );
+}
+
+/**
+ * Keys of national keyboards which are not in ASCII could not be used as hotkeys.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26302
+ */
+BOOST_AUTO_TEST_CASE( Latin1Keys )
+{
+    struct KEYPRESS
+    {
+        int         m_KeyCode; // As in wxKeyEvent: WXK_NONE for wxEVT_CHAR in UTF-8 locales
+        int         m_UniChar;
+        bool        m_Shift;
+        bool        m_Ctrl;
+        int         m_Hotkey;
+        const char* m_Name;
+    };
+
+    const KEYPRESS keypresses[] = {
+        { 0xBD, 0xBD, false, false, 0xBD, "\u00BD" },                      // one half, wxEVT_CHAR_HOOK
+        { WXK_NONE, 0xBD, false, false, 0xBD, "\u00BD" },                  // one half, wxEVT_CHAR
+        { WXK_NONE, 0xA7, true, false, 0xA7, "\u00A7" },                   // section sign is Shift + one half
+        { WXK_NONE, 0xB2, false, false, 0xB2, "\u00B2" },                  // superscript two
+        { WXK_NONE, 0xE6, false, false, 0xC6, "\u00C6" },                  // ae
+        { WXK_NONE, 0xC6, true, false, 0xC6 | MD_SHIFT, "Shift+\u00C6" },
+        { 0xE6, 0xE6, false, true, 0xC6 | MD_CTRL, "Ctrl+\u00C6" },
+        { WXK_NONE, 0xF7, false, false, 0xF7, "\u00F7" },                  // division sign is no letter
+        { 'r', 'r', false, false, 'R', "R" },
+        { WXK_F1, WXK_NONE, true, false, WXK_F1 | MD_SHIFT, "Shift+F1" },
+    };
+
+    for( const KEYPRESS& keypress : keypresses )
+    {
+        BOOST_TEST_CONTEXT( keypress.m_Name )
+        {
+            wxKeyEvent event( wxEVT_CHAR );
+            event.m_keyCode = keypress.m_KeyCode;
+            event.m_uniChar = keypress.m_UniChar;
+            event.SetShiftDown( keypress.m_Shift );
+            event.SetControlDown( keypress.m_Ctrl );
+
+            BOOST_CHECK_EQUAL( WIDGET_HOTKEY_LIST::MapKeypressToKeycode( event ), keypress.m_Hotkey );
+
+            bool     found = false;
+            wxString name = KeyNameFromKeyCode( keypress.m_Hotkey, &found );
+
+            BOOST_CHECK( found );
+            BOOST_CHECK_EQUAL( name, wxString::FromUTF8( keypress.m_Name ) );
+            BOOST_CHECK_EQUAL( KeyCodeFromKeyName( name ), keypress.m_Hotkey );
+        }
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()
