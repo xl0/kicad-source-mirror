@@ -704,6 +704,59 @@ class TestDropApproximations(unittest.TestCase):
         self.assertEqual(self.source_snapshot(), original)
 
 
+    def test_variant_alternate_symbol_is_loaded_from_project_library(self):
+        """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25868"""
+        def symbol(name, value):
+            return f"""(symbol "{name}" (in_bom yes) (on_board yes)
+              (property "Reference" "R" (at 0 0 0) (effects (font (size 1.27 1.27))))
+              (property "Value" "{value}" (at 0 0 0) (effects (font (size 1.27 1.27))))
+              (symbol "{name.split(':')[-1]}_1_1"
+                (pin passive line (at 0 3.81 270) (length 1.27)
+                  (name "~" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))))"""
+
+        source = self.root / "variant" / "source"
+        source.mkdir(parents=True)
+        # One library is in the project folder, the other beside it, where a copy of the project cannot find it
+        libraries = {"Inside": "${KIPRJMOD}/Inside.kicad_sym", "Outside": "${KIPRJMOD}/../Outside.kicad_sym"}
+        (source / "sym-lib-table").write_text("(sym_lib_table (version 7)\n" + "".join(
+            f'(lib (name "{name}") (type "KiCad") (uri "{uri}") (options "") (descr ""))\n'
+            for name, uri in libraries.items()) + ")\n")
+        for name, uri in libraries.items():
+            Path(uri.replace("${KIPRJMOD}", str(source))).write_text(
+                '(kicad_symbol_lib (version 20260629) (generator "eeschema")\n'
+                + symbol("Alternate", name + "Value") + ")\n")
+
+        root_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        placed = "".join(f"""(symbol (lib_id "Base:R") (at {50 * i} 50 0) (unit 1) (in_bom yes) (on_board yes) (dnp no)
+              (uuid "11111111-2222-3333-4444-55555555555{i}")
+              (property "Reference" "R{i}" (at 0 0 0) (effects (font (size 1.27 1.27))))
+              (property "Value" "BaseValue" (at 0 0 0) (effects (font (size 1.27 1.27))))
+              (pin "1" (uuid "66666666-7777-8888-9999-aaaaaaaaaaa{i}"))
+              (instances (project "variant" (path "/{root_uuid}" (reference "R{i}") (unit 1)
+                (variant (name "Alt") (symbol_override "{name}:Alternate"))))))
+            """ for i, name in enumerate(libraries, 1))
+        schematic = source / "variant.kicad_sch"
+        schematic.write_text(f"""(kicad_sch (version 20260722) (generator "eeschema") (uuid "{root_uuid}") (paper "A4")
+            (lib_symbols {symbol("Base:R", "BaseValue")})
+            {placed} (sheet_instances (path "/" (page "1"))))""")
+        project = source / "variant.kicad_pro"
+        project.write_text(json.dumps({"schematic": {"variants": [{"name": "Alt"}]}}))
+        original = {p: p.read_bytes() for p in source.iterdir()}
+
+        for kind, path in (("sch", schematic), ("project", project)):
+            with self.subTest(kind=kind):
+                output = self.root / f"variant-{kind}"
+                self.require_success(self.cli(kind, "downgrade", path, "--target", "9.0", "--variant", "Alt",
+                                              "--force", "--output", output))
+                exported = (output / schematic.name).read_text()
+                placed_symbols = exported[exported.index("(lib_id "):]
+                for name in libraries:
+                    self.assertIn(f'(lib_id "{name}:Alternate")', placed_symbols)
+                    self.assertIn(f'(property "Value" "{name}Value"', placed_symbols)
+                self.assertNotIn("BaseValue", placed_symbols)
+                self.assertEqual({p: p.read_bytes() for p in original}, original)
+
+
     def test_schematic_public_export_requires_output_even_with_force(self):
         source = self.source / "body_styles.kicad_sch"
         original = self.source_snapshot()
