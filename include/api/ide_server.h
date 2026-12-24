@@ -134,7 +134,8 @@ public:
 
     /**
      * Write a file for agents to read. It is private to the user and lives in a directory of this process that
-     * holds the last few and is removed on exit.
+     * holds the last few and is removed on exit. If KiCad does not live to do that, IDE_FILES::RemoveStale() does,
+     * which has to know what aName may end with.
      *
      * @return its path, empty if it could not be written.
      */

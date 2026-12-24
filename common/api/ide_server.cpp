@@ -34,11 +34,7 @@
 #include <wx/uri.h>
 #include <wx/utils.h>
 
-#ifndef __WINDOWS__
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
+#include <api/ide_files.h>
 #include <api/ide_text.h>
 #include <build_version.h>
 #include <kinng_websocket.h>
@@ -59,9 +55,6 @@ static const wxString IDE_NAME = wxS( "KiCad" );
 
 /// Editors that change within this time of each other do so by cross-probing, not by the user's hand
 static constexpr std::chrono::milliseconds CROSS_PROBE_TIME( 700 );
-
-/// The directories for agents' files are called this, the process id, and something nobody can guess
-static const wxString FILES_DIR_PREFIX = wxS( "kicad-agent-" );
 
 static constexpr size_t MAX_AGENT_FILES = 20;
 static constexpr size_t MAX_FILE_NAME = 100;
@@ -171,50 +164,6 @@ static wxString filesDirParent()
 }
 
 
-/// True for a directory of this user's, not for a link to one. In a directory that others may write to, theirs
-/// can be neither trusted nor followed; ours cannot be replaced by them.
-static bool isOwnDirectory( const wxString& aPath )
-{
-#ifdef __WINDOWS__
-    return wxFileName::Exists( aPath, wxFILE_EXISTS_DIR | wxFILE_EXISTS_NO_FOLLOW );
-#else
-    struct stat info;
-    return lstat( aPath.fn_str(), &info ) == 0 && S_ISDIR( info.st_mode ) && info.st_uid == geteuid();
-#endif
-}
-
-
-/// Remove the files of instances of KiCad that did not live to do so
-static void removeStaleFiles()
-{
-    const wxString parent = filesDirParent();
-    wxArrayString  stale;
-    wxString       name;
-    wxLogNull      quiet;
-
-    if( !wxDirExists( parent ) )
-        return;
-
-    wxDir dir( parent );
-
-    for( bool more = dir.IsOpened() && dir.GetFirst( &name, FILES_DIR_PREFIX + wxS( "*" ), wxDIR_DIRS ); more;
-         more = dir.GetNext( &name ) )
-    {
-        const wxString path = parent + wxS( "/" ) + name;
-        unsigned long  pid = 0;
-
-        if( name.Mid( FILES_DIR_PREFIX.length() ).BeforeFirst( '-' ).ToULong( &pid ) && pid > 0
-            && !wxProcess::Exists( static_cast<int>( pid ) ) && isOwnDirectory( path ) )
-        {
-            stale.push_back( path );
-        }
-    }
-
-    for( const wxString& path : stale )
-        wxFileName::Rmdir( path, wxPATH_RMDIR_RECURSIVE );
-}
-
-
 /// The file:// URI of an absolute path, with everything but unreserved characters encoded
 static std::string fileUri( const wxString& aPath )
 {
@@ -304,8 +253,15 @@ IDE_SERVER::~IDE_SERVER()
 
     stop();
 
-    if( !m_filesDir.IsEmpty() )
-        wxFileName::Rmdir( m_filesDir, wxPATH_RMDIR_RECURSIVE );
+    if( m_filesDir.IsEmpty() )
+        return;
+
+    for( const wxString& path : m_files )
+        wxRemoveFile( path );
+
+    // Not if somebody has put something else there
+    wxLogNull quiet;
+    wxFileName::Rmdir( m_filesDir );
 }
 
 
@@ -371,7 +327,7 @@ void IDE_SERVER::start()
 
     m_server = std::move( server );
     removeStaleLockFiles( lockFileDir() );
-    removeStaleFiles();
+    IDE_FILES::RemoveStale( filesDirParent() );
     wxLogTrace( traceIde, wxS( "listening on port %d" ), m_server->Port() );
 }
 
@@ -591,16 +547,14 @@ void IDE_SERVER::broadcast( const std::string& aMessage )
 wxString IDE_SERVER::WriteAgentFile( const wxString& aName, const std::string& aContent )
 {
     // The system may tidy up the temporary directory while we run
-    if( m_filesDir.IsEmpty() || !isOwnDirectory( m_filesDir ) )
+    if( m_filesDir.IsEmpty() || !IDE_FILES::IsOwnDirectory( m_filesDir ) )
     {
         const wxString parent = filesDirParent();
 
         // Others may write to the temporary directory. Creating ours fails if it exists, so it cannot be one
         // that somebody else put there, and nobody can guess its name to get in the way. There is no directory
         // of KiCad's in between: it would belong to the user who came first.
-        const wxString dir = parent
-                             + wxString::Format( wxS( "/%s%lu-%08x" ), FILES_DIR_PREFIX, wxGetProcessId(),
-                                                 std::random_device()() );
+        const wxString dir = IDE_FILES::NewDirectoryPath( parent );
 
         wxLogNull quiet;
 
