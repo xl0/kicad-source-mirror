@@ -655,6 +655,10 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
     m_referenceConstraints.clear();
     m_unmapped.clear();
     m_angleConstrainedShapes.clear();
+    m_directionLinks.clear();
+    m_positionLinks.clear();
+    m_immovableItems.clear();
+    m_boundLengths.clear();
     m_built = false;
 
     // The temporary-parameter pool aliases indices into the parameter store just cleared above.
@@ -995,6 +999,7 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
     {
         const std::vector<CONSTRAINT_MEMBER>& members = constraint->GetMembers();
         bool                                  mapped = false;
+        double                                cornerAngle = 0.0;
 
         switch( constraint->GetConstraintType() )
         {
@@ -1336,7 +1341,8 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
             if( members.size() == 2 && constraint->HasValue() && lineFor( members[0], l1 )
                     && lineFor( members[1], l2 ) && !isDegenerateLine( l1 ) && !isDegenerateLine( l2 ) )
             {
-                int angle = pushParam( directedAngleForCorner( l1, l2, *constraint->GetValue() ) );
+                cornerAngle = directedAngleForCorner( l1, l2, *constraint->GetValue() );
+                int angle = pushParam( cornerAngle );
                 fixedParams.insert( angle );
                 m_gcs->addConstraintL2LAngle( l1, l2, &m_params[angle], tag, constraint->IsDriving() );
                 recordReferenceValue( constraint );
@@ -1463,6 +1469,65 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
             break;
         }
 
+        if( constraint->IsDriving() )
+        {
+            switch( constraint->GetConstraintType() )
+            {
+            case PCB_CONSTRAINT_TYPE::HORIZONTAL:
+                if( members.size() == 1 )
+                    m_directionLinks.push_back( { tag, niluuid, members[0].m_item, 0.0, M_PI } );
+                else
+                    m_positionLinks.push_back( constraint );
+
+                break;
+
+            case PCB_CONSTRAINT_TYPE::VERTICAL:
+                if( members.size() == 1 )
+                    m_directionLinks.push_back( { tag, niluuid, members[0].m_item, M_PI_2, M_PI } );
+                else
+                    m_positionLinks.push_back( constraint );
+
+                break;
+
+            case PCB_CONSTRAINT_TYPE::COLLINEAR:
+                m_positionLinks.push_back( constraint );
+                [[fallthrough]];
+
+            case PCB_CONSTRAINT_TYPE::PARALLEL:
+                m_directionLinks.push_back( { tag, members[0].m_item, members[1].m_item, 0.0, M_PI } );
+                break;
+
+            case PCB_CONSTRAINT_TYPE::PERPENDICULAR:
+                m_directionLinks.push_back( { tag, members[0].m_item, members[1].m_item, M_PI_2, M_PI } );
+                break;
+
+            case PCB_CONSTRAINT_TYPE::ANGULAR_DIMENSION:
+                m_directionLinks.push_back( { tag, members[0].m_item, members[1].m_item, cornerAngle, 2 * M_PI } );
+                break;
+
+            case PCB_CONSTRAINT_TYPE::EQUAL_LENGTH:
+                m_boundLengths.insert( { members[0].m_item, members[1].m_item } );
+                break;
+
+            case PCB_CONSTRAINT_TYPE::FIXED_LENGTH:
+                if( members.size() == 1 )
+                    m_boundLengths.insert( members[0].m_item );
+                else
+                    m_positionLinks.push_back( constraint );
+
+                break;
+
+            case PCB_CONSTRAINT_TYPE::EQUAL_RADIUS:
+            case PCB_CONSTRAINT_TYPE::FIXED_RADIUS:
+            case PCB_CONSTRAINT_TYPE::ARC_ANGLE:
+                break;
+
+            default:
+                m_positionLinks.push_back( constraint );
+                break;
+            }
+        }
+
         tag++;
     }
 
@@ -1491,6 +1556,15 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
                 if( ANCHOR_PARAMS anchor = anchorParams( member ); anchor.IsValid() )
                     referencedDimParams.insert( anchor.x );
             }
+        }
+    }
+
+    for( const auto& [kiid, vars] : m_shapeVars )
+    {
+        if( ConstraintItemIsLocked( vars.shape ) || ConstraintItemIsLocked( vars.dimension )
+            || m_rigidMembers.contains( kiid ) || ( aFixedShapes && aFixedShapes->contains( kiid ) ) )
+        {
+            m_immovableItems.insert( kiid );
         }
     }
 
@@ -1766,6 +1840,29 @@ bool BOARD_CONSTRAINT_ADAPTER::Solve( const CONSTRAINT_MEMBER& aDragged, const V
     m_params[m_dragTargetX] = targetX;
     m_params[m_dragTargetY] = targetY;
 
+    std::set<KIID> editedShapes = aEdited;
+    editedShapes.insert( aDragged.m_item );
+
+    // Dragging an end is how the user sets the length of the dragged segment, but of no other
+    std::map<KIID, FREE_SEGMENT> freeSegments;
+
+    if( !aStabilize )
+    {
+        freeSegments = collectFreeSegments( editedShapes );
+
+        const double startX = m_params[params.x];
+        const double startY = m_params[params.y];
+
+        m_params[params.x] = targetX;
+        m_params[params.y] = targetY;
+
+        if( !turnFreeSegments( freeSegments, editedShapes ) )
+        {
+            m_params[params.x] = startX;
+            m_params[params.y] = startY;
+        }
+    }
+
     GCS::Point anchor = GCS::Point{ &m_params[params.x], &m_params[params.y] };
 
     // A temporary negatively tagged pin yields to the real constraints when over-constrained and
@@ -1798,7 +1895,16 @@ bool BOARD_CONSTRAINT_ADAPTER::Solve( const CONSTRAINT_MEMBER& aDragged, const V
     // Only while live-dragging one handle.  The settle/apply paths (aStabilize) instead let the
     // pinned shape's rest move to meet a newly applied relation, e.g. a fixed-length shrink.
     if( !aStabilize )
+    {
         pinDraggedShapeRest( aDragged, GCS::DefaultTemporaryConstraint, coDragged );
+
+        std::set<KIID> heldLengths;
+
+        for( const auto& [kiid, segment] : freeSegments )
+            heldLengths.insert( kiid );
+
+        holdFreeSegmentLengths( GCS::DefaultTemporaryConstraint, heldLengths );
+    }
 
     // Protect only shapes a direction or angle constraint could collapse a merely dragged-along
     // neighbour keeps its own stay-put pins instead
@@ -1813,9 +1919,6 @@ bool BOARD_CONSTRAINT_ADAPTER::Solve( const CONSTRAINT_MEMBER& aDragged, const V
 
     // Hold every other cluster shape where it sits so only edited shapes and whatever a hard
     // constraint forces actually move every genuinely edited shape is excluded here
-    std::set<KIID> editedShapes = aEdited;
-    editedShapes.insert( aDragged.m_item );
-
     if( coDragged )
         editedShapes.insert( coDragged->m_item );
 
@@ -2229,6 +2332,27 @@ BOARD_CONSTRAINT_ADAPTER::SolveBlockEdit( const std::vector<std::pair<CONSTRAINT
         m_params[param] = normalizeY( target );
         commanded.insert( param );
     }
+
+    // The caller reshaped or carried these; the other segments keep their length where they can
+    std::set<KIID> placed;
+
+    for( const auto& [kiid, vars] : m_shapeVars )
+    {
+        for( int pointX : collectRigidState( { kiid } ).points )
+        {
+            if( commanded.contains( pointX ) || commanded.contains( pointX + 1 ) )
+                placed.insert( kiid );
+        }
+    }
+
+    const std::map<KIID, FREE_SEGMENT> freeSegments = collectFreeSegments( placed );
+    std::set<KIID>                     heldLengths;
+
+    for( const auto& [kiid, segment] : freeSegments )
+        heldLengths.insert( kiid );
+
+    turnFreeSegments( freeSegments, placed );
+    holdFreeSegmentLengths( GCS::DefaultTemporaryConstraint, heldLengths );
 
     // The anchors keep the default weight, far above the stay-put tier, and the whole
     // temporary subsystem is minimized inside the null space of the real constraints. A
@@ -2842,6 +2966,283 @@ void BOARD_CONSTRAINT_ADAPTER::holdFreeSegmentLengths( int aTag, const std::set<
         int        len = temporaryParam( std::hypot( dx, dy ) );
         m_gcs->addConstraintP2PDistance( p1, p2, &m_params[len], aTag );
     }
+}
+
+
+BOARD_CONSTRAINT_ADAPTER::BODY BOARD_CONSTRAINT_ADAPTER::bodyOf( const CONSTRAINT_MEMBER& aMember ) const
+{
+    auto it = m_shapeVars.find( aMember.m_item );
+
+    if( it != m_shapeVars.end() && it->second.kind == SHAPE_KIND::POINT_PAIR )
+        return { aMember.m_item, aMember.m_anchor };
+
+    return { aMember.m_item, CONSTRAINT_ANCHOR::WHOLE };
+}
+
+
+std::map<KIID, BOARD_CONSTRAINT_ADAPTER::FREE_SEGMENT>
+BOARD_CONSTRAINT_ADAPTER::collectFreeSegments( const std::set<KIID>& aPlaced ) const
+{
+    std::map<BODY, std::vector<const PCB_CONSTRAINT*>> links;
+    std::set<KIID>                                     grounded = aPlaced;
+
+    grounded.insert( m_immovableItems.begin(), m_immovableItems.end() );
+
+    for( const PCB_CONSTRAINT* link : m_positionLinks )
+    {
+        for( const CONSTRAINT_MEMBER& member : link->GetMembers() )
+        {
+            links[bodyOf( member )].push_back( link );
+
+            if( link->GetConstraintType() == PCB_CONSTRAINT_TYPE::FIXED_POSITION )
+                grounded.insert( member.m_item );
+        }
+    }
+
+    // Everything tied to the point of @p aSegment at @p aPoint, or nothing if it leads back to
+    // another point of the segment
+    auto collectAttached = [&]( const KIID& aSegment, CONSTRAINT_ANCHOR aPoint ) -> std::optional<std::set<BODY>>
+    {
+        const BODY        segment( aSegment, CONSTRAINT_ANCHOR::WHOLE );
+        std::set<BODY>    attached;
+        std::vector<BODY> pending = { segment };
+
+        while( !pending.empty() )
+        {
+            const BODY body = pending.back();
+            pending.pop_back();
+
+            for( const PCB_CONSTRAINT* link : links[body] )
+            {
+                const bool middle = link->GetConstraintType() == PCB_CONSTRAINT_TYPE::MIDPOINT;
+                bool       atPoint = body != segment;
+                bool       elsewhere = false;
+
+                for( const CONSTRAINT_MEMBER& member : link->GetMembers() )
+                {
+                    // A constraint on the line of the segment leaves its length alone
+                    if( bodyOf( member ) != segment || ( member.m_anchor == CONSTRAINT_ANCHOR::WHOLE && !middle ) )
+                        continue;
+
+                    atPoint |= member.m_anchor == aPoint;
+                    elsewhere |= member.m_anchor != aPoint;
+                }
+
+                if( !atPoint )
+                    continue;
+
+                if( elsewhere )
+                    return std::nullopt;
+
+                for( const CONSTRAINT_MEMBER& member : link->GetMembers() )
+                {
+                    if( bodyOf( member ) != segment && attached.insert( bodyOf( member ) ).second )
+                        pending.push_back( bodyOf( member ) );
+                }
+            }
+        }
+
+        return attached;
+    };
+
+    std::map<KIID, FREE_SEGMENT> segments;
+
+    for( const KIID& kiid : m_angleConstrainedShapes )
+    {
+        const SHAPE_VARS& vars = m_shapeVars.at( kiid );
+
+        if( vars.kind != SHAPE_KIND::SEGMENT || aPlaced.contains( kiid ) || m_immovableItems.contains( kiid )
+            || m_boundLengths.contains( kiid )
+            || std::hypot( m_params[vars.endX] - m_params[vars.startX],
+                           m_params[vars.endX + 1] - m_params[vars.startX + 1] ) < 1e-9 )
+        {
+            continue;
+        }
+
+        FREE_SEGMENT segment;
+        int          groundedPoints = 0;
+        bool         free = true;
+
+        for( CONSTRAINT_ANCHOR point : { CONSTRAINT_ANCHOR::START, CONSTRAINT_ANCHOR::END, CONSTRAINT_ANCHOR::WHOLE } )
+        {
+            std::optional<std::set<BODY>> attached = collectAttached( kiid, point );
+
+            if( !attached )
+            {
+                free = false;
+                break;
+            }
+
+            const bool pinned = std::ranges::any_of(
+                    links[{ kiid, CONSTRAINT_ANCHOR::WHOLE }],
+                    [&]( const PCB_CONSTRAINT* aLink )
+                    {
+                        return aLink->GetConstraintType() == PCB_CONSTRAINT_TYPE::FIXED_POSITION
+                               && aLink->GetMembers().front().m_anchor == point;
+                    } );
+
+            if( pinned
+                || std::ranges::any_of( *attached,
+                                        [&]( const BODY& aBody )
+                                        {
+                                            return grounded.contains( aBody.first );
+                                        } ) )
+            {
+                segment.pivot = point;
+                groundedPoints++;
+            }
+
+            segment.attached[point] = std::move( *attached );
+        }
+
+        if( !free || groundedPoints > 1 )
+            continue;
+
+        // With nothing holding it, turn about the only end something is attached to
+        if( groundedPoints == 0 )
+        {
+            const bool startBound = !segment.attached[CONSTRAINT_ANCHOR::START].empty();
+            const bool endBound = !segment.attached[CONSTRAINT_ANCHOR::END].empty();
+
+            if( startBound != endBound && segment.attached[CONSTRAINT_ANCHOR::WHOLE].empty() )
+                segment.pivot = startBound ? CONSTRAINT_ANCHOR::START : CONSTRAINT_ANCHOR::END;
+        }
+
+        segments[kiid] = std::move( segment );
+    }
+
+    return segments;
+}
+
+
+bool BOARD_CONSTRAINT_ADAPTER::turnFreeSegments( const std::map<KIID, FREE_SEGMENT>& aSegments,
+                                                 std::set<KIID>                      aPlaced )
+{
+    // How far @p aLink's second segment has to turn to satisfy it, or nothing without a direction
+    auto missingTurn = [&]( const DIRECTION_LINK& aLink ) -> std::optional<double>
+    {
+        double directions[2] = { 0.0, 0.0 };
+
+        for( int i : { 0, 1 } )
+        {
+            const KIID& kiid = i == 0 ? aLink.from : aLink.to;
+
+            if( kiid == niluuid )
+                continue;
+
+            const SHAPE_VARS& vars = m_shapeVars.at( kiid );
+            double            dx = m_params[vars.endX] - m_params[vars.startX];
+            double            dy = m_params[vars.endX + 1] - m_params[vars.startX + 1];
+
+            if( std::hypot( dx, dy ) < 1e-9 )
+                return std::nullopt;
+
+            directions[i] = std::atan2( dy, dx );
+        }
+
+        return std::remainder( directions[0] + aLink.angle - directions[1], aLink.period );
+    };
+
+    auto turn = [&]( const KIID& aKiid, const FREE_SEGMENT& aSegment, double aAngle )
+    {
+        const SHAPE_VARS& vars = m_shapeVars.at( aKiid );
+        const VECTOR2D    start( m_params[vars.startX], m_params[vars.startX + 1] );
+        const VECTOR2D    end( m_params[vars.endX], m_params[vars.endX + 1] );
+
+        const std::map<CONSTRAINT_ANCHOR, VECTOR2D> points = { { CONSTRAINT_ANCHOR::START, start },
+                                                               { CONSTRAINT_ANCHOR::END, end },
+                                                               { CONSTRAINT_ANCHOR::WHOLE, ( start + end ) / 2.0 } };
+        const VECTOR2D                              centre = points.at( aSegment.pivot );
+
+        for( const auto& [anchor, point] : points )
+        {
+            const VECTOR2D arm = point - centre;
+            const VECTOR2D shift( arm.x * std::cos( aAngle ) - arm.y * std::sin( aAngle ) - arm.x,
+                                  arm.x * std::sin( aAngle ) + arm.y * std::cos( aAngle ) - arm.y );
+            std::set<int>  moved;
+
+            if( anchor == CONSTRAINT_ANCHOR::START )
+                moved.insert( vars.startX );
+            else if( anchor == CONSTRAINT_ANCHOR::END )
+                moved.insert( vars.endX );
+
+            if( anchor != aSegment.pivot )
+            {
+                for( const auto& [item, bodyAnchor] : aSegment.attached.at( anchor ) )
+                {
+                    if( bodyAnchor == CONSTRAINT_ANCHOR::WHOLE )
+                        moved.merge( collectRigidState( { item } ).points );
+                    else if( ANCHOR_PARAMS dimPoint = anchorParams( { item, bodyAnchor } ); dimPoint.IsValid() )
+                        moved.insert( dimPoint.x );
+                }
+            }
+
+            for( int pointX : moved )
+            {
+                m_params[pointX] += shift.x;
+                m_params[pointX + 1] += shift.y;
+            }
+        }
+    };
+
+    // What cannot turn is in place from the start
+    aPlaced.insert( niluuid );
+    aPlaced.insert( m_immovableItems.begin(), m_immovableItems.end() );
+
+    const CONSTRAINT_SYSTEM_2D::SNAPSHOT before = Snapshot();
+    bool                                 turned = false;
+    bool                                 progress = true;
+
+    while( progress )
+    {
+        progress = false;
+
+        for( const DIRECTION_LINK& link : m_directionLinks )
+        {
+            if( m_droppedTags.contains( link.tag ) || aPlaced.contains( link.from ) == aPlaced.contains( link.to ) )
+                continue;
+
+            const bool            forward = aPlaced.contains( link.from );
+            const KIID&           follower = forward ? link.to : link.from;
+            std::optional<double> angle = missingTurn( link );
+
+            auto                  segment = aSegments.find( follower );
+
+            if( !angle || segment == aSegments.end() )
+                continue;
+
+            turn( follower, segment->second, forward ? *angle : -*angle );
+            aPlaced.insert( follower );
+            turned = true;
+            progress = true;
+        }
+    }
+
+    // Where a placed segment is tied to one that is not, or two placed ones disagree, the final
+    // directions are for the solver to find
+    const double angleTol = 1e-3;
+
+    const bool settled = std::ranges::all_of(
+            m_directionLinks,
+            [&]( const DIRECTION_LINK& aLink )
+            {
+                if( m_droppedTags.contains( aLink.tag )
+                    || ( !aPlaced.contains( aLink.from ) && !aPlaced.contains( aLink.to ) ) )
+                {
+                    return true;
+                }
+
+                std::optional<double> angle = missingTurn( aLink );
+
+                return aPlaced.contains( aLink.from ) && aPlaced.contains( aLink.to ) && angle
+                       && std::abs( *angle ) < angleTol;
+            } );
+
+    if( turned && settled )
+        return true;
+
+    Restore( before );
+    return false;
 }
 
 
