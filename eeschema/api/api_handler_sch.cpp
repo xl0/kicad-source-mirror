@@ -1591,6 +1591,47 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 if( existingSymbol->GetLibSymbolRef() )
                     tempSymbol->SetLibSymbol( new LIB_SYMBOL( *existingSymbol->GetLibSymbolRef() ) );
             }
+
+            if( !aCreate && symbolProto.has_definition() )
+            {
+                // The definition's pin ids may be another symbol's (a library symbol's definition given to
+                // two parts, whose pins would then share ids): the pins keep the ids they had, matched by
+                // number, or get new ones
+                std::map<std::pair<wxString, int>, std::vector<KIID>> own;
+
+                for( const std::unique_ptr<SCH_PIN>& pin : static_cast<SCH_SYMBOL*>( existingItem )->GetRawPins() )
+                    own[{ pin->GetNumber(), pin->GetBodyStyle() }].push_back( pin->m_Uuid );
+
+                for( const std::unique_ptr<SCH_PIN>& pin : static_cast<SCH_SYMBOL*>( item.get() )->GetRawPins() )
+                {
+                    std::vector<KIID>& ids = own[{ pin->GetNumber(), pin->GetBodyStyle() }];
+
+                    if( ids.empty() )
+                    {
+                        const_cast<KIID&>( pin->m_Uuid ) = KIID();
+                    }
+                    else
+                    {
+                        const_cast<KIID&>( pin->m_Uuid ) = ids.front();
+                        ids.erase( ids.begin() );
+                    }
+                }
+
+                // ... and keep their order, so that a saved file changes only where the symbol did
+                std::map<KIID, size_t> order;
+
+                for( const std::unique_ptr<SCH_PIN>& pin : static_cast<SCH_SYMBOL*>( existingItem )->GetRawPins() )
+                    order.emplace( pin->m_Uuid, order.size() );
+
+                std::stable_sort( static_cast<SCH_SYMBOL*>( item.get() )->GetRawPins().begin(),
+                                  static_cast<SCH_SYMBOL*>( item.get() )->GetRawPins().end(),
+                                  [&]( const std::unique_ptr<SCH_PIN>& a, const std::unique_ptr<SCH_PIN>& b )
+                                  {
+                                      auto ia = order.find( a->m_Uuid ), ib = order.find( b->m_Uuid );
+                                      return ( ia == order.end() ? order.size() : ia->second )
+                                             < ( ib == order.end() ? order.size() : ib->second );
+                                  } );
+            }
         }
 
         if( *type == SCH_SHEET_T )
