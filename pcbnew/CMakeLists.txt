@@ -514,6 +514,7 @@ set( PCBNEW_CLASS_SRCS
     api/api_pcb_annotation.cpp
     api/headless_footprint_context.cpp
     api/pcb_context.cpp
+    api/pcb_ide_tool.cpp
 
     tools/array_tool.cpp
     tools/block_drag_capability.cpp
