@@ -1219,9 +1219,11 @@ endif()
 list( APPEND COMMON_SRCS
     api/api_handler_common.cpp
     api/api_handler_editor.cpp
+    api/api_handler_editor_transaction.cpp
     api/api_handler_editor_undo.cpp
     api/api_handler_editor_view.cpp
     api/api_handler_libraries.cpp
+    api/api_item_diff.cpp
     api/ide_snapshot.cpp
     api/ide_tool.cpp
 )

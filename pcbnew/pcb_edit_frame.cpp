@@ -2561,6 +2561,7 @@ void PCB_EDIT_FRAME::OnModify()
 {
     PCB_BASE_FRAME::OnModify();
     Kiway().LocalHistory().NoteFileChange( GetBoard()->GetFileName() );
+    GetBoard()->NoteChange();   // Settings, which no item tells of
     m_ZoneFillsDirty = true;
 
     if( m_isClosing )

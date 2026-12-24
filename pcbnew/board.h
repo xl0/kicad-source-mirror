@@ -434,6 +434,13 @@ public:
 
     int GetTimeStamp() const { return m_timeStamp.load( std::memory_order_acquire ); }
 
+    /**
+     * Differs whenever an item, net, net class or rule was changed in between, also by undo.  It may differ without that.
+     * The time stamp above doesn't tell of all changes, as it is about the caches; listeners aren't told of new clearances.
+     */
+    uint64_t GetChangeCount() const { return m_changeCount.load( std::memory_order_acquire ); }
+    void     NoteChange() { m_changeCount++; }
+
     /// What the DRC markers are worth
     RC_RUN_STATE GetDrcState() const { return m_drcState; }
     void         SetDrcState( RC_RUN_STATE aState ) { m_drcState = aState; }
@@ -1898,6 +1905,7 @@ private:
     /// What is this board being used for
     BOARD_USE           m_boardUse;
     std::atomic<int>    m_timeStamp;                // actually a modification counter
+    std::atomic<uint64_t> m_changeCount = 0;        // see GetChangeCount()
     RC_RUN_STATE        m_drcState = RC_RUN_STATE::NOT_RUN;
 
     wxString            m_fileName;

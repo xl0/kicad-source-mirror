@@ -68,6 +68,8 @@ protected:
     void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
                             int aCommitFlags = 0 ) override;
 
+    std::string problemIn( const google::protobuf::Any& aResponse ) const override;
+
     std::string describeView( commands::EditorViewResponse& aView ) override;
 
     HANDLER_RESULT<types::ItemRequestStatus> handleCreateUpdateItemsInternal( bool aCreate,
@@ -104,6 +106,9 @@ protected:
 
     /// Creates the generator tool if needed (e.g. in headless mode); returns it if available.
     GENERATOR_TOOL* ensureGeneratorTool() const;
+
+    /// @return why the router can't work on the board as it is, empty if it can or if the item doesn't need it.
+    std::string problemForRouter( const BOARD_ITEM* aItem ) const;
 
     void regenerateGenerators( GENERATOR_TOOL* aTool, BOARD_COMMIT* aCommit,
                                const std::vector<PCB_GENERATOR*>& aGenerators,

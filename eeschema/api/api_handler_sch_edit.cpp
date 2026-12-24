@@ -81,15 +81,16 @@ using kiapi::schematic::commands::NetChange;
 using kiapi::schematic::commands::PairResult;
 using kiapi::schematic::commands::PinBounds;
 using kiapi::schematic::commands::PinPair;
+using kiapi::schematic::commands::SymbolPin;
 using kiapi::schematic::commands::TextOverlap;
 using kiapi::schematic::commands::TextOverlapsResponse;
 
 
 void API_HANDLER_SCH::registerEditHandlers()
 {
-    registerHandler<MoveItems, MoveItemsResponse>( &API_HANDLER_SCH::handleMoveItems );
-    registerHandler<ConnectPins, ConnectPinsResponse>( &API_HANDLER_SCH::handleConnectPins );
-    registerHandler<AutoplaceFields, AutoplaceFieldsResponse>( &API_HANDLER_SCH::handleAutoplaceFields );
+    registerHandler<MoveItems, MoveItemsResponse>( &API_HANDLER_SCH::handleMoveItems, false, true );
+    registerHandler<ConnectPins, ConnectPinsResponse>( &API_HANDLER_SCH::handleConnectPins, false, true );
+    registerHandler<AutoplaceFields, AutoplaceFieldsResponse>( &API_HANDLER_SCH::handleAutoplaceFields, false, true );
     registerHandler<GetBoundingBox, GetBoundingBoxResponse>( &API_HANDLER_SCH::handleGetBoundingBox );
     registerHandler<GetItemBounds, ItemBoundsResponse>( &API_HANDLER_SCH::handleGetItemBounds );
     registerHandler<GetTextOverlaps, TextOverlapsResponse>( &API_HANDLER_SCH::handleGetTextOverlaps );
@@ -100,6 +101,45 @@ void API_HANDLER_SCH::registerEditHandlers()
 int API_HANDLER_SCH::commitFlags() const
 {
     return FINISH_EDIT;
+}
+
+
+std::string API_HANDLER_SCH::problemIn( const google::protobuf::Any& aResponse ) const
+{
+    MoveItemsResponse       moved;
+    ConnectPinsResponse     connected;
+    AutoplaceFieldsResponse autoplaced;
+
+    if( aResponse.UnpackTo( &moved ) )
+    {
+        if( moved.status() == schematic::commands::MS_OK )
+            return {};
+
+        return moved.message().empty() ? schematic::commands::MoveStatus_Name( moved.status() ) : moved.message();
+    }
+
+    if( aResponse.UnpackTo( &connected ) )
+    {
+        for( int ii = 0; ii < connected.pairs_size(); ++ii )
+        {
+            const PairResult& pair = connected.pairs( ii );
+
+            if( pair.status() == schematic::commands::CS_OK || pair.status() == schematic::commands::CS_ALREADY_CONNECTED )
+                continue;
+
+            const std::string status = schematic::commands::ConnectStatus_Name( pair.status() );
+
+            return fmt::format( "pair {} of {}: {}", ii + 1, connected.pairs_size(),
+                                pair.message().empty() ? status : pair.message() );
+        }
+
+        return {};
+    }
+
+    if( aResponse.UnpackTo( &autoplaced ) )
+        return {};
+
+    return API_HANDLER_EDITOR::problemIn( aResponse );
 }
 
 
@@ -263,6 +303,44 @@ API_HANDLER_SCH::findOnSheet( const SCH_SHEET_PATH&                             
     }
 
     return items;
+}
+
+
+HANDLER_RESULT<SCH_ITEM*> API_HANDLER_SCH::findPin( const SCH_SHEET_PATH& aSheet, const SymbolPin& aPin ) const
+{
+    const auto error =
+            [&]( const std::string& aProblem )
+            {
+                return tl::unexpected( MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST,
+                                                           fmt::format( "item {} {}", aPin.symbol().value(), aProblem ) ) );
+            };
+
+    SCH_ITEM* item = aSheet.ResolveItem( KIID( aPin.symbol().value() ) );
+
+    if( !item )
+        return error( "is not on the sheet" );
+
+    if( item->Type() != SCH_SYMBOL_T )
+        return error( "is no symbol" );
+
+    const wxString number = wxString::FromUTF8( aPin.number() );
+    SCH_PIN*       found = nullptr;
+
+    for( SCH_PIN* pin : static_cast<SCH_SYMBOL*>( item )->GetPins( &aSheet ) )
+    {
+        if( pin->GetNumber() != number )
+            continue;
+
+        if( found && found->GetPosition() != pin->GetPosition() )
+            return error( fmt::format( "has several pins {}", aPin.number() ) );
+
+        found = pin;
+    }
+
+    if( !found )
+        return error( fmt::format( "has no pin {} on this unit", aPin.number() ) );
+
+    return found;
 }
 
 
@@ -623,55 +701,16 @@ HANDLER_RESULT<bool> API_HANDLER_SCH::tryEdit( const std::string& aClientName, c
     std::unique_ptr<COMMIT> ownCommit = createCommit();
     SCH_COMMIT*             trial = static_cast<SCH_COMMIT*>( ownCommit.get() );
 
-    // The person's selection, which the edit takes apart where it replaces or restores wires
-    const EDA_ITEM_FLAGS                 selectionFlags = SELECTED | STARTPOINT | ENDPOINT;
-    std::map<SCH_ITEM*, EDA_ITEM_FLAGS> selected;
-
-    auto forEachShownItem =
-            [&]( const std::function<void( SCH_ITEM* )>& aFunction )
-            {
-                if( !m_frame )
-                    return;
-
-                for( SCH_ITEM* item : frame()->GetScreen()->Items() )
-                {
-                    aFunction( item );
-
-                    if( item->Type() != SCH_GROUP_T )
-                        item->RunOnChildren( aFunction, RECURSE_MODE::NO_RECURSE );
-                }
-            };
-
-    auto restoreSelection =
-            [&]()
-            {
-                forEachShownItem(
-                        [&]( SCH_ITEM* aItem )
-                        {
-                            aItem->ClearFlags( selectionFlags );
-
-                            if( auto it = selected.find( aItem ); it != selected.end() )
-                                aItem->SetFlags( it->second );
-                        } );
-
-                if( m_frame )
-                    toolManager()->GetTool<SCH_SELECTION_TOOL>()->RebuildSelection();
-            };
+    // The edit takes it apart where it replaces or restores wires
+    const USER_SELECTION selection = userSelection();
 
     auto revert =
             [&]()
             {
                 trial->Revert();
-                restoreSelection();
+                restoreSelection( selection );
                 return rebuildConnectivity();
             };
-
-    forEachShownItem(
-            [&]( SCH_ITEM* aItem )
-            {
-                if( aItem->IsSelected() )
-                    selected[aItem] = aItem->GetFlags() & selectionFlags;
-            } );
 
     try
     {
@@ -703,7 +742,7 @@ HANDLER_RESULT<bool> API_HANDLER_SCH::tryEdit( const std::string& aClientName, c
     if( !m_activeClients.contains( aClientName ) )
         pushCurrentCommit( aClientName, aDescription );
 
-    restoreSelection();
+    restoreSelection( selection );
     return true;
 }
 
@@ -733,6 +772,19 @@ HANDLER_RESULT<ConnectPinsResponse> API_HANDLER_SCH::handleConnectPins( const HA
         *ids.Add() = pair.first();
         *ids.Add() = pair.second();
 
+        for( int ii = 0; ii < 2; ++ii )
+        {
+            if( ii == 0 ? pair.has_first_pin() : pair.has_second_pin() )
+            {
+                HANDLER_RESULT<SCH_ITEM*> pin = findPin( path, ii == 0 ? pair.first_pin() : pair.second_pin() );
+
+                if( !pin )
+                    return tl::unexpected( pin.error() );
+
+                ids[ii].set_value( ( *pin )->m_Uuid.AsStdString() );
+            }
+        }
+
         HANDLER_RESULT<std::vector<SCH_ITEM*>> found = findOnSheet( path, ids );
 
         if( !found )
@@ -758,7 +810,7 @@ HANDLER_RESULT<ConnectPinsResponse> API_HANDLER_SCH::handleConnectPins( const HA
         }
 
         if( found->size() != 2 )
-            problem = fmt::format( "item {} is paired with itself", pair.first().value() );
+            problem = fmt::format( "item {} is paired with itself", ids[0].value() );
 
         if( !problem.empty() )
             return tl::unexpected( MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, problem ) );
