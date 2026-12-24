@@ -1,0 +1,6 @@
+(version 1)
+(rule zdiff_100R_outer
+	(constraint diff_pair_gap (min 0.1mm) (opt 0.1mm) (max 0.125mm))
+	(constraint diff_pair_uncoupled (max 5mm))
+	(condition "A.inDiffPair('*')")
+)
