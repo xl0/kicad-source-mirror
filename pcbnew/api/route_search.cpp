@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <queue>
 
 #include <base_units.h>
@@ -37,10 +38,11 @@
 #include <router/pns_via.h>
 
 // What a path costs besides its length, in mm of track
-constexpr double VIA_COST = 3.0;
+constexpr double VIA_COST = 1.5;
+constexpr double PLANE_VIA_COST = 0.5;     // into a fill that is a goal
 constexpr double BEND_COST = 0.2;          // 45 degrees; sharper ones a multiple
 constexpr double PUSH_FACTOR = 3.0;        // length counts this much more where something has to be shoved
-constexpr double PUSHING_VIA = 3.0;         // so with vias; they need room on every layer
+constexpr double PUSHING_VIA = 3.0;        // so with vias; they need room on every layer
 constexpr double AVOID_FACTOR = 10.0;
 
 // Clockwise in steps of 45 degrees
@@ -62,7 +64,8 @@ ROUTE_SEARCH::ROUTE_SEARCH( PNS::ROUTER& aRouter, const SPEC& aSpec, const BOX2I
     {
         LAYER& layer = m_layers.emplace_back();
         layer.id = id;
-        layer.track.assign( nodes, FREE );
+        layer.track.cells.assign( nodes, FREE );
+        layer.track.rip.assign( aSpec.ripCost ? nodes : 0, 0.0f );
         layer.extra.assign( nodes, 0.0f );
 
         PNS::SEGMENT head( SEG( m_origin, m_origin ), aSpec.net );
@@ -74,12 +77,22 @@ ROUTE_SEARCH::ROUTE_SEARCH( PNS::ROUTER& aRouter, const SPEC& aSpec, const BOX2I
             if( item->Layers().Overlaps( id ) )
                 addObstacle( item, &head, width / 2, id, layer.track );
         }
+
+        if( auto areas = aSpec.noTracks.find( id ); areas != aSpec.noTracks.end() )
+        {
+            for( const SHAPE_POLY_SET& area : areas->second )
+                mark( &area, width / 2, BLOCKED, layer.track );
+        }
     }
 
-    m_via.assign( nodes, aSpec.vias ? FREE : BLOCKED );
+    m_via.cells.assign( nodes, aSpec.vias ? FREE : BLOCKED );
+    m_via.rip.assign( aSpec.ripCost ? nodes : 0, 0.0f );
 
     if( !aSpec.vias )
         return;
+
+    for( const SHAPE_POLY_SET& area : aSpec.noVias )
+        mark( &area, aSpec.viaDiameter / 2, BLOCKED, m_via );
 
     PNS::VIA via( m_origin, aSpec.viaLayers, aSpec.viaDiameter, aSpec.viaDrill, aSpec.net );
 
@@ -107,7 +120,7 @@ ROUTE_SEARCH::ROUTE_SEARCH( PNS::ROUTER& aRouter, const SPEC& aSpec, const BOX2I
 
 
 void ROUTE_SEARCH::addObstacle( const PNS::ITEM* aItem, PNS::ITEM* aHead, int aHeadRadius, int aLayer,
-                                std::vector<CELL>& aCells )
+                                MAP& aMap )
 {
     // The rules are those of PNS::ITEM::collideSimple()
     PNS::RULE_RESOLVER* rules = m_router.GetRuleResolver();
@@ -150,34 +163,49 @@ void ROUTE_SEARCH::addObstacle( const PNS::ITEM* aItem, PNS::ITEM* aHead, int aH
     const int        distance = clearance + aHeadRadius - 1;
     const PNS::ITEM* owner = aItem->ParentPadVia() ? aItem->ParentPadVia() : aItem;
 
-    if( m_spec.mode != PNS::RM_Shove || owner->IsLocked()
-        || !owner->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T ) )
+    const bool   track = owner->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T );
+    const double rip = track && m_spec.ripCost ? m_spec.ripCost( owner ) : 0;
+
+    if( m_spec.mode != PNS::RM_Shove || owner->IsLocked() || !track )
     {
-        mark( shape, distance, BLOCKED, aCells );
+        if( rip > 0 )
+            markRip( shape, distance, rip, aMap );
+        else
+            mark( shape, distance, BLOCKED, aMap );
+
         return;
     }
 
-    mark( shape, distance, PUSH, aCells );
+    mark( shape, distance, PUSH, aMap );
 
     // It can be pushed aside but not passed through
     const int wall = m_step * 3 / 4;
 
+    auto markSpine =
+            [&]( const SHAPE& aSpine )
+            {
+                if( rip > 0 )
+                    markRip( &aSpine, wall, rip, aMap );
+                else
+                    mark( &aSpine, wall, BLOCKED, aMap );
+            };
+
     if( owner->OfKind( PNS::ITEM::SEGMENT_T ) )
     {
         const SHAPE_SEGMENT spine( static_cast<const PNS::SEGMENT*>( owner )->Seg(), 0 );
-        mark( &spine, wall, BLOCKED, aCells );
+        markSpine( spine );
     }
     else if( owner->OfKind( PNS::ITEM::ARC_T ) )
     {
         SHAPE_ARC spine( static_cast<const PNS::ARC*>( owner )->CArc() );
         spine.SetWidth( 0 );
-        mark( &spine, wall, BLOCKED, aCells );
+        markSpine( spine );
     }
     else
     {
         const VECTOR2I      center = static_cast<const PNS::VIA*>( owner )->Pos();
         const SHAPE_SEGMENT spine( center, center, 0 );
-        mark( &spine, wall, BLOCKED, aCells );
+        markSpine( spine );
     }
 }
 
@@ -201,13 +229,32 @@ void ROUTE_SEARCH::forNodesIn( BOX2I aBox, FUNC aFunc ) const
 }
 
 
-void ROUTE_SEARCH::mark( const SHAPE* aShape, int aDistance, CELL aValue, std::vector<CELL>& aCells )
+void ROUTE_SEARCH::mark( const SHAPE* aShape, int aDistance, CELL aValue, MAP& aMap )
 {
     forNodesIn( aShape->BBox( aDistance ),
                 [&]( int aNode )
                 {
-                    if( aCells[aNode] < aValue && aShape->Collide( nodePos( aNode ), aDistance ) )
-                        aCells[aNode] = aValue;
+                    if( aMap.cells[aNode] < aValue && aShape->Collide( nodePos( aNode ), aDistance ) )
+                        aMap.cells[aNode] = aValue;
+                } );
+}
+
+
+void ROUTE_SEARCH::markRip( const SHAPE* aShape, int aDistance, double aCost, MAP& aMap )
+{
+    // Spread over the nodes it takes to cross
+    const BOX2I  box = aShape->BBox( aDistance );
+    const int    across = std::max<int>( 1, std::min<int64_t>( { box.GetWidth(), box.GetHeight(), 2 * aDistance } ) / m_step );
+    const double cost = aCost * pcbIUScale.mmToIU( 1.0 ) / m_step / across;
+
+    forNodesIn( box,
+                [&]( int aNode )
+                {
+                    if( aMap.cells[aNode] < BLOCKED && aShape->Collide( nodePos( aNode ), aDistance ) )
+                    {
+                        aMap.cells[aNode] = RIP;
+                        aMap.rip[aNode] = std::max<float>( aMap.rip[aNode], cost );
+                    }
                 } );
 }
 
@@ -274,8 +321,7 @@ void ROUTE_SEARCH::Avoid( const VECTOR2I& aPos, int aLayer, int aRadius )
 }
 
 
-ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const VECTOR2I& aStart, const std::vector<int>& aLayers,
-                                         const GOALS& aGoals, bool aShove ) const
+ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const std::vector<POINT>& aStarts, const GOALS& aGoals, bool aShove ) const
 {
     constexpr float   INF = std::numeric_limits<float>::max();
     constexpr uint8_t NO_DIR = 8;
@@ -284,7 +330,6 @@ ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const VECTOR2I& aStart, const std::vect
     const int    nodes = m_nx * m_ny;
     const int    count = nodes * (int) m_layers.size();
     const double mm = pcbIUScale.mmToIU( 1.0 ) / (double) m_step;   // costs are in steps
-    const int    startNode = nodeAt( aStart );
     const CELL   wall = aShove ? BLOCKED : PUSH;
     RESULT       result;
 
@@ -385,20 +430,51 @@ ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const VECTOR2I& aStart, const std::vect
     int         nearestState = -1;
     int         last = -1;
     bool        byVia = false;
+    float       viaEndCost = INF;       // the cheapest end by a via into a fill found so far
+    int         viaEndState = -1;
 
-    for( size_t l = 0; l < m_layers.size(); ++l )
+    constexpr int VIA_END = -1;         // stands for it among the open states
+
+    std::map<int, const POINT*> startAt;
+
+    for( const POINT& start : aStarts )
     {
-        if( std::find( aLayers.begin(), aLayers.end(), m_layers[l].id ) != aLayers.end() )
+        for( size_t l = 0; l < m_layers.size(); ++l )
         {
-            cost[l * nodes + startNode] = 0;
-            open.emplace( left[startNode], l * nodes + startNode );
+            if( m_layers[l].id != start.layer )
+                continue;
+
+            const VECTOR2I rel = start.pos - m_origin;
+            const int      node = nodeAt( start.pos );
+
+            if( rel.x < 0 || rel.y < 0 || rel.x > m_nx * m_step || rel.y > m_ny * m_step )
+                continue;
+
+            if( startAt.emplace( l * nodes + node, &start ).second )
+            {
+                cost[l * nodes + node] = 0;
+                open.emplace( left[node], l * nodes + node );
+            }
         }
     }
 
-    while( !open.empty() )
+    // More than any board needs that is not a maze: a few seconds
+    constexpr int MAX_STEPS = 6'000'000;
+
+    for( int steps = 0; !open.empty() && steps < MAX_STEPS; ++steps )
     {
         const auto [estimate, state] = open.top();
         open.pop();
+
+        if( state == VIA_END )
+        {
+            if( estimate > viaEndCost )
+                continue;
+
+            last = viaEndState;
+            byVia = true;
+            break;
+        }
 
         const int   node = state % nodes;
         const int   l = state / nodes;
@@ -435,14 +511,18 @@ ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const VECTOR2I& aStart, const std::vect
             const int next = l * nodes + ny * m_nx + nx;
 
             // The grid may miss the exact spot of a pad between others; the router will tell
-            if( m_layers[l].track[next % nodes] >= wall && targetAt[next] < 0 )
+            const CELL cell = m_layers[l].track.cells[next % nodes];
+
+            if( cell >= wall && targetAt[next] < 0 )
                 continue;
 
             float step = ( d & 1 ) ? M_SQRT2 : 1.0;
             step *= 1 + m_layers[l].extra[next % nodes];
 
-            if( m_layers[l].track[next % nodes] == PUSH )
+            if( cell == PUSH )
                 step *= PUSH_FACTOR;
+            else if( cell == RIP )
+                step += m_layers[l].track.rip[next % nodes];
 
             if( dir[state] < NO_DIR )
             {
@@ -463,37 +543,46 @@ ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const VECTOR2I& aStart, const std::vect
             }
         }
 
-        if( m_via[node] >= wall || dir[state] == VIA_DIR )
+        if( m_via.cells[node] >= wall || dir[state] == VIA_DIR )
             continue;
 
-        const float viaCost = cost[state] + VIA_COST * mm * ( m_via[node] == PUSH ? PUSHING_VIA : 1 )
-                              + m_layers[l].extra[node] * mm;
+        auto viaCost =
+                [&]( double aBase )
+                {
+                    const float here = cost[state] + m_layers[l].extra[node] * mm;
 
-        if( !viaFill.empty() && viaFill[node] )
+                    if( m_via.cells[node] == RIP )
+                        return here + m_via.rip[node] + aBase * mm;
+
+                    return here + aBase * mm * ( m_via.cells[node] == PUSH ? PUSHING_VIA : 1 );
+                };
+
+        if( !viaFill.empty() && viaFill[node] && viaCost( PLANE_VIA_COST ) < viaEndCost )
         {
-            // Not necessarily the cheapest end, as what is still open may be cheaper; near enough
-            last = state;
-            byVia = true;
-            break;
+            viaEndCost = viaCost( PLANE_VIA_COST );
+            viaEndState = state;
+            open.emplace( viaEndCost, VIA_END );
         }
 
         // Where the route starts there is a pad, or a via
-        if( node == startNode )
+        if( startAt.count( state ) )
             continue;
+
+        const float through = viaCost( VIA_COST );
 
         for( size_t other = 0; other < m_layers.size(); ++other )
         {
             const int next = other * nodes + node;
 
             if( (int) other == l || !m_spec.viaLayers.Overlaps( m_layers[other].id )
-                || m_layers[other].track[node] >= wall )
+                || m_layers[other].track.cells[node] >= wall )
             {
                 continue;
             }
 
-            if( viaCost < cost[next] )
+            if( through < cost[next] )
             {
-                cost[next] = viaCost;
+                cost[next] = through;
                 from[next] = state;
                 dir[next] = VIA_DIR;
                 open.emplace( cost[next] + left[node], next );
@@ -506,15 +595,20 @@ ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const VECTOR2I& aStart, const std::vect
         if( nearestState >= 0 )
             result.nearest = { nodePos( nearestState % nodes ), m_layers[nearestState / nodes].id };
         else
-            result.nearest = { aStart, aLayers.empty() ? 0 : aLayers.front() };
+            result.nearest = aStarts.front();
 
         return result;
     }
 
     result.found = true;
 
+    int first = last;
+
     for( int state = last; state >= 0; state = from[state] )
+    {
         result.path.push_back( { nodePos( state % nodes ), m_layers[state / nodes].id } );
+        first = state;
+    }
 
     std::reverse( result.path.begin(), result.path.end() );
 
@@ -537,14 +631,11 @@ ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const VECTOR2I& aStart, const std::vect
         corners.push_back( point );
     }
 
-    const VECTOR2I first = corners.front().pos;
-
     if( corners.size() == 1 && !byVia )
         corners.push_back( corners.front() );
 
-    // A via right beside the start keeps its place, the start itself is exact
-    if( first != aStart )
-        corners.front().pos = aStart;
+    // The start is exact
+    corners.front().pos = startAt.at( first )->pos;
 
     if( targetAt[last] >= 0 && !byVia )
         corners.back().pos = aGoals.targets[targetAt[last]].where.NearestPoint( corners.back().pos );

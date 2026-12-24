@@ -516,6 +516,9 @@ set( PCBNEW_CLASS_SRCS
     api/headless_pcb_context.cpp
     api/api_pcb_annotation.cpp
     api/api_router.cpp
+    api/api_router_rip.cpp
+    api/net_copper.cpp
+    api/plane_check.cpp
     api/route_search.cpp
     api/headless_footprint_context.cpp
     api/pcb_context.cpp
