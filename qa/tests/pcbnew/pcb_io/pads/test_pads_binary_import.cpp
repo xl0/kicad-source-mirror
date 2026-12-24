@@ -3279,7 +3279,11 @@ BOOST_AUTO_TEST_CASE( ThermalReliefRowsReachBinaryPads )
                     for( PAD* pad : footprint->Pads() )
                     {
                         if( pad->GetLocalZoneConnection( PADSTACK::ALL_LAYERS ) == ZONE_CONNECTION::THERMAL )
-                            keys.insert( footprint->GetReference().ToStdString() + "." + pad->GetNumber().ToStdString() );
+                        {
+                            keys.insert( footprint->GetReference().ToStdString() + "." + pad->GetNumber().ToStdString()
+                                         + " spokes at "
+                                         + std::to_string( pad->GetThermalSpokeAngle( F_Cu ).AsDegrees() ) );
+                        }
                     }
                 }
 
@@ -3363,4 +3367,26 @@ BOOST_AUTO_TEST_CASE( AsciiCodePageNetclassNamesSurvive )
                          "the CP1252 net class name was lost" );
     BOOST_CHECK_MESSAGE( netSettings->HasNetclass( wxString::FromUTF8( "DiffPair_PAIRE_DIFFÉ" ) ),
                          "the CP1252 differential pair name was lost" );
+}
+
+
+/**
+ * Relief rows with spokes at 0 degrees must not get KiCad's default of 45 degrees.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26035
+ */
+BOOST_AUTO_TEST_CASE( ThermalSpokesAtZeroDegrees )
+{
+    std::shared_ptr<BOARD> board = LoadBinaryPath(
+            KI_TEST::GetPcbnewTestDataDir() + "plugins/pads/issue26035/DummyTest.pcb", "issue26035" );
+    BOOST_REQUIRE( board != nullptr );
+
+    FOOTPRINT* e1 = board->FindFootprintByReference( wxT( "E1" ) );
+    BOOST_REQUIRE( e1 );
+
+    PAD* pad = e1->FindPadByNumber( wxT( "1" ) );
+    BOOST_REQUIRE( pad );
+
+    BOOST_CHECK( pad->GetLocalZoneConnection( F_Cu ) == ZONE_CONNECTION::THERMAL );
+    BOOST_CHECK_EQUAL( pad->GetThermalSpokeAngle( F_Cu ).AsDegrees(), 0.0 );
 }
