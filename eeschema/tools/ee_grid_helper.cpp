@@ -263,7 +263,7 @@ VECTOR2I EE_GRID_HELPER::BestDragOrigin( const VECTOR2I& aMousePos, GRID_HELPER_
     }
 
     for( EDA_ITEM* item : aItems )
-        computeAnchors( static_cast<SCH_ITEM*>( item ), aMousePos, true, !hasConnectables );
+        computeAnchors( static_cast<SCH_ITEM*>( item ), aMousePos, true, !hasConnectables, aGrid );
 
     double worldScale = m_toolMgr->GetView()->GetGAL()->GetWorldScale();
     double lineSnapMinCornerDistance = 50.0 / worldScale;
@@ -884,7 +884,8 @@ GRID_HELPER_GRIDS EE_GRID_HELPER::GetItemGrid( const EDA_ITEM* aItem ) const
 }
 
 
-void EE_GRID_HELPER::computeAnchors( SCH_ITEM* aItem, const VECTOR2I& aRefPos, bool aFrom, bool aIncludeText )
+void EE_GRID_HELPER::computeAnchors( SCH_ITEM* aItem, const VECTOR2I& aRefPos, bool aFrom, bool aIncludeText,
+                                     GRID_HELPER_GRIDS aGrid )
 {
     bool isGraphicLine = aItem->Type() == SCH_LINE_T && static_cast<SCH_LINE*>( aItem )->IsGraphicLine();
 
@@ -969,7 +970,7 @@ void EE_GRID_HELPER::computeAnchors( SCH_ITEM* aItem, const VECTOR2I& aRefPos, b
     case SCH_GROUP_T:
         for( EDA_ITEM* item : static_cast<SCH_GROUP*>( aItem )->GetItems() )
         {
-            computeAnchors( static_cast<SCH_ITEM*>( item ), aRefPos, aFrom, aIncludeText );
+            computeAnchors( static_cast<SCH_ITEM*>( item ), aRefPos, aFrom, aIncludeText, aGrid );
         }
 
         break;
@@ -983,21 +984,26 @@ void EE_GRID_HELPER::computeAnchors( SCH_ITEM* aItem, const VECTOR2I& aRefPos, b
     if( aItem->Type() == SCH_LINE_T && ( aIncludeText || !isGraphicLine ) )
     {
         SCH_LINE* line = static_cast<SCH_LINE*>( aItem );
-        VECTOR2I  pt = Align( aRefPos );
+        VECTOR2I  pt = Align( aRefPos, aGrid );
 
         if( line->GetStartPoint().x == line->GetEndPoint().x )
         {
             VECTOR2I possible( line->GetStartPoint().x, pt.y );
 
             if( TestSegmentHit( possible, line->GetStartPoint(), line->GetEndPoint(), 0 ) )
-                addAnchor( possible, SNAPPABLE | VERTICAL, aItem );
+                addAnchor( possible, OUTLINE | SNAPPABLE | VERTICAL, aItem );
         }
         else if( line->GetStartPoint().y == line->GetEndPoint().y )
         {
             VECTOR2I possible( pt.x, line->GetStartPoint().y );
 
             if( TestSegmentHit( possible, line->GetStartPoint(), line->GetEndPoint(), 0 ) )
-                addAnchor( possible, SNAPPABLE | HORIZONTAL, aItem );
+                addAnchor( possible, OUTLINE | SNAPPABLE | HORIZONTAL, aItem );
+        }
+        else if( aFrom )
+        {
+            // Points of a sloped line are mostly off the grid, and dragging it by one would take its ends off the grid
+            addAnchor( Align( line->GetSeg().NearestPoint( aRefPos ), aGrid ), OUTLINE, aItem );
         }
     }
 }
