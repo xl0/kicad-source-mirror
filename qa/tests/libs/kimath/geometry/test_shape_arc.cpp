@@ -1412,6 +1412,32 @@ BOOST_AUTO_TEST_CASE( TransformIssue22475ArcToPolygon )
 
 
 /**
+ * An arc whose ends coincide, exactly or to within rounding, is a full circle.  It was converted
+ * to a dot at its start point.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25811
+ */
+BOOST_AUTO_TEST_CASE( TransformFullCircleArcToPolygon )
+{
+    const VECTOR2I center( 3000000, -2000000 );
+    const int      radius = 1000000;
+    const int      width = 200000;
+    const int      maxError = 5000;
+    const VECTOR2I start = center + VECTOR2I( radius, 0 );
+    const VECTOR2I mid = center - VECTOR2I( radius, 0 );
+
+    for( const VECTOR2I& gap : { VECTOR2I( 0, 0 ), VECTOR2I( -1, -1 ) } )
+    {
+        SHAPE_POLY_SET buffer;
+        TransformArcToPolygon( buffer, start, mid, start + gap, width, maxError, ERROR_INSIDE );
+
+        BOOST_CHECK( !buffer.Contains( center ) );
+        BOOST_CHECK_CLOSE( buffer.Area(), 2.0 * M_PI * radius * width, 2.0 );
+    }
+}
+
+
+/**
  * Test that SHAPE_ARC::Collide handles arcs with near-INT_MAX radius without crashing.
  * Reproduces a crash during PADS ASCII import where a near-collinear arc produced a
  * radius exceeding INT_MAX, overflowing the CIRCLE(int) constructor and KiROUND.
