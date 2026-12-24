@@ -71,7 +71,8 @@ public:
     virtual unsigned GetTimesUnmodified() const = 0;
 
     /**
-     * Post-import board sync (nets, classes, DRC, ratsnest, new footprint placement).
+     * Post-import board sync (nets, classes, DRC, ratsnest).  If interactive, new footprints are
+     * also spread, for the user to drag them.
      */
     virtual void OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bool aInteractive = true ) = 0;
 
