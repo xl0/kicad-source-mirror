@@ -28,6 +28,8 @@
 #include <pcbnew_utils/board_file_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
+#include <pcbnew/pcb_io/allegro/allegro_builder.h>
+#include <pcbnew/pcb_io/allegro/convert/allegro_parser.h>
 #include <pcbnew/pcb_io/allegro/pcb_io_allegro.h>
 
 #include <board.h>
@@ -44,6 +46,7 @@
 #include <board_design_settings.h>
 #include <project/net_settings.h>
 #include <reporter.h>
+#include <kiplatform/io.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -564,6 +567,85 @@ BOOST_AUTO_TEST_CASE( PlaneCopperIsAZone )
 
     BOOST_CHECK_GT( filledPlanes, 0 );
     BOOST_CHECK_EQUAL( coveredVias, 0 );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26206
+ *
+ * The solid shapes of a negative plane layer must not become the fill of its zones, while the positive layers
+ * keep their fills. The GND zone of this board is on both plane layers, 1 and 4. They are positive in the file:
+ * the test removes the voids of their shapes, which makes them like negative ones.
+ */
+BOOST_AUTO_TEST_CASE( NegativePlanesAreNotFilledSolid )
+{
+    const std::string                 path = AllegroBoardFile( "CutiePi_V2_3_v166/CutiePi_V2_3.brd" );
+    const KIPLATFORM::IO::MAPPED_FILE file( path );
+    const std::unique_ptr<BOARD>      original = m_allegroPlugin.LoadBoard( path );
+
+    auto filledArea = []( const BOARD& aBoard, PCB_LAYER_ID aLayer )
+    {
+        double area = 0.0;
+
+        for( const ZONE* zone : aBoard.Zones() )
+        {
+            if( zone->GetNetCode() > 0 && zone->HasFilledPolysForLayer( aLayer ) )
+                area += zone->GetFilledPolysList( aLayer )->Area();
+        }
+
+        return area;
+    };
+
+    for( const std::set<int>& negative : { std::set<int>{ 1 }, std::set<int>{ 1, 4 } } )
+    {
+        ALLEGRO::FILE_STREAM             stream( file.Data(), file.Size() );
+        std::unique_ptr<ALLEGRO::BRD_DB> db = ALLEGRO::PARSER( stream, nullptr ).Parse();
+
+        for( const std::unique_ptr<ALLEGRO::BLOCK_BASE>& block : db->m_Blocks )
+        {
+            if( block->GetBlockType() != ALLEGRO::BLK_0x28_SHAPE::BLOCK_TYPE_CODE )
+                continue;
+
+            auto& shape = static_cast<ALLEGRO::BLOCK<ALLEGRO::BLK_0x28_SHAPE>&>( *block ).GetData();
+
+            if( shape.m_Layer.m_Class == ALLEGRO::LAYER_INFO::CLASS::ETCH
+                && negative.contains( shape.m_Layer.m_Subclass ) )
+            {
+                shape.m_FirstKeepoutPtr = 0;
+            }
+        }
+
+        BOARD                  board;
+        CAPTURING_REPORTER     reporter;
+        ALLEGRO::BOARD_BUILDER builder( *db, board, reporter, nullptr,
+                                        []( const std::vector<INPUT_LAYER_DESC>& )
+                                        {
+                                            return std::map<wxString, PCB_LAYER_ID>();
+                                        } );
+
+        BOOST_REQUIRE( builder.BuildBoard() );
+
+        int subclass = 0;
+
+        for( PCB_LAYER_ID layer : board.GetEnabledLayers().CuStack() )
+        {
+            BOOST_TEST_CONTEXT( negative.size() << " negative layers, layer " << board.GetLayerName( layer ) )
+            {
+                const wxString warning =
+                        wxString::Format( "Layer '%s' is a negative plane", board.GetLayerName( layer ) );
+                const bool isNegative = negative.contains( subclass++ );
+                const bool warned = std::ranges::any_of( reporter.GetMessages(),
+                                                         [&]( const CAPTURING_REPORTER::MESSAGE& aMessage )
+                                                         {
+                                                             return aMessage.text.StartsWith( warning );
+                                                         } );
+
+                BOOST_CHECK_EQUAL( warned, isNegative );
+                BOOST_CHECK_CLOSE( filledArea( board, layer ), isNegative ? 0.0 : filledArea( *original, layer ),
+                                   1e-6 );
+            }
+        }
+    }
 }
 
 
