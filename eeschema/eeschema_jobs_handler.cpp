@@ -115,6 +115,31 @@
 #include <libraries/symbol_library_adapter.h>
 
 
+/**
+ * Restores the current variant of a schematic at the end of the scope.
+ *
+ * All jobs of a jobset share one schematic, which in the GUI is the one open in the editor.
+ */
+class SCOPED_SCHEMATIC_VARIANT
+{
+public:
+    explicit SCOPED_SCHEMATIC_VARIANT( SCHEMATIC& aSchematic ) :
+            m_schematic( aSchematic ),
+            m_previous( aSchematic.GetCurrentVariant() )
+    {
+    }
+
+    ~SCOPED_SCHEMATIC_VARIANT() { m_schematic.SetCurrentVariant( m_previous ); }
+
+    SCOPED_SCHEMATIC_VARIANT( const SCOPED_SCHEMATIC_VARIANT& ) = delete;
+    SCOPED_SCHEMATIC_VARIANT& operator=( const SCOPED_SCHEMATIC_VARIANT& ) = delete;
+
+private:
+    SCHEMATIC& m_schematic;
+    wxString   m_previous;
+};
+
+
 EESCHEMA_JOBS_HANDLER::EESCHEMA_JOBS_HANDLER( KIWAY* aKiway ) :
         JOB_DISPATCHER( aKiway ),
         m_cliSchematic( nullptr )
@@ -353,6 +378,9 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
+
+    // The override for the default variant, an empty VARIANT, must not outlive the job
+    SCOPED_SET_RESET textVarsScope( sch->Project().GetTextVars() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
 
     // Determine the variant to use.  The dialog edit path writes m_variant (the scalar),
@@ -364,6 +392,8 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
         variantName = aPlotJob->m_variant;
     else if( !aPlotJob->m_variantNames.empty() )
         variantName = aPlotJob->m_variantNames.front();
+
+    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
 
     if( !variantName.IsEmpty() && variantName != wxS( "all" ) )
         sch->SetCurrentVariant( variantName );
@@ -503,17 +533,15 @@ int EESCHEMA_JOBS_HANDLER::JobExportNetlist( JOB* aJob )
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
-    sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
 
-    // Apply variant if specified
-    if( !aNetJob->m_variantNames.empty() )
-    {
-        // For netlist export, we use the first variant name from the set
-        wxString variantName = *aNetJob->m_variantNames.begin();
+    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
 
-        if( variantName != wxS( "all" ) )
-            sch->SetCurrentVariant( variantName );
-    }
+    // For netlist export, we use the first variant name from the set.  No name means the default
+    // variant, not the one shown in the editor.
+    wxString variantName = aNetJob->GetVariantName().value_or( wxString() );
+
+    if( variantName != wxS( "all" ) )
+        sch->SetCurrentVariant( variantName );
 
     // Annotation warning check
     SCH_REFERENCE_LIST referenceList;
@@ -633,9 +661,10 @@ int EESCHEMA_JOBS_HANDLER::JobExportBom( JOB* aJob )
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
 
-    wxString currentVariant = aBomJob->GetSelectedVariant();
+    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
+    wxString                 currentVariant = aBomJob->GetSelectedVariant();
 
-    if( !currentVariant.IsEmpty() && currentVariant != wxS( "all" ) )
+    if( currentVariant != wxS( "all" ) )
         sch->SetCurrentVariant( currentVariant );
 
     // Annotation warning check
