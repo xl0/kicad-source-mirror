@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -471,4 +472,34 @@ BOOST_AUTO_TEST_CASE( SpecctraExportKeepsTrackPrecision )
 
     BOOST_CHECK( dsn.find( "(path F.Cu 150  165647.545 -100123.456  167647.545 -100123.456)" ) != std::string::npos );
     BOOST_CHECK( dsn.find( "167647.545 -100123.456 (net TEST)" ) != std::string::npos );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26042
+// A zone clearance larger than that of the net class goes into a class of its own for the zone's net.
+BOOST_AUTO_TEST_CASE( SpecctraExportZoneClearance )
+{
+    LOCALE_IO              toggle;
+    std::unique_ptr<BOARD> board = loadTestBoard();
+
+    auto exportBoard = [&]()
+    {
+        TEMP_FILE out( wxT( "kicad_specctra_26042_" ) );
+        BOOST_REQUIRE_NO_THROW( ExportBoardToSpecctraFile( board.get(), out.Str() ) );
+        return std::regex_replace( slurp( out.Path() ), std::regex( "\\s+" ), " " );
+    };
+
+    // The GND zones have clearances of 0.3 and 0.5 mm, the net class 0.2 mm
+    std::string dsn = exportBoard();
+
+    BOOST_CHECK( dsn.find( "(class zone:GND GND (circuit" ) != std::string::npos );
+    BOOST_CHECK( dsn.find( "(class_class (classes kicad_default zone:GND ) "
+                           "(rule (clearance 500 (type wire_area)) (clearance 500 (type via_area)) ) )" )
+                 != std::string::npos );
+
+    for( ZONE* zone : board->Zones() )
+        zone->SetLocalClearance( pcbIUScale.mmToIU( 0.1 ) );
+
+    dsn = exportBoard();
+    BOOST_CHECK( dsn.find( "zone:" ) == std::string::npos );
 }

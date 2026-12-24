@@ -1699,13 +1699,15 @@ void SPECCTRA_DB::doREGION( REGION* growth )
 
 void SPECCTRA_DB::doCLASS_CLASS( CLASS_CLASS* growth )
 {
-    T       tok = NextTok();
-
-    if( tok != T_LEFT )
-        Expecting( T_LEFT );
+    T       tok;
 
     while( ( tok = NextTok() ) != T_RIGHT )
     {
+        if( tok != T_LEFT )
+            Expecting( T_LEFT );
+
+        tok = NextTok();
+
         switch( tok )
         {
         case T_classes:
@@ -2847,6 +2849,13 @@ void SPECCTRA_DB::doNETWORK( NETWORK* growth )
             myclass = new CLASS( growth );
             growth->m_classes.push_back( myclass );
             doCLASS( myclass );
+            break;
+
+        case T_class_class:
+            CLASS_CLASS* class_class;
+            class_class = new CLASS_CLASS( growth, tok );
+            growth->m_class_classes.push_back( class_class );
+            doCLASS_CLASS( class_class );
             break;
 
         default:
