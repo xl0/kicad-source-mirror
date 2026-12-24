@@ -390,6 +390,9 @@ bool API_ROUTER::ripUp( PNS::ITEM* aItem )
 
 bool API_ROUTER::makeRoom( const PLAN& aPlan, const std::vector<WAYPOINT>& aWaypoints, bool aVias )
 {
+    if( isLate() )
+        return false;
+
     const AREAS        areas = searchAreas( aPlan, aWaypoints );
     const int          coarse = pcbIUScale.mmToIU( 0.1 );
     ROUTE_SEARCH::SPEC spec = searchSpec( aVias );
@@ -746,6 +749,7 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
     result.status = RTS_OK;
     result.length = length - lengthBefore;
     result.vias = vias - viasBefore;
+    result.message = timeRemark();
     m_iface->Stage( *m_commit, result );
     return result;
 }

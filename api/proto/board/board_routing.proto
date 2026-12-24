@@ -168,9 +168,13 @@ message RouteConnection
 
   // Where there is no room, take up connections that are in the way (from one pad, junction or plane to the next) and lay
   // them anew elsewhere, at their width: all of them, or the request comes back as failed and nothing changes.  Takes
-  // some seconds, on a large and dense board minutes: set the client's timeout accordingly.  Never what is locked or in a group, of a differential pair, of a net with a rule for its length, with
-  // blind vias, or a loop.
+  // some seconds, on a large and dense board as long as max_seconds allows.  Never what is locked or in a group, of a
+  // differential pair, of a net with a rule for its length, with blind vias, or a loop.
   bool rip_up = 13;
+
+  // Give up after this time, as if no way had been found, and change nothing.  May take a few seconds more, as single steps
+  // are not cut short.  20 if not given, at most 3600; keep it below the client's own timeout.
+  optional double max_seconds = 14;
 }
 
 // A connection that was taken up to make room
@@ -186,7 +190,8 @@ message RouteConnectionResponse
 {
   RouteStatus status = 1;
 
-  // For a person: why it failed.  With RTS_OK something worth knowing, usually nothing.
+  // For a person: why it failed.  With RTS_OK something worth knowing, usually nothing.  Says so if the router ran into
+  // a time limit on the way, as another try may end differently then.
   string message = 2;
 
   // The tracks and vias laid, and tracks of the same net that were cut up or merged with them
@@ -245,6 +250,9 @@ message ShortenTracksResponse
   // How much longer all tracks are together, so 0 or negative, and how many more vias there are
   kiapi.common.types.Distance length = 3;
   int32 via_count = 4;
+
+  // For a person: something worth knowing, usually nothing
+  string message = 5;
 }
 
 // Moves footprints, tracks and vias, the tracks connected to them following, as the editor's Drag does.

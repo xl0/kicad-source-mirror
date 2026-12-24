@@ -25,6 +25,7 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <pcbnew_utils/board_test_utils.h>
 
+#include <advanced_config.h>
 #include <board.h>
 #include <board_design_settings.h>
 #include <connectivity/connectivity_data.h>
@@ -40,6 +41,7 @@
 
 #include <api/api_handler_pcb.h>
 #include <api/headless_pcb_context.h>
+#include <api/plane_check.h>
 #include <api/board/board_routing.pb.h>
 #include <api/board/board_types.pb.h>
 #include <api/common/commands/editor_commands.pb.h>
@@ -317,6 +319,33 @@ BOOST_AUTO_TEST_CASE( WalksAroundOrShoves )
 }
 
 
+BOOST_AUTO_TEST_CASE( SaysThatATimeLimitWasReached )
+{
+    addTrack( mm( 8, 10.1 ), mm( 12, 10.1 ) );
+    m_board->BuildConnectivity();
+
+    RouteConnection command = routeAcross();
+    command.set_mode( RM_WALK_AROUND );
+    command.set_no_vias( true );
+
+    BOOST_CHECK( send<RouteConnectionResponse>( command ).message().find( "time limit" ) == std::string::npos );
+
+    // Take it up again, and then the limit is over before the first step
+    while( !m_board->Tracks().empty() )
+        m_board->Delete( m_board->Tracks().front() );
+
+    addTrack( mm( 8, 10.1 ), mm( 12, 10.1 ) );
+    m_board->BuildConnectivity();
+
+    int&      limit = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() ).m_PNSProcessClusterTimeout;
+    const int before = std::exchange( limit, -1 );
+    const RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+    limit = before;
+
+    BOOST_CHECK_MESSAGE( response.message().find( "time limit" ) != std::string::npos, response.message() );
+}
+
+
 BOOST_AUTO_TEST_CASE( RipsUpWhatLeavesNoRoom )
 {
     // From edge to edge
@@ -339,6 +368,18 @@ BOOST_AUTO_TEST_CASE( RipsUpWhatLeavesNoRoom )
     BOOST_CHECK( !m_context->IsContentModified() );
 
     wall->SetLocked( false );
+    command.set_max_seconds( 1e-6 );
+    response = send<RouteConnectionResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_NO_PATH );
+    BOOST_CHECK( response.message().find( "seconds" ) != std::string::npos );
+    BOOST_CHECK( m_board->ResolveItem( id, true ) );
+    BOOST_CHECK( !m_context->IsContentModified() );
+
+    command.set_max_seconds( -1 );
+    BOOST_CHECK( !handle( command ).has_value() );
+
+    command.clear_max_seconds();
     response = send<RouteConnectionResponse>( command );
 
     BOOST_REQUIRE_EQUAL( response.status(), RTS_OK );
@@ -549,6 +590,28 @@ BOOST_AUTO_TEST_CASE( KeepsAPlaneTogether )
         BOOST_CHECK( response.message().find( "B" ) != std::string::npos );
         BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
     }
+}
+
+
+BOOST_AUTO_TEST_CASE( RefusesInDoubtOnALargeBoard )
+{
+    addPad( m_netB, mm( 10, 3 ) );
+    addPad( m_netB, mm( 10, 17 ) );
+    addZone( m_netB, mm( 8, 1 ), mm( 12, 19 ), LSET( { F_Cu } ) );
+    KI_TEST::FillZones( m_board );
+
+    RouteConnection command = routeAcross();
+    command.set_no_vias( true );
+
+    const int corners = std::exchange( PLANE_CHECK::s_maxCorners, 0 );
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+    PLANE_CHECK::s_maxCorners = corners;
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+    BOOST_CHECK_MESSAGE( response.message().find( "cautious" ) != std::string::npos, response.message() );
+    BOOST_CHECK( response.message().find( "of B " ) != std::string::npos );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
+    BOOST_CHECK( !m_context->IsContentModified() );
 }
 
 
