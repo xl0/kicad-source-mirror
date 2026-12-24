@@ -65,6 +65,24 @@ BOOST_AUTO_TEST_CASE( PerpendicularLinePreservesDirection )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23541
+// An edge at an odd coordinate was put 1 nm next to the grid point it was moved to.
+BOOST_AUTO_TEST_CASE( LineIsPutExactlyWhereAsked )
+{
+    // Longer than INT_MAX
+    EDIT_POINT origin( VECTOR2I( -1200000000, 300001 ) );
+    EDIT_POINT end( VECTOR2I( 1200200000, 300001 ) );
+    EDIT_LINE  line( origin, end );
+
+    BOOST_CHECK_EQUAL( line.GetPosition(), VECTOR2I( 100000, 300001 ) );
+
+    line.SetPosition( VECTOR2I( 100000, 1000000 ) );
+
+    BOOST_CHECK_EQUAL( origin.GetPosition(), VECTOR2I( -1200000000, 1000000 ) );
+    BOOST_CHECK_EQUAL( end.GetPosition(), VECTOR2I( 1200200000, 1000000 ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( PolygonFixedLengthPreservesEndpoints )
 {
     EDIT_POINTS points( nullptr );

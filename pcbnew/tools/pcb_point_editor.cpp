@@ -5251,13 +5251,12 @@ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
                         const VECTOR2I& perpVec = dragPolicy->GetPerpVector();
                         double perpLen = VECTOR2D( perpVec ).EuclideanNorm();
 
-                        if( perpLen > 0 )
+                        if( perpVec.x != 0 && perpVec.y != 0 )
                         {
                             VECTOR2D perpUnit = VECTOR2D( perpVec ) / perpLen;
                             VECTOR2D gridSize = grid.GetGridSize( grid.GetItemGrid( item ) );
 
-                            // Effective grid spacing along the perpendicular direction. For an
-                            // axis-aligned edge this reduces to the grid pitch on that axis.
+                            // Effective grid spacing along the perpendicular direction.
                             double step = std::hypot( gridSize.x * perpUnit.x,
                                                       gridSize.y * perpUnit.y );
 
@@ -5272,28 +5271,19 @@ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
                         }
                     }
 
-                    if( !snappedAlongPerp )
+                    if( line && !snappedAlongPerp )
                     {
-                        VECTOR2I gridPt =
-                                grid.ResolveSnap( pos, {}, grid.GetItemGrid( item ), { item } )
-                                        .position;
+                        // A horizontal or vertical edge has a position on the grid across its direction
+                        VECTOR2I gridPt = grid.Align( pos, grid.GetItemGrid( item ) );
+                        VECTOR2I edge = line->GetEnd().GetPosition() - line->GetOrigin().GetPosition();
+                        VECTOR2I perpVec = dragPolicy ? dragPolicy->GetPerpVector() : edge.Perpendicular();
 
-                        VECTOR2I last = m_editedPoint->GetPosition();
-                        VECTOR2I delta = pos - last;
-                        VECTOR2I deltaGrid =
-                                gridPt
-                                - grid.ResolveSnap( last, {}, grid.GetItemGrid( item ), { item } )
-                                          .position;
+                        pos = line->GetPosition();
 
-                        if( abs( delta.x ) > grid.GetGrid().x / 2 )
-                            pos.x = last.x + deltaGrid.x;
+                        if( perpVec.x != 0 )
+                            pos.x = gridPt.x;
                         else
-                            pos.x = last.x;
-
-                        if( abs( delta.y ) > grid.GetGrid().y / 2 )
-                            pos.y = last.y + deltaGrid.y;
-                        else
-                            pos.y = last.y;
+                            pos.y = gridPt.y;
                     }
                 }
             }
