@@ -677,6 +677,202 @@ BOOST_FIXTURE_TEST_CASE( ProjectTableReloadHoldsOffNewLoads, RELOAD_FIXTURE )
 }
 
 
+namespace
+{
+
+/// Runs a function when the abort that cancelled its load has waited for the load's workers
+class RESUME_HOOK_IO : public FAKE_IO
+{
+public:
+    RESUME_HOOK_IO( const std::function<void()>& aHook ) :
+            m_hook( aHook )
+    {
+    }
+
+    void ResumeLoad() noexcept override { m_hook(); }
+
+private:
+    const std::function<void()>& m_hook;
+};
+
+
+class RESUME_HOOK_ADAPTER : public SLOW_LIBRARY_ADAPTER
+{
+public:
+    using SLOW_LIBRARY_ADAPTER::SLOW_LIBRARY_ADAPTER;
+
+    std::function<void()> m_hook;
+    std::atomic<bool>     m_started = false;
+
+protected:
+    void enumerateLibrary( LIB_DATA* aLib, const wxString& aUri ) override
+    {
+        // The first library stays in flight until the abort, so there is a plugin to cancel
+        if( !m_started.exchange( true ) )
+        {
+            while( !m_abort.load() )
+                std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+        }
+
+        SLOW_LIBRARY_ADAPTER::enumerateLibrary( aLib, aUri );
+    }
+
+    LIBRARY_RESULT<IO_BASE*> createPlugin( const LIBRARY_TABLE_ROW* row ) override
+    {
+        return new RESUME_HOOK_IO( m_hook );
+    }
+};
+
+
+/// Another thread starts a load just before the adapter resets its cache for the new project
+class LOAD_AT_PROJECT_CHANGE_ADAPTER : public SLOW_LIBRARY_ADAPTER
+{
+public:
+    using SLOW_LIBRARY_ADAPTER::SLOW_LIBRARY_ADAPTER;
+
+    void ProjectChanged() override
+    {
+        m_load = std::async( std::launch::async,
+                             [this]()
+                             {
+                                 AsyncLoad();
+                             } );
+
+        // Time for the load to end, unless it waits for the project change
+        std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+
+        SLOW_LIBRARY_ADAPTER::ProjectChanged();
+    }
+
+    std::future<void> m_load;
+};
+
+} // namespace
+
+
+/// Seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/25229
+/// A load started on another thread while an abort ends must not run on unseen, as its rows may be freed next
+BOOST_AUTO_TEST_CASE( AbortKeepsTrackOfNewLoad )
+{
+    KI_TEST::SCOPED_TEMP_DIR dir( "kicad_qa_load_during_abort" );
+
+    {
+        std::ofstream proFile( dir.Path() / "abort.kicad_pro" );
+        proFile << R"({ "meta": { "filename": "abort.kicad_pro", "version": 3 } })";
+    }
+
+    SETTINGS_MANAGER& settings = Pgm().GetSettingsManager();
+    BOOST_REQUIRE( settings.LoadProject( dir.ChildPathStr( wxS( "abort.kicad_pro" ) ) ) );
+
+    thread_pool& tp = GetKiCadThreadPool();
+    const size_t poolSize = tp.get_thread_count();
+
+    {
+        LIBRARY_MANAGER manager;
+        LIBRARY_TABLE*  table = manager.Table( LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_SCOPE::PROJECT ).value();
+
+        // 200 ms of libraries for each worker, so the abort leaves some for the new load
+        for( size_t ii = 0; ii < poolSize * 20; ++ii )
+        {
+            LIBRARY_TABLE_ROW& row = table->InsertRow();
+            row.SetNickname( wxString::Format( wxS( "lib%zu" ), ii ) );
+            row.SetType( wxS( "KiCad" ) );
+            row.SetURI( wxString::Format( wxS( "/nowhere/lib%zu" ), ii ) );
+        }
+
+        manager.RegisterAdapter( LIBRARY_TABLE_TYPE::SYMBOL, std::make_unique<RESUME_HOOK_ADAPTER>(
+                                                                     manager, LIBRARY_TABLE_TYPE::SYMBOL ) );
+
+        auto& symbols = static_cast<RESUME_HOOK_ADAPTER&>( *manager.Adapter( LIBRARY_TABLE_TYPE::SYMBOL ).value() );
+
+        std::atomic<size_t> started = 0;
+        std::atomic<bool>   release = false;
+
+        // The pool is kept busy, so the workers of the new load begin after the abort
+        symbols.m_hook =
+                [&]()
+                {
+                    if( started.load() > 0 )
+                        return;
+
+                    for( size_t ii = 0; ii < poolSize; ++ii )
+                    {
+                        tp.detach_task(
+                                [&started, &release]()
+                                {
+                                    ++started;
+
+                                    while( !release.load() )
+                                        std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+                                } );
+                    }
+
+                    while( started.load() < poolSize )
+                        std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+
+                    std::async( std::launch::async,
+                                [&symbols]()
+                                {
+                                    symbols.AsyncLoad();
+                                } )
+                            .get();
+                };
+
+        symbols.AsyncLoad();
+
+        while( !symbols.m_started.load() )
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+
+        symbols.AbortAsyncLoad( true );
+        BOOST_CHECK_EQUAL( started.load(), poolSize );
+        release.store( true );
+        symbols.BlockUntilLoaded();
+
+        const int loaded = symbols.Loaded();
+        tp.wait();
+        BOOST_CHECK_EQUAL( symbols.Loaded(), loaded );
+    }
+
+    settings.UnloadProject( &settings.Prj(), false );
+}
+
+
+/// Seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/25229
+/// A load started on another thread during a project change must wait for it, else its libraries are reset under it
+BOOST_AUTO_TEST_CASE( ProjectChangeHoldsOffNewLoads )
+{
+    KI_TEST::SCOPED_TEMP_DIR dir( "kicad_qa_load_during_project_change" );
+
+    {
+        std::ofstream proFile( dir.Path() / "change.kicad_pro" );
+        proFile << R"({ "meta": { "filename": "change.kicad_pro", "version": 3 } })";
+
+        std::ofstream tableFile( dir.Path() / "sym-lib-table" );
+        tableFile << R"((sym_lib_table (version 7)
+            (lib (name "lib")(type "KiCad")(uri "/nowhere/lib")(options "")(descr ""))))";
+    }
+
+    SETTINGS_MANAGER& settings = Pgm().GetSettingsManager();
+    BOOST_REQUIRE( settings.LoadProject( dir.ChildPathStr( wxS( "change.kicad_pro" ) ) ) );
+
+    {
+        LIBRARY_MANAGER manager;
+        manager.RegisterAdapter( LIBRARY_TABLE_TYPE::SYMBOL, std::make_unique<LOAD_AT_PROJECT_CHANGE_ADAPTER>(
+                                                                     manager, LIBRARY_TABLE_TYPE::SYMBOL ) );
+
+        auto& symbols = static_cast<LOAD_AT_PROJECT_CHANGE_ADAPTER&>(
+                *manager.Adapter( LIBRARY_TABLE_TYPE::SYMBOL ).value() );
+
+        manager.ProjectChanged();
+        symbols.m_load.get();
+        symbols.BlockUntilLoaded();
+        BOOST_CHECK( symbols.IsLibraryLoaded( wxS( "lib" ) ) );
+    }
+
+    settings.UnloadProject( &settings.Prj(), false );
+}
+
+
 /**
  * Regression test for the PCM auto-remove identification predicate. Rows inserted by
  * the PCM traverser reference `${KICADn_3RD_PARTY}` directly, so matching on the URI
