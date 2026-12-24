@@ -43,6 +43,8 @@ class FOOTPRINT;
 class PCB_BARCODE;
 class PCB_DIMENSION_BASE;
 class PAD;
+class PCB_TRACK;
+class ZONE;
 class EDA_TEXT;
 class LENGTH_DELAY_CALCULATION_ITEM;
 class BOARD_ITEM;
@@ -152,6 +154,12 @@ protected:
     std::vector<LENGTH_DELAY_CALCULATION_ITEM> getLengthDelayCalculationItems( const PNS::ITEM_SET& aLine,
                                                                                const NETCLASS*      aNetClass ) const;
 
+    /// What SyncWorld() reads.  A board with edits staged but not pushed shows them to the router here.
+    virtual void adjustSyncedItems( std::vector<BOARD_ITEM*>& aDrawings, std::vector<ZONE*>& aZones,
+                                    std::vector<FOOTPRINT*>& aFootprints, std::vector<PCB_TRACK*>& aTracks ) const
+    {
+    }
+
 protected:
     PNS::NODE* m_world;
     BOARD*     m_board;
@@ -205,6 +213,14 @@ protected:
     void                  modifyBoardItem( PNS::ITEM* aItem, BOARD_COMMIT& aCommit );
 
     void clearPreviewItems();
+
+    /**
+     * Put the moved footprints and the group memberships of new items into the commit.
+     *
+     * @param aEnteredGroup takes the new items that replace nothing, may be null.
+     * @return true if footprints moved.
+     */
+    bool stageMovesAndGroups( EDA_GROUP* aEnteredGroup );
 
     /**
      * Add a preview item to the view and take ownership of it.

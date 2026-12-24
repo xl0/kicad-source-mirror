@@ -1,0 +1,423 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include <memory>
+
+#include <boost/test/unit_test.hpp>
+
+#include <qa_utils/wx_utils/unit_test_utils.h>
+
+#include <board.h>
+#include <board_design_settings.h>
+#include <connectivity/connectivity_data.h>
+#include <drc/drc_engine.h>
+#include <footprint.h>
+#include <netinfo.h>
+#include <pad.h>
+#include <pcb_shape.h>
+#include <pcb_track.h>
+#include <settings/settings_manager.h>
+
+#include <api/api_handler_pcb.h>
+#include <api/headless_pcb_context.h>
+#include <api/board/board_routing.pb.h>
+#include <api/board/board_types.pb.h>
+#include <api/common/commands/editor_commands.pb.h>
+#include <api/common/envelope.pb.h>
+#include <router/pns_router.h>
+
+using namespace kiapi::board::commands;
+
+
+namespace
+{
+
+VECTOR2I mm( double aX, double aY )
+{
+    return VECTOR2I( pcbIUScale.mmToIU( aX ), pcbIUScale.mmToIU( aY ) );
+}
+
+
+/// 20 x 20 mm, two layers, a pad of net A at (5, 10) and one at (15, 10), both on the front
+struct ROUTING_FIXTURE
+{
+    ROUTING_FIXTURE()
+    {
+        m_settingsManager.LoadProject( "" );
+
+        auto board = std::make_unique<BOARD>();
+        m_board = board.get();
+        m_board->SetProject( &m_settingsManager.Prj() );
+        m_board->SetFileName( wxS( "routing.kicad_pcb" ) );
+
+        m_netA = addNet( wxS( "A" ), 1 );
+        m_netB = addNet( wxS( "B" ), 2 );
+
+        auto* outline = new PCB_SHAPE( m_board, SHAPE_T::RECTANGLE );
+        outline->SetLayer( Edge_Cuts );
+        outline->SetStart( mm( 0, 0 ) );
+        outline->SetEnd( mm( 20, 20 ) );
+        m_board->Add( outline );
+
+        m_padA1 = addPad( m_netA, mm( 5, 10 ) );
+        m_padA2 = addPad( m_netA, mm( 15, 10 ) );
+
+        BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+        bds.m_DRCEngine = std::make_shared<DRC_ENGINE>( m_board, &bds );
+        bds.m_DRCEngine->InitEngine( wxFileName() );
+
+        m_context = std::make_shared<HEADLESS_PCB_CONTEXT>( std::move( board ), &m_settingsManager.Prj(), nullptr );
+        m_handler = std::make_unique<API_HANDLER_PCB>( m_context );
+    }
+
+    NETINFO_ITEM* addNet( const wxString& aName, int aCode )
+    {
+        NETINFO_ITEM* net = new NETINFO_ITEM( m_board, aName, aCode );
+        m_board->Add( net );
+        return net;
+    }
+
+    PAD* addPad( NETINFO_ITEM* aNet, const VECTOR2I& aPos )
+    {
+        FOOTPRINT* footprint = new FOOTPRINT( m_board );
+        footprint->SetPosition( aPos );
+
+        PAD* pad = new PAD( footprint );
+        pad->SetAttribute( PAD_ATTRIB::SMD );
+        pad->SetLayerSet( LSET( { F_Cu } ) );
+        pad->SetSize( PADSTACK::ALL_LAYERS, mm( 1, 1 ) );
+        pad->SetPosition( aPos );
+        pad->SetNet( aNet );
+        footprint->Add( pad );
+        m_board->Add( footprint );
+        return pad;
+    }
+
+    PCB_TRACK* addTrack( const VECTOR2I& aStart, const VECTOR2I& aEnd )
+    {
+        PCB_TRACK* track = new PCB_TRACK( m_board );
+        track->SetStart( aStart );
+        track->SetEnd( aEnd );
+        track->SetWidth( pcbIUScale.mmToIU( 0.2 ) );
+        track->SetLayer( F_Cu );
+        track->SetNet( m_netB );
+        m_board->Add( track );
+        return track;
+    }
+
+    kiapi::common::types::DocumentSpecifier document() const
+    {
+        kiapi::common::types::DocumentSpecifier spec;
+        spec.set_type( kiapi::common::types::DocumentType::DOCTYPE_PCB );
+        spec.set_board_filename( "routing.kicad_pcb" );
+        return spec;
+    }
+
+    template <typename RESPONSE, typename REQUEST>
+    RESPONSE send( const REQUEST& aCommand )
+    {
+        kiapi::common::ApiRequest request;
+        request.mutable_header()->set_client_name( "kicad.qa" );
+        BOOST_REQUIRE( request.mutable_message()->PackFrom( aCommand ) );
+
+        API_RESULT result = m_handler->Handle( request );
+
+        BOOST_REQUIRE_MESSAGE( result.has_value(), result.error().error_message() );
+
+        RESPONSE response;
+        BOOST_REQUIRE( result->message().UnpackTo( &response ) );
+        return response;
+    }
+
+    RouteConnection routeAcross() const
+    {
+        RouteConnection command;
+        *command.mutable_header()->mutable_document() = document();
+        command.mutable_start()->mutable_item()->set_value( m_padA1->m_Uuid.AsStdString() );
+        command.mutable_end()->mutable_item()->set_value( m_padA2->m_Uuid.AsStdString() );
+        return command;
+    }
+
+    void setPosition( kiapi::common::types::Vector2* aOutput, const VECTOR2I& aPos ) const
+    {
+        aOutput->set_x_nm( aPos.x );
+        aOutput->set_y_nm( aPos.y );
+    }
+
+    std::vector<RatsnestEdge> ratsnest()
+    {
+        GetRatsnest command;
+        *command.mutable_board() = document();
+        RatsnestResponse response = send<RatsnestResponse>( command );
+        return { response.edges().begin(), response.edges().end() };
+    }
+
+    SETTINGS_MANAGER                      m_settingsManager;
+    BOARD*                                m_board;
+    NETINFO_ITEM*                         m_netA;
+    NETINFO_ITEM*                         m_netB;
+    PAD*                                  m_padA1;
+    PAD*                                  m_padA2;
+    std::shared_ptr<HEADLESS_PCB_CONTEXT> m_context;
+    std::unique_ptr<API_HANDLER_PCB>      m_handler;
+};
+
+} // namespace
+
+
+BOOST_FIXTURE_TEST_SUITE( ApiRouting, ROUTING_FIXTURE )
+
+
+BOOST_AUTO_TEST_CASE( RoutesTheOnlyRatsnestEdge )
+{
+    m_board->BuildConnectivity();
+
+    std::vector<RatsnestEdge> edges = ratsnest();
+
+    BOOST_REQUIRE_EQUAL( edges.size(), 1 );
+    BOOST_CHECK_EQUAL( edges[0].net().name(), "A" );
+    BOOST_CHECK_EQUAL( edges[0].length().value_nm(), pcbIUScale.mmToIU( 10 ) );
+    BOOST_REQUIRE_EQUAL( edges[0].start().layers_size(), 1 );
+    BOOST_CHECK_EQUAL( edges[0].start().layers( 0 ), kiapi::board::types::BL_F_Cu );
+
+    RouteConnection command;
+    *command.mutable_header()->mutable_document() = document();
+    *command.mutable_start()->mutable_item() = edges[0].start().item();
+
+    // No end: whatever is left of the net
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
+    BOOST_CHECK_EQUAL( response.length().value_nm(), pcbIUScale.mmToIU( 10 ) );
+    BOOST_CHECK_EQUAL( response.via_count(), 0 );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), response.created_items_size() );
+    BOOST_CHECK( ratsnest().empty() );
+    BOOST_CHECK( m_context->IsContentModified() );
+
+    BOOST_CHECK_EQUAL( send<RouteConnectionResponse>( command ).status(), RTS_ALREADY_CONNECTED );
+    BOOST_CHECK( PNS::ROUTER::GetInstance() == nullptr );
+}
+
+
+BOOST_AUTO_TEST_CASE( GoesUnderAWallWithVias )
+{
+    PCB_TRACK* wall = addTrack( mm( 10, 0.6 ), mm( 10, 19.4 ) );
+    m_board->BuildConnectivity();
+
+    RouteConnection command = routeAcross();
+    command.set_no_vias( true );
+
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_NO_PATH );
+    BOOST_REQUIRE_EQUAL( response.obstacles_size(), 1 );
+    BOOST_CHECK_EQUAL( response.obstacles( 0 ).value(), wall->m_Uuid.AsStdString() );
+    BOOST_CHECK_GT( response.remaining().value_nm(), pcbIUScale.mmToIU( 4 ) );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 1 );
+    BOOST_CHECK( !m_context->IsContentModified() );
+
+    command.set_no_vias( false );
+    response = send<RouteConnectionResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
+    BOOST_CHECK_EQUAL( response.via_count(), 2 );
+    BOOST_CHECK( ratsnest().empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( WalksAroundOrShoves )
+{
+    // Both ends are loose, so nothing holds it
+    PCB_TRACK* other = addTrack( mm( 8, 10.1 ), mm( 12, 10.1 ) );
+    const KIID id = other->m_Uuid;
+    m_board->BuildConnectivity();
+
+    RouteConnection command = routeAcross();
+    command.set_mode( RM_WALK_AROUND );
+    command.set_no_vias( true );
+
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
+    BOOST_CHECK_EQUAL( response.shoved_items_size(), 0 );
+    BOOST_CHECK( m_board->ResolveItem( id, true ) );
+    BOOST_CHECK_GT( response.length().value_nm(), pcbIUScale.mmToIU( 10 ) );
+
+    for( const google::protobuf::Any& item : response.created_items() )
+    {
+        kiapi::board::types::Track track;
+        BOOST_REQUIRE( item.UnpackTo( &track ) );
+        m_board->Delete( m_board->ResolveItem( KIID( track.id().value() ), true ) );
+    }
+
+    m_board->BuildConnectivity();
+    command.set_mode( RM_SHOVE );
+
+    // A narrow way in the middle makes it push
+    setPosition( command.add_waypoints()->mutable_position(), mm( 10, 10 ) );
+    response = send<RouteConnectionResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
+    BOOST_CHECK_GT( response.shoved_items_size(), 0 );
+    BOOST_CHECK( ratsnest().empty() );
+}
+
+
+/// A via in the middle of a track has no joint with it in the router's world
+BOOST_AUTO_TEST_CASE( KeepsLooseContacts )
+{
+    addTrack( mm( 8, 10.1 ), mm( 12, 10.1 ) );
+
+    PCB_VIA* via = new PCB_VIA( m_board );
+    via->SetPosition( mm( 11, 10.1 ) );
+    via->SetWidth( PADSTACK::ALL_LAYERS, pcbIUScale.mmToIU( 0.6 ) );
+    via->SetDrill( pcbIUScale.mmToIU( 0.3 ) );
+    via->SetNet( m_netB );
+    m_board->Add( via );
+    m_board->BuildConnectivity();
+    BOOST_REQUIRE_EQUAL( ratsnest().size(), 1 );
+
+    RouteConnection command = routeAcross();
+    command.set_no_vias( true );
+
+    BOOST_CHECK_EQUAL( send<RouteConnectionResponse>( command ).status(), RTS_OK );
+    BOOST_CHECK( ratsnest().empty() );
+
+    for( PCB_TRACK* track : m_board->Tracks() )
+        BOOST_CHECK( !track->IsLocked() );
+
+    // The new track on the other side lands on the first one, and is joined to it
+    auto* other = new PCB_TRACK( m_board );
+    other->SetStart( mm( 10, 3 ) );
+    other->SetEnd( mm( 12, 3 ) );
+    other->SetWidth( pcbIUScale.mmToIU( 0.2 ) );
+    other->SetLayer( B_Cu );
+    other->SetNet( m_netB );
+    m_board->Add( other );
+    m_board->BuildConnectivity();
+    BOOST_REQUIRE_EQUAL( ratsnest().size(), 1 );
+
+    command = RouteConnection();
+    *command.mutable_header()->mutable_document() = document();
+    command.mutable_start()->mutable_item()->set_value( other->m_Uuid.AsStdString() );
+    BOOST_CHECK_EQUAL( send<RouteConnectionResponse>( command ).status(), RTS_OK );
+    BOOST_CHECK( ratsnest().empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( BuildsOnAnOpenCommit )
+{
+    m_board->BuildConnectivity();
+
+    auto begun = send<kiapi::common::commands::BeginCommitResponse>( kiapi::common::commands::BeginCommit() );
+
+    RouteConnection command = routeAcross();
+    command.mutable_end()->Clear();
+    setPosition( command.mutable_end()->mutable_position(), mm( 10, 5 ) );
+
+    RouteConnectionResponse first = send<RouteConnectionResponse>( command );
+
+    BOOST_REQUIRE_MESSAGE( first.status() == RTS_OK, first.DebugString() );
+    BOOST_REQUIRE_GT( first.created_items_size(), 0 );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
+
+    // From the loose end, which only the commit knows
+    command.clear_start();
+    setPosition( command.mutable_start()->mutable_position(), mm( 10, 5 ) );
+    command.mutable_end()->Clear();
+    command.mutable_end()->mutable_item()->set_value( m_padA2->m_Uuid.AsStdString() );
+
+    BOOST_REQUIRE_EQUAL( send<RouteConnectionResponse>( command ).status(), RTS_OK );
+    BOOST_CHECK_EQUAL( send<RouteConnectionResponse>( command ).status(), RTS_ALREADY_CONNECTED );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
+
+    kiapi::common::commands::EndCommit end;
+    *end.mutable_id() = begun.id();
+    end.set_action( kiapi::common::commands::CMA_COMMIT );
+    send<kiapi::common::commands::EndCommitResponse>( end );
+
+    BOOST_CHECK_GT( m_board->Tracks().size(), 0 );
+    BOOST_CHECK( ratsnest().empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( DragsAFootprintWithItsTracks )
+{
+    m_board->BuildConnectivity();
+    BOOST_REQUIRE_EQUAL( send<RouteConnectionResponse>( routeAcross() ).status(), RTS_OK );
+
+    PAD* other = addPad( m_netB, mm( 15, 5 ) );
+    m_board->BuildConnectivity();
+
+    FOOTPRINT* footprint = m_padA2->GetParentFootprint();
+
+    DragItems command;
+    *command.mutable_header()->mutable_document() = document();
+    command.add_items()->set_value( footprint->m_Uuid.AsStdString() );
+    setPosition( command.mutable_offset(), mm( 0, -5 ) );
+
+    DragItemsResponse response = send<DragItemsResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_COLLISION );
+    BOOST_REQUIRE_GT( response.obstacles_size(), 0 );
+    BOOST_CHECK_EQUAL( response.obstacles( 0 ).value(), other->m_Uuid.AsStdString() );
+    BOOST_CHECK( footprint->GetPosition() == mm( 15, 10 ) );
+
+    setPosition( command.mutable_offset(), mm( 1, 3 ) );
+    response = send<DragItemsResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
+    BOOST_CHECK( footprint->GetPosition() == mm( 16, 13 ) );
+    BOOST_CHECK( m_padA2->GetPosition() == mm( 16, 13 ) );
+    BOOST_CHECK( ratsnest().empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( DragKeepsWhatIsConnected )
+{
+    // On the pad, off its center
+    PCB_TRACK* first = addTrack( mm( 14.7, 10.2 ), mm( 10, 10.2 ) );
+    first->SetNet( m_netA );
+    m_board->BuildConnectivity();
+    BOOST_REQUIRE_EQUAL( ratsnest().size(), 1 );
+
+    DragItems command;
+    *command.mutable_header()->mutable_document() = document();
+    command.add_items()->set_value( m_padA2->GetParentFootprint()->m_Uuid.AsStdString() );
+    setPosition( command.mutable_offset(), mm( 1, 3 ) );
+
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_OK );
+    BOOST_CHECK_EQUAL( ratsnest().size(), 1 );
+
+    // Two tracks that meet on the pad off its center are more than the router's drag can follow
+    for( PCB_TRACK* track : std::vector<PCB_TRACK*>( m_board->Tracks().begin(), m_board->Tracks().end() ) )
+        m_board->Delete( track );
+
+    addTrack( mm( 15.7, 13.2 ), mm( 10, 13.2 ) )->SetNet( m_netA );
+    addTrack( mm( 15.7, 13.2 ), mm( 10, 17 ) )->SetNet( m_netA );
+    m_board->BuildConnectivity();
+    BOOST_REQUIRE_EQUAL( ratsnest().size(), 1 );
+
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_BLOCKED );
+    BOOST_CHECK( m_padA2->GetPosition() == mm( 16, 13 ) );
+    BOOST_CHECK_EQUAL( ratsnest().size(), 1 );
+}
+
+
+BOOST_AUTO_TEST_SUITE_END()

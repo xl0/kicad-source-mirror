@@ -23,6 +23,7 @@ set( QA_API_SRCS
     test_api_e2e.cpp
     test_api_handler_pcb.cpp
     test_api_pcb_annotation.cpp
+    test_api_routing.cpp
     test_api_tasks.cpp
     test_api_jobs.cpp
     test_api_run_action.cpp

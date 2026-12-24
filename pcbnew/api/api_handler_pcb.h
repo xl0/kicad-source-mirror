@@ -24,6 +24,7 @@
 #include <api/api_handler_board.h>
 #include <api/pcb_context.h>
 #include <api/board/board_jobs.pb.h>
+#include <api/board/board_routing.pb.h>
 #include <api/board/board_tasks.pb.h>
 #include <api/common/commands/annotation_commands.pb.h>
 #include <api/common/tasks.pb.h>
@@ -131,6 +132,12 @@ private:
 
     HANDLER_RESULT<NetClassForNetsResponse> handleGetNetClassForNets(
             const HANDLER_CONTEXT<GetNetClassForNets>& aCtx );
+
+    HANDLER_RESULT<RatsnestResponse> handleGetRatsnest( const HANDLER_CONTEXT<GetRatsnest>& aCtx );
+
+    HANDLER_RESULT<RouteConnectionResponse> handleRouteConnection( const HANDLER_CONTEXT<RouteConnection>& aCtx );
+
+    HANDLER_RESULT<DragItemsResponse> handleDragItems( const HANDLER_CONTEXT<DragItems>& aCtx );
 
     HANDLER_RESULT<Empty> handleRefillZones( const HANDLER_CONTEXT<RefillZones>& aCtx );
 
