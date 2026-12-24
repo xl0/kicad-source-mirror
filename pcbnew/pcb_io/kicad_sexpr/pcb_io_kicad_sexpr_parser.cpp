@@ -7955,7 +7955,11 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
         case T_keep_end_layers:
         {
             bool keep = parseMaybeAbsentBool( true );
-            pad->SetKeepTopBottom( keep );
+
+            // SetKeepTopBottom( false ) means REMOVE_ALL, so use it only to undo an earlier "yes"
+            if( keep || pad->GetKeepTopBottom() )
+                pad->SetKeepTopBottom( keep );
+
             break;
         }
 
@@ -9308,21 +9312,32 @@ PCB_VIA* PCB_IO_KICAD_SEXPR_PARSER::parsePCB_VIA()
             parseNet( via.get() );
             break;
 
+        // These three flags share one enum, so a "no" may only undo an earlier "yes" of its own flag
         case T_remove_unused_layers:
-            if( parseMaybeAbsentBool( true ) )
-                via->SetRemoveUnconnected( true );
+        {
+            bool remove = parseMaybeAbsentBool( true );
+
+            if( remove || via->Padstack().UnconnectedLayerMode() != UNCONNECTED_LAYER_MODE::START_END_ONLY )
+                via->SetRemoveUnconnected( remove );
 
             break;
+        }
 
         case T_keep_end_layers:
-            if( parseMaybeAbsentBool( true ) )
-                via->SetKeepStartEnd( true );
+        {
+            bool keep = parseMaybeAbsentBool( true );
+
+            if( keep || via->GetKeepStartEnd() )
+                via->SetKeepStartEnd( keep );
 
             break;
+        }
 
         case T_start_end_only:
             if( parseMaybeAbsentBool( true ) )
                 via->Padstack().SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::START_END_ONLY );
+            else if( via->Padstack().UnconnectedLayerMode() == UNCONNECTED_LAYER_MODE::START_END_ONLY )
+                via->Padstack().SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::KEEP_ALL );
 
             break;
 
