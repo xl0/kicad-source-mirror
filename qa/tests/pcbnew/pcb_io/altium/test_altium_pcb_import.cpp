@@ -128,6 +128,24 @@ static std::unique_ptr<char[]> makeComponentBodyRecord( const std::string& aProp
 }
 
 
+/// Build the smallest Pads6 record that parses: an unplated, simple pad of size 0 without a hole
+static APAD6 makePad()
+{
+    // Record type, six subrecords led by their 4-byte size (1, 0, 0, 0, 110 and 0), all else 0
+    const size_t            size = 1 + 6 * 4 + 1 + 110;
+    std::unique_ptr<char[]> content = std::make_unique<char[]>( size );
+
+    content[0] = static_cast<char>( ALTIUM_RECORD::PAD );
+    content[1] = 1;
+    content[18] = 110;
+    content[22] = static_cast<char>( ALTIUM_LAYER::MULTI_LAYER );
+
+    ALTIUM_BINARY_PARSER reader( content, size );
+
+    return APAD6( reader );
+}
+
+
 struct ALTIUM_PCB_IMPORT_FIXTURE
 {
     ALTIUM_PCB_IMPORT_FIXTURE() = default;
@@ -148,6 +166,13 @@ struct ALTIUM_PCB_IMPORT_FIXTURE
     {
         aImporter.m_altiumToKicadNetcodes = { NETINFO_LIST::UNCONNECTED };
         aImporter.ConvertArcs6ToBoardItemOnLayer( aArc, aLayer );
+    }
+
+    static PAD* convertPad( ALTIUM_PCB& aImporter, FOOTPRINT& aFootprint, const APAD6& aPad )
+    {
+        aImporter.m_altiumToKicadNetcodes = { NETINFO_LIST::UNCONNECTED };
+        aImporter.ConvertPads6ToFootprintItem( &aFootprint, aPad );
+        return aFootprint.Pads().back();
     }
 
     static std::vector<const ZONE*> collectRuleAreas( const BOARD& aBoard )
@@ -1476,6 +1501,62 @@ BOOST_AUTO_TEST_CASE( SlotDrillDimensionsSurviveUnsupportedRotation )
 
     BOOST_CHECK_EQUAL( altiumSlotDrillSize( 550000, 850000, 45.0, rotationSupported ), VECTOR2I( 850000, 550000 ) );
     BOOST_CHECK( !rotationSupported );
+}
+
+
+/**
+ * A hole without a land has a pad size of 0 in Altium. It has to become a pad of the size of its
+ * hole, as KiCad does not accept pads without a size, with the same solder mask opening.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26203
+ */
+BOOST_AUTO_TEST_CASE( HoleWithoutLandGetsTheSizeOfItsHole )
+{
+    BOARD                 board;
+    FOOTPRINT             footprint( &board );
+    LAYER_MAPPING_HANDLER layerMappingHandler;
+    ALTIUM_PCB            importer( &board, nullptr, layerMappingHandler );
+
+    const int hole = pcbIUScale.mmToIU( 1.5 );
+    const int slot = pcbIUScale.mmToIU( 3 );
+
+    // The values of the issue: a mask opening of 1.6 mm around a hole of 1.5 mm
+    APAD6 elem = makePad();
+    elem.holesize = hole;
+    elem.topshape = ALTIUM_PAD_SHAPE::CIRCLE;
+    elem.soldermaskexpansionmode = ALTIUM_MODE::MANUAL;
+    elem.soldermaskexpansionmanual = pcbIUScale.mmToIU( 0.8 );
+
+    PAD* pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK_EQUAL( pad->GetSize( PADSTACK::ALL_LAYERS ), VECTOR2I( hole, hole ) );
+    BOOST_CHECK( pad->IsNPTHWithNoCopper() );
+    BOOST_CHECK_EQUAL( pad->GetLocalSolderMaskMargin().value_or( -1 ), pcbIUScale.mmToIU( 0.05 ) );
+
+    // A slot. The corners of a rectangle would be copper outside the hole
+    elem.topshape = ALTIUM_PAD_SHAPE::RECT;
+    elem.sizeAndShape = std::make_unique<APAD6_SIZE_AND_SHAPE>();
+    elem.sizeAndShape->holeshape = ALTIUM_PAD_HOLE_SHAPE::SLOT;
+    elem.sizeAndShape->slotsize = slot;
+    elem.sizeAndShape->slotrotation = 90.0;
+    pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK_EQUAL( pad->GetSize( PADSTACK::ALL_LAYERS ), VECTOR2I( hole, slot ) );
+    BOOST_CHECK( pad->IsNPTHWithNoCopper() );
+
+    // Only the inner layers lack a land: the outer ones and the mask stay as they are
+    const VECTOR2I land( pcbIUScale.mmToIU( 2.5 ), pcbIUScale.mmToIU( 2.5 ) );
+
+    elem.sizeAndShape.reset();
+    elem.plated = true;
+    elem.padmode = ALTIUM_PAD_MODE::TOP_MIDDLE_BOTTOM;
+    elem.topshape = elem.midshape = elem.botshape = ALTIUM_PAD_SHAPE::CIRCLE;
+    elem.topsize = elem.botsize = land;
+    pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK_EQUAL( pad->GetSize( F_Cu ), land );
+    BOOST_CHECK_EQUAL( pad->GetSize( PADSTACK::INNER_LAYERS ), VECTOR2I( hole, hole ) );
+    BOOST_CHECK_EQUAL( pad->GetLocalSolderMaskMargin().value_or( -1 ), pcbIUScale.mmToIU( 0.8 ) );
 }
 
 
