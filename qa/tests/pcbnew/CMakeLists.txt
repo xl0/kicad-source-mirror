@@ -198,6 +198,7 @@ set( QA_PCBNEW_SRCS
     test_pns_diff_pair_gap.cpp
     test_pns_diff_pair_finish.cpp
     test_pns_rule_sizes.cpp
+    test_pns_reroute_width.cpp
     test_variant.cpp
     test_text_variable_resolution.cpp
     test_zone.cpp
