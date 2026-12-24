@@ -726,6 +726,30 @@ static VECTOR2I computeCornerTangentControlPoint( const VECTOR2I& aAnchor, const
 
 
 /**
+ * How far before an arc of the pad outline an anchor point still counts as on that arc.
+ *
+ * The end of an arc is also the end of a straight side, and rounding can put the anchor point on
+ * either.  It counts as on the arc, unless the track leaves the pad through that straight side:
+ * then the result is negative.
+ *
+ * @param aPoint the anchor point on the pad edge
+ * @param aIntersection the point where the track leaves the pad
+ * @param aRotation the pad rotation
+ */
+static int arcEndTolerance( const VECTOR2I& aPoint, const VECTOR2I& aIntersection, const EDA_ANGLE& aRotation )
+{
+    constexpr int roundingError = 10;
+
+    VECTOR2I delta = aIntersection - aPoint;
+    RotatePoint( delta, -aRotation );
+
+    bool sameSide = std::abs( delta.x ) <= roundingError || std::abs( delta.y ) <= roundingError;
+
+    return sameSide ? -roundingError : roundingError;
+}
+
+
+/**
  * Check if a point is on the curved (semicircular) end of an oval pad.
  * An oval is a stadium shape with semicircular caps on the ends of the minor axis.
  *
@@ -733,15 +757,16 @@ static VECTOR2I computeCornerTangentControlPoint( const VECTOR2I& aAnchor, const
  * @param aPadPos the pad center position
  * @param aPadSize the pad size (width, height)
  * @param aRotation the pad rotation
+ * @param aTolerance how far before the curved end a point still counts as on it
  * @param aArcCenter [out] if on curved end, receives the semicircle center
  * @return true if point is on a curved end of the oval
  */
 static bool isPointOnOvalEnd( const VECTOR2I& aPoint, const VECTOR2I& aPadPos, const VECTOR2I& aPadSize,
-                              const EDA_ANGLE& aRotation, VECTOR2I& aArcCenter )
+                              const EDA_ANGLE& aRotation, int aTolerance, VECTOR2I& aArcCenter )
 {
     // Transform point to pad-local coordinates (unrotated)
     VECTOR2I localPt = aPoint - aPadPos;
-    RotatePoint( localPt, aRotation );
+    RotatePoint( localPt, -aRotation );
 
     int halfW = aPadSize.x / 2;
     int halfH = aPadSize.y / 2;
@@ -757,7 +782,7 @@ static bool isPointOnOvalEnd( const VECTOR2I& aPoint, const VECTOR2I& aPadPos, c
         int centerOffset = halfW - radius;
 
         // Check if point is in the curved region (beyond the straight sides)
-        if( std::abs( localPt.x ) <= centerOffset )
+        if( std::abs( localPt.x ) <= centerOffset - aTolerance )
             return false;
 
         // Determine which end
@@ -770,7 +795,7 @@ static bool isPointOnOvalEnd( const VECTOR2I& aPoint, const VECTOR2I& aPadPos, c
         int centerOffset = halfH - radius;
 
         // Check if point is in the curved region (beyond the straight sides)
-        if( std::abs( localPt.y ) <= centerOffset )
+        if( std::abs( localPt.y ) <= centerOffset - aTolerance )
             return false;
 
         // Determine which end
@@ -779,7 +804,7 @@ static bool isPointOnOvalEnd( const VECTOR2I& aPoint, const VECTOR2I& aPadPos, c
     }
 
     // Transform arc center back to board coordinates
-    RotatePoint( aArcCenter, -aRotation );
+    RotatePoint( aArcCenter, aRotation );
     aArcCenter += aPadPos;
 
     return true;
@@ -795,15 +820,17 @@ static bool isPointOnOvalEnd( const VECTOR2I& aPoint, const VECTOR2I& aPadPos, c
  * @param aPadSize the pad size (width, height)
  * @param aCornerRadius the corner radius
  * @param aRotation the pad rotation
+ * @param aTolerance how far before the corner arc a point still counts as on it
  * @param aCornerCenter [out] if in corner, receives the corner arc center
  * @return true if point is in a corner arc region
  */
 static bool isPointOnRoundedCorner( const VECTOR2I& aPoint, const VECTOR2I& aPadPos, const VECTOR2I& aPadSize,
-                                    int aCornerRadius, const EDA_ANGLE& aRotation, VECTOR2I& aCornerCenter )
+                                    int aCornerRadius, const EDA_ANGLE& aRotation, int aTolerance,
+                                    VECTOR2I& aCornerCenter )
 {
     // Transform point to pad-local coordinates (unrotated)
     VECTOR2I localPt = aPoint - aPadPos;
-    RotatePoint( localPt, aRotation );
+    RotatePoint( localPt, -aRotation );
 
     // Half-sizes minus corner radius define the inner rectangle
     int halfW = aPadSize.x / 2;
@@ -812,8 +839,8 @@ static bool isPointOnRoundedCorner( const VECTOR2I& aPoint, const VECTOR2I& aPad
     int innerHalfH = halfH - aCornerRadius;
 
     // Point is in corner region if it's outside the inner rectangle in both dimensions
-    bool inCornerX = std::abs( localPt.x ) > innerHalfW;
-    bool inCornerY = std::abs( localPt.y ) > innerHalfH;
+    bool inCornerX = std::abs( localPt.x ) > innerHalfW - aTolerance;
+    bool inCornerY = std::abs( localPt.y ) > innerHalfH - aTolerance;
 
     if( !inCornerX || !inCornerY )
         return false;
@@ -825,7 +852,7 @@ static bool isPointOnRoundedCorner( const VECTOR2I& aPoint, const VECTOR2I& aPad
     aCornerCenter = VECTOR2I( cornerX, cornerY );
 
     // Transform corner center back to board coordinates
-    RotatePoint( aCornerCenter, -aRotation );
+    RotatePoint( aCornerCenter, aRotation );
     aCornerCenter += aPadPos;
 
     return true;
@@ -840,7 +867,7 @@ static bool isPointOnRoundedCorner( const VECTOR2I& aPoint, const VECTOR2I& aPad
 void TEARDROP_MANAGER::computeCurvedForRectShape( const TEARDROP_PARAMETERS& aParams, std::vector<VECTOR2I>& aPoly,
                                                   int aTdWidth, int aTrackHalfWidth, std::vector<VECTOR2I>& aPts,
                                                   const VECTOR2I& aIntersection, BOARD_ITEM* aOther,
-                                                  const VECTOR2I& aOtherPos, PCB_LAYER_ID aLayer ) const
+                                                  PCB_LAYER_ID aLayer ) const
 {
     int maxError = m_board->GetDesignSettings().m_MaxError;
 
@@ -860,6 +887,7 @@ void TEARDROP_MANAGER::computeCurvedForRectShape( const TEARDROP_PARAMETERS& aPa
     bool isRoundRect = false;
     bool isOval = false;
     int cornerRadius = 0;
+    VECTOR2I padPos;
     VECTOR2I padSize;
     EDA_ANGLE padRotation;
 
@@ -872,12 +900,14 @@ void TEARDROP_MANAGER::computeCurvedForRectShape( const TEARDROP_PARAMETERS& aPa
         {
             isRoundRect = true;
             cornerRadius = pad->GetRoundRectCornerRadius( aLayer );
+            padPos = pad->ShapePos( aLayer );
             padSize = pad->GetSize( aLayer );
             padRotation = pad->GetOrientation();
         }
         else if( shape == PAD_SHAPE::OVAL )
         {
             isOval = true;
+            padPos = pad->ShapePos( aLayer );
             padSize = pad->GetSize( aLayer );
             padRotation = pad->GetOrientation();
         }
@@ -899,7 +929,8 @@ void TEARDROP_MANAGER::computeCurvedForRectShape( const TEARDROP_PARAMETERS& aPa
     {
         VECTOR2I cornerCenter;
 
-        if( isPointOnRoundedCorner( aPts[2], aOtherPos, padSize, cornerRadius, padRotation, cornerCenter ) )
+        if( isPointOnRoundedCorner( aPts[2], padPos, padSize, cornerRadius, padRotation,
+                                    arcEndTolerance( aPts[2], aIntersection, padRotation ), cornerCenter ) )
         {
             // Anchor is on a corner arc - use tangent-based control point
             double bias = 0.5 * side1.EuclideanNorm();
@@ -910,7 +941,8 @@ void TEARDROP_MANAGER::computeCurvedForRectShape( const TEARDROP_PARAMETERS& aPa
     {
         VECTOR2I arcCenter;
 
-        if( isPointOnOvalEnd( aPts[2], aOtherPos, padSize, padRotation, arcCenter ) )
+        if( isPointOnOvalEnd( aPts[2], padPos, padSize, padRotation,
+                              arcEndTolerance( aPts[2], aIntersection, padRotation ), arcCenter ) )
         {
             // Anchor is on a curved end - use tangent-based control point
             double bias = 0.5 * side1.EuclideanNorm();
@@ -935,7 +967,8 @@ void TEARDROP_MANAGER::computeCurvedForRectShape( const TEARDROP_PARAMETERS& aPa
     {
         VECTOR2I cornerCenter;
 
-        if( isPointOnRoundedCorner( aPts[4], aOtherPos, padSize, cornerRadius, padRotation, cornerCenter ) )
+        if( isPointOnRoundedCorner( aPts[4], padPos, padSize, cornerRadius, padRotation,
+                                    arcEndTolerance( aPts[4], aIntersection, padRotation ), cornerCenter ) )
         {
             // Anchor is on a corner arc - use tangent-based control point
             double bias = 0.5 * side2.EuclideanNorm();
@@ -946,7 +979,8 @@ void TEARDROP_MANAGER::computeCurvedForRectShape( const TEARDROP_PARAMETERS& aPa
     {
         VECTOR2I arcCenter;
 
-        if( isPointOnOvalEnd( aPts[4], aOtherPos, padSize, padRotation, arcCenter ) )
+        if( isPointOnOvalEnd( aPts[4], padPos, padSize, padRotation,
+                              arcEndTolerance( aPts[4], aIntersection, padRotation ), arcCenter ) )
         {
             // Anchor is on a curved end - use tangent-based control point
             double bias = 0.5 * side2.EuclideanNorm();
@@ -1748,7 +1782,7 @@ bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParam
         {
             std::vector<VECTOR2I> curvePoly;
             computeCurvedForRectShape( aParams, curvePoly, td_width, track_halfwidth, pts, intersection, aOther,
-                                       aOtherPos, layer );
+                                       layer );
 
             aCorners.push_back( pointB );
 
@@ -1766,7 +1800,7 @@ bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParam
         else
         {
             computeCurvedForRectShape( aParams, aCorners, td_width, track_halfwidth, pts, intersection, aOther,
-                                       aOtherPos, layer );
+                                       layer );
         }
     }
 

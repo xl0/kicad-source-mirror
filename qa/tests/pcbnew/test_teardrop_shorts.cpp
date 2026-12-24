@@ -36,6 +36,7 @@
 #include <geometry/shape_poly_set.h>
 #include <teardrop/teardrop.h>
 #include <tool/tool_manager.h>
+#include <trigo.h>
 #include <connectivity/connectivity_data.h>
 
 #include <algorithm>
@@ -336,4 +337,112 @@ BOOST_AUTO_TEST_CASE( TeardropsIgnoreReferenceImageOnCopperLayer )
     }
 
     BOOST_CHECK_GT( teardrops, 0 );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24064
+ *
+ * On a pad with rounded corners the curved teardrop starts where a corner's arc ends when the track
+ * is nearly as wide as the pad.  Its curves then ran through the pad, and nothing showed outside.
+ */
+BOOST_AUTO_TEST_CASE( CurvedTeardropOnRoundedPadLeavesPad )
+{
+    struct CASE
+    {
+        PAD_SHAPE shape;
+        double    radiusRatio;
+        VECTOR2D  padSize;
+        double    padOffsetY;
+        double    trackWidth;
+    };
+
+    const std::vector<CASE> cases = {
+        { PAD_SHAPE::ROUNDRECT, 0.1, { 0.54, 1.7 }, 0, 0.4 },
+        { PAD_SHAPE::ROUNDRECT, 0.3, { 0.54, 1.7 }, 0, 0.4 },
+        { PAD_SHAPE::ROUNDRECT, 0.5, { 0.54, 1.7 }, 0, 0.4 },
+        { PAD_SHAPE::ROUNDRECT, 0.3, { 0.54, 1.7 }, 0.2, 0.4 },
+        { PAD_SHAPE::OVAL, 0, { 0.54, 1.7 }, 0, 0.45 },
+        { PAD_SHAPE::OVAL, 0, { 0.54, 1.7 }, 0.2, 0.45 },
+        // Here the teardrop starts at an arc's end too, but on the side which the track crosses
+        { PAD_SHAPE::ROUNDRECT, 0.5, { 1.0, 0.5 }, 0, 0.15 },
+        { PAD_SHAPE::OVAL, 0, { 1.0, 0.5 }, 0, 0.15 },
+    };
+
+    for( const CASE& c : cases )
+    {
+        for( double angle : { 0.0, 90.0, 30.0, 17.3 } )
+        {
+            // The part outside of pad and track, turned back by the pad's angle; for straight and curved edges
+            SHAPE_POLY_SET added[2];
+
+            for( bool curved : { false, true } )
+            {
+                BOARD         board;
+                NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "N1" ), 1 );
+                board.Add( net );
+
+                FOOTPRINT* footprint = new FOOTPRINT( &board );
+                board.Add( footprint );
+
+                PAD* pad = new PAD( footprint );
+                footprint->Add( pad );
+                pad->SetAttribute( PAD_ATTRIB::SMD );
+                pad->SetLayerSet( LSET( { F_Cu } ) );
+                pad->SetShape( F_Cu, c.shape );
+                pad->SetSize( F_Cu, VECTOR2I( pcbIUScale.mmToIU( c.padSize.x ), pcbIUScale.mmToIU( c.padSize.y ) ) );
+                pad->SetOffset( F_Cu, VECTOR2I( 0, pcbIUScale.mmToIU( c.padOffsetY ) ) );
+                pad->SetOrientation( EDA_ANGLE( angle, DEGREES_T ) );
+                pad->SetNet( net );
+                pad->GetTeardropParams().m_Enabled = true;
+                pad->GetTeardropParams().m_CurvedEdges = curved;
+
+                if( c.shape == PAD_SHAPE::ROUNDRECT )
+                    pad->SetRoundRectRadiusRatio( F_Cu, c.radiusRatio );
+
+                VECTOR2I end( 0, pcbIUScale.mmToIU( 4 ) );
+                RotatePoint( end, EDA_ANGLE( angle, DEGREES_T ) );
+
+                PCB_TRACK* track = new PCB_TRACK( &board );
+                track->SetEnd( end );
+                track->SetWidth( pcbIUScale.mmToIU( c.trackWidth ) );
+                track->SetLayer( F_Cu );
+                track->SetNet( net );
+                board.Add( track );
+                board.BuildConnectivity();
+
+                TOOL_MANAGER toolMgr;
+                toolMgr.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+                BOARD_COMMIT     commit( &toolMgr, false, false );
+                TEARDROP_MANAGER teardropMgr( &board, &toolMgr );
+
+                teardropMgr.UpdateTeardrops( commit, nullptr, nullptr, true );
+                commit.Push( wxT( "Add teardrops" ), SKIP_UNDO | SKIP_SET_DIRTY );
+
+                BOOST_REQUIRE_EQUAL( board.Zones().size(), 1 );
+
+                SHAPE_POLY_SET padAndTrack;
+                int            maxError = pcbIUScale.mmToIU( 0.001 );
+                pad->TransformShapeToPolygon( padAndTrack, F_Cu, 0, maxError, ERROR_OUTSIDE );
+                track->TransformShapeToPolygon( padAndTrack, F_Cu, 0, maxError, ERROR_OUTSIDE );
+
+                added[curved] = *board.Zones().front()->Outline();
+                added[curved].Simplify();
+                added[curved].BooleanSubtract( padAndTrack );
+                added[curved].Rotate( EDA_ANGLE( -angle, DEGREES_T ) );
+            }
+
+            BOOST_TEST_CONTEXT( "pad shape " << static_cast<int>( c.shape ) << ", size " << c.padSize.x << " x "
+                                             << c.padSize.y << ", radius ratio " << c.radiusRatio << ", offset "
+                                             << c.padOffsetY << ", angle " << angle )
+            {
+                BOOST_CHECK_GT( added[true].Area(), 0.3 * added[false].Area() );
+
+                // The curves must not bulge out sideways
+                BOOST_CHECK_LE( added[true].BBox().GetWidth(),
+                                pcbIUScale.mmToIU( std::min( c.padSize.x, c.padSize.y ) + 0.001 ) );
+            }
+        }
+    }
 }
