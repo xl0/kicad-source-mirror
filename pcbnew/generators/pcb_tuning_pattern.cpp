@@ -1080,6 +1080,7 @@ void PCB_TUNING_PATTERN::Remove( GENERATOR_TOOL* aTool, BOARD* aBoard, BOARD_COM
         for( BOARD_ITEM* item : routerRemovedItems )
         {
             item->ClearSelected();
+            aCommit->RestoreItem( item );
             aCommit->Remove( item );
         }
 
@@ -1497,6 +1498,7 @@ void PCB_TUNING_PATTERN::EditFinish( GENERATOR_TOOL* aTool, BOARD* aBoard, BOARD
             if( view )
                 view->Hide( item, false );
 
+            aCommit->RestoreItem( item );
             aCommit->Remove( item );
         }
 
