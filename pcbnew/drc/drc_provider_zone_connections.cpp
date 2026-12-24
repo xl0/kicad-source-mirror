@@ -53,6 +53,9 @@ public:
 
 private:
     void testZoneLayer( ZONE* aZone, PCB_LAYER_ID aLayer );
+
+    SHAPE_POLY_SET m_boardOutline;
+    bool           m_boardOutlineValid = false;
 };
 
 
@@ -75,6 +78,25 @@ void DRC_PROVIDER_ZONE_CONNECTIONS::testZoneLayer( ZONE* aZone, PCB_LAYER_ID aLa
         if( layerIter != zoneIter->second.end() )
             isolatedIslands = layerIter->second;
     }
+
+    std::optional<SHAPE_POLY_SET> fillArea;
+
+    // The zone filler gives thermal reliefs only to pads which touch the area to be filled.  The
+    // fill can come closer than the thermal gap to any other pad without connecting to it.
+    auto hasThermalRelief =
+            [&]( PAD* aPad ) -> bool
+            {
+                if( !fillArea )
+                {
+                    SHAPE_POLY_SET maxExtents;
+
+                    fillArea.emplace();
+                    aZone->BuildSmoothedPoly( maxExtents, aLayer, m_boardOutlineValid ? &m_boardOutline : nullptr,
+                                              &fillArea.value() );
+                }
+
+                return fillArea->Collide( aPad->GetEffectiveShape( aLayer, FLASHING::ALWAYS_FLASHED ).get(), 0 );
+            };
 
     for( FOOTPRINT* footprint : board->Footprints() )
     {
@@ -184,7 +206,7 @@ void DRC_PROVIDER_ZONE_CONNECTIONS::testZoneLayer( ZONE* aZone, PCB_LAYER_ID aLa
 
             if( customSpokes > 0 )
             {
-                if( spokes < customSpokes )
+                if( spokes < customSpokes && hasThermalRelief( pad ) )
                 {
                     std::shared_ptr<DRC_ITEM> drce = DRC_ITEM::Create( DRCE_STARVED_THERMAL );
                     VECTOR2I                  pos;
@@ -279,7 +301,7 @@ void DRC_PROVIDER_ZONE_CONNECTIONS::testZoneLayer( ZONE* aZone, PCB_LAYER_ID aLa
             // And finally report it if there aren't enough:
             //
 
-            if( spokes < minCount )
+            if( spokes < minCount && hasThermalRelief( pad ) )
             {
                 std::shared_ptr<DRC_ITEM> drce = DRC_ITEM::Create( DRCE_STARVED_THERMAL );
                 VECTOR2I                  pos;
@@ -319,6 +341,10 @@ bool DRC_PROVIDER_ZONE_CONNECTIONS::Run()
 
     if( !reportPhase( _( "Checking thermal reliefs..." ) ) )
         return false;   // DRC cancelled
+
+    // Must be the same outline as used by the zone filler
+    m_boardOutline.RemoveAllContours();
+    m_boardOutlineValid = board->GetBoardPolygonOutlines( m_boardOutline, true );
 
     std::vector< std::pair<ZONE*, PCB_LAYER_ID> > zoneLayers;
     std::atomic<size_t> done( 1 );
