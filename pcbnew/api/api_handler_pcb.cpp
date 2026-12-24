@@ -407,7 +407,7 @@ std::optional<ApiResponseStatus> API_HANDLER_PCB::refillStaleZones()
     if( !mgr->FindTool( ZONE_FILLER_TOOL_NAME ) )
         mgr->RegisterTool( new ZONE_FILLER_TOOL );
 
-    m_filledInCommit = !m_commits.empty();
+    m_filledInCommit = isBoardInCommit();
 
     if( mgr->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, nullptr, true ) )
         return std::nullopt;
@@ -1956,7 +1956,7 @@ void API_HANDLER_PCB::onCommitReverted()
         return;
 
     // The fill below goes around the edits of the others' commits
-    m_filledInCommit = !m_commits.empty();
+    m_filledInCommit = isBoardInCommit();
 
     for( ZONE* zone : board()->Zones() )
     {
@@ -1965,7 +1965,17 @@ void API_HANDLER_PCB::onCommitReverted()
     }
 
     // Headless, the next save fills them (refillStaleZones)
-    if( frame() )
+    if( frame() && !API_CHANGE_SCOPE::IsActive() )
+    {
+        // A person's tool has taken the commit back, and goes on now.  A fill here would meet it halfway and empty the
+        // redo list; the next automatic one, or that of a client's push, has these zones too.
+        if( ZONE_FILLER_TOOL* filler = toolManager()->GetTool<ZONE_FILLER_TOOL>() )
+        {
+            for( ZONE* zone : board()->Zones() )
+                filler->DirtyZone( zone );
+        }
+    }
+    else if( frame() )
     {
         frame()->CallAfter( [mgr = toolManager()]()
                             {
@@ -2368,7 +2378,7 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
     if( !mgr->FindTool( ZONE_FILLER_TOOL_NAME ) )
         mgr->RegisterTool( new ZONE_FILLER_TOOL );
 
-    m_filledInCommit |= !m_commits.empty();
+    m_filledInCommit |= isBoardInCommit();
 
     if( aCtx.Request.zones().empty() )
     {

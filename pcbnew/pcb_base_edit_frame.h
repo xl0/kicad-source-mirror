@@ -26,6 +26,7 @@
 #include <pcb_base_frame.h>
 #include <libraries/library_table.h>
 
+class API_HANDLER_BOARD;
 class APPEARANCE_CONTROLS;
 class LAYER_PAIR_SETTINGS;
 class BOARD_ITEM_CONTAINER;
@@ -187,6 +188,26 @@ public:
     }
 
     /**
+     * Check that no client of the API is in the middle of a commit, and tell the user if one is.
+     *
+     * @see API_HANDLER_EDITOR::ReadyForUndo().
+     */
+    bool ReadyForUndo();
+
+    /// @see API_HANDLER_EDITOR::ReadyToEdit().
+    bool ReadyToEdit( const std::vector<EDA_ITEM*>& aItems );
+
+    /**
+     * End the open commits of the API that touch the items of a commit about to be pushed.
+     *
+     * @see API_HANDLER_BOARD::EndCommitsWith().  Virtual for BOARD_COMMIT, whose library does without this class.
+     */
+    virtual void EndApiCommitsWith( const std::vector<const EDA_ITEM*>& aItems, int aCommitFlags );
+
+    /// @see API_HANDLER_BOARD::HasChanged().
+    bool IsChangedByOpenApiCommit( EDA_ITEM* aItem ) const;
+
+    /**
      * Override this function in the PCB_BASE_EDIT_FRAME to refill the layer widget
      *
      * @param aVisible true if the grid must be shown.
@@ -259,6 +280,9 @@ public:
     void ClearToolbarControl( int aId ) override;
 
 protected:
+    /// @return the handler of API requests about this frame's document, null if there is none (yet)
+    virtual API_HANDLER_BOARD* apiHandler() const { return nullptr; }
+
     void configureToolbars() override;
 
     /**

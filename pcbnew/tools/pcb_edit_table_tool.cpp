@@ -87,7 +87,7 @@ const SELECTION& PCB_EDIT_TABLE_TOOL::getTableCellSelection()
 {
     PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
 
-    return selTool->RequestSelection(
+    return selTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 // Iterate from the back so we don't have to worry about removals.

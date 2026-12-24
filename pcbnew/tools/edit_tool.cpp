@@ -1242,7 +1242,7 @@ int EDIT_TOOL::Drag( const TOOL_EVENT& aEvent )
 
 int EDIT_TOOL::ToggleFootprintAttribute( const TOOL_EVENT& aEvent )
 {
-    const PCB_SELECTION& selection = m_selectionTool->RequestSelection( EDIT_TOOL::FootprintFilter );
+    const PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( EDIT_TOOL::FootprintFilter );
 
     if( selection.Empty() )
         return 0;
@@ -1317,7 +1317,7 @@ int EDIT_TOOL::ToggleFootprintAttribute( const TOOL_EVENT& aEvent )
 
 int EDIT_TOOL::ChangeTrackWidth( const TOOL_EVENT& aEvent )
 {
-    const PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    const PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 // Iterate from the back so we don't have to worry about removals.
@@ -1391,7 +1391,7 @@ int EDIT_TOOL::ChangeTrackLayer( const TOOL_EVENT& aEvent )
 
     bool isNext = aEvent.IsAction( &PCB_ACTIONS::changeTrackLayerNext );
 
-    const PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    const PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 // Iterate from the back so we don't have to worry about removals.
@@ -1455,7 +1455,7 @@ int EDIT_TOOL::FilletTracks( const TOOL_EVENT& aEvent )
     // Store last used fillet radius to allow pressing "enter" if repeat fillet is required
     static int filletRadius = 0;
 
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 // Iterate from the back so we don't have to worry about removals.
@@ -1744,7 +1744,7 @@ static std::optional<CHAMFER_PARAMS> GetChamferParams( PCB_BASE_EDIT_FRAME& aFra
 
 int EDIT_TOOL::ModifyLines( const TOOL_EVENT& aEvent )
 {
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 std::vector<VECTOR2I> pts;
@@ -1991,7 +1991,7 @@ int EDIT_TOOL::ModifyLines( const TOOL_EVENT& aEvent )
 
 int EDIT_TOOL::SimplifyPolygons( const TOOL_EVENT& aEvent )
 {
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 std::vector<VECTOR2I> pts;
@@ -2064,7 +2064,7 @@ int EDIT_TOOL::SimplifyPolygons( const TOOL_EVENT& aEvent )
 
 int EDIT_TOOL::HealShapes( const TOOL_EVENT& aEvent )
 {
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 std::vector<VECTOR2I> pts;
@@ -2128,7 +2128,7 @@ int EDIT_TOOL::HealShapes( const TOOL_EVENT& aEvent )
 
 int EDIT_TOOL::BooleanPolygons( const TOOL_EVENT& aEvent )
 {
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 // Iterate from the back so we don't have to worry about removals.
@@ -2301,7 +2301,7 @@ int EDIT_TOOL::Properties( const TOOL_EVENT& aEvent )
         return 0;
     }
 
-    const PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    const PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
             } );
@@ -2551,7 +2551,7 @@ int EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
 
     // Be sure that there is at least one item that we can modify. If nothing was selected before,
     // try looking for the stuff under mouse cursor (i.e. KiCad old-style hover selection)
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             [&]( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForMarkers( aCollector );
@@ -2900,7 +2900,7 @@ int EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
     if( !commit )
         commit = &localCommit;
 
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForMarkers( aCollector );
@@ -2965,7 +2965,7 @@ int EDIT_TOOL::MirrorInteractive( const TOOL_EVENT& aEvent )
         return 0;
     }
 
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForMarkers( aCollector );
@@ -3185,7 +3185,7 @@ int EDIT_TOOL::JustifyText( const TOOL_EVENT& aEvent )
     if( !commit )
         commit = &localCommit;
 
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForHierarchy( aCollector, true );
@@ -3261,7 +3261,7 @@ int EDIT_TOOL::Flip( const TOOL_EVENT& aEvent )
     if( !commit )
         commit = &localCommit;
 
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForMarkers( aCollector );
@@ -3595,6 +3595,7 @@ int EDIT_TOOL::Remove( const TOOL_EVENT& aEvent )
     // the copyToClipboard() routine.
     if( isCut )
     {
+        m_selectionTool->ReadyToEdit();
         selectionCopy = m_selectionTool->GetSelection();
     }
     else
@@ -3639,6 +3640,7 @@ int EDIT_TOOL::Remove( const TOOL_EVENT& aEvent )
         if( isAlt && ( selectionCopy.HasType( PCB_TRACE_T ) || selectionCopy.HasType( PCB_VIA_T ) ) )
             m_toolMgr->RunAction( PCB_ACTIONS::selectConnection );
 
+        m_selectionTool->ReadyToEdit();
         selectionCopy = m_selectionTool->GetSelection();
 
         if( selectionCopy.Empty() )
@@ -3659,7 +3661,7 @@ int EDIT_TOOL::MoveExact( const TOOL_EVENT& aEvent )
         return 0;
     }
 
-    const PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    const PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForMarkers( aCollector );
@@ -3986,7 +3988,7 @@ int EDIT_TOOL::Duplicate( const TOOL_EVENT& aEvent )
 
 int EDIT_TOOL::Increment( const TOOL_EVENT& aEvent )
 {
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 for( int i = aCollector.GetCount() - 1; i >= 0; i-- )

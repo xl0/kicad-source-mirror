@@ -86,7 +86,7 @@ int ARRAY_TOOL::CreateArray( const TOOL_EVENT& aEvent )
     PCB_SELECTION_TOOL* selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
 
     // Be sure that there is at least one item that we can modify
-    const PCB_SELECTION& selection = selectionTool->RequestSelection(
+    const PCB_SELECTION& selection = selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForMarkers( aCollector );

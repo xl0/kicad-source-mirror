@@ -992,6 +992,77 @@ PCB_SELECTION& PCB_SELECTION_TOOL::RequestSelection( CLIENT_SELECTION_FILTER aCl
 }
 
 
+PCB_SELECTION& PCB_SELECTION_TOOL::RequestSelectionToEdit( CLIENT_SELECTION_FILTER aClientFilter )
+{
+    PCB_SELECTION& selection = RequestSelection( aClientFilter );
+
+    if( !selection.Empty() )
+        ReadyToEdit();
+
+    return selection;
+}
+
+
+void PCB_SELECTION_TOOL::ReadyToEdit( bool aDrag )
+{
+    PCB_BASE_EDIT_FRAME*   frame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_frame );
+    std::vector<EDA_ITEM*> items;
+
+    if( !frame )
+        return;
+
+    for( EDA_ITEM* item : m_selection )
+    {
+        // Another tool has them, which has asked before
+        if( item->IsMoving() )
+            return;
+
+        items.push_back( item );
+
+        if( item->Type() == PCB_GROUP_T || item->Type() == PCB_GENERATOR_T )
+        {
+            static_cast<BOARD_ITEM*>( item )->RunOnChildren(
+                    [&]( BOARD_ITEM* aMember )
+                    {
+                        items.push_back( aMember );
+                    },
+                    RECURSE_MODE::RECURSE );
+        }
+    }
+
+    if( aDrag )
+    {
+        std::set<EDA_ITEM*> pulled;
+
+        auto collectTracks =
+                [&]( BOARD_ITEM* aItem )
+                {
+                    if( !aItem->IsConnected() )
+                        return;
+
+                    for( PCB_TRACK* track : board()->GetConnectivity()->GetConnectedTracks(
+                                 static_cast<BOARD_CONNECTED_ITEM*>( aItem ) ) )
+                    {
+                        pulled.insert( track );
+                    }
+                };
+
+        for( EDA_ITEM* item : items )
+        {
+            collectTracks( static_cast<BOARD_ITEM*>( item ) );
+
+            if( item->Type() == PCB_FOOTPRINT_T )
+                static_cast<FOOTPRINT*>( item )->RunOnChildren( collectTracks, RECURSE_MODE::NO_RECURSE );
+        }
+
+        items.insert( items.end(), pulled.begin(), pulled.end() );
+    }
+
+    if( !frame->ReadyToEdit( items ) )
+        ClearSelection();
+}
+
+
 const GENERAL_COLLECTORS_GUIDE PCB_SELECTION_TOOL::getCollectorsGuide() const
 {
     GENERAL_COLLECTORS_GUIDE guide( board()->GetVisibleLayers(), (PCB_LAYER_ID) view()->GetTopLayer(),

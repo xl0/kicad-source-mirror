@@ -729,6 +729,8 @@ public:
     DECLARE_EVENT_TABLE()
 
 protected:
+    API_HANDLER_BOARD* apiHandler() const override;
+
     /**
      * Store the previous layer toolbar icon state information
      */

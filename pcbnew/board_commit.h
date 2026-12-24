@@ -23,6 +23,7 @@
 
 #include <commit.h>
 
+#include <functional>
 #include <memory>
 #include <unordered_map>
 
@@ -46,6 +47,9 @@ class TOOL_BASE;
 /// Note the zones that need a refill, whatever the user's preference is.  The caller has them filled:
 /// with a frame by PCB_ACTIONS::zoneFillDirty, else those with ZONE::NeedRefill().
 #define CALLER_FILLS_ZONES 0x0080
+/// The push of another commit waits for this one, see BOARD_COMMIT::HandOver().  It brings the ratsnest and the nets up
+/// to date, and the tools hear of it after that one.
+#define HANDED_OVER        0x0100
 
 class BOARD_COMMIT : public COMMIT
 {
@@ -100,6 +104,20 @@ public:
      */
     void RemoveFromFootprint( BOARD_ITEM* aItem );
 
+    /// Called before an item gets an entry in this commit, and before the push for those that the push itself adds.
+    using ENTRY_LISTENER = std::function<void( const std::vector<const EDA_ITEM*>& )>;
+
+    void SetOnNewEntry( ENTRY_LISTENER aListener ) { m_onNewEntry = std::move( aListener ); }
+
+    /**
+     * End a commit that somebody else has got in the way of: what it has changed on the board becomes an undo step, and
+     * what it has only staged, which nobody has seen, is dropped.
+     *
+     * @param aEdited are the items the other one has edited, which stay as they are.
+     * @return false if nothing was on the board.
+     */
+    bool HandOver( const wxString& aDescription, const std::vector<const EDA_ITEM*>& aEdited );
+
     virtual EDA_ITEM* ResolveItem( KIID& aID ) override;
 
     /**
@@ -123,6 +141,9 @@ protected:
 
     EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override;
 
+    void makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy = nullptr,
+                    BASE_SCREEN* aScreen = nullptr ) override;
+
 private:
     /// Swaps an item on the board with its image from before the commit, in the view and connectivity too.  A
     /// footprint gets the children of the image: aReplaced receives them, by the ones they stand for
@@ -140,6 +161,7 @@ private:
     bool           m_isBoardEditor;
     bool           m_isFootprintEditor;
     bool           m_pushStagedSideEffects = false;
+    ENTRY_LISTENER m_onNewEntry;
 
     /// Taken out of footprints by RemoveFromFootprint(): undo and redo lists may refer to them until the commit ends
     std::vector<std::unique_ptr<BOARD_ITEM>> m_removedChildren;

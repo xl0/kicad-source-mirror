@@ -24,6 +24,7 @@
 #include <magic_enum.hpp>
 
 #include <common.h>
+#include <api/api_change_scope.h>
 #include <api/api_handler_board.h>
 #include <api/api_pcb_utils.h>
 #include <api/api_enums.h>
@@ -47,6 +48,7 @@
 
 #include <layer_ids.h>
 #include <project.h>
+#include <scoped_set_reset.h>
 #include <tool/common_tools.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_actions.h>
@@ -153,6 +155,166 @@ std::unique_ptr<COMMIT> API_HANDLER_BOARD::createCommit()
     bool isFootprintEditor = thisDocumentType() == kiapi::common::types::DOCTYPE_FOOTPRINT;
 
     return std::make_unique<BOARD_COMMIT>( toolManager(), !isFootprintEditor, isFootprintEditor );
+}
+
+
+COMMIT* API_HANDLER_BOARD::getCurrentCommit( const std::string& aClientName )
+{
+    BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( API_HANDLER_EDITOR::getCurrentCommit( aClientName ) );
+
+    commit->SetOnNewEntry(
+            [this, commit]( const std::vector<const EDA_ITEM*>& aItems )
+            {
+                EndCommitsWith( aItems, commit );
+            } );
+
+    return commit;
+}
+
+
+bool API_HANDLER_BOARD::commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const
+{
+    const bool inFootprintEditor = thisDocumentType() == types::DocumentType::DOCTYPE_FOOTPRINT;
+
+    auto footprintOf =
+            []( const EDA_ITEM* aOf ) -> const EDA_ITEM*
+            {
+                return aOf->IsBOARD_ITEM() ? static_cast<const BOARD_ITEM*>( aOf )->GetParentFootprint() : nullptr;
+            };
+
+    // As in BOARD_COMMIT::undoLevelItem(), but also for what is removed from a footprint
+    auto undoLevelOf =
+            [&]( const EDA_ITEM* aOf )
+            {
+                if( const EDA_ITEM* footprint = footprintOf( aOf ); footprint && !inFootprintEditor )
+                    return footprint;
+
+                return aOf->Type() == PCB_TABLECELL_T ? aOf->GetParent() : aOf;
+            };
+
+    const EDA_ITEM* item = undoLevelOf( aItem );
+
+    return std::ranges::any_of( aCommit.StagedItems(),
+                                [&]( const std::pair<EDA_ITEM*, int>& aStaged )
+                                {
+                                    const EDA_ITEM* staged = undoLevelOf( aStaged.first );
+
+                                    return staged == item || footprintOf( staged ) == item
+                                           || footprintOf( item ) == staged;
+                                } );
+}
+
+
+bool API_HANDLER_BOARD::HasChanged( EDA_ITEM* aItem ) const
+{
+    return std::ranges::any_of( m_commits,
+                                [&]( const auto& aOpen )
+                                {
+                                    return ( aOpen.second.second->GetStatus( aItem ) & CHT_TYPE ) == CHT_MODIFY;
+                                } );
+}
+
+
+bool API_HANDLER_BOARD::isBoardInCommit() const
+{
+    return std::ranges::any_of( m_commits,
+                                []( const auto& aOpen )
+                                {
+                                    return std::ranges::any_of( aOpen.second.second->StagedItems(),
+                                                                []( const std::pair<EDA_ITEM*, int>& aStaged )
+                                                                {
+                                                                    return ( aStaged.second & CHT_TYPE ) == CHT_MODIFY;
+                                                                } );
+                                } );
+}
+
+
+void API_HANDLER_BOARD::DropCommits()
+{
+    for( const std::string& client : std::set<std::string>( m_activeClients ) )
+    {
+        m_activeClients.erase( client );
+        onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
+        m_endedCommits[client] = "the commit was dropped, as the person has gone to another document: nothing of it is in "
+                                 "the one it was about";
+    }
+}
+
+
+void API_HANDLER_BOARD::EndCommitsWith( const std::vector<const EDA_ITEM*>& aItems, const COMMIT* aExcept,
+                                        int aCommitFlags )
+{
+    // The push of an ended commit has items, too
+    if( m_endingCommits )
+        return;
+
+    SCOPED_SET_RESET<bool> ending( m_endingCommits, true );
+    PCB_BASE_EDIT_FRAME*   frame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_frame );
+
+    for( auto it = m_commits.begin(); it != m_commits.end(); )
+    {
+        const std::string client = it->first;
+        COMMIT&           open = *it->second.second;
+
+        auto isShared =
+                [&]( const EDA_ITEM* aItem )
+                {
+                    if( ( aCommitFlags & ZONE_FILL_OP ) && aItem->Type() == PCB_ZONE_T )
+                        return ( open.GetStatus( const_cast<EDA_ITEM*>( aItem ) ) & CHT_TYPE ) == CHT_MODIFY;
+
+                    return commitTouches( open, aItem );
+                };
+
+        auto shared = &open == aExcept ? aItems.end() : std::ranges::find_if( aItems, isShared );
+
+        if( shared == aItems.end() )
+        {
+            ++it;
+            continue;
+        }
+
+        const std::string       item = describe( *shared );
+        const std::string       id = it->second.first.AsStdString();
+        const wxString          message = _( "Unfinished edit through the API" );
+        API_CHANGE_SCOPE        changeScope( it->second.first );
+        std::unique_ptr<COMMIT> commit = std::move( it->second.second );
+        PICKED_ITEMS_LIST*      last = nullptr;
+
+        it = m_commits.erase( it );
+        m_activeClients.erase( client );
+        noteSavedEdit( client, !commit->Empty() );
+
+        if( frame && ( aCommitFlags & APPEND_UNDO ) )
+            last = frame->PopCommandFromUndoList();
+
+        const bool stayed = static_cast<BOARD_COMMIT*>( commit.get() )->HandOver( message, aItems );
+
+        if( last )
+            frame->PushCommandToUndoList( last );
+
+        if( !stayed )
+        {
+            m_endedCommits[client] = fmt::format( "the commit was dropped, as somebody else has edited {}: nothing of it "
+                                                  "is in the document", item );
+        }
+        else if( m_frame )
+        {
+            m_endedCommits[client] = fmt::format( "the commit has ended, as somebody else has edited {}: what was applied "
+                                                  "until then stayed as undo step {}, '{}'; the rest was dropped",
+                                                  item, id, message.utf8_string() );
+        }
+        else
+        {
+            onModified();
+            m_endedCommits[client] = fmt::format( "the commit has ended, as somebody else has edited {}: what was applied "
+                                                  "until then stayed in the document; the rest was dropped", item );
+        }
+    }
+
+    m_filledInCommit &= !m_commits.empty();
+
+    if( aCommitFlags & ZONE_FILL_OP )
+        m_filledInCommit |= isBoardInCommit();
 }
 
 

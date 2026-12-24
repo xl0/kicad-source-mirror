@@ -1484,6 +1484,12 @@ void FOOTPRINT_EDIT_FRAME::activateFootprintTab( FOOTPRINT_EDITOR_TAB_CONTEXT* a
 }
 
 
+API_HANDLER_BOARD* FOOTPRINT_EDIT_FRAME::apiHandler() const
+{
+    return m_apiHandler.get();
+}
+
+
 void FOOTPRINT_EDIT_FRAME::recombineEditedPad()
 {
     PAD_TOOL* padTool = m_toolManager ? m_toolManager->GetTool<PAD_TOOL>() : nullptr;
@@ -1498,6 +1504,10 @@ void FOOTPRINT_EDIT_FRAME::installFootprintTabBoard( FOOTPRINT_EDITOR_TAB_CONTEX
     // Install the successor board and tool environment before the caller frees the outgoing context
     // so no tool Reset() or repaint ever sees a freed or null m_pcb. Never calls the base SetBoard,
     // which would delete m_pcb and reset tools while the model still aliases it.
+
+    // Their items are on the outgoing board
+    if( m_apiHandler )
+        m_apiHandler->DropCommits();
 
     recombineEditedPad();
     detachActiveFootprintTab();

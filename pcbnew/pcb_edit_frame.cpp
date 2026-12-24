@@ -3070,6 +3070,12 @@ bool PCB_EDIT_FRAME::interactiveOperationInProgress() const
 }
 
 
+API_HANDLER_BOARD* PCB_EDIT_FRAME::apiHandler() const
+{
+    return m_apiHandler.get();
+}
+
+
 bool PCB_EDIT_FRAME::CanAcceptApiCommands()
 {
     if( interactiveOperationInProgress() )

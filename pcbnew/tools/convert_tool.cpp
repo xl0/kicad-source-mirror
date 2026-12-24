@@ -348,7 +348,7 @@ int CONVERT_TOOL::CreatePolys( const TOOL_EVENT& aEvent )
     PCB_LAYER_ID                destLayer = m_frame->GetActiveLayer();
     FOOTPRINT*                  parentFootprint = nullptr;
 
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
             } );
@@ -957,7 +957,7 @@ SHAPE_POLY_SET CONVERT_TOOL::makePolysFromClosedGraphics( const std::deque<EDA_I
 
 int CONVERT_TOOL::CreateLines( const TOOL_EVENT& aEvent )
 {
-    auto& selection = m_selectionTool->RequestSelection(
+    auto& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 for( int i = aCollector.GetCount() - 1; i >= 0; --i )
@@ -1271,7 +1271,7 @@ int CONVERT_TOOL::CreateLines( const TOOL_EVENT& aEvent )
 
 int CONVERT_TOOL::SegmentToArc( const TOOL_EVENT& aEvent )
 {
-    auto& selection = m_selectionTool->RequestSelection(
+    auto& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 for( int i = aCollector.GetCount() - 1; i >= 0; --i )
@@ -1412,7 +1412,7 @@ std::optional<SEG> CONVERT_TOOL::getStartEndPoints( EDA_ITEM* aItem )
 int CONVERT_TOOL::OutsetItems( const TOOL_EVENT& aEvent )
 {
     PCB_BASE_EDIT_FRAME& frame = *getEditFrame<PCB_BASE_EDIT_FRAME>();
-    PCB_SELECTION&       selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION&       selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 // Iterate from the back so we don't have to worry about removals.

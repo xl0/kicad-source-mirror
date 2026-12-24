@@ -102,6 +102,19 @@ public:
      */
     PCB_SELECTION& RequestSelection( CLIENT_SELECTION_FILTER aClientFilter );
 
+    /**
+     * RequestSelection() and ReadyToEdit(), for a tool that will change the items.
+     */
+    PCB_SELECTION& RequestSelectionToEdit( CLIENT_SELECTION_FILTER aClientFilter );
+
+    /**
+     * Take back what open commits of the API have done to the selected items, before a tool takes hold of them.
+     *
+     * @param aDrag if the items will take along the tracks that are connected to them.
+     * @see API_HANDLER_EDITOR::ReadyToEdit().
+     */
+    void ReadyToEdit( bool aDrag = false );
+
     /// Select a single item under cursor event handler.
     int CursorSelection( const TOOL_EVENT& aEvent );
 

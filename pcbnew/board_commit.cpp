@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_change_scope.h>
 #include <macros.h>
 #include <pgm_base.h>
 #include <settings/settings_manager.h>
@@ -47,6 +48,7 @@
 
 #include <functional>
 #include <unordered_set>
+#include <google/protobuf/any.pb.h>
 #include <project/project_file.h>
 using namespace std::placeholders;
 
@@ -74,6 +76,107 @@ static void syncLibPolys( BOARD_ITEM* aItem )
         {
             if( drawing->Type() == PCB_SHAPE_T )
                 static_cast<PCB_SHAPE*>( drawing )->SyncLibPolyFromBoard();
+        }
+    }
+}
+
+
+using SELECTED_ITEMS = std::map<KIID, const EDA_ITEM*>;
+
+
+static SELECTED_ITEMS selectedItems( TOOL_MANAGER* aToolMgr )
+{
+    SELECTED_ITEMS items;
+
+    if( PCB_SELECTION_TOOL* selTool = aToolMgr->GetTool<PCB_SELECTION_TOOL>() )
+    {
+        for( const EDA_ITEM* item : selTool->GetSelection() )
+            items.emplace( item->m_Uuid, item );
+    }
+
+    return items;
+}
+
+
+// After a client's change: the person's tools may still hold what was selected before, as the point editor does.
+// aBefore is only compared, its items may be gone.
+static void renewSelection( TOOL_MANAGER* aToolMgr, const SELECTED_ITEMS& aBefore )
+{
+    PCB_SELECTION_TOOL* selTool = aToolMgr->GetTool<PCB_SELECTION_TOOL>();
+
+    if( !selTool )
+        return;
+
+    selTool->RebuildSelection();
+
+    if( selectedItems( aToolMgr ) != aBefore )
+        aToolMgr->ProcessEvent( selTool->GetSelection().Empty() ? EVENTS::ClearedEvent : EVENTS::SelectedEvent );
+}
+
+
+// An item swapped with its image has the flags and the children of that, which knew nothing of the selection
+static void restoreSelected( BOARD_ITEM* aItem, const SELECTED_ITEMS& aSelected )
+{
+    auto restore =
+            [&]( BOARD_ITEM* aRestored )
+            {
+                if( aSelected.contains( aRestored->m_Uuid ) )
+                    aRestored->SetSelected();
+                else
+                    aRestored->ClearSelected();
+            };
+
+    restore( aItem );
+
+    if( !dynamic_cast<PCB_GROUP*>( aItem ) )
+        aItem->RunOnChildren( restore, RECURSE_MODE::RECURSE );
+}
+
+
+/**
+ * Ask \a aEnd to end the other commits with these items, given with their images if they have any.  An image was made
+ * with the groups as an open commit had them; what that had only staged is taken back, so the image has to follow.
+ */
+static void endOthersWith( const BOARD_COMMIT::ENTRY_LISTENER&                 aEnd,
+                           const std::vector<std::pair<EDA_ITEM*, EDA_ITEM*>>& aItems )
+{
+    std::vector<const EDA_ITEM*>               items;
+    std::vector<EDA_GROUP*>                    parents;
+    std::vector<std::unordered_set<EDA_ITEM*>> members;
+
+    for( const auto& [item, image] : aItems )
+    {
+        PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( item );
+
+        items.push_back( item );
+        parents.push_back( item->GetParentGroup() );
+        members.push_back( group ? group->GetItems() : std::unordered_set<EDA_ITEM*>() );
+    }
+
+    aEnd( items );
+
+    for( size_t ii = 0; ii < aItems.size(); ++ii )
+    {
+        const auto& [item, image] = aItems[ii];
+        PCB_GROUP*  group = dynamic_cast<PCB_GROUP*>( item );
+        PCB_GROUP*  groupImage = dynamic_cast<PCB_GROUP*>( image );
+
+        if( image && image->GetParentGroup() == parents[ii] )
+            image->SetParentGroup( item->GetParentGroup() );
+
+        if( !group || !groupImage )
+            continue;
+
+        for( EDA_ITEM* member : group->GetItems() )
+        {
+            if( !members[ii].contains( member ) )
+                groupImage->GetItems().insert( member );
+        }
+
+        for( EDA_ITEM* member : members[ii] )
+        {
+            if( !group->GetItems().contains( member ) )
+                groupImage->GetItems().erase( member );
         }
     }
 }
@@ -286,8 +389,10 @@ void BOARD_COMMIT::RestoreItem( BOARD_ITEM* aItem )
     }
 
     std::unordered_map<const EDA_ITEM*, EDA_ITEM*> replaced;
+    const SELECTED_ITEMS                           selected = selectedItems( m_toolMgr );
 
     swapWithImage( aItem, image, replaced );
+    restoreSelected( aItem, selected );
 
     if( PCB_BASE_EDIT_FRAME* frame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_toolMgr->GetToolHolder() ) )
         frame->ReplaceInUndoRedoLists( replaced );
@@ -299,9 +404,7 @@ void BOARD_COMMIT::RestoreItem( BOARD_ITEM* aItem )
         member->SetParentGroup( group );
 
     Unmodify( aItem, nullptr );
-
-    if( PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
-        selTool->RebuildSelection();
+    renewSelection( m_toolMgr, selected );
 }
 
 
@@ -437,6 +540,46 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     }
 
     const size_t callerEntryCount = m_entries.size();
+
+    const bool           clients = m_onNewEntry != nullptr;
+    const SELECTED_ITEMS selected = clients ? selectedItems( m_toolMgr ) : SELECTED_ITEMS();
+
+    // Not for each entry now: some are made while the connectivity is being gone through
+    ENTRY_LISTENER endOthers = std::exchange( m_onNewEntry, nullptr );
+
+    // This one isn't a client's, unless it fills zones for one.  Open commits of clients must not end up above it.
+    if( PCB_BASE_EDIT_FRAME* editFrame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( frame );
+        editFrame && !endOthers && !( aCommitFlags & ( SKIP_UNDO | HANDED_OVER ) )
+        && !( ( aCommitFlags & ZONE_FILL_OP ) && API_CHANGE_SCOPE::IsActive() ) )
+    {
+        endOthers = [editFrame, aCommitFlags]( const std::vector<const EDA_ITEM*>& aItems )
+                    {
+                        editFrame->EndApiCommitsWith( aItems, aCommitFlags );
+                    };
+    }
+
+    auto endOthersWithEntriesFrom =
+            [&]( size_t aFirst )
+            {
+                std::vector<std::pair<EDA_ITEM*, EDA_ITEM*>> items;
+
+                for( size_t ii = aFirst; ii < m_entries.size(); ++ii )
+                {
+                    const COMMIT_LINE& entry = m_entries[ii];
+
+                    items.emplace_back( entry.m_item, entry.m_copy );
+
+                    // Its group changes, too, and has no entry
+                    if( ( entry.m_type & CHT_TYPE ) == CHT_REMOVE && entry.m_item->GetParentGroup() )
+                        items.emplace_back( entry.m_item->GetParentGroup()->AsEdaItem(), nullptr );
+                }
+
+                if( endOthers && !items.empty() )
+                    endOthersWith( endOthers, items );
+            };
+
+    endOthersWithEntriesFrom( 0 );
+
     bool         containsDrillMap = false;
     bool         containsGeneratedTable = false;
 
@@ -627,6 +770,8 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     if( enteredGroup && GetStatus( enteredGroup ) == 0 )
         Modify( enteredGroup );
 
+    endOthersWithEntriesFrom( callerEntryCount );
+
     // Before the loop, which gives the copies away
     updateBoardEmbeddedFiles( undoList, aCommitFlags );
 
@@ -647,6 +792,10 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
 
             if( !( aCommitFlags & SKIP_UNDO ) )
                 undoList.PushItem( ITEM_PICKER( nullptr, boardItem, UNDO_REDO::NEWITEM ) );
+
+            // It may replace a selected item or the parent of one
+            if( clients )
+                restoreSelected( boardItem, selected );
 
             if( !( changeFlags & CHT_DONE ) )
             {
@@ -925,7 +1074,7 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
             connectivity->ClearRatsnest();
             connectivity->ClearLocalRatsnest();
         }
-        else
+        else if( !( aCommitFlags & HANDED_OVER ) )
         {
             connectivity->RecalculateRatsnest( this );
             board->UpdateRatsnestExclusions();
@@ -981,6 +1130,9 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
             if( m_entries.size() != entriesBeforeTeardrops )
                 connectivity->RecalculateRatsnest( this );
         }
+
+        // While the items and images are all there
+        endOthersWithEntriesFrom( originalCount );
 
         // Log undo items for any connectivity or teardrop changes
         for( size_t i = originalCount; i < m_entries.size(); ++i )
@@ -1076,7 +1228,9 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     if( view )
         m_toolMgr->PostAction( PCB_ACTIONS::rehatchShapes );
 
-    if( selectedModified )
+    if( selectedModified && ( aCommitFlags & HANDED_OVER ) )
+        m_toolMgr->PostEvent( EVENTS::SelectedItemsModified );
+    else if( selectedModified )
         m_toolMgr->ProcessEvent( EVENTS::SelectedItemsModified );
 
     if( frame )
@@ -1101,6 +1255,156 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
 
     m_pushStagedSideEffects = m_entries.size() != callerEntryCount;
     clear();
+
+    if( clients )
+        renewSelection( m_toolMgr, selected );
+}
+
+
+bool BOARD_COMMIT::HandOver( const wxString& aDescription, const std::vector<const EDA_ITEM*>& aEdited )
+{
+    m_onNewEntry = nullptr;
+
+    // The settings of a tuning pattern go with its tracks, and those were only staged
+    std::vector<BOARD_ITEM*> generators;
+
+    for( const COMMIT_LINE& entry : m_entries )
+    {
+        if( entry.m_type == CHT_MODIFY && entry.m_item->Type() == PCB_GENERATOR_T
+            && !alg::contains( aEdited, entry.m_item ) )
+        {
+            generators.push_back( static_cast<BOARD_ITEM*>( entry.m_item ) );
+        }
+    }
+
+    for( BOARD_ITEM* generator : generators )
+        RestoreItem( generator );
+
+    auto onlyStaged =
+            []( const COMMIT_LINE& aEntry )
+            {
+                return ( aEntry.m_type & CHT_TYPE ) != CHT_MODIFY && !( aEntry.m_type & CHT_DONE );
+            };
+
+    // What a staged group has taken from another, or what was taken out of one to be deleted
+    std::set<EDA_ITEM*> taken;
+
+    for( const COMMIT_LINE& entry : m_entries )
+    {
+        if( !onlyStaged( entry ) )
+            continue;
+
+        PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( entry.m_item );
+
+        if( ( entry.m_type & CHT_TYPE ) == CHT_REMOVE )
+        {
+            taken.insert( entry.m_item );
+        }
+        else if( group )
+        {
+            taken.insert( group->GetItems().begin(), group->GetItems().end() );
+
+            for( COMMIT_LINE& other : m_entries )
+            {
+                if( other.m_copy && other.m_copy->GetParentGroup() == group )
+                    other.m_copy->SetParentGroup( nullptr );
+            }
+
+            group->RemoveAll();
+        }
+    }
+
+    std::erase_if( m_entries,
+                   [&]( const COMMIT_LINE& aEntry )
+                   {
+                       if( !onlyStaged( aEntry ) )
+                           return false;
+
+                       if( ( aEntry.m_type & CHT_TYPE ) == CHT_ADD )
+                       {
+                           if( EDA_GROUP* group = aEntry.m_item->GetParentGroup() )
+                               group->RemoveItem( aEntry.m_item );
+
+                           if( m_isBoardEditor )
+                               GetBoard()->GetConnectivity()->Remove( static_cast<BOARD_ITEM*>( aEntry.m_item ) );
+
+                           taken.erase( aEntry.m_item );
+                           delete aEntry.m_item;
+                       }
+
+                       delete aEntry.m_copy;
+                       return true;
+                   } );
+
+    // It goes back, and a group that is as before then was not changed
+    std::erase_if( m_entries,
+                   [&]( const COMMIT_LINE& aEntry )
+                   {
+                       PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( aEntry.m_item );
+                       PCB_GROUP* image = dynamic_cast<PCB_GROUP*>( aEntry.m_copy );
+                       bool       given = false;
+
+                       if( !group || !image || ( aEntry.m_type & CHT_TYPE ) != CHT_MODIFY )
+                           return false;
+
+                       for( EDA_ITEM* member : image->GetItems() )
+                       {
+                           if( taken.contains( member ) && !member->GetParentGroup() )
+                           {
+                               group->AddItem( member );
+                               given = true;
+                           }
+                       }
+
+                       if( !given || group->GetItems() != image->GetItems() || group->GetName() != image->GetName()
+                           || group->IsLocked() != image->IsLocked()
+                           || group->GetCustomProperties() != image->GetCustomProperties() )
+                       {
+                           return false;
+                       }
+
+                       delete image;
+                       return true;
+                   } );
+
+    // An item that only came into a staged group has its entry for that, and is as before
+    std::erase_if( m_entries,
+                   [&]( const COMMIT_LINE& aEntry )
+                   {
+                       if( !aEntry.m_copy || !taken.contains( aEntry.m_item ) )
+                           return false;
+
+                       google::protobuf::Any now;
+                       google::protobuf::Any before;
+
+                       aEntry.m_item->Serialize( now );
+                       aEntry.m_copy->Serialize( before );
+
+                       if( now.value() != before.value() )
+                           return false;
+
+                       delete aEntry.m_copy;
+                       return true;
+                   } );
+
+    // Brings the sets up to date
+    dropEntriesAfter( m_entries.size() );
+
+    if( Empty() )
+        return false;
+
+    // Teardrops may be among the items of the one that waits
+    Push( aDescription, SKIP_TEARDROPS | SKIP_ENTERED_GROUP | HANDED_OVER );
+    return true;
+}
+
+
+void BOARD_COMMIT::makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy, BASE_SCREEN* aScreen )
+{
+    if( m_onNewEntry )
+        endOthersWith( m_onNewEntry, { { aItem, aCopy } } );
+
+    COMMIT::makeEntry( aItem, aType, aCopy, aScreen );
 }
 
 
@@ -1177,6 +1481,7 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
     std::vector<std::unique_ptr<EDA_ITEM>> images;
 
     std::unordered_map<const EDA_ITEM*, EDA_ITEM*> replaced;
+    const SELECTED_ITEMS                           selected = selectedItems( m_toolMgr );
 
     // Restored one at a time, two groups could contain each other for a moment
     for( int ii = aCheckpoint; ii < (int) m_entries.size(); ++ii )
@@ -1283,6 +1588,7 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
         {
             wxASSERT( entry.m_copy && entry.m_copy->IsBOARD_ITEM() );
             swapWithImage( boardItem, static_cast<BOARD_ITEM*>( entry.m_copy ), replaced );
+            restoreSelected( boardItem, selected );
 
             // Members the commit had added
             if( PCB_GROUP* image = dynamic_cast<PCB_GROUP*>( entry.m_copy ) )
@@ -1359,6 +1665,10 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
     }
 
     dropEntriesAfter( aCheckpoint );
+
+    // A tool that reverts its own commit sees to what it holds
+    if( m_onNewEntry )
+        renewSelection( m_toolMgr, selected );
 }
 
 

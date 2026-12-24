@@ -67,7 +67,7 @@ int GLOBAL_EDIT_TOOL::ExchangeFootprints( const TOOL_EVENT& aEvent )
     bool            currentMode = false;
 
     if( aEvent.HasPosition() )
-        selection = m_selectionTool->RequestSelection( EDIT_TOOL::FootprintFilter );
+        selection = m_selectionTool->RequestSelectionToEdit( EDIT_TOOL::FootprintFilter );
 
     if( !selection.Empty() )
         footprint = selection.FirstOfKind<FOOTPRINT>();
@@ -223,7 +223,7 @@ int GLOBAL_EDIT_TOOL::CleanupGraphics( const TOOL_EVENT& aEvent )
 int GLOBAL_EDIT_TOOL::RemoveUnusedPads( const TOOL_EVENT& aEvent )
 {
     PCB_EDIT_FRAME* editFrame = getEditFrame<PCB_EDIT_FRAME>();
-    PCB_SELECTION&  selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION&  selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForHierarchy( aCollector, true );

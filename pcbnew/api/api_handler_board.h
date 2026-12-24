@@ -56,8 +56,38 @@ class API_HANDLER_BOARD : public API_HANDLER_EDITOR
 public:
     API_HANDLER_BOARD( std::shared_ptr<BOARD_CONTEXT> aContext, EDA_BASE_FRAME* aFrame = nullptr );
 
+    /**
+     * End the open commits that touch one of these items, before the items get an undo step above them: undoing that and
+     * then the step of such a commit would bring back what was undone.  What a commit has changed on the board becomes an
+     * undo step, what it has only staged is dropped.  The client is told at its next edit which of the two happened.
+     *
+     * A person's tools ask ReadyToEdit() first where they can; this is for the others, and for clients among themselves.
+     *
+     * @param aExcept is the commit that edits the items, if it is one of the open ones.
+     * @param aCommitFlags are those of the push that is under way.  With APPEND_UNDO the steps go below the last one.  A
+     *                     zone filled with ZONE_FILL_OP only matters to a commit that has changed it on the board.
+     */
+    void EndCommitsWith( const std::vector<const EDA_ITEM*>& aItems, const COMMIT* aExcept, int aCommitFlags = 0 );
+
+    /// Drop all open commits, for a document that stays but is no longer the one being edited.
+    void DropCommits();
+
+    /// @return true if an open commit has changed the item on the board.
+    bool HasChanged( EDA_ITEM* aItem ) const;
+
 protected:
+    /// Zones were filled around edits of a commit that is still open: its revert leaves them stale
+    bool m_filledInCommit = false;
+
+    /// @return true if an open commit has edits on the board, not only staged ones that a fill cannot see.
+    bool isBoardInCommit() const;
+
     std::unique_ptr<COMMIT> createCommit() override;
+
+    COMMIT* getCurrentCommit( const std::string& aClientName ) override;
+
+    /// A footprint and its children are one here, in either direction, and a table and its cells.
+    bool commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const override;
 
     void deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& aItemsToDelete,
                               const std::string& aClientName ) override;
@@ -185,6 +215,8 @@ private:
             const HANDLER_CONTEXT<SetActiveLayer>& aCtx );
 
     std::shared_ptr<BOARD_CONTEXT> m_context;
+
+    bool m_endingCommits = false;       ///< In EndCommitsWith()
 };
 
 #endif //KICAD_API_HANDLER_BOARD_H

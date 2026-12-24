@@ -3122,6 +3122,8 @@ void ROUTER_TOOL::restoreSelection( const PCB_SELECTION& aOriginalSelection )
 
 int ROUTER_TOOL::InlineDrag( const TOOL_EVENT& aEvent )
 {
+    m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->ReadyToEdit( true );
+
     const PCB_SELECTION selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
 
     if( selection.Empty() )

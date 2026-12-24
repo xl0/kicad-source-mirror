@@ -23,6 +23,7 @@
 
 #include <functional>
 using namespace std::placeholders;
+#include <api/api_handler_board.h>
 #include <component_classes/component_class_manager.h>
 #include <macros.h>
 #include <pcb_edit_frame.h>
@@ -238,12 +239,41 @@ static bool undoListContainsDrillMap( const PICKED_ITEMS_LIST* aList )
 }
 
 
+bool PCB_BASE_EDIT_FRAME::ReadyForUndo()
+{
+    if( !apiHandler() || apiHandler()->ReadyForUndo() )
+        return true;
+
+    ShowInfoBarMsg( _( "Another program is changing the board.  Undo and redo work again when it is done." ), true );
+    return false;
+}
+
+
+bool PCB_BASE_EDIT_FRAME::ReadyToEdit( const std::vector<EDA_ITEM*>& aItems )
+{
+    return !apiHandler() || apiHandler()->ReadyToEdit( aItems );
+}
+
+
+void PCB_BASE_EDIT_FRAME::EndApiCommitsWith( const std::vector<const EDA_ITEM*>& aItems, int aCommitFlags )
+{
+    if( apiHandler() )
+        apiHandler()->EndCommitsWith( aItems, nullptr, aCommitFlags );
+}
+
+
+bool PCB_BASE_EDIT_FRAME::IsChangedByOpenApiCommit( EDA_ITEM* aItem ) const
+{
+    return apiHandler() && apiHandler()->HasChanged( aItem );
+}
+
+
 void PCB_BASE_EDIT_FRAME::RestoreCopyFromUndoList( wxCommandEvent& aEvent )
 {
     if( UndoRedoBlocked() )
         return;
 
-    if( GetUndoCommandCount() <= 0 )
+    if( GetUndoCommandCount() <= 0 || !ReadyForUndo() )
         return;
 
     // Inform tools that undo command was issued
@@ -289,7 +319,7 @@ void PCB_BASE_EDIT_FRAME::RestoreCopyFromRedoList( wxCommandEvent& aEvent )
     if( UndoRedoBlocked() )
         return;
 
-    if( GetRedoCommandCount() == 0 )
+    if( GetRedoCommandCount() == 0 || !ReadyForUndo() )
         return;
 
     // Inform tools that redo command was issued

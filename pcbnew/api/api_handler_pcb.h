@@ -290,9 +290,6 @@ private:
     /// @return an error if they could not be, and the board must not be written
     std::optional<ApiResponseStatus> refillStaleZones();
 
-    /// Zones were filled around edits of a commit that is still open: its revert leaves them stale
-    bool m_filledInCommit = false;
-
     /// @return an error if the board cannot lose a layer now: that frees items, which a dialog or an open
     ///         commit may point to
     std::optional<ApiResponseStatus> checkForLayerChange();

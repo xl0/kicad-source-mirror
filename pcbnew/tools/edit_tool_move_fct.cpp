@@ -160,7 +160,7 @@ int EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
         return 0;
     }
 
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForMarkers( aCollector );
@@ -280,7 +280,7 @@ int EDIT_TOOL::SwapPadNets( const TOOL_EVENT& aEvent )
         return 0;
     }
 
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection( &EDIT_TOOL::PadFilter );
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( &EDIT_TOOL::PadFilter );
 
     if( selection.Size() < 2 || !selection.OnlyContains( { PCB_PAD_T } ) )
         return 0;
@@ -453,7 +453,7 @@ int EDIT_TOOL::SwapGateNets( const TOOL_EVENT& aEvent )
                                               "footprint." ) );
             };
 
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection( &EDIT_TOOL::PadFilter );
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( &EDIT_TOOL::PadFilter );
 
     // Get our sanity checks out of the way to clean up later loops
     FOOTPRINT* targetFp = nullptr;
@@ -773,7 +773,7 @@ int EDIT_TOOL::PackAndMoveFootprints( const TOOL_EVENT& aEvent )
     }
 
     BOARD_COMMIT   commit( this );
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForMarkers( aCollector );
@@ -936,7 +936,7 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
 
     // Be sure that there is at least one item that we can modify. If nothing was selected before,
     // try looking for the stuff under mouse cursor (i.e. KiCad old-style hover selection)
-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+    PCB_SELECTION& selection = m_selectionTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 sTool->FilterCollectorForMarkers( aCollector );

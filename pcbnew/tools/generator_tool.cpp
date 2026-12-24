@@ -207,7 +207,7 @@ int GENERATOR_TOOL::MakeViaStackFromSelection( const TOOL_EVENT& aEvent )
 {
     PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
 
-    PCB_SELECTION sel = selTool->RequestSelection(
+    PCB_SELECTION sel = selTool->RequestSelectionToEdit(
             []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* )
             {
                 // Iterate from the back so we don't have to worry about removals.
@@ -276,7 +276,7 @@ int GENERATOR_TOOL::RegenerateSelected( const TOOL_EVENT& aEvent )
 
     PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
 
-    PCB_SELECTION sel = selTool->RequestSelection(
+    PCB_SELECTION sel = selTool->RequestSelectionToEdit(
             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
             {
                 // Iterate from the back so we don't have to worry about removals.

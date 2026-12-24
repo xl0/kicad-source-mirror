@@ -281,10 +281,18 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
 {
     PCB_EDIT_FRAME*    frame = getEditFrame<PCB_EDIT_FRAME>();
     std::vector<ZONE*> toFill;
+    std::set<KIID>     waiting;
 
     for( ZONE* zone : board()->Zones() )
     {
-        if( !zone->IsFilled() || m_dirtyZoneIDs.count( zone->m_Uuid ) )
+        if( zone->IsFilled() && !m_dirtyZoneIDs.count( zone->m_Uuid ) )
+            continue;
+
+        // An undo step with the fill would hold the unfinished change of the zone, too.  And the person may not even know
+        // of this fill, which must not end the commit.
+        if( frame->IsChangedByOpenApiCommit( zone ) )
+            waiting.insert( zone->m_Uuid );
+        else
             toFill.push_back( zone );
     }
 
@@ -297,7 +305,7 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     int64_t startTime = GetRunningMicroSecs();
     m_fillInProgress = true;
 
-    m_dirtyZoneIDs.clear();
+    m_dirtyZoneIDs = std::move( waiting );
 
     board()->IncrementTimeStamp();    // Clear caches
 

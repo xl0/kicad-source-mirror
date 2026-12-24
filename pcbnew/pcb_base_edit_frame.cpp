@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_handler_board.h>
 #include <kiface_base.h>
 #include <kiplatform/ui.h>
 #include <background_jobs_monitor.h>
@@ -206,6 +207,9 @@ void PCB_BASE_EDIT_FRAME::SetBoard( BOARD* aBoard, PROGRESS_REPORTER* aReporter 
     {
         if( m_toolManager )
             m_toolManager->ResetTools( TOOL_BASE::MODEL_RELOAD );
+
+        if( apiHandler() )
+            apiHandler()->ForgetCommits();
 
         wxCommandEvent e( EDA_EVT_BOARD_CHANGING );
         ProcessEventLocally( e );

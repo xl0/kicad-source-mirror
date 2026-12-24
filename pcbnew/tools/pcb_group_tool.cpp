@@ -90,7 +90,7 @@ int PCB_GROUP_TOOL::PickNewMember( const TOOL_EVENT& aEvent )
             {
                 m_toolMgr->RunAction( ACTIONS::selectionClear );
 
-                const PCB_SELECTION& sel = selTool->RequestSelection(
+                const PCB_SELECTION& sel = selTool->RequestSelectionToEdit(
                         []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
                         {
                         } );
@@ -166,13 +166,55 @@ int PCB_GROUP_TOOL::PickNewMember( const TOOL_EVENT& aEvent )
 }
 
 
+void PCB_GROUP_TOOL::readyToRegroup()
+{
+    PCB_SELECTION_TOOL*    selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+    std::vector<EDA_ITEM*> groups;
+
+    if( selTool->GetSelection().Empty() )
+        m_toolMgr->RunAction( ACTIONS::selectionCursor );
+
+    selTool->ReadyToEdit();
+
+    for( EDA_ITEM* item : selTool->GetSelection() )
+    {
+        if( EDA_GROUP* group = item->GetParentGroup() )
+            groups.push_back( group->AsEdaItem() );
+    }
+
+    if( !static_cast<PCB_BASE_EDIT_FRAME*>( m_frame )->ReadyToEdit( groups ) )
+        m_toolMgr->RunAction( ACTIONS::selectionClear );
+}
+
+
+int PCB_GROUP_TOOL::Ungroup( const TOOL_EVENT& aEvent )
+{
+    readyToRegroup();
+    return GROUP_TOOL::Ungroup( aEvent );
+}
+
+
+int PCB_GROUP_TOOL::AddToGroup( const TOOL_EVENT& aEvent )
+{
+    readyToRegroup();
+    return GROUP_TOOL::AddToGroup( aEvent );
+}
+
+
+int PCB_GROUP_TOOL::RemoveFromGroup( const TOOL_EVENT& aEvent )
+{
+    readyToRegroup();
+    return GROUP_TOOL::RemoveFromGroup( aEvent );
+}
+
+
 int PCB_GROUP_TOOL::Group( const TOOL_EVENT& aEvent )
 {
     bool                isFootprintEditor = m_frame->GetFrameType() == FRAME_FOOTPRINT_EDITOR;
     PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
     wxString            errorMsg;
 
-    PCB_SELECTION selection = selTool->RequestSelection(
+    PCB_SELECTION selection = selTool->RequestSelectionToEdit(
             [&]( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* )
             {
                 // Iterate from the back so we don't have to worry about removals.

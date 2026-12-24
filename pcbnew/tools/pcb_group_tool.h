@@ -32,10 +32,19 @@ public:
     /// Group selected items.
     int Group( const TOOL_EVENT& aEvent ) override;
 
+    int Ungroup( const TOOL_EVENT& aEvent ) override;
+
+    int AddToGroup( const TOOL_EVENT& aEvent ) override;
+
+    int RemoveFromGroup( const TOOL_EVENT& aEvent ) override;
+
 protected:
     bool canGroupItem( EDA_ITEM* aItem, wxString& aErrorMsg ) const override;
 
     std::shared_ptr<COMMIT> createCommit() override;
+
+    /// PCB_SELECTION_TOOL::ReadyToEdit() for the selected items and the groups they are in.
+    void readyToRegroup();
 
     EDA_GROUP* getGroupFromItem( EDA_ITEM* aItem ) override
     {

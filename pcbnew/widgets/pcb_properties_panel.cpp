@@ -1081,6 +1081,8 @@ void PCB_PROPERTIES_PANEL::valueChanged( wxPropertyGridEvent& aEvent )
     if( m_SuppressGridChangeEvents > 0 )
         return;
 
+    m_frame->GetToolManager()->GetTool<PCB_SELECTION_TOOL>()->ReadyToEdit();
+
     SELECTION fallbackSelection;
     SELECTION rawSelection = getSelection( fallbackSelection );
 

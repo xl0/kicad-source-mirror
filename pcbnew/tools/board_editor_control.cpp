@@ -1645,7 +1645,7 @@ int BOARD_EDITOR_CONTROL::modifyLockSelected( MODIFY_MODE aMode )
 
     // RequestSelection populates from the cursor when empty and marks it IsHover(), letting us
     // clear it afterwards without disturbing a pre-existing selection.
-    const PCB_SELECTION& selection = selTool->RequestSelection( nullptr );
+    const PCB_SELECTION& selection = selTool->RequestSelectionToEdit( nullptr );
 
     BOARD_COMMIT commit( m_frame );
 
