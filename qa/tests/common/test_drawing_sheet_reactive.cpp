@@ -27,6 +27,8 @@
 #include <drawing_sheet/ds_draw_item.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
 #include <page_info.h>
+#include <project.h>
+#include <settings/settings_manager.h>
 #include <text_var_dependency.h>
 #include <title_block.h>
 
@@ -334,6 +336,42 @@ BOOST_AUTO_TEST_CASE( EscapedTextVariableReachesTheSheetAsALiteral )
 
     // ERC keeps the escape so a later pass does not read it as a live reference.
     BOOST_CHECK_EQUAL( shownText( FOR_ERC_DRC ), std::string( "\\${SOMEVAR}" ) );
+}
+
+
+/**
+ * A project text variable can refer to other text variables, also when it is used directly in a text of
+ * the drawing sheet.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25426
+ */
+BOOST_AUTO_TEST_CASE( NestedProjectVariablesAreExpanded )
+{
+    SETTINGS_MANAGER mgr;
+    mgr.LoadProject( wxEmptyString );
+
+    std::map<wxString, wxString>& vars = mgr.Prj().GetTextVars();
+
+    vars[wxT( "PART" )] = wxT( "4" );
+    vars[wxT( "COMPOUND" )] = wxT( "${PART}-beta" );
+    vars[wxT( "SHEET_INFO" )] = wxT( "${TITLE} ${#}/${##}" );
+    vars[wxT( "LOOP" )] = wxT( "${LOOP}" );
+
+    PAGE_INFO   page;
+    TITLE_BLOCK tb;
+    tb.SetTitle( wxT( "Title ${COMPOUND}" ) );
+
+    DS_DRAW_ITEM_LIST list( unityScale, FOR_CANVAS );
+    list.SetProject( &mgr.Prj() );
+    list.SetPageNumber( wxT( "2" ) );
+    list.SetSheetCount( 3 );
+    list.BuildDrawItemsList( page, tb );
+
+    BOOST_CHECK_EQUAL( list.BuildFullText( wxT( "Rev ${COMPOUND}" ) ), wxString( wxT( "Rev 4-beta" ) ) );
+    BOOST_CHECK_EQUAL( list.BuildFullText( wxT( "${SHEET_INFO}" ) ), wxString( wxT( "Title 4-beta 2/3" ) ) );
+    BOOST_CHECK_EQUAL( list.BuildFullText( wxT( "${LOOP}" ) ), wxString( wxT( "${LOOP}" ) ) );
+
+    mgr.UnloadProject( &mgr.Prj(), false );
 }
 
 

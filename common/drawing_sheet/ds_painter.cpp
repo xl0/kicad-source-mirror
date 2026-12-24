@@ -19,6 +19,7 @@
  */
 
 
+#include <advanced_config.h>
 #include <common.h>
 #include <pgm_base.h>
 #include <base_screen.h>
@@ -111,6 +112,9 @@ void DS_DRAW_ITEM_LIST::GetTextVars( wxArrayString* aVars )
 
 wxString DS_DRAW_ITEM_LIST::BuildFullText( const wxString& aTextbase )
 {
+    const int maxDepth = ADVANCED_CFG::GetCfg().m_ResolveTextRecursionDepth;
+    int       projectVarDepth = 0;
+
     std::function<bool( wxString* )> wsResolver =
             [&]( wxString* token ) -> bool
             {
@@ -214,7 +218,18 @@ wxString DS_DRAW_ITEM_LIST::BuildFullText( const wxString& aTextbase )
                 }
 
                 if( m_project && m_project->TextVarResolver( token ) )
+                {
+                    // The value may refer to other variables, including those of the drawing sheet
+                    // and the title block.  They may also refer back to this one.
+                    if( projectVarDepth < maxDepth )
+                    {
+                        projectVarDepth++;
+                        *token = ExpandTextVars( *token, &wsResolver, m_context );
+                        projectVarDepth--;
+                    }
+
                     return true;
+                }
 
                 return false;
             };
