@@ -33,6 +33,7 @@
 #include <wx/filename.h>
 #include <wx/log.h>
 #include <wx/stdpaths.h>
+#include <wx/stdstream.h>
 #include <wx/string.h>
 #include <wx/utils.h>
 #include <wx/wfstream.h>
@@ -319,14 +320,24 @@ FormatType fileType( const char* aFileName )
     char iline[82];
 
     // The expected header should be the first line.
-    // However some files can have a comment at the beginning of the file
-    // So read up to max_line_count lines to try to find the actual header
-    const int max_line_count = 3;
+    // However some files can have comments and blank lines at the beginning of the file
+    wxStdInputStream stream( ifile );
+    std::string      line;
+    bool             inComment = false;
 
-    for( int ii = 0; ii < max_line_count; ii++ )
+    while( std::getline( stream, line ) )
     {
+        if( inComment || line.starts_with( "/*" ) )
+        {
+            inComment = line.find( "*/" ) == std::string::npos;
+            continue;
+        }
+
+        if( line.find_first_not_of( " \t\r" ) == std::string::npos )
+            continue;
+
         memset( iline, 0, 82 );
-        ifile.Read( iline, 82 );
+        line.copy( iline, 82 );
         iline[81] = 0;  // ensure NULL termination when string is too long
 
         // check for STEP in Part 21 format
@@ -350,9 +361,7 @@ FormatType fileType( const char* aFileName )
         if( iline[72] == 'S' && ( iline[80] == 0 || iline[80] == 13 || iline[80] == 10 ) )
             return FMT_IGES;
 
-        // Only a comment (starting by "/*") is allowed as header
-        if( strncmp( iline, "/*", 2 ) != 0 )    // not a comment
-             break;
+        break;
     }
 
     return FMT_NONE;
