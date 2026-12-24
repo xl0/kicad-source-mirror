@@ -1562,7 +1562,20 @@ bool LINE_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinis
 
     const SHAPE_LINE_CHAIN& l = pl.CLine();
 
-    if( !l.SegmentCount() )
+    // A via placed right where the last click left the route.  An end item on the current layer is then
+    // what the route already stands on, not something it has reached.
+    const bool viaInPlace = pl.EndsWithVia() && l.Length() == 0 && m_fixedTail.StageCount() > 1;
+
+    if( aEndItem && m_currentNet && m_currentNet == aEndItem->Net()
+        && ( !viaInPlace || !aEndItem->Layers().Overlaps( m_currentLayer ) ) )
+    {
+        realEnd = true;
+    }
+
+    if( aForceFinish )
+        realEnd = true;
+
+    if( !l.SegmentCount() && ( realEnd || !viaInPlace ) )
     {
         if( m_lastNode )
         {
@@ -1595,17 +1608,11 @@ bool LINE_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinis
         return true;
     }
 
-    VECTOR2I p_pre_last = l.CLastPoint();
-    const VECTOR2I p_last = l.CLastPoint();
+    const VECTOR2I p_last = viaInPlace ? pl.Via().Pos() : l.CLastPoint();
+    VECTOR2I       p_pre_last = p_last;
 
     if( l.PointCount() > 2 )
         p_pre_last = l.CPoints()[ l.PointCount() - 2 ];
-
-    if( aEndItem && m_currentNet && m_currentNet == aEndItem->Net() )
-        realEnd = true;
-
-    if( aForceFinish )
-        realEnd = true;
 
     // TODO: Rollback doesn't work properly if fix-all isn't enabled and we are placing arcs,
     // so if we are, act as though we are in fix-all mode.
@@ -1613,8 +1620,10 @@ bool LINE_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinis
         fixAll = true;
 
     // TODO: lastDirSeg will be calculated incorrectly if we end on an arc
-    SEG lastDirSeg = ( !fixAll && l.SegmentCount() > 1 ) ? l.CSegment( -2 ) : l.CSegment( -1 );
-    DIRECTION_45 d_last( lastDirSeg );
+    DIRECTION_45 d_last = m_initial_direction;
+
+    if( !viaInPlace )
+        d_last = DIRECTION_45( ( !fixAll && l.SegmentCount() > 1 ) ? l.CSegment( -2 ) : l.CSegment( -1 ) );
 
     int lastV;
 
