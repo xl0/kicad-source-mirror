@@ -500,10 +500,22 @@ bool PCB_EDIT_FRAME::ReloadFromDisk( int aCtl )
 
     fileName = Prj().AbsolutePath( fileName );
 
+    // Closing it may store its layout in the project, which counts as an edit of the board
+    if( !CloseFootprintFieldsTableDialog() )
+        return false;
+
     // The caller already handled confirmation, so skip the save prompt.
     GetScreen()->SetContentModified( false );
     ReleaseFile();
-    return OpenProjectFiles( std::vector<wxString>( 1, fileName ), KICTL_REVERT | aCtl );
+
+    if( !OpenProjectFiles( std::vector<wxString>( 1, fileName ), KICTL_REVERT | aCtl ) )
+        return false;
+
+    // The user has given up the edits, but not what an earlier session left
+    if( !( aCtl & KICTL_UNATTENDED ) && KeepUndecidedAutosaves() )
+        Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), { fileName } );
+
+    return true;
 }
 
 
@@ -533,7 +545,8 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
 
     std::unique_ptr<LOCKFILE> lock = std::make_unique<LOCKFILE>( fullFileName );
 
-    if( !lock->Valid() )
+    // Somebody who took over the lock of an open document keeps it when that is loaded again
+    if( !lock->Valid() && !( ( aCtl & KICTL_UNATTENDED ) && ( aCtl & KICTL_REVERT ) ) )
     {
         // If project-level lock override was already granted, silently override this file's lock
         if( Prj().IsLockOverrideGranted() )

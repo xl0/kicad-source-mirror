@@ -44,6 +44,7 @@
 #include <tools/pcb_selection_tool.h>
 #include <trace_helpers.h>
 #include <view/view.h>
+#include <widgets/pcb_properties_panel.h>
 #include <wildcards_and_files_ext.h>
 
 
@@ -108,6 +109,11 @@ public:
     }
 
     bool Busy() const override { return m_frame.interactiveOperationInProgress(); }
+
+    wxString LoadBlocker() const override
+    {
+        return m_frame.m_propertiesPanel->IsTyping() ? _( "the text you are typing is entered" ) : wxString();
+    }
 
     bool CommitOpen() const override { return m_frame.m_apiHandler && m_frame.m_apiHandler->HasOpenCommit(); }
 

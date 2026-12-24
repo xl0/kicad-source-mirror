@@ -54,6 +54,8 @@
 #include <trace_helpers.h>
 #include <tracked_files.h>
 #include <view/view.h>
+#include <widgets/hierarchy_pane.h>
+#include <widgets/sch_properties_panel.h>
 #include <wildcards_and_files_ext.h>
 
 
@@ -223,6 +225,18 @@ public:
     }
 
     bool Busy() const override { return m_frame.interactiveOperationInProgress(); }
+
+    wxString LoadBlocker() const override
+    {
+        // It has to be closed before the schematic, and its results would be gone
+        if( m_frame.Kiway().Player( FRAME_SIMULATOR, false ) )
+            return _( "the simulator is closed" );
+
+        if( m_frame.m_propertiesPanel->IsTyping() || m_frame.m_hierarchy->IsTyping() )
+            return _( "the text you are typing is entered" );
+
+        return wxEmptyString;
+    }
 
     bool CommitOpen() const override { return m_frame.m_apiHandler && m_frame.m_apiHandler->HasOpenCommit(); }
 

@@ -918,16 +918,16 @@ bool PROJECT_FILE::LoadFromFile( const wxString& aDirectory )
     const wxString       path = m_project && !m_project->IsNullProject() ? m_project->GetProjectFullName()
                                                                          : wxString();
 
-    // Read first: a write during the load then shows as a change
+    // Not what may be left of an earlier load
     if( !path.IsEmpty() )
-        tracked.Track( path, TRACKED_FILES::ReadFile( path ) );
+        tracked.TakeRead( path );
 
-    const bool known = !path.IsEmpty() && wxFileName::FileExists( path );
-    bool       success = JSON_SETTINGS::LoadFromFile( aDirectory );
+    bool success = JSON_SETTINGS::LoadFromFile( aDirectory );
 
-    // If it could not be read a second time these are default settings, which must not get into the file
-    if( known && !tracked.TakeRead( path ) )
-        tracked.Track( path, std::nullopt );
+    // Just what the settings were made from.  Without it these are defaults, which must not get into
+    // a file that exists.
+    if( !path.IsEmpty() )
+        tracked.Track( path, tracked.TakeRead( path ) );
 
     m_topLevelSheetsChanged = false;
 

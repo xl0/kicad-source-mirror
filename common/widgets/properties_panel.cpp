@@ -221,6 +221,12 @@ PROPERTIES_PANEL::~PROPERTIES_PANEL()
 }
 
 
+bool PROPERTIES_PANEL::IsTyping() const
+{
+    return m_grid->IsShownOnScreen() && ( m_grid->IsEditorsValueModified() || m_grid->GetLabelEditor() );
+}
+
+
 void PROPERTIES_PANEL::OnLanguageChanged( wxCommandEvent& aEvent )
 {
     if( m_grid->IsEditorFocused() )

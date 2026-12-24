@@ -108,6 +108,12 @@ HIERARCHY_PANE::HIERARCHY_PANE( SCH_EDIT_FRAME* aParent ) :
 }
 
 
+bool HIERARCHY_PANE::IsTyping() const
+{
+    return m_tree->GetEditControl() != nullptr;
+}
+
+
 HIERARCHY_PANE::~HIERARCHY_PANE()
 {
     // Cancel any in-progress label edit before unbinding. Destroying the tree while
