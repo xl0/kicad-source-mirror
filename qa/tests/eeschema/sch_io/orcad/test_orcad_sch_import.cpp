@@ -24,6 +24,7 @@
 #include <font/font.h>
 #include <sch_io/orcad/sch_io_orcad.h>
 #include <sch_io/orcad/orcad_converter.h>
+#include <sch_io/orcad/orcad_page.h>
 #include <sch_io/orcad/orcad_structures.h>
 #include <sch_io/ole_image.h>
 
@@ -1667,6 +1668,32 @@ BOOST_AUTO_TEST_CASE( Issue25502InterfaceSignalPinsKeepOccurrenceTreeAligned )
     BOOST_REQUIRE_EQUAL( top.size(), 3 );
     BOOST_CHECK_EQUAL( top[0]->GetName(), wxString( "g_Block Diagram" ) );
     BOOST_CHECK( top[0]->GetScreen()->Items().size() > 100 );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26341
+BOOST_AUTO_TEST_CASE( Issue26341LegacyPinOccurrencesAreIndexed )
+{
+    const std::vector<char> data = {
+        1, 0, 'S', 0, 0, 0, 0, 0, 0, // view name, 5 zeros
+        0, 0, 0, 0, 0, 0, 1, 0,      // no power pins, nets or title blocks, 1 part
+
+        // Part: header, occurrence id, db id 101, no child, "U1", no unit, 2 pins
+        0x42, 0, 0, 1, 0, 0, 0, 101, 0, 0, 0, 0, 0, 0, 2, 0, 'U', '1', 0, '\xFF', '\xFF', 2, 0,
+
+        // Pins: header, occurrence id, index. Index 1 and the next header also read as the string "D"
+        0x44, 0, 0, 2, 0, 0, 0, 1, 0,
+        0x44, 0, 0, 3, 0, 0, 0, 2, 0,
+
+        0, 0, 0, 0, 0, 0             // no nets, title blocks or parts below
+    };
+
+    ORCAD_DIALECT dialect;
+    dialect.legacy = true;
+
+    ORCAD_OCC_SCOPE root;
+    BOOST_REQUIRE_NO_THROW( root = OrcadReadOccurrenceTree( data, {}, []( const wxString& ) {}, dialect ) );
+    BOOST_CHECK_EQUAL( root.partRefs[101], "U1" );
 }
 
 
