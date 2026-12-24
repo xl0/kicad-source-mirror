@@ -42,6 +42,7 @@
 #include <router/pns_routing_settings.h>
 #include <router/pns_arc.h>
 #include <router/pns_line.h>
+#include <router/pns_meander_placer.h>
 #include <router/pns_item.h>
 #include <router/pns_kicad_iface.h>
 #include <router/pns_node.h>
@@ -1660,6 +1661,41 @@ BOOST_FIXTURE_TEST_CASE( PNSComponentDraggerBasicDrag, PNS_TEST_FIXTURE )
 
     // Clean up branch nodes before the world is destroyed
     world->KillChildren();
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26212
+// The legs of a tuning pattern are on one net, so the clearance must not keep them apart.
+BOOST_FIXTURE_TEST_CASE( PNSMeanderSpacingIgnoresClearance, PNS_TEST_FIXTURE )
+{
+    BOARD board;
+
+    PCB_TRACK* track = new PCB_TRACK( &board );
+    track->SetEnd( VECTOR2I( 10000000, 0 ) );
+    track->SetWidth( 200000 );
+    track->SetLayer( F_Cu );
+    board.Add( track );
+
+    m_ruleResolver.m_defaultClearance = 500000;
+    m_iface->SetBoard( &board );
+    m_router->SyncWorld();
+
+    PNS::MEANDER_PLACER   placer( m_router );
+    PNS::MEANDER_SETTINGS settings;
+    settings.m_spacing = 500000;
+    settings.m_step = 50000;
+    placer.UpdateSettings( settings );
+
+    BOOST_REQUIRE( placer.Start( track->GetStart(), m_router->GetWorld()->FindItemByParent( track ) ) );
+
+    placer.SpacingStep( -1 );
+    BOOST_CHECK_EQUAL( placer.MeanderSettings().m_spacing, 450000 );
+
+    // The legs still may not merge
+    settings.m_spacing = 100000;
+    placer.UpdateSettings( settings );
+    placer.SpacingStep( -1 );
+    BOOST_CHECK_EQUAL( placer.MeanderSettings().m_spacing, 400000 );
 }
 
 

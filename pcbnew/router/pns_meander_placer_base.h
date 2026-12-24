@@ -95,7 +95,7 @@ public:
     virtual void SpacingStep( int aSign );
 
     /**
-     * Return the clearance of the track(s) being length tuned
+     * Return the minimum gap between adjacent legs of the meander, which are on the same net.
      *
      * @return clearance value in internal units
      */
