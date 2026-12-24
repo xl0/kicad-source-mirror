@@ -19,6 +19,7 @@
 
 #include "sch_item_alignment.h"
 
+#include <connectivity/conn_text.h>
 #include <sch_item.h>
 #include <sch_line.h>
 #include <sch_pin.h>
@@ -27,6 +28,7 @@
 #include <sch_screen.h>
 #include <tools/ee_grid_helper.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -461,5 +463,298 @@ void AlignSchematicItemsToGrid( SCH_SCREEN* aScreen,
                 }
             }
         }
+    }
+}
+
+
+void SCH_DRAG_CONNECTOR::SetRoute( const VECTOR2I& aFirstBend, const VECTOR2I& aSecondBend )
+{
+    m_wires[0]->SetEndPoint( aFirstBend );
+    m_wires[1]->SetStartPoint( aFirstBend );
+    m_wires[1]->SetEndPoint( aSecondBend );
+    m_wires[2]->SetStartPoint( aSecondBend );
+}
+
+
+void RouteDragConnectors( SCH_SCREEN* aScreen, const SCH_SHEET_PATH& aSheet,
+                          std::vector<SCH_DRAG_CONNECTOR>& aConnectors, const VECTOR2I& aGrid )
+{
+    // The nets as they were before the drag
+    SCH_CONNECTIVITY::RENDER_SCOPE renderScope;
+
+    // Wires with their nets, and connection points as segments of zero length
+    std::vector<std::pair<SEG, std::optional<wxString>>> obstacles;
+    std::vector<std::pair<SEG, std::optional<wxString>>> routes;
+    std::set<const SCH_ITEM*>                            connectorWires;
+    bool                                                 allStraight = false;
+
+    for( const SCH_DRAG_CONNECTOR& connector : aConnectors )
+    {
+        connectorWires.insert( std::begin( connector.m_wires ), std::end( connector.m_wires ) );
+        connectorWires.insert( connector.m_draggedLine );
+
+        // A dragged wire may be routed later, but most of it stays where it is
+        if( const SCH_LINE* line = connector.m_draggedLine )
+            obstacles.emplace_back( SEG( line->GetStartPoint(), line->GetEndPoint() ), connector.m_net );
+    }
+
+    auto addObstacle =
+            [&]( const SCH_ITEM* aItem, const VECTOR2I& aStart, const VECTOR2I& aEnd )
+            {
+                obstacles.emplace_back( SEG( aStart, aEnd ), aItem->GetConnectionName( &aSheet ) );
+            };
+
+    for( SCH_ITEM* item : aScreen->Items() )
+    {
+        if( !item->IsConnectable() || connectorWires.contains( item ) )
+            continue;
+
+        if( item->Type() == SCH_SYMBOL_T )
+        {
+            for( const SCH_PIN* pin : static_cast<SCH_SYMBOL*>( item )->GetPins( &aSheet ) )
+                addObstacle( pin, pin->GetPosition(), pin->GetPosition() );
+        }
+        else if( item->Type() == SCH_SHEET_T )
+        {
+            for( const SCH_SHEET_PIN* pin : static_cast<SCH_SHEET*>( item )->GetPins() )
+                addObstacle( pin, pin->GetPosition(), pin->GetPosition() );
+        }
+        else if( const std::vector<VECTOR2I> pts = item->GetConnectionPoints(); !pts.empty() )
+        {
+            addObstacle( item, pts.front(), pts.back() );
+        }
+    }
+
+    // Wires are connected where one of them ends on the other
+    auto touch =
+            []( const SEG& a, const SEG& b )
+            {
+                return a.Contains( b.A ) || a.Contains( b.B ) || b.Contains( a.A ) || b.Contains( a.B );
+            };
+
+    const VECTOR2I dragDelta = aConnectors.front().m_wires[0]->GetStartPoint()
+                               - aConnectors.front().m_wires[2]->GetEndPoint();
+
+    // Neighbours don't cross each other if the foremost one in the direction of the drag bends first
+    std::sort( aConnectors.begin(), aConnectors.end(),
+               [&]( const SCH_DRAG_CONNECTOR& a, const SCH_DRAG_CONNECTOR& b )
+               {
+                   return dragDelta.Dot( a.m_wires[2]->GetEndPoint() ) > dragDelta.Dot( b.m_wires[2]->GetEndPoint() );
+               } );
+
+    for( SCH_DRAG_CONNECTOR& connector : aConnectors )
+    {
+        const VECTOR2I     start = connector.m_wires[0]->GetStartPoint();
+        const VECTOR2I     anchor = connector.m_wires[2]->GetEndPoint();
+        const VECTOR2I     delta = start - anchor;
+        const SCH_LINE*    line = connector.m_draggedLine;
+        const VECTOR2I     lineEnd = line ? line->GetStartPoint() + line->GetEndPoint() - start : start;
+        std::vector<BOX2I> bodies;
+        std::vector<SEG>   otherNets;
+        VECTOR2I           pinInward;    // 0,0 if the anchor is not a pin
+
+        for( SCH_ITEM* item : aScreen->Items() )
+        {
+            if( ( item->Type() != SCH_SYMBOL_T && item->Type() != SCH_SHEET_T )
+                || ( !item->IsConnected( start ) && !item->IsConnected( anchor ) ) )
+            {
+                continue;
+            }
+
+            BOX2I body = item->Type() == SCH_SYMBOL_T ? static_cast<SCH_SYMBOL*>( item )->GetBodyBoundingBox()
+                                                      : static_cast<SCH_SHEET*>( item )->GetBodyBoundingBox();
+
+            // Wires along the outline are fine
+            body.Inflate( -aGrid.x / 4, -aGrid.y / 4 );
+
+            if( item->IsConnected( anchor ) )
+            {
+                pinInward = body.GetCenter() - anchor;
+                ( anchor.y > body.GetTop() && anchor.y < body.GetBottom() ? pinInward.y : pinInward.x ) = 0;
+            }
+
+            // A wire that ends inside can't avoid it
+            if( !body.Contains( start ) && !body.Contains( anchor ) )
+                bodies.push_back( body );
+        }
+
+        // All routes stay in here.  Those of a wire bend up to half its length from the anchor
+        BOX2I area = BOX2I::ByCorners( start, anchor );
+        area.Merge( anchor + lineEnd - start );
+
+        auto isInTheWay =
+                [&]( const SEG& aSeg, const std::optional<wxString>& aNet )
+                {
+                    return ( !aNet || aNet != connector.m_net )
+                           && area.Intersects( BOX2I::ByCorners( aSeg.A, aSeg.B ) );
+                };
+
+        // What the ends are dropped on can't be avoided
+        for( const auto& [seg, net] : obstacles )
+        {
+            if( isInTheWay( seg, net ) && !seg.Contains( start ) && !seg.Contains( anchor ) )
+                otherNets.push_back( seg );
+        }
+
+        for( const auto& [seg, net] : routes )
+        {
+            if( isInTheWay( seg, net ) )
+                otherNets.push_back( seg );
+        }
+
+        // Where the dragged wire will end, see JoinDragConnectors()
+        VECTOR2I joint = start;
+
+        // A route leaves the anchor along one axis and crosses over to the dragged item after aOffset
+        auto tryRoute =
+                [&]( bool aHorizontal, int aOffset )
+                {
+                    VECTOR2I bends[] = { start, anchor };
+
+                    for( VECTOR2I& bend : bends )
+                        ( aHorizontal ? bend.x : bend.y ) = ( aHorizontal ? anchor.x : anchor.y ) + aOffset;
+
+                    VECTOR2I from = start;
+
+                    if( line && SEG( line->GetStartPoint(), line->GetEndPoint() ).Contains( bends[0] ) )
+                        from = bends[0];
+
+                    for( const SEG& seg :
+                         { SEG( from, bends[0] ), SEG( bends[0], bends[1] ), SEG( bends[1], anchor ) } )
+                    {
+                        for( const BOX2I& body : bodies )
+                        {
+                            if( body.Intersects( seg.A, seg.B ) )
+                                return false;
+                        }
+
+                        for( const SEG& other : otherNets )
+                        {
+                            if( touch( seg, other ) )
+                                return false;
+                        }
+                    }
+
+                    connector.SetRoute( bends[0], bends[1] );
+                    joint = from;
+                    return true;
+                };
+
+        // Tries bends at each grid step from the anchor
+        auto tryBends =
+                [&]( bool aHorizontal, int aLength )
+                {
+                    const int grid = aHorizontal ? aGrid.x : aGrid.y;
+
+                    for( int offset = grid; offset <= std::abs( aLength ); offset += grid )
+                    {
+                        if( tryRoute( aHorizontal, aLength > 0 ? offset : -offset ) )
+                            return true;
+                    }
+
+                    return false;
+                };
+
+        bool routed = false;
+
+        if( line )
+        {
+            // Shift the wire sideways.  Half of it is left for the connector at its other end
+            const bool     horizontal = line->Angle().IsHorizontal();
+            const bool     fromPin = ( horizontal ? pinInward.x : pinInward.y ) != 0;
+            const VECTOR2I length = lineEnd - start;
+
+            routed = ( !fromPin && tryRoute( horizontal, 0 ) )
+                     || tryBends( horizontal, ( horizontal ? length.x : length.y ) / 2 ) || tryRoute( horizontal, 0 );
+        }
+        else
+        {
+            bool horizontal = connector.m_wires[0]->GetStoredAngle().IsHorizontal();
+
+            // Out of the pin if possible, else sideways
+            if( pinInward != VECTOR2I( 0, 0 ) )
+                horizontal = ( pinInward.x != 0 ) == ( pinInward.Dot( delta ) <= 0 );
+
+            routed = tryRoute( horizontal, horizontal ? delta.x : delta.y ) || tryRoute( horizontal, 0 )
+                     || tryBends( horizontal, horizontal ? delta.x : delta.y )
+                     || tryBends( !horizontal, horizontal ? delta.y : delta.x );
+        }
+
+        if( !routed )
+        {
+            connector.SetRoute( anchor, anchor );
+
+            // Straight lines never touch each other, but one may hit the bend of a neighbour
+            for( const auto& [seg, net] : routes )
+                allStraight |= isInTheWay( seg, net ) && touch( seg, SEG( start, anchor ) );
+        }
+
+        for( const SEG& seg : { SEG( lineEnd, joint ), SEG( joint, connector.m_wires[1]->GetStartPoint() ),
+                                SEG( connector.m_wires[1]->GetStartPoint(), connector.m_wires[1]->GetEndPoint() ),
+                                SEG( connector.m_wires[1]->GetEndPoint(), anchor ) } )
+        {
+            routes.emplace_back( seg, connector.m_net );
+        }
+    }
+
+    if( allStraight )
+    {
+        for( SCH_DRAG_CONNECTOR& connector : aConnectors )
+            connector.SetRoute( connector.m_wires[2]->GetEndPoint(), connector.m_wires[2]->GetEndPoint() );
+    }
+}
+
+
+void JoinDragConnectors( SCH_SCREEN* aScreen, const std::vector<SCH_DRAG_CONNECTOR>& aConnectors )
+{
+    // All are found before any wire is changed, as the new ends don't count
+    std::vector<std::pair<const SCH_DRAG_CONNECTOR*, VECTOR2I>> joints;
+
+    for( const SCH_DRAG_CONNECTOR& connector : aConnectors )
+    {
+        const SCH_LINE* line = connector.m_draggedLine;
+        const SCH_LINE* wire = connector.m_wires[0];
+
+        if( !line || !line->IsEndPoint( wire->GetStartPoint() ) || !line->IsParallel( wire ) )
+            continue;
+
+        const VECTOR2I start = wire->GetStartPoint();
+        const VECTOR2I otherEnd = line->GetStartPoint() + line->GetEndPoint() - start;
+        VECTOR2I       joint = wire->GetEndPoint();
+
+        // Not a search by position: during a drag the RTree still has the dragged items at their old places
+        for( const SCH_ITEM* item : aScreen->Items() )
+        {
+            if( item == line || item == wire || !( item->IsSelected() || item->HasSelectedAncestorGroup() ) )
+                continue;
+
+            std::vector<VECTOR2I> points;
+
+            if( item->Type() == SCH_LINE_T )
+                static_cast<const SCH_LINE*>( item )->GetSelectedPoints( points );
+            else
+                points = item->GetConnectionPoints();
+
+            for( const VECTOR2I& pt : points )
+            {
+                if( pt != otherEnd && SEG( start, otherEnd ).Contains( pt ) && SEG( start, joint ).Contains( pt ) )
+                    joint = pt;
+            }
+        }
+
+        joints.emplace_back( &connector, joint );
+    }
+
+    for( const auto& [connector, joint] : joints )
+    {
+        SCH_LINE* line = connector->m_draggedLine;
+        SCH_LINE* wire = connector->m_wires[0];
+
+        if( line->GetStartPoint() == wire->GetStartPoint() )
+            line->SetStartPoint( joint );
+        else
+            line->SetEndPoint( joint );
+
+        wire->SetStartPoint( joint );
     }
 }

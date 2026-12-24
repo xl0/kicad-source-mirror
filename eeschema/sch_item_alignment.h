@@ -21,14 +21,17 @@
 #define SCH_ITEM_ALIGNMENT_H
 
 #include <functional>
+#include <optional>
 #include <vector>
 #include <math/vector2d.h>
 #include <tool/grid_helper.h>
+#include <wx/string.h>
 
 class EDA_ITEM;
 class SCH_ITEM;
 class SCH_LINE;
 class SCH_SCREEN;
+class SCH_SHEET_PATH;
 class EE_GRID_HELPER;
 
 using EDA_ITEMS = std::vector<EDA_ITEM*>;
@@ -132,6 +135,38 @@ void AlignSchematicItemsToGrid( SCH_SCREEN* aScreen,
                                 EE_GRID_HELPER& aGrid,
                                 GRID_HELPER_GRIDS aSelectionGrid,
                                 const SCH_ALIGNMENT_CALLBACKS& aCallbacks );
+
+
+/**
+ * The wires added by a drag between an item that stays in place (the anchor) and a dragged item.
+ */
+struct SCH_DRAG_CONNECTOR
+{
+    SCH_LINE*               m_wires[3];     ///< From the dragged item to the anchor.  Null lines if there is no bend
+    SCH_LINE*               m_draggedLine;  ///< The dragged item if it is an orthogonal wire, else nullptr
+    std::optional<wxString> m_net;          ///< Name of the net before the drag, if known
+
+    void SetRoute( const VECTOR2I& aFirstBend, const VECTOR2I& aSecondBend );
+};
+
+
+/**
+ * Lay out drag connectors with horizontal and vertical segments.
+ *
+ * A connector takes the first route that touches no other net and does not cross the symbols or sheets at its ends:
+ * one of the two corners, or else bends on the way.  If there is none it becomes a straight line.
+ *
+ * @param aGrid The distance between alternative bends
+ */
+void RouteDragConnectors( SCH_SCREEN* aScreen, const SCH_SHEET_PATH& aSheet,
+                          std::vector<SCH_DRAG_CONNECTOR>& aConnectors, const VECTOR2I& aGrid );
+
+
+/**
+ * Let dragged wires end at the bends of their connectors instead of overlapping them, or at the outermost dragged label
+ * or other item on the wire beyond the bend.
+ */
+void JoinDragConnectors( SCH_SCREEN* aScreen, const std::vector<SCH_DRAG_CONNECTOR>& aConnectors );
 
 
 #endif // SCH_ITEM_ALIGNMENT_H
