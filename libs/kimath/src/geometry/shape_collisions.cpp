@@ -134,7 +134,7 @@ static inline bool Collide( const SHAPE_RECT& aA, const SHAPE_CIRCLE& aB, int aC
             *aLocation = nearest;
 
         if( aActual )
-            *aActual = std::max( 0, (int) sqrt( nearest_side_dist_sq ) - r );
+            *aActual = inside ? 0 : std::max( 0, (int) sqrt( nearest_side_dist_sq ) - r );
 
         if( aMTV )
         {
