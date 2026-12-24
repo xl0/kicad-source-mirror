@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Whether a route that KiCad calls fine leaves the filled zones in one piece: takes random tracks of a copy of a board away, has
+RouteConnection lay them anew (every other one by way of some place nearby), fills the zones again and compares what is
+unconnected, net by net.
+
+    PYTHONPATH=<kipy with this tree's protocol> planes.py --kicad dist/route [--every 5] demos/openair-max/One-Air-Max.kicad_pro...
+
+A line "MISSED" is a route that was let pass though it cut a zone apart. Works on copies in a temporary directory; needs no display."""
+import argparse
+import collections
+import os
+import random
+import shutil
+import subprocess
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from kipy import KiCad
+from kipy.errors import ApiError
+from kipy.geometry import Vector2
+from kipy.proto.board import board_routing_pb2 as pb
+from kipy.proto.common.types.base_types_pb2 import DocumentType
+
+import routing
+
+MM = 1_000_000
+
+
+def missing(board):
+    return collections.Counter(e.net.name for e in routing.get_ratsnest(board))
+
+
+def run(project, args):
+    name = os.path.basename(project)[:-len('.kicad_pro')]
+    root = tempfile.mkdtemp(prefix='rb', dir=args.tmp)
+    directory = f'{root}/{os.path.basename(os.path.dirname(os.path.abspath(project)))}'
+    shutil.copytree(os.path.dirname(os.path.abspath(project)), directory)
+    env = dict(os.environ, KICAD_CONFIG_HOME=f'{root}/config', XDG_DATA_HOME=f'{root}/data', XDG_CACHE_HOME=f'{root}/cache')
+    cli, pcb, socket = f'{args.kicad}/bin/kicad-cli', f'{directory}/{name}.kicad_pcb', f'{root}/s'
+    subprocess.run([cli, 'pcb', 'upgrade', pcb], env=env, check=True, stdout=subprocess.DEVNULL)
+    server = subprocess.Popen([cli, 'api-server', '--socket', socket], env=env, stdout=subprocess.DEVNULL,
+                              stderr=open(args.log, 'w') if args.log else subprocess.DEVNULL)
+    chance, answers, seconds, misses, since = random.Random(args.seed), collections.Counter(), [], 0, []
+    try:
+        while not os.path.exists(socket) and server.poll() is None:
+            time.sleep(0.1)
+        kicad = KiCad(socket_path=f'ipc://{socket}', client_name='planes', timeout_ms=170000)
+        kicad.open_document(pcb, DocumentType.DOCTYPE_PCB)
+        board = kicad.get_board()
+        board.refill_zones(poll_interval_seconds=0.05)
+        before, started = missing(board), time.time()
+        layers = {routing.F, routing.B, *(t.layer for t in board.get_tracks())}
+
+        while sum(answers.values()) < args.routes and time.time() - started < args.seconds:
+            track = chance.choice(sorted(board.get_tracks(), key=lambda t: (t.net.name, str(t.start), str(t.end), t.layer)))
+            board.remove_items([track])
+            edges = routing.get_ratsnest(board, [track.net.name])
+            if len(edges) <= before[track.net.name]:
+                board.create_items([track])
+                continue
+            edge = min(edges, key=lambda e: (Vector2(e.start.position) - track.start).length())
+            by = [Vector2.from_xy(*(c + chance.randint(-4 * MM, 4 * MM) for c in (track.start.x, track.start.y)))]
+            t = time.time()
+            try:
+                answer = routing.route(board, edge.start.item, edge.end.item, layers=layers,
+                                       waypoints=by if chance.random() < 0.5 else ())
+            except ApiError as e:  # between two zones, for one
+                answers[str(e)] += 1
+                board.create_items([track])
+                continue
+            seconds.append(time.time() - t)
+            zones = 'filled zones' in answer.message
+            answers[pb.RouteStatus.Name(answer.status) + (' for the zones' if zones and answer.status != pb.RTS_OK else '')] += 1
+            if answer.status != pb.RTS_OK:
+                board.create_items([track])
+                continue
+            before[track.net.name] = len(edges) - 1  # the track may have joined more than two ends
+            since.append((track.net.name, str(track.start), answer.message))
+            if len(since) == args.every:
+                board.refill_zones(poll_interval_seconds=0.05)
+                now = missing(board)
+                if worse := now - before:
+                    misses += 1
+                    print(f'MISSED on {name}: {dict(worse)} came apart after {since}', flush=True)
+                before = now
+                since.clear()
+    finally:
+        died = server.poll()
+        server.terminate()
+        server.wait()
+        shutil.rmtree(root)
+    s = sorted(seconds) or [0]
+    print(f'{name}: {dict(answers)}, {misses} missed; per route median {s[len(s) // 2]:.2f} s, 90 % {s[len(s) * 9 // 10]:.2f}, '
+          f'max {s[-1]:.2f}' + (f'; THE SERVER DIED with {died}' if died is not None else ''), flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('projects', nargs='+')
+    p.add_argument('--kicad', required=True, help='install directory')
+    p.add_argument('--routes', type=int, default=100, help='per board')
+    p.add_argument('--seconds', type=float, default=120, help='per board, at most')
+    p.add_argument('--every', type=int, default=1, metavar='N', help='fill the zones after every Nth route only')
+    p.add_argument('--seed', type=int, default=1)
+    p.add_argument('--log', help="for the server's messages")
+    p.add_argument('--tmp', help='where the copies go; a short path, as the socket is there')
+    args = p.parse_args()
+    args.kicad = os.path.abspath(args.kicad)
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(lambda x: run(x, args), args.projects))
+
+
+if __name__ == '__main__':
+    main()

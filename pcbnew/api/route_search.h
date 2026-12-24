@@ -20,11 +20,13 @@
 #ifndef KICAD_ROUTE_SEARCH_H
 #define KICAD_ROUTE_SEARCH_H
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <vector>
 
 #include <geometry/seg.h>
+#include <geometry/shape_poly_set.h>
 #include <math/box2.h>
 #include <router/pns_layerset.h>
 #include <router/pns_item.h>
@@ -60,6 +62,13 @@ public:
         int                viaDrill = 0;
         PNS_LAYER_RANGE    viaLayers;
         PNS::PNS_MODE      mode = PNS::RM_Shove; ///< movable items are in the way (walk around), or cost extra (shove)
+
+        /// If set, the path may lead right through a track or via that this gives a cost for: what taking it up is worth,
+        /// in mm of track.  0: it stays.
+        std::function<double( const PNS::ITEM* )> ripCost;
+
+        std::map<int, std::vector<SHAPE_POLY_SET>> noTracks;    ///< by layer, areas where the rules allow no such track
+        std::vector<SHAPE_POLY_SET>                noVias;
     };
 
     /// A place to arrive at: anywhere on a line, or a point (a line of no length)
@@ -106,10 +115,10 @@ public:
     ROUTE_SEARCH( PNS::ROUTER& aRouter, const SPEC& aSpec, const BOX2I& aArea, int aStep );
 
     /**
-     * @param aLayers are the layers the path may start on.
+     * @param aStarts are the places the path may start from.
      * @param aShove is false for a path on which nothing need be shoved.
      */
-    RESULT Find( const VECTOR2I& aStart, const std::vector<int>& aLayers, const GOALS& aGoals, bool aShove ) const;
+    RESULT Find( const std::vector<POINT>& aStarts, const GOALS& aGoals, bool aShove ) const;
 
     /// Make the surroundings of a place where the router got stuck expensive for further searches.
     void Avoid( const VECTOR2I& aPos, int aLayer, int aRadius );
@@ -119,18 +128,27 @@ private:
     {
         FREE,
         PUSH,       ///< something that can be shoved is too close
+        RIP,        ///< something that can be taken up is in the way
         BLOCKED
+    };
+
+    /// Where a track, or a via, can be, by node
+    struct MAP
+    {
+        std::vector<CELL>  cells;
+        std::vector<float> rip;       ///< what a step onto a RIP cell costs; empty if nothing may be taken up
     };
 
     struct LAYER
     {
         int                 id;
-        std::vector<CELL>   track;    ///< by node
+        MAP                 track;
         std::vector<float>  extra;    ///< by node, multiple of the length
     };
 
-    void addObstacle( const PNS::ITEM* aItem, PNS::ITEM* aHead, int aHeadRadius, int aLayer, std::vector<CELL>& aCells );
-    void mark( const SHAPE* aShape, int aDistance, CELL aValue, std::vector<CELL>& aCells );
+    void addObstacle( const PNS::ITEM* aItem, PNS::ITEM* aHead, int aHeadRadius, int aLayer, MAP& aMap );
+    void mark( const SHAPE* aShape, int aDistance, CELL aValue, MAP& aMap );
+    void markRip( const SHAPE* aShape, int aDistance, double aCost, MAP& aMap );
     void markFill( const SHAPE_LINE_CHAIN& aOutline, std::vector<uint8_t>& aNodes ) const;
 
     template <typename FUNC>
@@ -146,7 +164,7 @@ private:
     int                m_nx;
     int                m_ny;
     std::vector<LAYER> m_layers;
-    std::vector<CELL>  m_via;
+    MAP                m_via;
 };
 
 #endif

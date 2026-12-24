@@ -92,6 +92,35 @@ static tl::expected<PNS::PNS_MODE, ApiResponseStatus> routerMode( RouterMode aMo
 }
 
 
+/// UNDEFINED_LAYER if none was named; sets aError if it is not a copper layer of the board.
+static PCB_LAYER_ID copperLayer( const BOARD& aBoard, BoardLayer aInput, std::string& aError )
+{
+    if( aInput == BoardLayer::BL_UNKNOWN || aInput == BoardLayer::BL_UNDEFINED )
+        return UNDEFINED_LAYER;
+
+    const PCB_LAYER_ID layer = FromProtoEnum<PCB_LAYER_ID, BoardLayer>( aInput );
+
+    if( layer < 0 || !( aBoard.GetEnabledLayers() & LSET::AllCuMask() ).test( layer ) )
+        aError = fmt::format( "{} is not a copper layer of this board", board::types::BoardLayer_Name( aInput ) );
+
+    return layer;
+}
+
+
+std::vector<const BOARD_COMMIT*> API_HANDLER_PCB::commitsOfOthers( const std::string& aClientName ) const
+{
+    std::vector<const BOARD_COMMIT*> commits;
+
+    for( const auto& [client, commit] : m_commits )
+    {
+        if( client != aClientName )
+            commits.push_back( static_cast<const BOARD_COMMIT*>( commit.second.get() ) );
+    }
+
+    return commits;
+}
+
+
 HANDLER_RESULT<RatsnestResponse> API_HANDLER_PCB::handleGetRatsnest( const HANDLER_CONTEXT<GetRatsnest>& aCtx )
 {
     if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() ); !documentValidation )
@@ -189,13 +218,28 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
     API_ROUTER::CONNECTION connection;
     std::string            error;
 
+    // What is far off would have the router search all the way to it
+    BOX2I sane = board()->GetBoundingBox();
+    sane.Inflate( pcbIUScale.mmToIU( 100 ) );
+
+    auto unpackPosition =
+            [&]( const types::Vector2& aInput )
+            {
+                const VECTOR2I position = UnpackVector2( aInput );
+
+                if( !sane.Contains( position ) )
+                    error = "a position is more than 100 mm off the board";
+
+                return position;
+            };
+
     auto unpackEnd =
             [&]( const RouteEnd& aInput )
             {
                 API_ROUTER::END end;
 
                 if( aInput.has_position() )
-                    end.position = UnpackVector2( aInput.position() );
+                    end.position = unpackPosition( aInput.position() );
 
                 if( !aInput.item().value().empty() )
                 {
@@ -214,24 +258,7 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
                 return end;
             };
 
-    const LSET enabled = board()->GetEnabledLayers() & LSET::AllCuMask();
-
-    auto unpackLayer =
-            [&]( BoardLayer aInput )
-            {
-                if( aInput == BoardLayer::BL_UNKNOWN || aInput == BoardLayer::BL_UNDEFINED )
-                    return UNDEFINED_LAYER;
-
-                const PCB_LAYER_ID layer = FromProtoEnum<PCB_LAYER_ID, BoardLayer>( aInput );
-
-                if( layer < 0 || !enabled.Contains( layer ) )
-                {
-                    error = fmt::format( "{} is not a copper layer of this board",
-                                         board::types::BoardLayer_Name( aInput ) );
-                }
-
-                return layer;
-            };
+    auto unpackLayer = [&]( BoardLayer aInput ) { return copperLayer( *board(), aInput, error ); };
 
     connection.start = unpackEnd( request.start() );
 
@@ -264,7 +291,7 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
 
     for( const RouteWaypoint& waypoint : request.waypoints() )
     {
-        connection.waypoints.push_back( { UnpackVector2( waypoint.position() ), unpackLayer( waypoint.layer() ) } );
+        connection.waypoints.push_back( { unpackPosition( waypoint.position() ), unpackLayer( waypoint.layer() ) } );
 
         if( connection.waypoints.back().layer != UNDEFINED_LAYER )
             connection.layers.set( connection.waypoints.back().layer );
@@ -283,12 +310,13 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
         connection.viaDrill = UnpackDistance( request.via_drill() );
 
     connection.vias = !request.no_vias();
+    connection.ripUp = request.rip_up();
 
     if( !error.empty() )
         return tl::unexpected( badRequest( error ) );
 
     tl::expected<API_ROUTER::RESULT, wxString> result =
-            API_ROUTER( board(), commit, *mode ).Route( connection );
+            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode ).Route( connection );
 
     if( !result )
         return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
@@ -318,6 +346,21 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
     for( const KIID& id : result->obstacles )
         response.add_obstacles()->set_value( id.AsStdString() );
 
+    for( const API_ROUTER::RIPPED& ripped : result->ripped )
+    {
+        // Empty for what was laid by this very request
+        if( ripped.items.empty() )
+            continue;
+
+        RippedConnection& output = *response.add_ripped_up();
+
+        output.mutable_net()->set_name( ripped.net->GetNetname().ToUTF8() );
+        output.mutable_net()->mutable_code()->set_value( ripped.net->GetNetCode() );
+
+        for( const KIID& id : ripped.items )
+            output.add_items()->set_value( id.AsStdString() );
+    }
+
     if( result->status == RTS_OK )
     {
         response.mutable_length()->set_value_nm( KiROUND( result->length ) );
@@ -332,6 +375,85 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
 
     if( !m_activeClients.count( aCtx.ClientName ) )
         pushCurrentCommit( aCtx.ClientName, _( "Routed a connection via API" ) );
+
+    return response;
+}
+
+
+HANDLER_RESULT<ShortenTracksResponse> API_HANDLER_PCB::handleShortenTracks( const HANDLER_CONTEXT<ShortenTracks>& aCtx )
+{
+    if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() ); !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    tl::expected<PNS::PNS_MODE, ApiResponseStatus> mode = routerMode( aCtx.Request.mode() );
+
+    if( !mode )
+        return tl::unexpected( mode.error() );
+
+    if( *mode == PNS::RM_MarkObstacles )
+        return tl::unexpected( badRequest( "tracks can't be shortened regardless of collisions" ) );
+
+    std::vector<NETINFO_ITEM*> nets;
+    std::string                error;
+    LSET                       layers;
+
+    for( const board::types::Net& net : aCtx.Request.nets() )
+    {
+        nets.push_back( board()->FindNet( wxString::FromUTF8( net.name() ) ) );
+
+        if( !nets.back() )
+            error = fmt::format( "there is no net '{}'", net.name() );
+    }
+
+    if( nets.empty() )
+    {
+        for( NETINFO_ITEM* net : board()->GetNetInfo() )
+        {
+            if( net->GetNetCode() > 0 )
+                nets.push_back( net );
+        }
+    }
+
+    for( int input : aCtx.Request.layers() )
+    {
+        if( const PCB_LAYER_ID layer = copperLayer( *board(), static_cast<BoardLayer>( input ), error ); layer >= 0 )
+            layers.set( layer );
+        else
+            error = "UNDEFINED is not a layer to route on";
+    }
+
+    if( aCtx.Request.layers().empty() )
+        layers = LSET( { F_Cu, B_Cu } );
+
+    if( !error.empty() )
+        return tl::unexpected( badRequest( error ) );
+
+    BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
+
+    tl::expected<API_ROUTER::RESULT, wxString> result = API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode ).Shorten( nets, layers );
+
+    if( !result )
+        return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
+
+    ShortenTracksResponse response;
+
+    for( const std::vector<BOARD_ITEM*>* items : { &result->created, &result->updated } )
+    {
+        for( BOARD_ITEM* item : *items )
+            SerializeApiItem( *item, *response.add_items(), aCtx.ActiveCapabilities );
+    }
+
+    for( const KIID& id : result->removed )
+        response.add_removed_items()->set_value( id.AsStdString() );
+
+    response.mutable_length()->set_value_nm( KiROUND( result->length ) );
+    response.set_via_count( result->vias );
+
+    if( !m_activeClients.count( aCtx.ClientName ) )
+        pushCurrentCommit( aCtx.ClientName, _( "Shortened tracks via API" ) );
 
     return response;
 }
@@ -379,8 +501,11 @@ HANDLER_RESULT<DragItemsResponse> API_HANDLER_PCB::handleDragItems( const HANDLE
     if( items.empty() )
         return tl::unexpected( badRequest( "there are no items to drag" ) );
 
+    if( UnpackVector2( aCtx.Request.offset() ).EuclideanNorm() > pcbIUScale.mmToIU( 1000 ) )
+        return tl::unexpected( badRequest( "the offset is more than a meter" ) );
+
     tl::expected<API_ROUTER::RESULT, wxString> result =
-            API_ROUTER( board(), commit, *mode ).Drag( items, UnpackVector2( aCtx.Request.offset() ) );
+            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode ).Drag( items, UnpackVector2( aCtx.Request.offset() ) );
 
     if( !result )
         return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );

@@ -27,12 +27,13 @@ def _end(target, out):
 
 
 def route(board, start, end=None, *, net=None, start_layer=None, layers=(), width=None, via=None, mode=SHOVE,
-          waypoints=(), vias=True):
+          waypoints=(), vias=True, rip_up=False):
     """Lay one connection; pb.RouteConnectionResponse says how it went, its `status` is RTS_OK if it is there.
 
     start, end: see _end; without an end, to whatever is left of the net. Sizes in nm, via is (diameter, drill).
-    waypoints: Vector2, or (Vector2, layer to change to there)."""
-    command = pb.RouteConnection(mode=mode, no_vias=not vias, layers=layers, start_layer=start_layer or 0)
+    waypoints: Vector2, or (Vector2, layer to change to there).
+    rip_up: connections of others may be taken up and laid elsewhere if there is no room; those are in ripped_up."""
+    command = pb.RouteConnection(mode=mode, no_vias=not vias, rip_up=rip_up, layers=layers, start_layer=start_layer or 0)
     command.header.document.CopyFrom(board.document)
     _end(start, command.start)
     if end is not None:
@@ -56,6 +57,14 @@ def drag(board, items, offset, mode=SHOVE):
     for item in items:
         command.items.append(item if isinstance(item, KIID) else item.id)
     return board.client.send(command, pb.DragItemsResponse)
+
+
+def shorten(board, nets=(), layers=(), mode=SHOVE):
+    """Lay connections anew where that makes them shorter: pb.ShortenTracksResponse. nets: names; all if none given."""
+    command = pb.ShortenTracks(board=board.document, layers=layers, mode=mode)
+    for net in nets:
+        command.nets.add(name=net)
+    return board.client.send(command, pb.ShortenTracksResponse)
 
 
 def items_of(anys):
