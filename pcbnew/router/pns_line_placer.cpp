@@ -1471,7 +1471,10 @@ bool LINE_PLACER::Move( const VECTOR2I& aP, ITEM* aEndItem )
 
     VECTOR2I splitPoint = current.PointCount() ? current.CLine().CLastPoint() : m_p_start;
 
-    if( reachesEnd && aEndItem && current.SegmentCount() && aEndItem->OfKind( ITEM::SEGMENT_T ) )
+    // An end item on the same layer makes the connection itself where the trace runs along it.
+    // One on another layer (when placing a via) doesn't.
+    if( reachesEnd && aEndItem && current.SegmentCount() && aEndItem->OfKind( ITEM::SEGMENT_T )
+        && aEndItem->Layer() == current.Layer() )
     {
         const SEG lastSeg = current.CLine().CSegment( current.SegmentCount() - 1 );
         const SEG targetSeg = static_cast<SEGMENT*>( aEndItem )->Seg();
