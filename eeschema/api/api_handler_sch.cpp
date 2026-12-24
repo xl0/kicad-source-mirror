@@ -1340,6 +1340,30 @@ API_HANDLER_SCH::handleRemoveFromSelection( const HANDLER_CONTEXT<RemoveFromSele
 }
 
 
+unsigned API_HANDLER_SCH::timesUnmodified()
+{
+    SCH_SCREENS screens( schematic()->Root() );
+    unsigned    times = 0;
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+        times += screen->GetTimesUnmodified();
+
+    return times;
+}
+
+
+void API_HANDLER_SCH::onSavedEditDropped()
+{
+    API_HANDLER_EDITOR::onSavedEditDropped();
+
+    // The edit may have been on any sheet, and a save writes all that were modified
+    SCH_SCREENS screens( schematic()->Root() );
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+        screen->SetContentModified();
+}
+
+
 bool API_HANDLER_SCH::mayHaveUnsavedChanges()
 {
     return !m_commits.empty() || schematic()->Hierarchy().IsModified();
@@ -2256,6 +2280,9 @@ bool API_HANDLER_SCH::setPageSettings( const DocumentSpecifier& aDocument, const
 {
     if( SCH_SCREEN* screen = resolveScreenFromDocument( aDocument ) )
     {
+        if( m_frame )
+            m_frame->NoteChangesSoFar();
+
         screen->SetPageSettings( aPageInfo );
         screen->SetContentModified();
         return true;

@@ -68,6 +68,11 @@ public:
         m_frame->GetScreen()->SetContentModified( aModified );
     }
 
+    unsigned GetTimesUnmodified() const override
+    {
+        return m_frame->GetScreen()->GetTimesUnmodified();
+    }
+
     wxString GetCurrentFileName() const override
     {
         return m_frame->GetCurrentFileName();

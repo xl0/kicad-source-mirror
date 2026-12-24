@@ -123,6 +123,10 @@ protected:
 
     bool convertDocument( wxString& aError ) override;
 
+    unsigned timesUnmodified() override;
+
+    void onSavedEditDropped() override;
+
     bool mayHaveUnsavedChanges() override;
 
     std::string describeView( commands::EditorViewResponse& aView ) override;

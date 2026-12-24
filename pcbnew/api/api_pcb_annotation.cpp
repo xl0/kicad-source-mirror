@@ -162,54 +162,13 @@ bool ApplyNetlist( PCB_CONTEXT& aContext, NETLIST& aNetlist,
     updater->SetUpdateFields( aSettings.update_fields() );
     updater->SetRemoveExtraFields( aSettings.remove_extra_fields() );
 
-    auto copperNets =
-            [&]()
-            {
-                std::map<KIID, wxString> nets;
-
-                for( const BOARD_CONNECTED_ITEM* item : aContext.GetBoard()->AllConnectedItems() )
-                {
-                    if( item->Type() != PCB_PAD_T && item->IsOnCopperLayer() )
-                        nets[item->m_Uuid] = item->GetNetname();
-                }
-
-                return nets;
-            };
-
-    const std::map<KIID, wxString> netsBefore = copperNets();
-    const bool                     success = updater->UpdateNetlist( aNetlist );
+    const bool success = updater->UpdateNetlist( aNetlist );
 
     if( !aSettings.dry_run() && success )
-    {
         aContext.OnNetlistChanged( *updater, false );
 
-        std::map<wxString, int> lost;
-
-        for( const auto& [id, net] : copperNets() )
-        {
-            auto before = netsBefore.find( id );
-
-            if( before == netsBefore.end() || before->second == net )
-                continue;
-
-            aResult.copperNetChangedCount++;
-
-            if( net.IsEmpty() )
-            {
-                aResult.copperNetLostCount++;
-                lost[before->second]++;
-            }
-        }
-
-        for( const auto& [net, count] : lost )
-        {
-            aReporter.Report( wxString::Format( _( "%d tracks, vias, shapes and zones of net %s are left without "
-                                                   "a net." ),
-                                                count, UnescapeString( net ) ),
-                              RPT_SEVERITY_WARNING );
-        }
-    }
-
+    aResult.copperNetChangedCount = updater->GetCopperNetChangedCount();
+    aResult.copperNetLostCount = updater->GetCopperNetLostCount();
     aResult.errorCount = updater->GetErrorCount();
     aResult.warningCount = updater->GetWarningCount();
     aResult.newFootprintCount = updater->GetNewFootprintCount();

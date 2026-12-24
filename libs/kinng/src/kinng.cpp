@@ -135,18 +135,27 @@ void KINNG_REQUEST_SERVER::listenThread()
         return;
     }
 
-    if( m_connectionClosedCallback )
-    {
-        // Closing the socket waits for these calls, so the server outlives them
-        nng_pipe_notify(
-                socket, NNG_PIPE_EV_REM_POST,
-                []( nng_pipe aPipe, nng_pipe_ev, void* aServer )
-                {
-                    static_cast<KINNG_REQUEST_SERVER*>( aServer )
-                            ->m_connectionClosedCallback( static_cast<std::uint32_t>( nng_pipe_id( aPipe ) ) );
-                },
-                this );
-    }
+    // Closing the socket waits for these calls, so the server outlives them
+    nng_pipe_notify(
+            socket, NNG_PIPE_EV_ADD_POST,
+            []( nng_pipe, nng_pipe_ev, void* aServer )
+            {
+                static_cast<KINNG_REQUEST_SERVER*>( aServer )->m_connectionCount++;
+            },
+            this );
+
+    nng_pipe_notify(
+            socket, NNG_PIPE_EV_REM_POST,
+            []( nng_pipe aPipe, nng_pipe_ev, void* aServer )
+            {
+                KINNG_REQUEST_SERVER* server = static_cast<KINNG_REQUEST_SERVER*>( aServer );
+
+                server->m_connectionCount--;
+
+                if( server->m_connectionClosedCallback )
+                    server->m_connectionClosedCallback( static_cast<std::uint32_t>( nng_pipe_id( aPipe ) ) );
+            },
+            this );
 
     // Only this thread touches the socket, since nng can free it under a thread still expiring a receive
     // Stop therefore waits out this timeout rather than aborting the receive

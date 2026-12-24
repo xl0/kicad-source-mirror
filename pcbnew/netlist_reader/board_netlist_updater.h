@@ -26,6 +26,7 @@
 #define BOARD_NETLIST_UPDATER_H
 
 class BOARD;
+class BOARD_CONNECTED_ITEM;
 class REPORTER;
 class NETLIST;
 struct NETLIST_GROUP;
@@ -131,6 +132,12 @@ public:
 
     int GetNewFootprintCount() const { return m_newFootprintsCount; }
 
+    /// @return how many tracks, vias, shapes and zones are on another net, or on none, after the update
+    int GetCopperNetChangedCount() const { return m_copperNetChangedCount; }
+
+    /// @return how many of those are on none now
+    int GetCopperNetLostCount() const { return m_copperNetLostCount; }
+
     /**
      * Apply the netlist's chain assignments to every NETINFO_ITEM on the board.
      *
@@ -181,9 +188,16 @@ private:
     void applyComponentVariants( COMPONENT* aComponent, const std::vector<FOOTPRINT*>& aFootprints,
                                  const LIB_ID& aBaseFpid, FOOTPRINT* aBaseFootprint );
 
+    /// Remember what the copper is connected to, while the pads are on their old nets
     void cacheCopperZoneConnections();
 
     bool updateCopperZoneNets( NETLIST& aNetlist );
+
+    /// @return the net of every track, via, shape and zone on copper
+    std::map<KIID, wxString> copperNets() const;
+
+    /// Count the copper whose net changed since then, and report what is left without one
+    void reportCopperNetChanges( const std::map<KIID, wxString>& aNetsBefore );
 
     PCB_GROUP* findBoardGroup( const KIID& aUuid ) const;
 
@@ -199,10 +213,27 @@ private:
     BOARD*           m_board;
     REPORTER*        m_reporter;
 
+    /// Tracks, vias and shapes of one net that touch each other, up to the pads and zones they end at
+    struct LOOSE_COPPER
+    {
+        std::vector<BOARD_CONNECTED_ITEM*> items;
+        std::set<PAD*>                     pads;
+        std::set<ZONE*>                    zones;
+    };
+
+    std::vector<LOOSE_COPPER>          m_looseCopper;
+    /// The pads each zone touches, or those it is connected to by tracks if it touches none
     std::map<ZONE*, std::vector<PAD*>> m_zoneConnectionsCache;
+    /// The net of each pad before the update
+    std::map<const PAD*, wxString>     m_oldPadNets;
+    /// Nets that a pad with a symbol is on after the update
+    std::set<wxString>                 m_connectedNets;
     /// For each net that pads left, how many of them went to which net
     std::map<wxString, std::map<wxString, int>> m_padNetMoves;
-    /// For each net that pads left, the net that most of them went to
+    /// Nets that at least one pad stays on
+    std::set<wxString>                 m_keptNets;
+    /// For each net that all pads left, the net that most of them went to.  The old name may be in
+    /// the netlist still, as another net: a new annotation can swap the names of two nets.
     std::map<wxString, wxString>       m_oldToNewNets;
     std::map<PAD*, wxString>           m_padNets;
     std::map<PAD*, wxString>           m_padPinFunctions;
@@ -226,6 +257,8 @@ private:
     int m_errorCount = 0;
     int m_newFootprintsCount = 0;   // the count of new footprints
                                     // either really new or replaced by new fp.
+    int m_copperNetChangedCount = 0;
+    int m_copperNetLostCount = 0;
 };
 
 #endif

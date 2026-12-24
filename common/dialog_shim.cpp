@@ -21,6 +21,7 @@
 
 #include "dialog_shim.h"
 
+#include <api/api_change_scope.h>
 #include <app_monitor.h>
 #include <settings/common_settings.h>
 #include <settings/common_settings_internals.h>
@@ -1873,6 +1874,8 @@ int DIALOG_SHIM::ShowModal()
     // window when it is raised.
     KIPLATFORM::UI::ReparentModal( this );
 
+    API_CHANGE_SCOPE::NoteDialog();
+
     // Call the base class ShowModal() method
     return wxDialog::ShowModal();
 }
@@ -1906,6 +1909,8 @@ int DIALOG_SHIM::ShowModal()
 int DIALOG_SHIM::ShowQuasiModal()
 {
     NULLER raii_nuller( (void*&) m_qmodal_loop );
+
+    API_CHANGE_SCOPE::NoteDialog();
 
     // release the mouse if it's currently captured as the window having it
     // will be disabled when this dialog is shown -- but will still keep the
