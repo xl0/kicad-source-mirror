@@ -499,6 +499,9 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
 
     std::map<DIFF_PAIR_KEY, DIFF_PAIR_ITEMS> dpRuleMatches;
 
+    // Items with a limit on the uncoupled length.  They are in dpRuleMatches both with and without it.
+    std::set<BOARD_CONNECTED_ITEM*> uncoupledLimitItems;
+
     auto evaluateDpConstraints =
             [&]( BOARD_ITEM *item ) -> bool
             {
@@ -536,6 +539,7 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
                             key.uncoupledConstraint = constraint.GetValue();
                             key.uncoupledRule = parentRule;
                             key.uncoupledRuleName = std::move( ruleName );
+                            uncoupledLimitItems.insert( citem );
                             break;
 
                         default:
@@ -724,6 +728,14 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
 
                     if( !val.HasMax() || val.Max() < 0 || dp.computedGap <= val.Max() )
                         dp.couplingFailMax = false;
+
+                    // Tracks too far apart are uncoupled, which is only an error if there is too much of it.
+                    // They are then reported under the key with the uncoupled constraint.
+                    if( !key.uncoupledConstraint && uncoupledLimitItems.contains( dp.parentP )
+                        && uncoupledLimitItems.contains( dp.parentN ) )
+                    {
+                        dp.couplingFailMax = false;
+                    }
 
                     if( !dp.couplingFailMin && !dp.couplingFailMax )
                         continue;
