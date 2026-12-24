@@ -135,6 +135,7 @@ void BOARD_ADAPTER::addText( const EDA_TEXT* aText, CONTAINER_2D_BASE* aContaine
                 } );
 
         attrs.m_Angle = aText->GetDrawRotation();
+        attrs.m_StrokeWidth = aText->GetEffectiveTextPenWidth();    // stroke fonts are positioned depending on it
 
         if( auto* cache = aText->GetRenderCache( font, shownText ) )
         {

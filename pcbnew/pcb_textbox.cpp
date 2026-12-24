@@ -897,6 +897,8 @@ void PCB_TEXTBOX::TransformTextToPolySet( SHAPE_POLY_SET& aBuffer, int aClearanc
     TEXT_ATTRIBUTES            attrs = GetAttributes();
     wxString                   shownText = GetShownText( FOR_CANVAS );
 
+    attrs.m_StrokeWidth = penWidth;     // stroke fonts are positioned depending on it
+
     // The polygonal shape of a text can have many basic shapes, so combining these shapes can
     // be very useful to create a final shape with a lot less vertices to speedup calculations.
     // Simplify shapes is not usually always efficient, but in this case it is.
