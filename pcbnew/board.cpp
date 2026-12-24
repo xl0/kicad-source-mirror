@@ -3578,6 +3578,59 @@ BOARD_STACKUP BOARD::GetStackupOrDefault() const
 }
 
 
+std::vector<wxString> BOARD::GetTuningProfilesOutdatedByStackup( const BOARD_STACKUP& aOldStackup ) const
+{
+    if( !m_project )
+        return {};
+
+    // Dielectrics have no layer, so the order of the items tells them apart
+    auto electricalProperties =
+            []( const BOARD_STACKUP& aStackup, bool aWithSolderMask )
+            {
+                std::vector<std::tuple<PCB_LAYER_ID, int, double, double, double, DIELECTRIC_MODEL>> properties;
+
+                for( const BOARD_STACKUP_ITEM* item : aStackup.GetList() )
+                {
+                    if( item->GetType() != BS_ITEM_TYPE_COPPER && item->GetType() != BS_ITEM_TYPE_DIELECTRIC
+                        && !( aWithSolderMask && item->GetType() == BS_ITEM_TYPE_SOLDERMASK ) )
+                    {
+                        continue;
+                    }
+
+                    for( int i = 0; i < item->GetSublayersCount(); ++i )
+                    {
+                        properties.emplace_back( item->GetBrdLayerId(), item->GetThickness( i ),
+                                                 item->GetEpsilonR( i ), item->GetLossTangent( i ),
+                                                 item->GetSpecFreq( i ), item->GetDielectricModel( i ) );
+                    }
+                }
+
+                return properties;
+            };
+
+    const BOARD_STACKUP   newStackup = GetStackupOrDefault();
+    std::vector<wxString> names;
+
+    for( const TUNING_PROFILE& profile : m_project->GetProjectFile().TuningProfileParameters()->GetTuningProfiles() )
+    {
+        const bool hasValues = std::ranges::any_of( profile.m_TrackPropagationEntries,
+                                                    []( const DELAY_PROFILE_TRACK_PROPAGATION_ENTRY& aEntry )
+                                                    {
+                                                        return aEntry.GetWidth() > 0 || aEntry.GetDelay( true ) > 0;
+                                                    } );
+
+        if( hasValues
+            && electricalProperties( aOldStackup, profile.m_ModelSolderMask )
+                       != electricalProperties( newStackup, profile.m_ModelSolderMask ) )
+        {
+            names.push_back( profile.m_ProfileName );
+        }
+    }
+
+    return names;
+}
+
+
 std::tuple<int, double, double, double, double> BOARD::GetTrackLength( const PCB_TRACK& aTrack ) const
 {
     std::shared_ptr<CONNECTIVITY_DATA>         connectivity = GetBoard()->GetConnectivity();
