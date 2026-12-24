@@ -4965,6 +4965,9 @@ bool CONNECTION_GRAPH::ercCheckLabels( const CONNECTION_SUBGRAPH* aSubgraph )
     // sheets that share this net.
     std::unordered_set<const CONNECTION_SUBGRAPH*> busMemberSiblings;
 
+    // The bus members on this sheet that the subgraph connects to
+    std::set<std::pair<const CONNECTION_SUBGRAPH*, wxString>> busMembers;
+
     for( auto& [memberConn, busParents] : aSubgraph->m_bus_parents )
     {
         wxString memberName = memberConn->Name();
@@ -4981,6 +4984,14 @@ bool CONNECTION_GRAPH::ercCheckLabels( const CONNECTION_SUBGRAPH* aSubgraph )
             }
 
             collectBusMemberSiblings( busParent, memberName, busMemberSiblings );
+
+            // The local name survives when the member takes the name of the net it is joined to
+            const CONNECTION_SUBGRAPH* bus = busParent;
+
+            while( bus->m_absorbed )
+                bus = bus->m_absorbed_by;
+
+            busMembers.emplace( bus, memberConn->FullLocalName() );
         }
     }
 
@@ -5081,10 +5092,11 @@ bool CONNECTION_GRAPH::ercCheckLabels( const CONNECTION_SUBGRAPH* aSubgraph )
             // A local label that connects to other subgraphs with
             // hierarchical connections on the same sheet (through bus
             // parents or net-name neighbors) is routing aggregated nets and should
-            // not be flagged even without local component pins.
+            // not be flagged even without local component pins.  The same goes for
+            // a label that joins members of different buses.
             if( allPins == 0
                 || ( type == SCH_LABEL_T && localPins == 0 && allPins > 1
-                     && !has_nc && !hasLocalHierarchy ) )
+                     && !has_nc && !hasLocalHierarchy && busMembers.size() < 2 ) )
             {
                 reportError( text, ERCE_LABEL_NOT_CONNECTED );
                 ok = false;
