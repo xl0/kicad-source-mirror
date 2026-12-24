@@ -92,6 +92,7 @@ BOOST_AUTO_TEST_CASE( GetMinSizeGrowsWithMoreText )
 BOOST_AUTO_TEST_CASE( GetMinSizeIncludesMargins )
 {
     m_textbox.SetText( wxT( "A" ) );
+    m_textbox.SetVertJustify( GR_TEXT_V_ALIGN_TOP );
     m_textbox.SetMarginLeft( 0 );
     m_textbox.SetMarginRight( 0 );
     m_textbox.SetMarginTop( 0 );
@@ -158,6 +159,43 @@ BOOST_AUTO_TEST_CASE( GetMinSizeRotated90 )
     BOOST_CHECK_GT( minSize0.y, 0 );
     BOOST_CHECK_GT( minSize90.x, 0 );
     BOOST_CHECK_EQUAL( minSize90.y, 0 );
+}
+
+
+// Only the margin on the side the text is aligned to moves the text, whatever the rotation.
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25568
+BOOST_AUTO_TEST_CASE( GetMinSizeIgnoresMarginOppositeAlignment )
+{
+    const int top = pcbIUScale.mmToIU( 2.0 );
+    const int bottom = pcbIUScale.mmToIU( 4.0 );
+
+    const std::vector<std::pair<GR_TEXT_V_ALIGN_T, int>> cases = { { GR_TEXT_V_ALIGN_TOP, top },
+                                                                   { GR_TEXT_V_ALIGN_CENTER, 0 },
+                                                                   { GR_TEXT_V_ALIGN_BOTTOM, bottom } };
+
+    m_textbox.SetMarginLeft( pcbIUScale.mmToIU( 1.0 ) );
+    m_textbox.SetMarginTop( top );
+    m_textbox.SetMarginRight( pcbIUScale.mmToIU( 3.0 ) );
+    m_textbox.SetMarginBottom( bottom );
+    m_textbox.SetEnd( VECTOR2I( pcbIUScale.mmToIU( 40.0 ), pcbIUScale.mmToIU( 40.0 ) ) );
+
+    for( const EDA_ANGLE& angle : { ANGLE_0, ANGLE_90 } )
+    {
+        for( const auto& [align, margin] : cases )
+        {
+            BOOST_TEST_CONTEXT( "angle " << angle.AsDegrees() << ", alignment " << static_cast<int>( align ) )
+            {
+                m_textbox.SetTextAngle( angle );
+                m_textbox.SetVertJustify( align );
+                m_textbox.ClearBoundingBoxCache();
+
+                int      textHeight = m_textbox.GetTextBox( nullptr ).GetHeight();
+                VECTOR2I minSize = m_textbox.GetMinSize();
+
+                BOOST_CHECK_EQUAL( angle == ANGLE_90 ? minSize.x : minSize.y, textHeight + margin );
+            }
+        }
+    }
 }
 
 

@@ -206,4 +206,67 @@ BOOST_AUTO_TEST_CASE( DragCenterHandleMovesBox )
 }
 
 
+ * Verify that only the margin on the side the text is aligned to counts towards the minimum height, and that
+ * the text still fits into a box of that height.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25568
+ */
+BOOST_AUTO_TEST_CASE( GetMinSizeIgnoresMarginOppositeAlignment )
+{
+    const int left = schIUScale.MilsToIU( 100 );
+    const int top = schIUScale.MilsToIU( 200 );
+    const int right = schIUScale.MilsToIU( 300 );
+    const int bottom = schIUScale.MilsToIU( 400 );
+
+    struct CASE
+    {
+        EDA_ANGLE         angle;
+        GR_TEXT_V_ALIGN_T align;
+        int               margin;
+    };
+
+    const std::vector<CASE> cases = { { ANGLE_HORIZONTAL, GR_TEXT_V_ALIGN_TOP, top },
+                                      { ANGLE_HORIZONTAL, GR_TEXT_V_ALIGN_CENTER, 0 },
+                                      { ANGLE_HORIZONTAL, GR_TEXT_V_ALIGN_BOTTOM, bottom },
+                                      { ANGLE_VERTICAL, GR_TEXT_V_ALIGN_TOP, left },
+                                      { ANGLE_VERTICAL, GR_TEXT_V_ALIGN_CENTER, 0 },
+                                      { ANGLE_VERTICAL, GR_TEXT_V_ALIGN_BOTTOM, right } };
+
+    m_textbox.SetMarginLeft( left );
+    m_textbox.SetMarginTop( top );
+    m_textbox.SetMarginRight( right );
+    m_textbox.SetMarginBottom( bottom );
+    m_textbox.SetEnd( VECTOR2I( schIUScale.MilsToIU( 2000 ), schIUScale.MilsToIU( 2000 ) ) );
+
+    for( const CASE& c : cases )
+    {
+        BOOST_TEST_CONTEXT( "angle " << c.angle.AsDegrees() << ", alignment " << static_cast<int>( c.align ) )
+        {
+            m_textbox.SetTextAngle( c.angle );
+            m_textbox.SetVertJustify( c.align );
+            m_textbox.ClearBoundingBoxCache();
+
+            int      textHeight = m_textbox.GetTextBox( nullptr ).GetHeight();
+            VECTOR2I minSize = m_textbox.GetMinSize();
+
+            if( c.angle.IsVertical() )
+            {
+                BOOST_CHECK_EQUAL( minSize.x, textHeight + c.margin );
+                continue;
+            }
+
+            BOOST_CHECK_EQUAL( minSize.y, textHeight + c.margin );
+
+            SCH_TEXTBOX smallest( m_textbox );
+            smallest.SetEnd( VECTOR2I( m_textbox.GetEnd().x, minSize.y ) );
+            smallest.ClearBoundingBoxCache();
+
+            BOX2I textBox = smallest.GetTextBox( nullptr );
+
+            BOOST_CHECK_GE( textBox.GetTop(), 0 );
+            BOOST_CHECK_LE( textBox.GetBottom(), minSize.y );
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
