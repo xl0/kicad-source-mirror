@@ -175,4 +175,30 @@ BOOST_AUTO_TEST_CASE( RetainedSnapKeepsTargetOfReplacedWire )
 }
 
 
+/**
+ * With object snapping turned off (Shift held), the alignment lines of the last snapped anchor must not
+ * hold the cursor.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/11622
+ */
+BOOST_AUTO_TEST_CASE( DisabledSnapReleasesLastAnchor )
+{
+    const VECTOR2I end = mm( 259.08, 157.48 );
+    const int      pixel = KiROUND( view.ToWorld( 1.0 ) );
+    const VECTOR2I nearEnd = end + VECTOR2I( 3 * pixel, 5 * pixel );
+
+    // Put the wire end off the grid
+    gal.SetGridOrigin( VECTOR2D( end ) + gal.GetGridSize() / 2 );
+
+    helper->SetUseGrid( false );
+    BOOST_REQUIRE_EQUAL( helper->ResolveSnap( nearEnd, GRID_WIRES ).position, end );
+
+    helper->SetSnap( false );
+    BOOST_CHECK_EQUAL( helper->ResolveSnap( nearEnd, GRID_WIRES ).position, nearEnd );
+
+    helper->SetUseGrid( true );
+    BOOST_CHECK_EQUAL( helper->ResolveSnap( nearEnd, GRID_WIRES ).position, helper->Align( nearEnd, GRID_WIRES ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
