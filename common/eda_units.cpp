@@ -192,10 +192,48 @@ std::string EDA_UNIT_UTILS::FormatAngle( const EDA_ANGLE& aAngle )
 std::string EDA_UNIT_UTILS::FormatInternalUnits( const EDA_IU_SCALE& aIuScale, const int aValue,
                                                  const EDA_DATA_TYPE aDataType )
 {
-    std::string buf;
-    double engUnits = aValue;
+    const double scale = GetScaleForInternalUnitType( aIuScale, aDataType );
+    double       power = 1.0;
+    int          decimals = 0;
 
-    engUnits /= GetScaleForInternalUnitType( aIuScale, aDataType );
+    while( power < scale )
+    {
+        power *= 10.0;
+        decimals++;
+    }
+
+    // With a power of ten the value has the digits of the integer.  Saving a board does this for
+    // every coordinate, and formatting a double takes several times as long.
+    if( power == scale && decimals < 10 )
+    {
+        char         digits[16];
+        char*        end = digits + sizeof( digits );
+        char*        pos = end;
+        unsigned int rest = aValue < 0 ? 0u - static_cast<unsigned int>( aValue ) : aValue;
+
+        for( ; decimals > 0; decimals--, rest /= 10 )
+        {
+            if( rest % 10 != 0 || pos != end )  // No trailing zeros
+                *--pos = '0' + rest % 10;
+        }
+
+        if( pos != end )
+            *--pos = '.';
+
+        do
+        {
+            *--pos = '0' + rest % 10;
+            rest /= 10;
+        } while( rest != 0 );
+
+        if( aValue < 0 )
+            *--pos = '-';
+
+        return std::string( pos, end );
+    }
+
+    std::string buf;
+    double      engUnits = aValue / scale;
 
     if( engUnits != 0.0 && fabs( engUnits ) <= 0.0001 )
     {
