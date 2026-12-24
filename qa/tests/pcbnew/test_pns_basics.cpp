@@ -1663,6 +1663,59 @@ BOOST_FIXTURE_TEST_CASE( PNSComponentDraggerBasicDrag, PNS_TEST_FIXTURE )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22361
+// A footprint dragged at a free angle got its tracks rerouted at 45 degrees.
+BOOST_FIXTURE_TEST_CASE( PNSComponentDraggerFreeAngle, PNS_TEST_FIXTURE )
+{
+    std::unique_ptr<PNS::NODE> world( new PNS::NODE );
+    world->SetMaxClearance( 10000000 );
+    world->SetRuleResolver( &m_ruleResolver );
+
+    PNS::NET_HANDLE net1 = (PNS::NET_HANDLE) 1;
+
+    PNS::SOLID* pad = new PNS::SOLID;
+    pad->SetShape( new SHAPE_CIRCLE( VECTOR2I( 0, 0 ), 500000 ) );
+    pad->SetPos( VECTOR2I( 0, 0 ) );
+    pad->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+    pad->SetNet( net1 );
+    pad->SetRoutable( true );
+    world->AddRaw( pad );
+
+    PNS::SEGMENT* trace = new PNS::SEGMENT( SEG( VECTOR2I( 0, 0 ), VECTOR2I( 9000000, 4000000 ) ), net1 );
+    trace->SetWidth( 250000 );
+    trace->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+    world->AddRaw( trace );
+
+    auto segmentsAfterDrag =
+            [&]( PNS::DRAG_MODE aMode )
+            {
+                PNS::COMPONENT_DRAGGER dragger( m_router );
+                dragger.SetWorld( world.get() );
+                dragger.SetMode( aMode );
+
+                PNS::ITEM_SET itemsToDrag( pad );
+
+                BOOST_REQUIRE( dragger.Start( VECTOR2I( 0, 0 ), itemsToDrag ) );
+                BOOST_REQUIRE( dragger.Drag( VECTOR2I( 3000000, 2500000 ) ) );
+
+                PNS::ITEM_SET traces = dragger.Traces();
+                int           count = 0;
+
+                for( PNS::ITEM* item : traces.Items() )
+                {
+                    if( item->OfKind( PNS::ITEM::LINE_T ) )
+                        count += static_cast<PNS::LINE*>( item )->SegmentCount();
+                }
+
+                world->KillChildren();
+                return count;
+            };
+
+    BOOST_CHECK_EQUAL( segmentsAfterDrag( PNS::DM_FREE_ANGLE ), 1 );
+    BOOST_CHECK_EQUAL( segmentsAfterDrag( PNS::DM_ANY ), 2 );
+}
+
+
 // Dragging the apex of an isolated arc outward keeps a single arc in the chain and
 // changes its radius. Exercises the LINE::DragArc geometric core added for in-router
 // arc dragging.
