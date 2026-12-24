@@ -265,3 +265,39 @@ def test_jobset_special_jobs_use_title_block(tmp_path, monkeypatch, has_schemati
     assert (tmp_path / "out" / f"log_{revision}.txt").read_text().startswith(f"rev={revision}")
     assert (tmp_path / "out" / "copy_env" / f"notes_{revision}.txt").exists()
     assert (tmp_path / "out" / f"archive_{revision}.zip").exists()
+
+
+@pytest.mark.parametrize("settings, expected", [
+    # One file: the name given is the name of the file
+    ({"output_filename": "given.csv", "format": "csv", "single_file": True}, ["given.csv"]),
+    ({"output_filename": "given.gbr", "format": "gerber", "side": "front"}, ["given.gbr"]),
+    # Two files need two names
+    ({"output_filename": "given.csv", "format": "csv", "single_file": False},
+     ["given-bottom-pos.csv", "given-top-pos.csv"]),
+    # No name given
+    ({"output_filename": "", "format": "csv", "single_file": True}, ["variant_test-all-pos.csv"]),
+])
+def test_jobset_position_file_name(tmp_path, settings, expected):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22818
+
+    A jobset added "-all-pos" to the file name given for a single position file.
+    """
+    source_dir = Path(__file__).resolve().parent.parent.parent / "data" / "pcbnew" / "variant_test"
+    work_dir = tmp_path / "variant_test"
+    shutil.copytree(source_dir, work_dir)
+
+    jobset = {
+        "jobs": [{"id": "5261b358-63a1-4bc8-a8b2-6ec2ba79ea01", "type": "pcb_export_pos",
+                  "description": "", "settings": settings}],
+        "meta": {"version": 1},
+        "outputs": [{"id": "d9bbe1ae-e64d-4b3c-9bcd-e5b57a5a3b31", "type": "folder",
+                     "description": "", "settings": {"output_path": "out/"}}],
+    }
+    (work_dir / "pos.kicad_jobset").write_text(json.dumps(jobset), encoding="utf-8")
+
+    command = [utils.kicad_cli(), "jobset", "run", "--file", "pos.kicad_jobset", "variant_test.kicad_pro"]
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
+
+    assert exitcode == 0, stdout + stderr
+
+    assert sorted(f.name for f in (work_dir / "out").iterdir()) == expected

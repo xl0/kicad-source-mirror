@@ -2601,6 +2601,9 @@ int PCBNEW_JOBS_HANDLER::JobExportPos( JOB* aJob )
         return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
     }
 
+    bool nameGiven = !aPosJob->GetConfiguredOutputPath().IsEmpty() && !wxFileName( outPath ).GetFullName().IsEmpty();
+    bool nakedFilename = aPosJob->m_nakedFilename.value_or( nameGiven );
+
     if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::ASCII || aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV )
     {
         wxFileName fn( outPath );
@@ -2631,7 +2634,7 @@ int PCBNEW_JOBS_HANDLER::JobExportPos( JOB* aJob )
         {
             fn.SetName( PLACE_FILE_EXPORTER::DecorateFilename( baseName, true, false ) );
 
-            if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV && !aPosJob->m_nakedFilename )
+            if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV && !aPosJob->m_nakedFilename.value_or( false ) )
                 fn.SetName( fn.GetName() + wxT( "-" ) + FILEEXT::FootprintPlaceFileExtension );
 
             if( exportPlaceFile( true, false, fn.GetFullPath() ) )
@@ -2648,7 +2651,7 @@ int PCBNEW_JOBS_HANDLER::JobExportPos( JOB* aJob )
 
             fn.SetName( PLACE_FILE_EXPORTER::DecorateFilename( baseName, false, true ) );
 
-            if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV && !aPosJob->m_nakedFilename )
+            if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV && !aPosJob->m_nakedFilename.value_or( false ) )
                 fn.SetName( fn.GetName() + wxT( "-" ) + FILEEXT::FootprintPlaceFileExtension );
 
             if( exportPlaceFile( false, true, fn.GetFullPath() ) )
@@ -2671,7 +2674,7 @@ int PCBNEW_JOBS_HANDLER::JobExportPos( JOB* aJob )
             bool back = aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BACK
                         || aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH;
 
-            if( !aPosJob->m_nakedFilename )
+            if( !nakedFilename )
             {
                 fn.SetName( PLACE_FILE_EXPORTER::DecorateFilename( fn.GetName(), front, back ) );
 
@@ -2704,7 +2707,7 @@ int PCBNEW_JOBS_HANDLER::JobExportPos( JOB* aJob )
 
         if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::FRONT || aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH )
         {
-            if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH || !aPosJob->m_nakedFilename )
+            if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH || !nakedFilename )
                 outPath = exporter.GetPlaceFileName( outPath, gbrLayer );
 
             if( exporter.CreatePlaceFile( outPath, gbrLayer, aPosJob->m_gerberBoardEdge, aPosJob->m_excludeDNP,
@@ -2728,7 +2731,7 @@ int PCBNEW_JOBS_HANDLER::JobExportPos( JOB* aJob )
 
             outPath = outPath_base;
 
-            if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH || !aPosJob->m_nakedFilename )
+            if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH || !nakedFilename )
                 outPath = exporter.GetPlaceFileName( outPath, gbrLayer );
 
             if( exporter.CreatePlaceFile( outPath, gbrLayer, aPosJob->m_gerberBoardEdge, aPosJob->m_excludeDNP,
