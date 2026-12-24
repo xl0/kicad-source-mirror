@@ -35,9 +35,14 @@
 #include <pcb_track.h>
 #include <pcb_view.h>
 #include <pcbnew_settings.h>
+#include <router/pns_router.h>
+#include <router/pns_routing_settings.h>
+#include <router/pns_tool_base.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_grid_helper.h>
+#include <tools/pcb_selection.h>
 #include <tools/pcb_tool_base.h>
+#include <view/view_controls.h>
 
 
 namespace
@@ -881,6 +886,112 @@ BOOST_FIXTURE_TEST_CASE( AngleBranchRetentionEndsWithItsOrigin, PCB_SNAP_FIXTURE
     SNAP_RESULT result = helper->ResolveSnap( second + VECTOR2I( 6 * px, -3 * px ), LSET( { F_SilkS } ) );
 
     BOOST_CHECK_EQUAL( result.position.y, second.y );
+}
+
+
+/// View controls with a mouse that stays in one place.
+class FIXED_MOUSE_CONTROLS : public KIGFX::VIEW_CONTROLS
+{
+public:
+    FIXED_MOUSE_CONTROLS( KIGFX::VIEW* aView, const VECTOR2D& aMouse ) :
+            VIEW_CONTROLS( aView ),
+            m_mouse( aMouse )
+    {
+    }
+
+    void     PinCursorInsideNonAutoscrollArea( bool ) override {}
+    VECTOR2D GetMousePosition( bool ) const override { return m_mouse; }
+    VECTOR2D GetRawCursorPosition( bool ) const override { return m_mouse; }
+    VECTOR2D GetCursorPosition( bool ) const override { return m_mouse; }
+    void     SetCursorPosition( const VECTOR2D&, bool, bool, long ) override {}
+    void     SetCrossHairCursorPosition( const VECTOR2D&, bool ) override {}
+    void     WarpMouseCursor( const VECTOR2D&, bool, bool ) override {}
+    void     CenterOnCursor() override {}
+
+private:
+    VECTOR2D m_mouse;
+};
+
+
+/// The snapping part of the router tool, without a frame.
+class TEST_ROUTER_TOOL : public PNS::TOOL_BASE
+{
+public:
+    TEST_ROUTER_TOOL() :
+            TOOL_BASE( "qa.RouterTool" ),
+            m_settings( nullptr, "" )
+    {
+    }
+
+    void Prepare()
+    {
+        m_router = new PNS::ROUTER;
+        m_router->LoadSettings( &m_settings );
+        m_gridHelper = new PCB_GRID_HELPER( m_toolMgr, nullptr );
+    }
+
+    VECTOR2I DragEnd( const BOARD_ITEM& aItem )
+    {
+        // Shift turns snapping to items off, for which the tool would need a frame
+        updateEndItem( TOOL_EVENT( TC_MOUSE, TA_MOUSE_MOTION, MD_SHIFT ), m_gridHelper->GetItemGrid( &aItem ) );
+        return m_endSnapPoint;
+    }
+
+    using TOOL_BASE::footprintDragStart;
+
+    PNS::ROUTING_SETTINGS m_settings;
+};
+
+
+/**
+ * Items dragged with the router use their own grid override, not the one of the tracks.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23309
+ */
+BOOST_FIXTURE_TEST_CASE( RouterDragUsesGridOverrideOfItem, PCB_SNAP_FIXTURE )
+{
+    GRID_SETTINGS& grid = settings.m_Window.grid;
+    grid.grids = { GRID{ wxEmptyString, wxS( "0.5 mm" ), wxS( "0.5 mm" ) },
+                   GRID{ wxEmptyString, wxS( "0.05 mm" ), wxS( "0.05 mm" ) },
+                   GRID{ wxEmptyString, wxS( "0.2 mm" ), wxS( "0.2 mm" ) } };
+    grid.overrides_enabled = true;
+    grid.override_connected = true;
+    grid.override_connected_idx = 0;
+    grid.override_wires = true;
+    grid.override_wires_idx = 1;
+    grid.override_vias = true;
+    grid.override_vias_idx = 2;
+
+    options.m_gridSnapping = KIGFX::GRID_SNAPPING::ALWAYS;
+
+    FIXED_MOUSE_CONTROLS controls( &view, VECTOR2D( 10780000, 6320000 ) );
+    TEST_ROUTER_TOOL*    router = new TEST_ROUTER_TOOL;
+    manager.SetEnvironment( &board, &view, &controls, &settings, nullptr );
+    manager.RegisterTool( router );
+    router->Prepare();
+
+    FOOTPRINT onGrid( &board );
+    FOOTPRINT offGrid( &board );
+    onGrid.SetPosition( { 4 * MM, 4 * MM } );
+    offGrid.SetPosition( { 4130000, 8210000 } );
+
+    // The end point is found on different paths in these modes
+    for( PNS::PNS_MODE mode : { PNS::RM_MarkObstacles, PNS::RM_Walkaround } )
+    {
+        router->m_settings.SetMode( mode );
+
+        BOOST_CHECK_EQUAL( router->DragEnd( onGrid ), VECTOR2I( 11000000, 6500000 ) );
+        BOOST_CHECK_EQUAL( router->DragEnd( PCB_TRACK( &board ) ), VECTOR2I( 10800000, 6300000 ) );
+        BOOST_CHECK_EQUAL( router->DragEnd( PCB_VIA( &board ) ), VECTOR2I( 10800000, 6400000 ) );
+    }
+
+    // Of several footprints the one next to the mouse gets onto the grid
+    std::set<FOOTPRINT*> footprints = { &onGrid, &offGrid };
+
+    BOOST_CHECK_EQUAL( router->footprintDragStart( footprints, { 4170000, 4630000 }, GRID_CONNECTABLE ),
+                       VECTOR2I( 4000000, 4500000 ) );
+    BOOST_CHECK_EQUAL( router->footprintDragStart( footprints, { 4170000, 7630000 }, GRID_CONNECTABLE ),
+                       VECTOR2I( 4130000, 7710000 ) );
 }
 
 
