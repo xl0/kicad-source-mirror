@@ -392,19 +392,30 @@ void LIB_SYMBOL::Serialize( kiapi::schematic::types::SchematicSymbol& aOutput, b
     GetField( FIELD_T::DATASHEET )->Serialize( *def.mutable_datasheet_field(), schIUScale );
     GetField( FIELD_T::DESCRIPTION )->Serialize( *def.mutable_description_field(), schIUScale );
 
+    auto addItem =
+            [&]( const SCH_ITEM& aItem )
+            {
+                SchematicSymbolChild* item = def.add_items();
+                item->mutable_unit()->set_unit( aItem.GetUnit() );
+                item->mutable_body_style()->set_style( aItem.GetBodyStyle() );
+                item->set_is_private( aItem.IsPrivate() );
+                aItem.Serialize( *item->mutable_item() );
+            };
+
+    // Fields in their own order, which is all a client gets to know of it
+    std::vector<SCH_FIELD*> fields;
+    GetFields( fields );
+
+    for( const SCH_FIELD* field : fields )
+    {
+        if( !field->IsMandatory() )
+            addItem( *field );
+    }
+
     for( const SCH_ITEM& drawItem : GetDrawItems() )
     {
-        if( drawItem.Type() == SCH_FIELD_T && static_cast<const SCH_FIELD&>( drawItem ).IsMandatory() )
-            continue;
-
-        if( aSkipPins && drawItem.Type() == SCH_PIN_T )
-            continue;
-
-        SchematicSymbolChild* item = def.add_items();
-        item->mutable_unit()->set_unit( drawItem.GetUnit() );
-        item->mutable_body_style()->set_style( drawItem.GetBodyStyle() );
-        item->set_is_private( drawItem.IsPrivate() );
-        drawItem.Serialize( *item->mutable_item() );
+        if( drawItem.Type() != SCH_FIELD_T && !( aSkipPins && drawItem.Type() == SCH_PIN_T ) )
+            addItem( drawItem );
     }
 
     def.set_unit_count( GetUnitCount() );
@@ -545,6 +556,9 @@ bool LIB_SYMBOL::Deserialize( const kiapi::schematic::types::SchematicSymbol& aI
         schItem->SetPrivate( child.is_private() );
         AddDrawItem( schItem, false );
     }
+
+    // As every reader does: a later sort would pair the pins that share a number the other way round
+    m_drawings.sort();
 
     if( def.unit_count() > 0 )
         SetUnitCount( def.unit_count(), false );
