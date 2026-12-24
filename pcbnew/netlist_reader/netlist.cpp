@@ -134,13 +134,14 @@ void PCB_EDIT_FRAME::OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bool* aD
                 return 0;
             } );
 
-    // Spread new footprints.
     std::vector<FOOTPRINT*> newFootprints = aUpdater.GetAddedFootprints();
 
+    // Spread new footprints.
     if( aInteractive )
+    {
         GetToolManager()->RunAction( ACTIONS::selectionClear );
-
-    SpreadFootprints( &newFootprints, { 0, 0 }, true );
+        SpreadFootprints( &newFootprints, { 0, 0 }, true );
+    }
 
     // Start drag command for new footprints
     if( aInteractive && !newFootprints.empty() )
