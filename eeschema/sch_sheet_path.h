@@ -29,6 +29,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <unordered_map>
 
 #include <kiid.h>
@@ -662,6 +663,17 @@ public:
      */
     SCH_ITEM* ResolveItem( const KIID& aID, SCH_SHEET_PATH* aPathOut = nullptr,
                            bool aAllowNullptrReturn = false ) const;
+
+    /**
+     * Fetch the items of several sheet instances.
+     *
+     * An item on a shared screen is returned once for each requested instance of its sheet.  Items
+     * and sheets which no longer exist are left out.
+     *
+     * @param aItems IDs of the wanted top-level items, by the path of the sheet instance they are on.
+     */
+    std::vector<std::pair<SCH_ITEM*, SCH_SHEET_PATH>>
+    ResolveItems( const std::map<KIID_PATH, std::set<KIID>>& aItems ) const;
 
     /**
      * Fill an item cache for temporary use when many items need to be fetched.
