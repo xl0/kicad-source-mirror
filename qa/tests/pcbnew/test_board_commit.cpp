@@ -438,5 +438,55 @@ BOOST_AUTO_TEST_CASE( RevertToCheckpointKeepsEarlierItemsStaged )
 }
 
 
+// Locked items of an appended board must follow the cursor until they are placed, and be held by
+// their locks from then on.
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25449
+BOOST_AUTO_TEST_CASE( LockHoldsAppendedItemsOnlyOncePlaced )
+{
+    BOARD        board;
+    TOOL_MANAGER mgr;
+    mgr.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+    mgr.RegisterTool( new KI_TEST::DUMMY_TOOL );
+
+    auto addShape =
+            [&]()
+            {
+                PCB_SHAPE* shape = new PCB_SHAPE( &board, SHAPE_T::SEGMENT );
+                shape->SetLayer( Dwgs_User );
+                shape->SetEnd( VECTOR2I( 1000000, 0 ) );
+                shape->SetLocked( true );
+                board.Add( shape );
+                return shape;
+            };
+
+    PCB_SHAPE* existing = addShape();
+    PCB_SHAPE* appended = addShape();
+    PCB_SHAPE* member = addShape();
+    PCB_GROUP* group = new PCB_GROUP( &board );
+    group->AddItem( member );
+    board.Add( group );
+
+    BOARD_COMMIT commit( &mgr, true, false );
+
+    for( BOARD_ITEM* item : std::initializer_list<BOARD_ITEM*>{ appended, member, group } )
+    {
+        item->SetFlags( IS_PASTED );
+        commit.Added( item );
+    }
+
+    BOOST_CHECK( PCB_SELECTION_TOOL::IsLockedForEdit( *existing ) );
+    BOOST_CHECK( !PCB_SELECTION_TOOL::IsLockedForEdit( *appended ) );
+    BOOST_CHECK( !PCB_SELECTION_TOOL::IsLockedForEdit( *group ) );
+
+    commit.Push( wxT( "Append Board" ), SKIP_UNDO );
+
+    BOOST_CHECK( appended->IsLocked() );
+    BOOST_CHECK( member->IsLocked() );
+    BOOST_CHECK( PCB_SELECTION_TOOL::IsLockedForEdit( *existing ) );
+    BOOST_CHECK( PCB_SELECTION_TOOL::IsLockedForEdit( *appended ) );
+    BOOST_CHECK( PCB_SELECTION_TOOL::IsLockedForEdit( *group ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
 
