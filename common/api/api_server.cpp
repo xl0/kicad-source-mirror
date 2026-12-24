@@ -22,6 +22,7 @@
 #include <wx/app.h>
 #include <wx/datetime.h>
 #include <wx/event.h>
+#include <wx/evtloop.h>
 #include <wx/stdpaths.h>
 
 #include <advanced_config.h>
@@ -248,6 +249,28 @@ void KICAD_API_SERVER::NotifyDocumentRenamed( kiapi::common::types::DocumentType
 std::string KICAD_API_SERVER::SocketPath() const
 {
     return m_server ? m_server->SocketPath() : "";
+}
+
+
+void KICAD_API_SERVER::ServeQueuedRequests()
+{
+    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+
+    // Inside a yield wx may put events off instead of handling them, and the queue would never empty
+    if( loop && loop->IsYielding() )
+        return;
+
+    for( ;; )
+    {
+        {
+            wxCriticalSectionLocker lock( m_pendingEventsLock );
+
+            if( !m_pendingEvents || m_pendingEvents->IsEmpty() )
+                return;
+        }
+
+        ProcessPendingEvents(); // handles one event
+    }
 }
 
 
