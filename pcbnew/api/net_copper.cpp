@@ -26,29 +26,129 @@
 
 #include <api/api_router_iface.h>
 #include <connectivity/connectivity_items.h>
+#include <footprint.h>
+#include <geometry/shape_circle.h>
+#include <pad.h>
+#include <pcb_track.h>
 #include <router/pns_arc.h>
 #include <router/pns_node.h>
 #include <router/pns_segment.h>
+#include <router/pns_solid.h>
+#include <router/pns_via.h>
 
 
-/// Whether two items touch as the board's connectivity sees it: with an anchor of one on the other
-static bool touch( const PNS::ITEM* aItem, const PNS::ITEM* aOther )
+/// PNS_KICAD_IFACE_BASE::GetBoardLayerFromPNSLayer()
+static PCB_LAYER_ID boardLayer( const BOARD_ITEM* aItem, int aLayer )
 {
-    const int layer = std::max( aItem->Layers().Start(), aOther->Layers().Start() );
+    if( aLayer == 0 )
+        return F_Cu;
 
-    auto anchored =
-            [&]( const PNS::ITEM* aAnchors, const PNS::ITEM* aShape )
+    return aLayer == aItem->BoardCopperLayerCount() - 1 ? B_Cu : static_cast<PCB_LAYER_ID>( ( aLayer + 1 ) * 2 );
+}
+
+
+/// The pad as the board has it, where the router's item is; the router's own shape is a polygon around it.
+/// @return null if the pad is not on the layer.
+static std::shared_ptr<SHAPE> shapeOf( const PNS::ITEM* aSolid, const PAD* aPad, PCB_LAYER_ID aLayer, FLASHING aFlash )
+{
+    if( !aPad->IsOnLayer( aLayer ) )
+        return nullptr;
+
+    std::shared_ptr<SHAPE> shape = aPad->GetEffectiveShape( aLayer, aFlash );
+    const VECTOR2I         moved = static_cast<const PNS::SOLID*>( aSolid )->Pos() - aPad->GetPosition();
+
+    if( moved != VECTOR2I() )
+    {
+        shape.reset( shape->Clone() );
+        shape->Move( moved );
+    }
+
+    return shape;
+}
+
+
+/// What of an item connects it to others on a layer, as in ItemsTouchOnLayer()
+static std::shared_ptr<SHAPE> shapeOn( const PNS::ITEM* aItem, int aLayer )
+{
+    if( const PAD* pad = dynamic_cast<const PAD*>( aItem->Parent() ) )
+    {
+        const PCB_LAYER_ID layer = boardLayer( pad, aLayer );
+
+        return shapeOf( aItem, pad, layer,
+                        pad->ConditionallyFlashed( layer ) ? FLASHING::NEVER_FLASHED : FLASHING::ALWAYS_FLASHED );
+    }
+
+    if( const PNS::VIA* via = dyn_cast<const PNS::VIA*>( aItem );
+        via && via->UnconnectedLayerMode() != UNCONNECTED_LAYER_MODE::KEEP_ALL )
+    {
+        const bool outer = aLayer == via->Layers().Start() || aLayer == via->Layers().End();
+
+        if( !outer || via->UnconnectedLayerMode() == UNCONNECTED_LAYER_MODE::REMOVE_ALL )
+            return std::make_shared<SHAPE_CIRCLE>( via->Pos(), via->Drill() / 2 );
+    }
+
+    // Not owned
+    return std::shared_ptr<SHAPE>( std::shared_ptr<SHAPE>(), const_cast<SHAPE*>( aItem->Shape( aLayer ) ) );
+}
+
+
+/// What of an item connects it to a fill, as in CN_VISITOR::checkZoneItemConnection(); null if nothing may.
+static std::shared_ptr<SHAPE> shapeForFill( const PNS::ITEM* aItem, int aLayer )
+{
+    auto barred =
+            []( const auto* aParent, PCB_LAYER_ID aBoardLayer )
             {
-                for( int i = 0; i < aAnchors->AnchorCount(); ++i )
-                {
-                    if( aShape->Shape( layer )->Collide( aAnchors->Anchor( i ) ) )
-                        return true;
-                }
-
-                return false;
+                return ( aParent->ConditionallyFlashed( aBoardLayer )
+                         && aParent->GetZoneLayerOverride( aBoardLayer ) == ZLO_FORCE_NO_ZONE_CONNECTION )
+                       || aParent->IsBackdrilledOrPostMachined( aBoardLayer );
             };
 
-    return anchored( aItem, aOther ) || anchored( aOther, aItem );
+    if( const PAD* pad = dynamic_cast<const PAD*>( aItem->Parent() ) )
+    {
+        const PCB_LAYER_ID layer = boardLayer( pad, aLayer );
+        return barred( pad, layer ) ? nullptr : shapeOf( aItem, pad, layer, FLASHING::ALWAYS_FLASHED );
+    }
+
+    if( const PCB_VIA* via = dynamic_cast<const PCB_VIA*>( aItem->Parent() );
+        via && aItem->OfKind( PNS::ITEM::VIA_T ) && barred( via, boardLayer( via, aLayer ) ) )
+    {
+        return nullptr;
+    }
+
+    return std::shared_ptr<SHAPE>( std::shared_ptr<SHAPE>(), const_cast<SHAPE*>( aItem->Shape( aLayer ) ) );
+}
+
+
+bool NET_COPPER::Touch( const PNS::ITEM* aItem, const PNS::ITEM* aOther )
+{
+    const int first = std::max( aItem->Layers().Start(), aOther->Layers().Start() );
+    const int last = std::min( aItem->Layers().End(), aOther->Layers().End() );
+
+    for( int layer = first; layer <= last; ++layer )
+    {
+        const std::shared_ptr<SHAPE> shape = shapeOn( aItem, layer );
+        const std::shared_ptr<SHAPE> other = shapeOn( aOther, layer );
+
+        if( shape && other && shape->Collide( other.get() ) )
+            return true;
+    }
+
+    return false;
+}
+
+
+BOX2I NET_COPPER::BBox( const PNS::ITEM* aItem )
+{
+    BOX2I box = aItem->Shape( aItem->Layers().Start() )->BBox();
+
+    // The others are the same on all layers
+    if( aItem->OfKind( PNS::ITEM::VIA_T ) )
+    {
+        for( int layer = aItem->Layers().Start() + 1; layer <= aItem->Layers().End(); ++layer )
+            box.Merge( aItem->Shape( layer )->BBox() );
+    }
+
+    return box;
 }
 
 
@@ -83,31 +183,82 @@ NET_COPPER::NET_COPPER( PNS::NODE* aNode, PNS::NET_HANDLE aNet, std::vector<ISLA
                 return aIndex;
             };
 
+    auto join = [&]( int aMember, int aOther ) { parent[root( aMember )] = root( aOther ); };
+
+    // A pad that differs by layer is several items, and what the part joins needs no tracks: updateJumperPads()
+    std::map<const BOARD_ITEM*, int>                      firstOf;
+    std::map<std::pair<const FOOTPRINT*, wxString>, int>  numbered;
+    std::map<std::pair<const FOOTPRINT*, int>, int>       jumpers;
+
+    for( int i = 0; i < (int) m_items.size(); ++i )
+    {
+        if( !m_items[i]->OfKind( PNS::ITEM::SOLID_T ) || !m_items[i]->Parent() )
+            continue;
+
+        join( i, firstOf.try_emplace( m_items[i]->Parent(), i ).first->second );
+
+        const PAD*       pad = dynamic_cast<const PAD*>( m_items[i]->Parent() );
+        const FOOTPRINT* footprint = pad ? pad->GetParentFootprint() : nullptr;
+
+        if( !footprint )
+            continue;
+
+        if( footprint->GetDuplicatePadNumbersAreJumpers() )
+            join( i, numbered.try_emplace( { footprint, pad->GetNumber() }, i ).first->second );
+
+        int group = 0;
+
+        for( const JUMPER_GROUP& jumper : footprint->JumperPadGroups().GetAll() )
+        {
+            if( jumper.Contains( pad->GetNumber() ) )
+                join( i, jumpers.try_emplace( { footprint, group }, i ).first->second );
+
+            ++group;
+        }
+    }
+
+    // Zones that border on each other
+    std::map<const CN_ITEM*, int> islandOf;
+
+    for( int i = m_items.size(); i < Size(); ++i )
+        islandOf[Island( i ).fill] = i;
+
+    for( const auto& [fill, i] : islandOf )
+    {
+        for( const CN_ITEM* neighbour : fill->ConnectedItems() )
+        {
+            if( auto it = islandOf.find( neighbour ); it != islandOf.end() )
+                join( i, it->second );
+        }
+    }
+
     std::vector<BOX2I> boxes;
 
     for( const PNS::ITEM* item : m_items )
-        boxes.push_back( item->Shape( item->Layers().Start() )->BBox() );
+        boxes.push_back( BBox( item ) );
 
     for( int i = 0; i < (int) m_items.size(); ++i )
     {
         for( int j = i + 1; j < (int) m_items.size(); ++j )
         {
-            if( boxes[i].Intersects( boxes[j] ) && m_items[i]->Layers().Overlaps( m_items[j]->Layers() )
-                && root( i ) != root( j ) && touch( m_items[i], m_items[j] ) )
-            {
-                parent[root( i )] = root( j );
-            }
+            if( boxes[i].Intersects( boxes[j] ) && root( i ) != root( j ) && Touch( m_items[i], m_items[j] ) )
+                join( i, j );
         }
 
         for( int j = m_items.size(); j < Size(); ++j )
         {
             const ISLAND& island = Island( j );
 
-            if( m_items[i]->Layers().Overlaps( island.layer ) && root( i ) != root( j )
-                && island.fill->BBox().Intersects( boxes[i] )
-                && island.fill->Collide( const_cast<SHAPE*>( m_items[i]->Shape( island.layer ) ) ) )
+            if( !m_items[i]->Layers().Overlaps( island.layer ) || root( i ) == root( j )
+                || !island.fill->BBox().Intersects( boxes[i] ) )
             {
-                parent[root( i )] = root( j );
+                continue;
+            }
+
+            if( const std::shared_ptr<SHAPE> shape = shapeForFill( m_items[i], island.layer );
+                shape && island.fill->Collide( shape.get() ) )
+            {
+                join( i, j );
             }
         }
     }

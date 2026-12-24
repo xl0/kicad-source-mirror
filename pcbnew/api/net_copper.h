@@ -24,6 +24,8 @@
 #include <utility>
 #include <vector>
 
+#include <math/box2.h>
+
 class CN_ZONE_LAYER;
 
 namespace PNS
@@ -55,6 +57,11 @@ public:
 
     /// The order of the members is the same each time.
     NET_COPPER( PNS::NODE* aNode, PNS::NET_HANDLE aNet, std::vector<ISLAND> aIslands = {} );
+
+    /// Whether the copper of two items of one net touches, by the shapes that the board's connectivity collides
+    static bool Touch( const PNS::ITEM* aItem, const PNS::ITEM* aOther );
+
+    static BOX2I BBox( const PNS::ITEM* aItem );
 
     int Size() const { return m_items.size() + m_islands.size(); }
 

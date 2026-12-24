@@ -5,7 +5,9 @@ unconnected, net by net.
 
     PYTHONPATH=<kipy with this tree's protocol> planes.py --kicad dist/route [--every 5] demos/openair-max/One-Air-Max.kicad_pro...
 
-A line "MISSED" is a route that was let pass though it cut a zone apart. Works on copies in a temporary directory; needs no display."""
+First, a route is asked for on every net that is connected: "NEEDLESS" says where the router didn't know. A line "MISSED" is a
+route (with --drags, a part that was moved) that was let pass though a net came apart, "STALE" one right after a fill that took
+the fill for older than the tracks. Works on copies in a temporary directory; needs no display."""
 import argparse
 import collections
 import os
@@ -31,6 +33,51 @@ def missing(board):
     return collections.Counter(e.net.name for e in routing.get_ratsnest(board))
 
 
+def connected(board, name):
+    """What hangs together for KiCad's connectivity does for the router, too: nothing to lay on a net without open ends."""
+    still_open, pads, laid, asked = missing(board), collections.defaultdict(list), [], 0
+    for pad in board.get_pads():
+        if pad.net.name and not still_open[pad.net.name]:
+            pads[pad.net.name].append(pad)
+    for net, ends in sorted(pads.items()):
+        try:
+            answer = len(ends) > 1 and routing.route(board, ends[0], ends[-1])
+        except ApiError as e:  # a pad without copper, for one
+            print(f'{name}: {net}: {e}')
+            continue
+        if answer and answer.status != pb.RTS_ALREADY_CONNECTED:
+            laid.append(net)
+            board.remove_items(routing.items_of(answer.created_items))
+        asked += bool(answer)
+    if laid:
+        print(f'NEEDLESS on {name}: {len(laid)} of {asked} nets are connected, but the router thinks not: {laid[:9]}', flush=True)
+    return asked
+
+
+def drags(board, name, count, chance):
+    """Move parts a bit, fill, and see if a net came apart."""
+    before, answers = missing(board), collections.Counter()
+    parts = sorted(board.get_footprints(), key=lambda f: str(f.id))
+    for _ in range(count if parts else 0):
+        part = chance.choice(parts)
+        by = Vector2.from_xy(*(chance.randint(-4, 4) * MM // 4 for _ in 'xy'))
+        try:
+            answer = routing.drag(board, [part], by)
+        except ApiError as e:
+            answers[str(e)] += 1
+            continue
+        answers['drag ' + pb.RouteStatus.Name(answer.status)] += 1
+        if answer.status == pb.RTS_OK:
+            board.refill_zones(poll_interval_seconds=0.05)
+            now = missing(board)
+            if worse := now - before:
+                answers['MISSED'] += 1
+                print(f'MISSED on {name}: {dict(worse)} came apart when {part.reference_field.text.value} moved by {by}: '
+                      f'{answer.message}', flush=True)
+            before = now
+    return answers
+
+
 def run(project, args):
     name = os.path.basename(project)[:-len('.kicad_pro')]
     root = tempfile.mkdtemp(prefix='rb', dir=args.tmp)
@@ -49,10 +96,11 @@ def run(project, args):
         kicad.open_document(pcb, DocumentType.DOCTYPE_PCB)
         board = kicad.get_board()
         board.refill_zones(poll_interval_seconds=0.05)
-        before, started = missing(board), time.time()
+        asked = connected(board, name)
+        before, started, stale = missing(board), time.time(), 0
         layers = {routing.F, routing.B, *(t.layer for t in board.get_tracks())}
 
-        while sum(answers.values()) < args.routes and time.time() - started < args.seconds:
+        while board.get_tracks() and sum(answers.values()) < args.routes and time.time() - started < args.seconds:
             track = chance.choice(sorted(board.get_tracks(), key=lambda t: (t.net.name, str(t.start), str(t.end), t.layer)))
             board.remove_items([track])
             edges = routing.get_ratsnest(board, [track.net.name])
@@ -71,6 +119,9 @@ def run(project, args):
                 continue
             seconds.append(time.time() - t)
             zones = 'filled zones' in answer.message
+            if args.every == 1 and 'filled before' in answer.message:
+                stale += 1
+                print(f'STALE on {name}: right after a fill, near {track.start} on {track.net.name}: {answer.message}', flush=True)
             answers[pb.RouteStatus.Name(answer.status) + (' for the zones' if zones and answer.status != pb.RTS_OK else '')] += 1
             if answer.status != pb.RTS_OK:
                 board.create_items([track])
@@ -85,13 +136,15 @@ def run(project, args):
                     print(f'MISSED on {name}: {dict(worse)} came apart after {since}', flush=True)
                 before = now
                 since.clear()
+        board.refill_zones(poll_interval_seconds=0.05)
+        answers += drags(board, name, args.drags, chance)
     finally:
         died = server.poll()
         server.terminate()
         server.wait()
         shutil.rmtree(root)
     s = sorted(seconds) or [0]
-    print(f'{name}: {dict(answers)}, {misses} missed; per route median {s[len(s) // 2]:.2f} s, 90 % {s[len(s) * 9 // 10]:.2f}, '
+    print(f'{name}: {asked} connected nets asked for; {dict(answers)}, {misses} missed, {stale} stale; per route median {s[len(s) // 2]:.2f} s, 90 % {s[len(s) * 9 // 10]:.2f}, '
           f'max {s[-1]:.2f}' + (f'; THE SERVER DIED with {died}' if died is not None else ''), flush=True)
 
 
@@ -100,6 +153,7 @@ def main():
     p.add_argument('projects', nargs='+')
     p.add_argument('--kicad', required=True, help='install directory')
     p.add_argument('--routes', type=int, default=100, help='per board')
+    p.add_argument('--drags', type=int, default=0, help='move so many parts, too')
     p.add_argument('--seconds', type=float, default=120, help='per board, at most')
     p.add_argument('--every', type=int, default=1, metavar='N', help='fill the zones after every Nth route only')
     p.add_argument('--seed', type=int, default=1)

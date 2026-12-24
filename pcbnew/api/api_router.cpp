@@ -22,7 +22,9 @@
 #include <algorithm>
 #include <limits>
 #include <numeric>
+#include <ranges>
 #include <set>
+#include <unordered_map>
 
 #include <base_units.h>
 #include <board.h>
@@ -441,13 +443,14 @@ void API_ROUTER::addRemark( const wxString& aRemark, RESULT& aResult )
 
 void API_ROUTER::startClock( double aSeconds )
 {
-    m_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( static_cast<int64_t>( aSeconds * 1000 ) );
+    m_router->SetDeadline( std::chrono::steady_clock::now()
+                           + std::chrono::milliseconds( static_cast<int64_t>( aSeconds * 1000 ) ) );
 }
 
 
 bool API_ROUTER::isLate()
 {
-    m_wasLate |= m_deadline && std::chrono::steady_clock::now() > *m_deadline;
+    m_wasLate |= m_router->IsPastDeadline();
     return m_wasLate;
 }
 
@@ -531,71 +534,76 @@ void API_ROUTER::lockLooseContacts()
 {
     PNS::NODE* world = m_router->GetWorld();
 
-    // Whether two items hang together by joints, over a few items at most.  Short segments of a wide track overlap others
-    // of the same track than their neighbours.
-    auto joined =
-            [&]( const PNS::ITEM* aItem, const PNS::ITEM* aOther )
-            {
-                std::set<const PNS::ITEM*> seen = { aItem };
-                std::vector<const PNS::ITEM*> front = { aItem };
-
-                for( int hop = 0; hop < 4; ++hop )
-                {
-                    std::vector<const PNS::ITEM*> next;
-
-                    for( const PNS::ITEM* item : front )
-                    {
-                        for( int i = 0; i < item->AnchorCount(); ++i )
-                        {
-                            const PNS::JOINT* joint = world->FindJoint( item->Anchor( i ), item );
-
-                            if( !joint )
-                                continue;
-
-                            for( const PNS::ITEM* linked : joint->LinkList() )
-                            {
-                                if( linked == aOther )
-                                    return true;
-
-                                if( seen.insert( linked ).second )
-                                    next.push_back( linked );
-                            }
-                        }
-                    }
-
-                    front = std::move( next );
-                }
-
-                return false;
-            };
-
     lockHandsOff();
+
+    std::map<PNS::NET_HANDLE, std::vector<PNS::ITEM*>> nets;
 
     for( PNS::ITEM* item : world->AllItems() )
     {
-        if( !item->Net() || !item->IsRoutable() || item->IsVirtual()
-            || !item->OfKind( PNS::ITEM::SOLID_T | PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T ) )
+        if( item->Net() && item->IsRoutable() && !item->IsVirtual()
+            && item->OfKind( PNS::ITEM::SOLID_T | PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T ) )
         {
-            continue;
+            nets[item->Net()].push_back( item );
+        }
+    }
+
+    for( const std::vector<PNS::ITEM*>& items : nets | std::views::values )
+    {
+        // What hangs together by joints does so whatever else it touches
+        std::unordered_map<const PNS::ITEM*, const PNS::ITEM*> parent;
+        std::vector<BOX2I>                                     boxes;
+
+        auto root =
+                [&]( const PNS::ITEM* aItem )
+                {
+                    while( parent.try_emplace( aItem, aItem ).first->second != aItem )
+                        aItem = parent[aItem] = parent[parent[aItem]];
+
+                    return aItem;
+                };
+
+        for( const PNS::ITEM* item : items )
+        {
+            boxes.push_back( NET_COPPER::BBox( item ) );
+
+            for( int i = 0; i < item->AnchorCount(); ++i )
+            {
+                if( const PNS::JOINT* joint = world->FindJoint( item->Anchor( i ), item ) )
+                {
+                    for( const PNS::ITEM* linked : joint->LinkList() )
+                        parent[root( linked )] = root( item );
+                }
+            }
         }
 
-        for( int i = 0; i < item->AnchorCount(); ++i )
-        {
-            const PNS::ITEM_SET hit = world->HitTest( item->Anchor( i ) );
+        constexpr int MOVABLE = PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T;
 
-            for( PNS::ITEM* other : hit.CItems() )
+        for( size_t i = 0; i < items.size(); ++i )
+        {
+            for( size_t j = i + 1; j < items.size(); ++j )
             {
-                if( other == item || other->Net() != item->Net() || !other->Layers().Overlaps( item->Layers() )
-                    || !other->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T )
-                    || joined( item, other ) )
+                if( !boxes[i].Intersects( boxes[j] ) || root( items[i] ) == root( items[j] )
+                    || !NET_COPPER::Touch( items[i], items[j] ) )
                 {
                     continue;
                 }
 
-                other->Mark( other->Marker() | PNS::MK_LOCKED );
+                // The router leaves the ends of a track where they are, unless they are at a via
+                auto stays =
+                        [&]( const PNS::ITEM* aItem, const PNS::ITEM* aOn )
+                        {
+                            if( !aItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T ) )
+                                return !aItem->OfKind( MOVABLE );
 
-                if( item->OfKind( PNS::ITEM::VIA_T ) )
-                    item->Mark( item->Marker() | PNS::MK_LOCKED );
+                            const SHAPE* shape = aOn->Shape( aItem->Layer() );
+                            return shape->Collide( aItem->Anchor( 0 ) ) || shape->Collide( aItem->Anchor( 1 ) );
+                        };
+
+                for( const auto& [item, on] : { std::pair( items[i], items[j] ), std::pair( items[j], items[i] ) } )
+                {
+                    if( !stays( item, on ) )
+                        item->Mark( item->Marker() | PNS::MK_LOCKED );
+                }
             }
         }
     }
@@ -1865,7 +1873,7 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
                     blocked->reached = blocked->wanted = goal.pos;
                     blocked->reachedLayer = boardLayer( goal.layer );
 
-                    if( trials == 0 )
+                    if( trials == 0 || isLate() )
                         return *blocked;
 
                     // Some other way, then

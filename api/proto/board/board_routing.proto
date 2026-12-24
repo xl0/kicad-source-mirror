@@ -136,6 +136,7 @@ message RouteWaypoint
 // thermal spokes than the rules ask for.  In doubt the zones are filled on trial, which takes as long as filling them does.
 // On a large board (some 60000 corners in the fills) there is no trial: a doubt whether pads stay together is enough to
 // refuse, one about spokes is only told in the message.  Zones that are not filled can't be judged; the message says so.
+// Rules that ask for the group of a via or track (memberOfGroup) are not known to this check.
 //
 // What other clients hold in an open commit stays as it is, in every mode, and what they add there is in the way.
 // One undo step, or part of the client's open commit; items created earlier in that commit can be named and connected to.
@@ -178,8 +179,9 @@ message RouteConnection
   // differential pair, of a net with a rule for its length, with arcs, blind vias, several widths or sizes of vias, or a loop.
   bool rip_up = 13;
 
-  // Give up after this time, as if no way had been found, and change nothing.  May take a few seconds more, as single steps
-  // are not cut short.  20 if not given, at most 3600; keep it below the client's own timeout.
+  // Give up after this time, as if no way had been found, and change nothing.  May take longer by a search for a
+  // path and by filling the zones twice, which are not cut short.  20 if not given, at most 3600; keep it below the
+  // client's own timeout.
   optional double max_seconds = 14;
 }
 

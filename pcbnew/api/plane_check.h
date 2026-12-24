@@ -129,11 +129,27 @@ private:
     /// Zones that are filled with a net's copper, teardrops aside
     std::vector<ZONE*> filledZones() const;
 
-    /// The clearance the filler keeps between a zone and an item of another net, or its hole
+    /// The clearance the filler keeps between a zone and a track or via of another net, or its hole
     int gapOf( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aItem, bool aHole ) const;
+
+    /// The clearances the filler keeps around a pad's copper and its hole; negative for none
+    struct PAD_GAPS
+    {
+        int copper = -1;
+        int hole = -1;
+    };
+
+    PAD_GAPS gapsOf( const ZONE* aZone, PCB_LAYER_ID aLayer, const PAD* aPad ) const;
+
+    /// What a zone's fill keeps clear of around a pad, where the router has it, and aMargin more
+    void addPadClearance( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aSolid, int aMargin,
+                          ERROR_LOC aErrorLoc, SHAPE_POLY_SET& aHoles ) const;
 
     /// Whether an item lies closer to a zone's fill than the filler would have left it
     bool isUnknownTo( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aItem ) const;
+
+    /// Look up the pads that a zone's fill clearly knows, all at once: one by one takes ten times as long
+    void findKnownPads( const ZONE* aZone, PCB_LAYER_ID aLayer, const std::vector<const PNS::ITEM*>& aSolids ) const;
 
     /**
      * What a zone's fill keeps clear of because of a footprint, besides its pads: graphics, text, edges, rule areas and
@@ -177,13 +193,14 @@ private:
      * @param aNew are items the fills can't know.
      * @param aOld are items they may know.
      * @param aMove are footprints to look at in their new place; all others may be known.
-     * @param aOthersGrow if tracks went away, and zones of other nets may take their place.
+     * @param aOthersGrow whether zones of other nets that come first may take up all their outline, as where tracks
+     *                    went away; by default if the fill is outdated.
      * @param aOutdated is set if a fill doesn't know one of aOld.
      * @param aStarved see cut().
      */
     std::vector<PIECE> estimate( NETINFO_ITEM* aNet, PNS::NODE* aNode, const std::vector<PNS::ITEM*>& aNew,
-                                 const std::vector<PNS::ITEM*>& aOld, const MOVE& aMove, bool aOthersGrow, bool& aOutdated,
-                                 std::set<THERMAL>& aStarved ) const;
+                                 const std::vector<PNS::ITEM*>& aOld, const MOVE& aMove,
+                                 std::optional<bool> aOthersGrow, bool& aOutdated, std::set<THERMAL>& aStarved ) const;
 
     struct FILLED
     {
@@ -205,6 +222,15 @@ private:
     /// Clearances looked up already, by all of a track or via that a rule can ask for but its place
     typedef std::tuple<const ZONE*, PNS::NET_HANDLE, std::vector<int>> GAP_KEY;
     mutable std::map<GAP_KEY, int> m_gaps;
+
+    /// What was looked up already of pads, by where they are
+    typedef std::tuple<const ZONE*, PCB_LAYER_ID, VECTOR2I, const BOARD_ITEM*> PAD_KEY;
+    mutable std::map<PAD_KEY, PAD_GAPS> m_padGaps;
+    mutable std::map<PAD_KEY, bool>     m_unknownPads;
+
+    /// What of a footprint that stays in its place a fill doesn't know
+    typedef std::tuple<const ZONE*, PCB_LAYER_ID, const FOOTPRINT*> PART_KEY;
+    mutable std::map<PART_KEY, std::vector<SHAPE_POLY_SET>>         m_unknownParts;
 };
 
 #endif
