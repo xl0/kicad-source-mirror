@@ -74,6 +74,9 @@ PCB_TABLECELL* PCB_EDIT_TABLE_TOOL::copyCell( PCB_TABLECELL* aSource )
 
     // Clear text content - we only want the formatting, not the content
     cell->SetText( wxEmptyString );
+    cell->SetColSpan( 1 );
+    cell->SetRowSpan( 1 );
+    cell->ClearSelected();
 
     // Position will be set by the caller, but preserve size from source
     cell->SetStart( aSource->GetStart() );
