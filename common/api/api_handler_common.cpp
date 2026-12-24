@@ -787,7 +787,9 @@ static HANDLER_RESULT<EDITOR_WINDOW> editorWindow( kiapi::common::types::FrameTy
 /// The project manager's window, when it is in a state to open and close editors
 static HANDLER_RESULT<EDA_BASE_FRAME*> projectManager()
 {
-    EDA_BASE_FRAME* frame = dynamic_cast<EDA_BASE_FRAME*>( wxTheApp->GetTopWindow() );
+    // kicad-cli's app is a console one: it has no top window to ask for
+    EDA_BASE_FRAME* frame =
+            Pgm().IsGUI() ? dynamic_cast<EDA_BASE_FRAME*>( wxTheApp->GetTopWindow() ) : nullptr;
 
     // A standalone editor's Kiway would open the other editor inside it
     if( !frame || frame->GetFrameType() != KICAD_MAIN_FRAME_T )
@@ -889,12 +891,19 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleCloseEditor( const HANDLER_CONTE
     if( !manager )
         return tl::unexpected( manager.error() );
 
+    KIWAY&        kiway = ( *manager )->Kiway();
+    KIWAY_PLAYER* player = kiway.Player( editor->frame, false );
+
     // False when the user kept the editor open (the save prompt was cancelled)
-    if( !( *manager )->Kiway().PlayerClose( editor->frame, aCtx.Request.force() ) )
+    if( !kiway.PlayerClose( editor->frame, aCtx.Request.force() ) )
     {
         return tl::unexpected(
                 kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, "the editor was not closed" ) );
     }
+
+    // Closed, the window waits for idle time to be deleted, and holds the lock on its file until then: an
+    // OpenEditor coming first would ask the user whether to override it
+    delete player;
 
     return Empty();
 }
