@@ -93,6 +93,31 @@ BOOST_AUTO_TEST_CASE( ShapeMatchesRenderedExtents )
 }
 
 
+// The text in issue 26362 is so long that its extents do not fit in an int
+BOOST_AUTO_TEST_CASE( ShapeOfHugeText )
+{
+    const int maxError = m_board.GetDesignSettings().m_MaxError;
+
+    m_text.SetTextPos( VECTOR2I( 0, pcbIUScale.mmToIU( -1400 ) ) );
+    m_text.SetVertJustify( GR_TEXT_V_ALIGN_TOP );
+    m_text.SetTextSize( VECTOR2I( pcbIUScale.mmToIU( 200 ), pcbIUScale.mmToIU( 200 ) ) );
+    m_text.SetText( wxT( "A\nA\nA\nA\nA\nA\nA\nA\nA" ) );
+
+    SHAPE_POLY_SET rendered;
+    SHAPE_POLY_SET shape;
+
+    m_text.TransformTextToPolySet( rendered, 0, maxError, ERROR_INSIDE );
+    m_text.TransformShapeToPolygon( shape, F_Cu, 0, maxError, ERROR_INSIDE );
+
+    BOX2I expected = rendered.BBox();
+
+    BOOST_REQUIRE_GT( expected.GetHeight(), std::numeric_limits<int>::max() );
+    BOOST_CHECK_LE( std::abs( shape.COutline( 0 ).CPoint( 0 ).y - expected.GetTop() ), maxError );
+    BOOST_CHECK_LE( std::abs( shape.COutline( 0 ).CPoint( 2 ).y - expected.GetBottom() ), maxError );
+    BOOST_CHECK_CLOSE( m_text.GetCoverageArea( 0 ), rendered.Area(), 1.0 );
+}
+
+
 // https://gitlab.com/kicad/code/kicad/-/issues/26362
 // The router asks for the shape of every copper text when a drag starts.  Only the extents are needed,
 // so this must not cost as much as building the merged polygons of all the strokes.
@@ -122,6 +147,76 @@ BOOST_AUTO_TEST_CASE( ShapeOfLongTextIsCheap )
 
     BOOST_TEST_MESSAGE( "polygons " << renderedTime.count() << " ms, shape " << shapeTime.count() << " ms" );
     BOOST_CHECK_LT( shapeTime.count() * 3, renderedTime.count() );
+}
+
+
+// The selection tool compares coverage areas to prefer small items over the large ones around them
+BOOST_AUTO_TEST_CASE( CoverageAreaMatchesPolygons )
+{
+    m_text.SetText( wxT( "Wgj_~{RST}\n(xy -50.8 1)" ) );
+
+    for( bool knockout : { false, true } )
+    {
+        for( double degrees : { 0.0, 30.0 } )
+        {
+            for( int margin : { 0, pcbIUScale.mmToIU( 0.05 ), pcbIUScale.mmToIU( 0.5 ) } )
+            {
+                m_text.SetIsKnockout( knockout );
+                m_text.SetTextAngle( EDA_ANGLE( degrees, DEGREES_T ) );
+
+                BOOST_TEST_CONTEXT( "knockout " << knockout << " angle " << degrees << " margin " << margin )
+                {
+                    SHAPE_POLY_SET rendered;
+                    m_text.TransformTextToPolySet( rendered, margin, ARC_LOW_DEF, ERROR_INSIDE );
+
+                    BOOST_CHECK_CLOSE( m_text.GetCoverageArea( margin ), rendered.Area(), 1.0 );
+                }
+            }
+        }
+    }
+}
+
+
+// https://gitlab.com/kicad/code/kicad/-/issues/26362
+// The selection tool asks for the coverage area of every text under a click.
+BOOST_AUTO_TEST_CASE( CoverageAreaOfLongTextIsCheap )
+{
+    wxString longText;
+
+    for( int ii = 0; ii < 200; ++ii )
+        longText += wxT( "          (xy -50.798100 13.452400)\n" );
+
+    m_text.SetText( longText );
+
+    for( bool knockout : { false, true } )
+    {
+        for( int margin : { 0, pcbIUScale.mmToIU( 0.05 ), pcbIUScale.mmToIU( 0.5 ) } )
+        {
+            m_text.SetIsKnockout( knockout );
+
+            BOOST_TEST_CONTEXT( "knockout " << knockout << " margin " << margin )
+            {
+                SHAPE_POLY_SET rendered;
+
+                auto start = std::chrono::steady_clock::now();
+                m_text.TransformTextToPolySet( rendered, margin, ARC_LOW_DEF, ERROR_INSIDE );
+
+                auto   middle = std::chrono::steady_clock::now();
+                double area = m_text.GetCoverageArea( margin );
+
+                auto end = std::chrono::steady_clock::now();
+
+                std::chrono::duration<double, std::milli> renderedTime = middle - start;
+                std::chrono::duration<double, std::milli> areaTime = end - middle;
+
+                BOOST_TEST_MESSAGE( "knockout " << knockout << " margin " << margin << ": polygons "
+                                                << renderedTime.count() << " ms, area " << areaTime.count()
+                                                << " ms, ratio " << area / rendered.Area() );
+                BOOST_CHECK_CLOSE( area, rendered.Area(), 10.0 );
+                BOOST_CHECK_LT( areaTime.count() * 3, renderedTime.count() );
+            }
+        }
+    }
 }
 
 

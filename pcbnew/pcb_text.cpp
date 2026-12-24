@@ -757,13 +757,9 @@ const SHAPE_POLY_SET& PCB_TEXT::GetKnockoutCache( const KIFONT::FONT* aFont, con
 }
 
 
-void PCB_TEXT::buildBoundingHull( SHAPE_POLY_SET* aBuffer, const SHAPE_POLY_SET& aRenderedText, int aClearance ) const
+void PCB_TEXT::buildBoundingHull( SHAPE_POLY_SET* aBuffer, const BOX2I& aExtents, int aClearance ) const
 {
-    SHAPE_POLY_SET poly( aRenderedText );
-
-    poly.Rotate( -GetDrawRotation(), GetDrawPos() );
-
-    BOX2I    rect = poly.BBox( aClearance );
+    BOX2I    rect = aExtents.GetInflated( aClearance );
     VECTOR2I corners[4];
 
     corners[0].x = rect.GetOrigin().x;
@@ -828,9 +824,11 @@ void PCB_TEXT::TransformTextToPolySet( SHAPE_POLY_SET& aBuffer, int aClearance, 
     if( IsKnockout() )
     {
         SHAPE_POLY_SET finalPoly;
+        SHAPE_POLY_SET unrotated( textShape );
         int            margin = GetKnockoutTextMargin( attrs.m_Size, penWidth );
 
-        buildBoundingHull( &finalPoly, textShape, margin + aClearance );
+        unrotated.Rotate( -GetDrawRotation(), GetDrawPos() );
+        buildBoundingHull( &finalPoly, unrotated.BBox(), margin + aClearance );
         finalPoly.BooleanSubtract( textShape );
 
         aBuffer.Append( finalPoly );
@@ -852,9 +850,46 @@ void PCB_TEXT::TransformTextToPolySet( SHAPE_POLY_SET& aBuffer, int aClearance, 
 
 double PCB_TEXT::GetCoverageArea( int aTextMargin ) const
 {
-    SHAPE_POLY_SET poly;
-    TransformTextToPolySet( poly, aTextMargin, ARC_LOW_DEF, ERROR_INSIDE );
-    return polygonArea( poly );
+    // Merging the strokes is slow: seconds for a long text.  Selection only needs to know which item
+    // is much smaller, so when there are many strokes merge evenly spread runs of them and scale up.
+    constexpr size_t RUN_COUNT = 20;
+    constexpr size_t RUN_LENGTH = 100;
+
+    std::shared_ptr<SHAPE_COMPOUND> textShape = GetEffectiveTextShape();
+    const std::vector<SHAPE*>&      shapes = textShape->Shapes();
+    SHAPE_POLY_SET                  poly;
+    SHAPE_POLY_SET                  hull;
+    double                          scale = 1.0;
+
+    if( shapes.size() <= RUN_COUNT * RUN_LENGTH )
+    {
+        for( const SHAPE* shape : shapes )
+            shape->TransformToPolygon( poly, ARC_LOW_DEF, ERROR_INSIDE );
+    }
+    else
+    {
+        for( size_t run = 0; run < RUN_COUNT; ++run )
+        {
+            size_t start = run * shapes.size() / RUN_COUNT;
+
+            for( size_t ii = start; ii < start + RUN_LENGTH; ++ii )
+                shapes[ii]->TransformToPolygon( poly, ARC_LOW_DEF, ERROR_INSIDE );
+        }
+
+        scale = (double) shapes.size() / ( RUN_COUNT * RUN_LENGTH );
+    }
+
+    poly.Simplify();
+
+    if( !IsKnockout() && aTextMargin > 0 )
+        poly.Inflate( aTextMargin, CORNER_STRATEGY::ROUND_ALL_CORNERS, ARC_LOW_DEF );
+
+    TransformShapeToPolygon( hull, GetLayer(), aTextMargin, ARC_LOW_DEF, ERROR_INSIDE );
+
+    double hullArea = polygonArea( hull );
+    double textArea = std::min( polygonArea( poly ) * scale, hullArea );
+
+    return IsKnockout() ? hullArea - textArea : textArea;
 }
 
 
@@ -869,12 +904,19 @@ void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aL
     int                        strokeRadius = 0;
     TEXT_ATTRIBUTES            attrs = GetAttributes();
     wxString                   shownText = GetShownText( FOR_CANVAS );
-    SHAPE_POLY_SET             points;
+    BOX2I                      extents;
+    bool                       hasShapes = false;
 
     attrs.m_Angle = GetDrawRotation();
     attrs.m_Size = GetTextSize();
 
-    points.NewOutline();
+    auto addPoint =
+            [&]( VECTOR2I aPoint )
+            {
+                RotatePoint( aPoint, GetDrawPos(), -GetDrawRotation() );
+                extents.Merge( aPoint );
+                hasShapes = true;
+            };
 
     CALLBACK_GAL callback_gal(
             empty_opts,
@@ -882,14 +924,15 @@ void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aL
             [&]( const VECTOR2I& aPt1, const VECTOR2I& aPt2 )
             {
                 strokeRadius = penWidth / 2;
-                points.Append( aPt1 );
-                points.Append( aPt2 );
+                addPoint( aPt1 );
+                addPoint( aPt2 );
             },
             // Triangulation callback
             [&]( const VECTOR2I& aPt1, const VECTOR2I& aPt2, const VECTOR2I& aPt3 )
             {
-                for( const VECTOR2I& point : { aPt1, aPt2, aPt3 } )
-                    points.Append( point );
+                addPoint( aPt1 );
+                addPoint( aPt2 );
+                addPoint( aPt3 );
             } );
 
     if( auto* cache = GetRenderCache( font, shownText ) )
@@ -897,7 +940,7 @@ void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aL
     else
         font->Draw( &callback_gal, shownText, GetTextPos(), attrs, GetFontMetrics() );
 
-    if( points.TotalVertices() > 0 )
+    if( hasShapes )
     {
         aClearance += strokeRadius;
 
@@ -907,7 +950,7 @@ void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aL
             aClearance += aMaxError;
     }
 
-    buildBoundingHull( &aBuffer, points, aClearance );
+    buildBoundingHull( &aBuffer, extents, aClearance );
 }
 
 
