@@ -48,7 +48,8 @@ using google::protobuf::Empty;
 API_HANDLER_COMMON::API_HANDLER_COMMON() :
         API_HANDLER()
 {
-    registerHandler<commands::GetVersion, GetVersionResponse>( &API_HANDLER_COMMON::handleGetVersion );
+    registerHandler<commands::GetVersion, GetVersionResponse>( &API_HANDLER_COMMON::handleGetVersion,
+                                                               true );
     registerHandler<GetKiCadBinaryPath, PathResponse>(
             &API_HANDLER_COMMON::handleGetKiCadBinaryPath );
     registerHandler<GetPaths, GetPathsResponse>( &API_HANDLER_COMMON::handleGetPaths );
@@ -57,7 +58,7 @@ API_HANDLER_COMMON::API_HANDLER_COMMON() :
     registerHandler<GetNetClassAssignments, NetClassAssignmentsResponse>(
             &API_HANDLER_COMMON::handleGetNetClassAssignments );
     registerHandler<SetNetClassAssignments, Empty>( &API_HANDLER_COMMON::handleSetNetClassAssignments );
-    registerHandler<Ping, Empty>( &API_HANDLER_COMMON::handlePing );
+    registerHandler<Ping, Empty>( &API_HANDLER_COMMON::handlePing, true );
     registerHandler<GetTextExtents, types::Box2>( &API_HANDLER_COMMON::handleGetTextExtents );
     registerHandler<GetTextAsShapes, GetTextAsShapesResponse>(
             &API_HANDLER_COMMON::handleGetTextAsShapes );
