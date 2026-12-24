@@ -249,23 +249,22 @@ void EMBEDDED_MODEL_EXTRACTOR::CollectLinks( const FOOTPRINT& aFootprint, const 
     }
 
     // A field can link an embedded file too, in any variant
-    std::vector<wxString> texts;
-
     for( const PCB_FIELD* field : aFootprint.GetFields() )
-        texts.push_back( field->GetText() );
+        CollectTextLink( field->GetText(), aProject, aLinks );
 
     for( const auto& [variantName, variant] : aFootprint.GetVariants() )
     {
         for( const auto& [fieldName, value] : variant.GetFields() )
-            texts.push_back( value );
+            CollectTextLink( value, aProject, aLinks );
     }
+}
 
-    // Expanded as the document opener expands them
-    for( const wxString& text : texts )
-    {
-        if( wxString uri = ResolveUriByEnvVars( text, aProject ); uri.StartsWith( embedPrefix() ) )
-            aLinks.names.insert( uri.Mid( embedPrefix().length() ) );
-    }
+
+void EMBEDDED_MODEL_EXTRACTOR::CollectTextLink( const wxString& aText, const PROJECT* aProject, LINKS& aLinks )
+{
+    // Expanded as the document opener expands it
+    if( wxString uri = ResolveUriByEnvVars( aText, aProject ); uri.StartsWith( embedPrefix() ) )
+        aLinks.names.insert( uri.Mid( embedPrefix().length() ) );
 }
 
 

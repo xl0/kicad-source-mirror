@@ -96,6 +96,9 @@ private:
     void propagateDamage( BOARD_ITEM* aItem, std::vector<ZONE*>* aStaleZones,
                           std::vector<BOX2I>& aStaleRuleAreas );
 
+    /// Let the board's embedded files follow those of the footprints in this commit, see UpdateBoardEmbeddedFiles().
+    void updateBoardEmbeddedFiles( PICKED_ITEMS_LIST& aUndoList, int aCommitFlags );
+
 private:
     TOOL_MANAGER*  m_toolMgr;
     bool           m_isBoardEditor;
