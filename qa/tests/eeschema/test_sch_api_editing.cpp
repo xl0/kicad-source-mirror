@@ -38,7 +38,9 @@
 #include <sch_pin.h>
 #include <sch_screen.h>
 #include <sch_symbol.h>
+#include <sch_wire_router.h>
 #include <schematic.h>
+#include <trigo.h>
 
 namespace sch = kiapi::schematic::commands;
 
@@ -249,6 +251,71 @@ BOOST_AUTO_TEST_CASE( RefusedMoveChangesNothing )
     BOOST_CHECK( refused );
     BOOST_CHECK( Nets() == nets );
     BOOST_CHECK_EQUAL( Screen()->Items().size(), count );
+}
+
+
+BOOST_AUTO_TEST_CASE( RoutedWiresJoinNothingElse )
+{
+    Load( wxS( "issue12505" ) );
+
+    // Off the sheet, where nothing else is
+    const int            grid = schIUScale.mmToIU( 1.27 );
+    const VECTOR2I       origin( 1000 * grid, 1000 * grid );
+    const SCH_SHEET_PATH root = m_schematic->Hierarchy()[0];
+
+    auto at =
+            [&]( int aX, int aY )
+            {
+                return origin + VECTOR2I( aX * grid, aY * grid );
+            };
+
+    auto addWire =
+            [&]( const VECTOR2I& aStart, const VECTOR2I& aEnd )
+            {
+                SCH_LINE* wire = new SCH_LINE( aStart, LAYER_WIRE );
+                wire->SetEndPoint( aEnd );
+                Screen()->Append( wire );
+            };
+
+    // One to be crossed, and one that ends on the straight way
+    addWire( at( 10, -6 ), at( 10, 6 ) );
+    addWire( at( 20, 0 ), at( 20, 6 ) );
+
+    SCH_WIRE_ROUTER        router( *Screen(), root, grid );
+    SCH_WIRE_ROUTER::ROUTE route = router.Route( at( 0, 0 ), at( 15, 0 ) );
+
+    BOOST_CHECK( route.points == std::vector<VECTOR2I>( { at( 0, 0 ), at( 15, 0 ) } ) );
+    BOOST_CHECK_EQUAL( route.crossings, 1 );
+
+    route = router.Route( at( 0, 0 ), at( 30, 0 ) );
+    BOOST_REQUIRE_EQUAL( route.points.size(), 4 );
+
+    for( size_t ii = 1; ii < route.points.size(); ++ii )
+        BOOST_CHECK( !IsPointOnSegment( route.points[ii - 1], route.points[ii], at( 20, 0 ) ) );
+
+    // On the net's own wire a wire may end anywhere
+    route = router.Route( at( 0, 0 ), at( 10, 6 ) );
+    BOOST_CHECK( route.points == std::vector<VECTOR2I>( { at( 0, 0 ), at( 10, 0 ) } ) );
+    BOOST_CHECK( router.Route( at( 10, -6 ), at( 10, 6 ) ).points.empty() );
+
+    // Together, in any order
+    std::vector<std::pair<VECTOR2I, VECTOR2I>> ends = { { at( 0, 20 ), at( 20, 30 ) },
+                                                        { at( 0, 22 ), at( 20, 26 ) },
+                                                        { at( 0, 24 ), at( 20, 22 ) } };
+    const auto                                 forth = router.RouteAll( ends );
+    std::ranges::reverse( ends );
+    const auto back = router.RouteAll( ends );
+
+    for( size_t ii = 0; ii < ends.size(); ++ii )
+    {
+        BOOST_CHECK( !forth[ii].points.empty() );
+        BOOST_CHECK( forth[ii].points == back[ends.size() - 1 - ii].points );
+    }
+
+    // Labels are better
+    route = router.Route( at( 0, 0 ), at( 0, 300 ) );
+    BOOST_CHECK( route.points.empty() );
+    BOOST_CHECK( !route.problem.empty() );
 }
 
 

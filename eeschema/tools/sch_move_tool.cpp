@@ -1177,6 +1177,9 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
 
         m_selectionTool->RemoveItemsFromSel( &m_dragAdditions, QUIET_MODE );
 
+        // Not in the commit yet, so its Revert() would leave them on the sheet
+        clearNewDragLines();
+
         // Clear the split-segment selection that preprocessBreakOrSliceSelection() built
         // before the caller's Revert() runs.  Revert() rebuilds selection from the screen,
         // so leaving the splits selected keeps the restored wire hidden until the next
@@ -1199,6 +1202,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
     }
 
     m_dragAdditions.clear();
+    m_changedDragLines.clear();     // They may be deleted before the next move, which would still preview them
     m_lineConnectionCache.clear();
     m_moveInProgress = false;
     m_breakPos.reset();
@@ -1381,6 +1385,10 @@ void SCH_MOVE_TOOL::restartMoveOperation( const TOOL_EVENT& aEvent, SCH_SELECTIO
     getViewControls()->SetAutoPan( false );
 
     preprocessBreakOrSliceSelection( aCommit, aEvent );
+
+    // setupItemsForMove() evaluated the selection on its own, and Revert() restores that state
+    m_frame->GetScreen()->TestDanglingEnds();
+
     prepareMoveOperation( aSelection, aCommit, aInternalPoints, aSnapLayer );
 
     if( m_mode == BREAK && m_breakPos )
@@ -1412,6 +1420,7 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
     m_specialCaseSheetPins.clear();
     m_sheetPinDragArc.clear();
     aInternalPoints.clear();
+    m_freeLineEnds.clear();
     clearNewDragLines();
 
     for( SCH_ITEM* it : screen()->Items() )
@@ -1420,6 +1429,17 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
 
         if( !it->IsSelected() )
             it->ClearFlags( STARTPOINT | ENDPOINT );
+
+        if( it->Type() == SCH_LINE_T )
+        {
+            SCH_LINE* line = static_cast<SCH_LINE*>( it );
+
+            if( line->IsStartDangling() )
+                m_freeLineEnds.insert( { line, STARTPOINT } );
+
+            if( line->IsEndDangling() )
+                m_freeLineEnds.insert( { line, ENDPOINT } );
+        }
     }
 
     setupItemsForDrag( aSelection, aCommit );
@@ -2233,6 +2253,8 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
             sch_item->SetConnectivityDirty( true );
     }
 
+    const std::set<VECTOR2I> freeLineEnds = freeLineEndPositions();
+
     if( aSelection.GetSize() == 1 && aSelection.Front()->IsNew() )
         m_frame->SaveCopyForRepeatItem( static_cast<SCH_ITEM*>( aSelection.Front() ) );
 
@@ -2268,7 +2290,7 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
     // This needs to run prior to `RecalculateConnections` because we need to identify the
     // lines that are newly dangling
     if( isDragLike && !isSlice )
-        trimDanglingLines( aCommit );
+        trimDanglingLines( aCommit, freeLineEnds );
 
     // Auto-rotate any moved labels
     for( EDA_ITEM* item : aSelection )
@@ -2416,7 +2438,26 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET* 
 }
 
 
-void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit )
+std::set<VECTOR2I> SCH_MOVE_TOOL::freeLineEndPositions() const
+{
+    std::set<VECTOR2I> positions;
+
+    for( SCH_ITEM* item : screen()->Items().OfType( SCH_LINE_T ) )
+    {
+        SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+        if( m_freeLineEnds.contains( { line, STARTPOINT } ) )
+            positions.insert( line->GetStartPoint() );
+
+        if( m_freeLineEnds.contains( { line, ENDPOINT } ) )
+            positions.insert( line->GetEndPoint() );
+    }
+
+    return positions;
+}
+
+
+void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit, const std::set<VECTOR2I>& aFreeLineEnds )
 {
     // Need a local cleanup first to ensure we remove unneeded junctions
     screen()->Schematic()->CleanUp( aCommit, screen() );
@@ -2438,16 +2479,19 @@ void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit )
                     return;
 
                 // Split segments that are dangling get trimmed back since they extend
-                // past the break point.
-                if( line->HasFlag( IS_BROKEN ) && line->IsDangling() )
+                // past the break point.  An end that was free before the drag is no such stub.
+                if( line->HasFlag( IS_BROKEN ) )
                 {
-                    danglers.insert( aChangedItem );
+                    if( ( line->IsStartDangling() && !aFreeLineEnds.contains( line->GetStartPoint() ) )
+                        || ( line->IsEndDangling() && !aFreeLineEnds.contains( line->GetEndPoint() ) ) )
+                    {
+                        danglers.insert( aChangedItem );
+                    }
                 }
                 // Drag wires that are completely disconnected (both ends dangling) are
                 // stubs that should be removed. Wires with only one connected end are
                 // still providing connectivity and must be preserved.
-                else if( line->HasFlag( IS_NEW ) && !line->HasFlag( IS_BROKEN )
-                         && line->IsStartDangling() && line->IsEndDangling() )
+                else if( line->HasFlag( IS_NEW ) && line->IsStartDangling() && line->IsEndDangling() )
                 {
                     danglers.insert( aChangedItem );
                 }

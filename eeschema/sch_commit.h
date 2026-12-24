@@ -25,6 +25,7 @@
 
 class PICKED_ITEMS_LIST;
 class TOOL_MANAGER;
+class SCHEMATIC;
 class SCH_EDIT_FRAME;
 class SCH_BASE_FRAME;
 class SCH_ITEM;
@@ -81,6 +82,9 @@ public:
     /// for an operation that depends on what is on the sheet.  Revert() still undoes them.
     void ApplyStaged();
 
+    /// Make the changes of another commit part of this one.  They were made after this one's.
+    void Absorb( SCH_COMMIT& aOther );
+
     /// Place the fields of an item of this commit again at a Push() with FINISH_EDIT, when everything
     /// is on the sheet, unless they were placed by hand in the meantime.
     void AutoplaceOnPush( const SCH_ITEM* aItem ) { m_autoplaceOnPush.insert( aItem ); }
@@ -97,7 +101,16 @@ private:
     void revertLibEdit();
 
     /// Stage what FINISH_EDIT asks for, given the entries that were pushed.
-    void finishEdit( const std::vector<COMMIT_LINE>& aPushed );
+    void finishEdit( const std::vector<COMMIT_LINE>& aPushed, const std::set<const EDA_ITEM*>& aUnmoved );
+
+    /// @return the modified items that connect where they did before.
+    std::set<const EDA_ITEM*> unmovedItems() const;
+
+    /// Forget the items that somebody else has deleted while this commit was open: their undo step has them now.
+    void dropLostEntries();
+
+    /// Tell everyone of sheets that were added or removed, and leave the shown one if it is gone.
+    void sheetsChanged( SCHEMATIC* aSchematic );
 
 private:
     TOOL_MANAGER*  m_toolMgr;

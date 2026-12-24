@@ -43,6 +43,7 @@ using namespace kiapi::common;
 
 using google::protobuf::Empty;
 
+class SCH_COMMIT;
 class SCH_EDIT_FRAME;
 class SCH_ITEM;
 class SCH_SHEET;
@@ -228,6 +229,9 @@ private:
     HANDLER_RESULT<kiapi::schematic::commands::MoveItemsResponse>
     handleMoveItems( const HANDLER_CONTEXT<kiapi::schematic::commands::MoveItems>& aCtx );
 
+    HANDLER_RESULT<kiapi::schematic::commands::ConnectPinsResponse>
+    handleConnectPins( const HANDLER_CONTEXT<kiapi::schematic::commands::ConnectPins>& aCtx );
+
     HANDLER_RESULT<kiapi::schematic::commands::AutoplaceFieldsResponse>
     handleAutoplaceFields( const HANDLER_CONTEXT<kiapi::schematic::commands::AutoplaceFields>& aCtx );
 
@@ -246,12 +250,25 @@ private:
     /// Why a request cannot be made on this document now, if so.
     std::optional<ApiResponseStatus> checkEditRequest( const DocumentSpecifier& aDocument );
 
+    /**
+     * Makes an edit and keeps it only if @p aAccept says so, which is asked when it is done and the connectivity is up to
+     * date.  It becomes an undo step, or a part of the client's open commit.  The person's selection stays as it was.
+     *
+     * @return whether it was kept.
+     */
+    HANDLER_RESULT<bool> tryEdit( const std::string& aClientName, const wxString& aDescription,
+                                  const std::function<void( SCH_COMMIT* )>& aEdit,
+                                  const std::function<bool()>&              aAccept );
+
     /// The items of a sheet with these ids, or why there are none.
     HANDLER_RESULT<std::vector<SCH_ITEM*>>
     findOnSheet( const SCH_SHEET_PATH& aSheet, const google::protobuf::RepeatedPtrField<types::KIID>& aIds ) const;
 
     /// The sheet a request is about, as resolveScreenFromDocument().
     SCH_SHEET_PATH requestedSheet( const DocumentSpecifier& aDocument ) const;
+
+    /// Brings what the client's open commit has only noted onto the sheets, see SCH_COMMIT::ApplyStaged().
+    void applyStaged( const std::string& aClientName );
 
     /// Brings the connectivity up to date, or says why it can't.
     std::optional<ApiResponseStatus> rebuildConnectivity();

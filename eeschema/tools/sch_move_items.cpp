@@ -172,6 +172,9 @@ void SCH_MOVE_TOOL::moveItems( SCH_COMMIT* aCommit, const std::vector<SCH_ITEM*>
 
     grid.SetGridSize( VECTOR2D( gridSize, gridSize ) );
 
+    // As restartMoveOperation(): nobody may have looked at this sheet yet
+    m_screen->TestDanglingEnds();
+
     prepareMoveOperation( selection, aCommit, internalPoints, snapLayer );
 
     // Laid between items that touched.  The move only stretches them, so they come out slanted.
@@ -188,10 +191,13 @@ void SCH_MOVE_TOOL::moveItems( SCH_COMMIT* aCommit, const std::vector<SCH_ITEM*>
     SCH_WIRING_EDIT        wiring( *aCommit, m_screen, m_frame );
     std::vector<SCH_ITEM*> moved;
 
+    for( SCH_LINE* part : wiring.SquareLines( stretched, gridSize ) )
+        moved.push_back( part );
+
     for( SCH_LINE* line : stretched )
     {
-        for( SCH_LINE* part : wiring.SquareLine( line, gridSize ) )
-            moved.push_back( part );
+        if( !m_screen->CheckIfOnDrawList( line ) )
+            selection.Remove( line );
     }
 
     // From here on as finalizeMoveOperation()
@@ -221,6 +227,8 @@ void SCH_MOVE_TOOL::moveItems( SCH_COMMIT* aCommit, const std::vector<SCH_ITEM*>
             item->ClearFlags( selectionFlags );
     }
 
+    const std::set<VECTOR2I> freeLineEnds = freeLineEndPositions();
+
     for( const DANGLING_END_ITEM& end : internalPoints )
     {
         if( m_screen->IsExplicitJunctionNeeded( end.GetPosition() ) )
@@ -232,7 +240,7 @@ void SCH_MOVE_TOOL::moveItems( SCH_COMMIT* aCommit, const std::vector<SCH_ITEM*>
     wiring.AddNeededJunctions( std::deque<EDA_ITEM*>( moved.begin(), moved.end() ) );
 
     if( m_mode == DRAG )
-        trimDanglingLines( aCommit );
+        trimDanglingLines( aCommit, freeLineEnds );
 
     auto forEachItem =
             [&]( const std::function<void( SCH_ITEM* )>& aFunction )
