@@ -20,13 +20,13 @@
 
 #pragma once
 
+#include <kiway.h>
 #include <widgets/wx_progress_reporters.h>
 
 class JOBSET;
 struct JOBSET_DESTINATION;
 class JOB_SPECIAL_COPYFILES;
 struct JOBSET_JOB;
-class KIWAY;
 class REPORTER;
 class PROGRESS_REPORTER;
 class PROJECT;
@@ -66,6 +66,12 @@ public:
 
     bool RunJobsAllDestinations( bool aBail = false );
     bool RunJobsForDestination( JOBSET_DESTINATION* aDestination, bool aBail = false );
+
+    /**
+     * Find the editor a job needs. That is KIWAY_FACE_COUNT for a special job, unless it uses a title block
+     * variable: this comes from the schematic, or from the board of a project without one.
+     */
+    static KIWAY::FACE_T GetRequiredFace( const JOBSET_JOB& aJob, const PROJECT* aProject );
 
 private:
     int runSpecialExecute( const JOBSET_JOB* aJob, REPORTER* aReporter, PROJECT* aProject );

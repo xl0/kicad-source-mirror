@@ -27,6 +27,7 @@
 #include <paths.h>
 #include <project.h>
 #include <settings/settings_manager.h>
+#include <title_block.h>
 
 #include <wx/process.h>
 #include <wx/txtstrm.h>
@@ -362,6 +363,14 @@ BOOST_AUTO_TEST_CASE( ExecuteBuiltinVariables )
                                      base + sep + wxS( "renamed.kicad_pcb" ) ) );
         pcb = ExpandExecuteCommand( wxS( "${KICAD_PROJECT_PCB}" ), &prj );
         BOOST_CHECK( wxFileName( pcb ).SameAs( wxFileName( base + sep + wxS( "renamed.kicad_pcb" ) ) ) );
+
+        // A project variable wins over the title block
+        TITLE_BLOCK titleBlock;
+        titleBlock.SetRevision( wxS( "1.00" ) );
+        titleBlock.SetTitle( wxS( "block" ) );
+        prj.GetTextVars()[wxS( "TITLE" )] = wxS( "project" );
+        BOOST_CHECK_EQUAL( ExpandExecuteCommand( wxS( "$(REVISION)|${TITLE}" ), &prj, &titleBlock ),
+                           wxS( "1.00|project" ) );
 
         mgr.UnloadProject( &prj, false );
     }
