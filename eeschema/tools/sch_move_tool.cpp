@@ -40,6 +40,7 @@
 #include <sch_commit.h>
 #include <eda_item.h>
 #include <sch_group.h>
+#include <connectivity/conn_text.h>
 #include <sch_item.h>
 #include <sch_symbol.h>
 #include <sch_sheet.h>
@@ -267,6 +268,7 @@ void SCH_MOVE_TOOL::Reset( RESET_REASON aReason )
             m_lineConnectionCache.clear();
             m_dragBends.clear();
             m_newDragLines.clear();
+            m_dragConnectors.clear();
             m_changedDragLines.clear();
             m_specialCaseLabels.clear();
             m_specialCaseSheetPins.clear();
@@ -1343,6 +1345,67 @@ void SCH_MOVE_TOOL::setupItemsForDrag( SCH_SELECTION& aSelection, SCH_COMMIT* aC
                 getConnectedItems( line, point, m_lineConnectionCache[line] );
         }
     }
+
+    if( m_mode != DRAG )
+        return;
+
+    // The new wires have changed the screen, but the nets are still valid
+    SCH_CONNECTIVITY::RENDER_SCOPE renderScope;
+    std::set<VECTOR2I>             anchors;
+
+    for( EDA_ITEM* edaItem : connectedDragItems )
+    {
+        SCH_LINE* wire = dynamic_cast<SCH_LINE*>( edaItem );
+
+        if( !wire || !wire->IsNew() || !wire->IsNull() )
+            continue;
+
+        const VECTOR2I     anchor = wire->GetStartPoint();
+        SCH_DRAG_CONNECTOR connector{ { wire, nullptr, nullptr }, nullptr, std::nullopt };
+
+        // One connector is enough for several items dragged off the same point
+        if( !anchors.insert( anchor ).second )
+        {
+            wire->ClearFlags( STARTPOINT );
+            continue;
+        }
+
+        for( EDA_ITEM* selected : aSelection )
+        {
+            const SCH_ITEM* item = static_cast<SCH_ITEM*>( selected );
+
+            if( item->Type() == SCH_SYMBOL_T )
+                item = static_cast<const SCH_SYMBOL*>( item )->GetPin( anchor );
+            else if( !item->IsConnected( anchor ) )
+                continue;
+
+            if( !item )
+                continue;
+
+            if( !connector.m_net )
+                connector.m_net = item->GetConnectionName();
+
+            if( item->Type() == SCH_LINE_T && item->HasFlag( STARTPOINT ) && item->HasFlag( ENDPOINT )
+                && static_cast<const SCH_LINE*>( item )->IsOrthogonal() )
+            {
+                connector.m_draggedLine = static_cast<SCH_LINE*>( selected );
+            }
+        }
+
+        for( int ii : { 1, 2 } )
+        {
+            SCH_LINE* bend = new SCH_LINE( anchor, wire->GetLayer() );
+            bend->SetFlags( IS_NEW );
+            bend->SetConnectivityDirty( true );
+            bend->SetLastResolvedState( wire );
+            cloneWireConnection( bend, wire, m_frame );
+            m_frame->AddToScreen( bend, m_frame->GetScreen() );
+            m_newDragLines.insert( bend );
+            connector.m_wires[ii] = bend;
+        }
+
+        m_dragConnectors.push_back( connector );
+    }
 }
 
 
@@ -1425,6 +1488,7 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
     // Setup a drag or a move
     //
     m_dragAdditions.clear();
+    m_dragConnectors.clear();
     m_specialCaseLabels.clear();
     m_specialCaseSheetPins.clear();
     m_sheetPinDragArc.clear();
@@ -1798,9 +1862,8 @@ void SCH_MOVE_TOOL::performItemMove( SCH_SELECTION& aSelection, const VECTOR2I& 
                 isLineModeConstrained = cfg->m_Drawing.line_mode != LINE_MODE::LINE_MODE_FREE;
 
             // Only partially selected drag lines in orthogonal line mode need special handling.
-            // Skip newly-created connectivity wires added to maintain connectivity at junctions:
-            // these are marked with both IS_NEW and SELECTED_BY_DRAG; they already have the
-            // correct endpoint constraint and don't need orthogonal bending
+            // Skip newly-created connectivity wires (marked with both IS_NEW and SELECTED_BY_DRAG),
+            // which are laid out below.
             if( ( m_mode == DRAG ) && isLineModeConstrained && line
                 && line->HasFlag( STARTPOINT ) != line->HasFlag( ENDPOINT )
                 && !line->HasFlag( SELECTED_BY_DRAG | IS_NEW ) )
@@ -1896,6 +1959,28 @@ void SCH_MOVE_TOOL::performItemMove( SCH_SELECTION& aSelection, const VECTOR2I& 
     }
 
     spreadMovingSheetPinGroups( aSelection );
+
+    if( !m_dragConnectors.empty() )
+    {
+        EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
+
+        if( cfg && cfg->m_Drawing.line_mode != LINE_MODE::LINE_MODE_FREE )
+        {
+            RouteDragConnectors( m_frame->GetScreen(), m_frame->GetCurrentSheet(), m_dragConnectors,
+                                 KiROUND( aGrid.GetGridSize( GRID_WIRES ) ) );
+        }
+        else
+        {
+            for( SCH_DRAG_CONNECTOR& connector : m_dragConnectors )
+                connector.SetRoute( connector.m_wires[2]->GetEndPoint(), connector.m_wires[2]->GetEndPoint() );
+        }
+
+        for( const SCH_DRAG_CONNECTOR& connector : m_dragConnectors )
+        {
+            for( SCH_LINE* wire : connector.m_wires )
+                updateItem( wire, true );
+        }
+    }
 
     for( auto& [line, bend] : m_dragBends )
     {
@@ -2240,6 +2325,9 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
     KIGFX::VIEW_CONTROLS* controls = getViewControls();
     const bool            isSlice = ( m_mode == SLICE );
     const bool            isDragLike = ( m_mode == DRAG || m_mode == BREAK );
+
+    JoinDragConnectors( m_frame->GetScreen(), m_dragConnectors );
+    m_dragConnectors.clear();
 
     // Save whatever new bend lines and changed lines survived the drag
     for( SCH_LINE* newLine : m_newDragLines )
