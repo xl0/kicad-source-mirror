@@ -61,6 +61,12 @@ enum
 
 wxString BuildFootprintChooserSymbolNetlist( const LIB_SYMBOL* aSymbol )
 {
+    return BuildFootprintChooserSymbolNetlist( aSymbol, aSymbol ? aSymbol->GetFPFilters() : wxArrayString() );
+}
+
+
+wxString BuildFootprintChooserSymbolNetlist( const LIB_SYMBOL* aSymbol, const wxArrayString& aFpFilters )
+{
     /*
      * Symbol netlist format:
      *   pinNumber pinName <tab> pinNumber pinName...
@@ -97,13 +103,8 @@ wxString BuildFootprintChooserSymbolNetlist( const LIB_SYMBOL* aSymbol )
 
     netlist << wxS( "\r" );
 
-    if( aSymbol )
-    {
-        wxArrayString fpFilters = aSymbol->GetFPFilters();
-
-        if( !fpFilters.IsEmpty() )
-            netlist << EscapeString( wxJoin( fpFilters, ' ' ), CTX_LINE );
-    }
+    if( !aFpFilters.IsEmpty() )
+        netlist << EscapeString( wxJoin( aFpFilters, ' ' ), CTX_LINE );
 
     netlist << wxS( "\r" );
 
@@ -364,6 +365,9 @@ void FIELDS_GRID_TABLE::initGrid( WX_GRID* aGrid )
             m_dialog,
             [this]( int )
             {
+                if( m_footprintFiltersProvider )
+                    return BuildFootprintChooserSymbolNetlist( m_part, m_footprintFiltersProvider() );
+
                 return m_symbolNetlist;
             } );
     fpIdEditor->SetValidator( m_nonUrlValidator );
