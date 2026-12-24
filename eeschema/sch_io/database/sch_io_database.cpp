@@ -1290,7 +1290,13 @@ std::unique_ptr<LIB_SYMBOL>  SCH_IO_DATABASE::loadSymbolFromRow( const wxString&
             symbol.reset( new LIB_SYMBOL( aSymbolName ) );
             symbol->SetSourceLibId( symbolIds[0] );
 
-            symbol->SetUnitCount( sourceSymbols[0]->GetUnitCount(), false );
+            // The unit count is shared by all body styles, so it must cover the source with the most units.
+            int unitCount = 1;
+
+            for( const LIB_SYMBOL* source : sourceSymbols )
+                unitCount = std::max( unitCount, source->GetUnitCount() );
+
+            symbol->SetUnitCount( unitCount, false );
             symbol->SetPowerSymbolProp( sourceSymbols[0]->IsPower() );
             symbol->SetShowPinNames( sourceSymbols[0]->GetShowPinNames() );
             symbol->SetShowPinNumbers( sourceSymbols[0]->GetShowPinNumbers() );
