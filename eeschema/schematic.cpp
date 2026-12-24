@@ -190,6 +190,7 @@ void SCHEMATIC::Reset()
 
     m_rootSheet = nullptr;
     m_topLevelSheets.clear();
+    m_deletedSheetInstances.clear();
     m_hierarchy.clear();
     RefreshRefSuffixes();
 
@@ -3522,6 +3523,103 @@ bool SCHEMATIC::IsInstancePathInProject( const KIID_PATH& aPath ) const
     const KIID_PATH path = NormalizeInstancePath( aPath );
 
     return !path.empty() && IsTopLevelSheetUuid( path.front() );
+}
+
+
+/// Call \a aFunc with each symbol and each sheet on \a aScreen.
+template <typename FUNC>
+static void forEachItemWithInstances( SCH_SCREEN* aScreen, FUNC aFunc )
+{
+    for( SCH_ITEM* item : aScreen->Items() )
+    {
+        if( item->Type() == SCH_SYMBOL_T )
+            aFunc( static_cast<SCH_SYMBOL*>( item ) );
+        else if( item->Type() == SCH_SHEET_T )
+            aFunc( static_cast<SCH_SHEET*>( item ) );
+    }
+}
+
+
+void SCHEMATIC::PutAsideDeletedSheetInstances()
+{
+    std::set<KIID_PATH> livePaths;
+
+    for( const SCH_SHEET_PATH& sheetPath : m_hierarchy )
+        livePaths.insert( sheetPath.Path() );
+
+    auto putAside =
+            [&]( auto* aItem )
+            {
+                for( auto instance : aItem->GetInstances() )
+                {
+                    instance.m_Path = NormalizeInstancePath( instance.m_Path );
+
+                    if( livePaths.contains( instance.m_Path ) || !IsInstancePathInProject( instance.m_Path ) )
+                        continue;
+
+                    // Keep the first: later ones come from older copies in files or on the clipboard
+                    std::get<std::map<KIID, decltype( instance )>>( m_deletedSheetInstances[instance.m_Path] )
+                            .emplace( aItem->m_Uuid, instance );
+                }
+            };
+
+    SCH_SCREENS screens( Root() );
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+        forEachItemWithInstances( screen, putAside );
+}
+
+
+void SCHEMATIC::SwapDeletedSheetInstances( const SCH_SHEET_LIST& aOldHierarchy )
+{
+    for( auto& entry : m_deletedSheetInstances )
+    {
+        const KIID_PATH&              path = entry.first;
+        std::optional<SCH_SHEET_PATH> removed = aOldHierarchy.GetSheetPathByKIIDPath( path );
+        std::optional<SCH_SHEET_PATH> restored = m_hierarchy.GetSheetPathByKIIDPath( path );
+
+        if( removed.has_value() == restored.has_value() )
+            continue;
+
+        auto swap =
+                [&]( auto* aItem )
+                {
+                    using INSTANCE = std::decay_t<decltype( aItem->GetInstances().front() )>;
+
+                    std::map<KIID, INSTANCE>& store = std::get<std::map<KIID, INSTANCE>>( entry.second );
+                    auto                      stored = store.find( aItem->m_Uuid );
+                    auto current = std::ranges::find( aItem->GetInstances(), path, &INSTANCE::m_Path );
+                    bool hasInstance = current != aItem->GetInstances().end();
+
+                    if( removed && hasInstance )
+                    {
+                        store.insert_or_assign( aItem->m_Uuid, *current );
+                        aItem->RemoveInstance( path );
+                    }
+                    else if( restored && !hasInstance && stored != store.end() )
+                    {
+                        if constexpr( std::is_same_v<INSTANCE, SCH_SYMBOL_INSTANCE> )
+                        {
+                            aItem->AddHierarchicalReference( stored->second );
+                            aItem->SetRefLacksSuffix( path, stored->second.m_RefLacksSuffix );
+                        }
+                        else
+                        {
+                            aItem->AddInstance( stored->second );
+                        }
+                    }
+                };
+
+        forEachItemWithInstances( ( removed ? removed : restored )->LastScreen(), swap );
+
+        // The path stays known, so that redo takes the instances away again
+        if( restored )
+            entry.second = {};
+    }
+
+    // The order of the sheets depends on the page numbers
+    if( !m_deletedSheetInstances.empty() )
+        RefreshHierarchy();
 }
 
 
