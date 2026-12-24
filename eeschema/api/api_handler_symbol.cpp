@@ -111,7 +111,7 @@ API_HANDLER_SYMBOL::validateDocumentInternal( const DocumentSpecifier& aDocument
             return tl::unexpected( e );
         }
 
-        if( aDocument.project().path().compare( prj.GetProjectPath().ToUTF8() ) != 0 )
+        if( !kiapi::common::IsProjectPath( aDocument.project().path(), prj ) )
         {
             ApiResponseStatus e;
             e.set_status( ApiStatusCode::AS_BAD_REQUEST );

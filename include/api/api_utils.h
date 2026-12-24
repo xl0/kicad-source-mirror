@@ -122,6 +122,9 @@ KICOMMON_API void UnpackCustomProperties( const google::protobuf::RepeatedPtrFie
 
 KICOMMON_API void PackProject( types::ProjectSpecifier& aOutput, const PROJECT& aInput );
 
+/// True if aPath names aProject's directory, with or without a trailing separator
+KICOMMON_API bool IsProjectPath( const std::string& aPath, const PROJECT& aProject );
+
 extern const KICOMMON_API std::string KiwayClientName;
 extern const KICOMMON_API std::string StandaloneCrossProbeClientName;
 
