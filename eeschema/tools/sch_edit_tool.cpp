@@ -1437,24 +1437,17 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
 
     if( selection.GetSize() == 1 && item->Type() != SCH_GROUP_T )
     {
+        VECTOR2I mirrorPoint = item->GetPosition();
+
+        // While moving, keep the point the item is being moved by under the cursor.
+        if( moving && selection.HasReferencePoint() )
+            mirrorPoint = selection.GetReferencePoint();
+
         if( !moving )
             commit->Modify( item, screen, RECURSE_MODE::RECURSE );
 
         switch( item->Type() )
         {
-        case SCH_SYMBOL_T:
-        {
-            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
-
-            if( vertical )
-                symbol->SetOrientation( SYM_MIRROR_X );
-            else
-                symbol->SetOrientation( SYM_MIRROR_Y );
-
-            symbol->SetFieldsAutoplaced( AUTOPLACE_NONE );
-            break;
-        }
-
         case SCH_TEXT_T:
         case SCH_LABEL_T:
         case SCH_GLOBAL_LABEL_T:
@@ -1515,7 +1508,7 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
             noConnects = sheet->GetNoConnects();
 
             // Mirror the sheet on itself. Sheets do not have a anchor point.
-            VECTOR2I mirrorPoint = gridCenter( m_toolMgr, selection, sheet->GetBoundingBox().Centre() );
+            mirrorPoint = gridCenter( m_toolMgr, selection, sheet->GetBoundingBox().Centre() );
 
             if( vertical )
                 sheet->MirrorVertically( mirrorPoint.y );
@@ -1528,9 +1521,9 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
 
         default:
             if( vertical )
-                item->MirrorVertically( item->GetPosition().y );
+                item->MirrorVertically( mirrorPoint.y );
             else
-                item->MirrorHorizontally( item->GetPosition().x );
+                item->MirrorHorizontally( mirrorPoint.x );
 
             item->SetFieldsAutoplaced( AUTOPLACE_NONE );
             break;
@@ -1544,8 +1537,8 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
         SCH_SELECTION members = ungroupedSelection( selection );
         VECTOR2I      mirrorPoint;
 
-        // A grabbed group stays on the cursor
-        if( moving && selection.HasReferencePoint() && selection.HasType( SCH_GROUP_T ) )
+        // What is being moved stays on the cursor
+        if( moving && selection.HasReferencePoint() )
             mirrorPoint = selection.GetReferencePoint();
         else
             mirrorPoint = gridCenter( m_toolMgr, members, members.GetCenter() );
