@@ -28,6 +28,7 @@
 #include <lib_symbol.h>
 #include <sch_io/http_lib/sch_io_http_lib.h>
 
+#include <qa_utils/env_var_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
 #include "http_lib_fake_server.h"
@@ -312,6 +313,32 @@ BOOST_AUTO_TEST_CASE( DescriptionFieldNotClobberedByEmptySummary )
 
     BOOST_REQUIRE( r10k );
     BOOST_CHECK_EQUAL( r10k->GetDescription(), wxString( wxS( "Field description" ) ) );
+}
+
+
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/17494
+/// A part has its pins although the library with its symbol is not loaded yet, and no empty footprint filter.
+BOOST_AUTO_TEST_CASE( PartMatchesItsSavedCopy )
+{
+    const wxString                  dataDir = KI_TEST::GetTestDataRootDir() + "libraries";
+    KI_TEST::SCOPED_PROCESS_ENV_VAR libDir( wxS( "QA_ISSUE24855_DIR" ), dataDir );
+    HTTP_PLUGIN_HARNESS             harness;
+
+    harness.manager.LoadProjectTables( dataDir + "/issue24855", { LIBRARY_TABLE_TYPE::SYMBOL } );
+    harness.server.SetResponse( RootUrl + "parts/res-10k.json",
+                                { 200, R"({
+  "id": "res-10k",
+  "name": "R_10K",
+  "symbolIdStr": "DeviceEnabled:R",
+  "footprint_filters": "",
+  "fields": { "value": { "value": "10k" } }
+})" } );
+
+    std::unique_ptr<LIB_SYMBOL> part( harness.plugin.LoadSymbol( httpLibSettingsPath(), wxS( "R_10K" ) ) );
+
+    BOOST_REQUIRE( part );
+    BOOST_CHECK_EQUAL( part->GetGraphicalPins().size(), 2 );
+    BOOST_CHECK( part->GetRawFPFilters().IsEmpty() );
 }
 
 

@@ -309,7 +309,7 @@ LIB_SYMBOL* SCH_IO_DATABASE::resolveSourceSymbol( const LIB_ID& aId )
         return nullptr;
 
     if( !m_previewMode )
-        return m_adapter->LoadSymbol( aId );
+        return m_adapter->LoadSourceSymbol( aId );
 
     std::optional<LIBRARY_TABLE_ROW*> row = m_adapter->GetRow( aId.GetLibNickname() );
 
@@ -567,6 +567,10 @@ void SCH_IO_DATABASE::cacheLib( const std::shared_ptr<DATABASE_CONNECTION>& aCon
     std::map<wxString, std::pair<std::string, std::string>> newSanitizedNameMap;
 
     materializeCache( tableResults, newSymbolCache, newSanitizedNameMap );
+
+    // The cancel may have stopped the load of a source library too
+    if( m_loadCancelled.load() )
+        THROW_IO_ERROR( _( "Database library load cancelled" ) );
 
     {
         std::unique_lock lock( m_cacheMutex );
@@ -1504,7 +1508,12 @@ std::unique_ptr<LIB_SYMBOL>  SCH_IO_DATABASE::loadSymbolFromRow( const wxString&
         wxString value( std::any_cast<std::string>( aRow.at( aTable.properties.footprint_filters ) )
                                 .c_str(),
                         wxConvUTF8 );
-        footprintsList.push_back( value );
+
+        // Split like the filters of a saved symbol, or its copy in a schematic differs after a reload
+        wxStringTokenizer tokenizer( value, "\t\r\n", wxTOKEN_STRTOK );
+
+        while( tokenizer.HasMoreTokens() )
+            footprintsList.Add( tokenizer.GetNextToken() );
     }
 
     symbol->SetFPFilters( footprintsList );

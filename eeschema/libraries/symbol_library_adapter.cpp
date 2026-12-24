@@ -150,6 +150,34 @@ std::optional<LIB_STATUS> SYMBOL_LIBRARY_ADAPTER::LoadOne( const wxString& nickn
 }
 
 
+LIB_SYMBOL* SYMBOL_LIBRARY_ADAPTER::LoadSourceSymbol( const LIB_ID& aLibId )
+{
+    const wxString                    nickname = aLibId.GetLibNickname();
+    std::optional<LIBRARY_TABLE_ROW*> row = GetRow( nickname );
+
+    if( row && !fetchIfLoaded( nickname ) )
+    {
+        SCH_IO_MGR::SCH_FILE_T    type = SCH_IO_MGR::EnumFromStr( ( *row )->Type() );
+        std::optional<LIB_STATUS> status = GetLibraryStatus( nickname );
+
+        // Two libraries that refer to each other would deadlock, as the caller holds its own plugin mutex
+        bool mayDeadlock = type == SCH_IO_MGR::SCH_DATABASE || type == SCH_IO_MGR::SCH_HTTP;
+
+        // A broken library is not read again for every part
+        bool failed = status && status->load_status == LOAD_STATUS::LOAD_ERROR;
+
+        if( !mayDeadlock && !failed )
+        {
+            // Waits for a load on another thread, which would otherwise be repeated
+            std::lock_guard pluginGuard( pluginMutex( nickname ) );
+            LoadEnabledLibrary( nickname );
+        }
+    }
+
+    return LoadSymbol( aLibId );
+}
+
+
 LIBRARY_RESULT<IO_BASE*> SYMBOL_LIBRARY_ADAPTER::createPlugin( const LIBRARY_TABLE_ROW* row )
 {
     SCH_IO_MGR::SCH_FILE_T type = SCH_IO_MGR::EnumFromStr( row->Type() );
