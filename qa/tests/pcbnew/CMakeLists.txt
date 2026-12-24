@@ -97,6 +97,7 @@ set( QA_PCBNEW_SRCS
     test_issue24967.cpp
     test_issue25010.cpp
     test_issue25220.cpp
+    test_job_default_variant.cpp
     test_issue25880.cpp
     test_issue26111.cpp
     test_issue25110_bezier_line_style.cpp

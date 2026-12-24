@@ -2177,6 +2177,9 @@ int PCBNEW_JOBS_HANDLER::JobExportStats( JOB* aJob )
     if( !brd )
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
 
+    // The job has no variant setting. Texts on copper layers count as copper area.
+    SCOPED_BOARD_VARIANT variantScope( *brd, wxEmptyString );
+
     BOARD_STATISTICS_DATA data;
     InitializeBoardStatisticsData( data );
 
@@ -2632,6 +2635,9 @@ int PCBNEW_JOBS_HANDLER::JobExportPos( JOB* aJob )
 
     if( !checkVariants( *brd, { aPosJob->m_variant } ) )
         return CLI::EXIT_CODES::ERR_ARGS;
+
+    // The exporters take the reference designators from the current variant of the board
+    SCOPED_BOARD_VARIANT variantScope( *brd, aPosJob->m_variant );
 
     if( aPosJob->GetConfiguredOutputPath().IsEmpty() )
     {
@@ -3119,7 +3125,7 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
         // TODO: clean this up, see https://gitlab.com/kicad/code/kicad/-/issues/19929
         if( m_kiway->Player( FRAME_SCH, false ) )
         {
-            m_kiway->ExpressMail( FRAME_SCH, MAIL_SCH_GET_NETLIST, netlist_str );
+            m_kiway->ExpressMail( FRAME_SCH, MAIL_SCH_GET_DEFAULT_VARIANT_NETLIST, netlist_str );
         }
         else
         {
@@ -3309,10 +3315,8 @@ int PCBNEW_JOBS_HANDLER::JobExportIpc2581( JOB* aJob )
     if( !checkVariants( *brd, job->m_variantNames ) )
         return CLI::EXIT_CODES::ERR_ARGS;
 
-    SCOPED_BOARD_VARIANT variantScope( *brd );
-
-    if( !job->m_variantNames.empty() )
-        variantScope.Select( job->m_variantNames.front() );
+    // Without a variant name the exporter takes the current variant of the board
+    SCOPED_BOARD_VARIANT variantScope( *brd, job->GetVariantName().value_or( wxString() ) );
 
     if( job->GetConfiguredOutputPath().IsEmpty() )
     {
@@ -3441,6 +3445,9 @@ int PCBNEW_JOBS_HANDLER::JobExportIdf( JOB* aJob )
     if( !brd )
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
 
+    // The job has no variant setting
+    SCOPED_BOARD_VARIANT variantScope( *brd, wxEmptyString );
+
     if( job->GetConfiguredOutputPath().IsEmpty() )
     {
         wxFileName fn = brd->GetFileName();
@@ -3490,6 +3497,9 @@ int PCBNEW_JOBS_HANDLER::JobExportOdb( JOB* aJob )
 
     if( !checkVariants( *brd, job->m_variantNames ) )
         return CLI::EXIT_CODES::ERR_ARGS;
+
+    // Without variant names the exporter takes the current variant of the board
+    SCOPED_BOARD_VARIANT variantScope( *brd, wxEmptyString );
 
     if( job->GetConfiguredOutputPath().IsEmpty() )
     {

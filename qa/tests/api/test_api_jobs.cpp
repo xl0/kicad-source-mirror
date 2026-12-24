@@ -33,6 +33,7 @@
 
 #include <api/board/board_jobs.pb.h>
 #include <api/board/board_types.pb.h>
+#include <api/common/commands/project_commands.pb.h>
 #include <api/schematic/schematic_jobs.pb.h>
 
 #include <api/board/board_commands.pb.h>
@@ -767,6 +768,51 @@ BOOST_FIXTURE_TEST_CASE( ExportUnknownVariantFails, API_SERVER_E2E_FIXTURE )
     posRequest.set_format( kiapi::board::jobs::PF_CSV );
     posRequest.set_variant( "Bogus" );
     checkFails( posRequest, "The board has no variant named 'Bogus'" );
+}
+
+
+/**
+ * Seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/24373
+ *
+ * A board job left its variant in the text variables of the open project, where the next job without
+ * a variant found it, and a save wrote it to the project file.
+ */
+BOOST_FIXTURE_TEST_CASE( BoardJobKeepsProjectTextVars, API_SERVER_E2E_FIXTURE )
+{
+    BOOST_REQUIRE_MESSAGE( Start(), LastError() );
+
+    KI_TEST::SCOPED_TEMP_DIR tempDir( "api_job_text_vars" );
+
+    kiapi::common::types::DocumentSpecifier board;
+    wxFileName boardPath( wxString::FromUTF8( KI_TEST::GetTestDataRootDir() ) + wxS( "pcbnew/variant_test/" ),
+                          wxS( "variant_test.kicad_pcb" ) );
+
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( boardPath.GetFullPath(), &board ),
+                           "OpenDocument failed: " + Client().LastError() );
+
+    kiapi::board::jobs::RunBoardJobExportPosition request;
+    *request.mutable_job_settings()->mutable_document() = board;
+    request.mutable_job_settings()->set_output_path( tempDir.ChildPathStr( "out.csv" ).ToUTF8().data() );
+    request.set_side( kiapi::board::jobs::PS_BOTH );
+    request.set_single_file( true );
+    request.set_units( kiapi::common::types::U_MM );
+    request.set_format( kiapi::board::jobs::PF_CSV );
+    request.set_variant( "Variant A" );
+
+    kiapi::common::types::RunJobResponse response;
+    BOOST_REQUIRE_MESSAGE( Client().RunJob( request, &response ), "RunJob failed: " + Client().LastError() );
+    BOOST_REQUIRE_MESSAGE( response.status() == kiapi::common::types::JS_SUCCESS, response.message() );
+
+    kiapi::common::commands::GetTextVariables varsRequest;
+    varsRequest.mutable_document()->set_type( kiapi::common::types::DOCTYPE_PROJECT );
+    *varsRequest.mutable_document()->mutable_project() = board.project();
+
+    kiapi::common::ApiResponse varsResponse;
+    BOOST_REQUIRE_MESSAGE( Client().SendCommand( varsRequest, &varsResponse ), Client().LastError() );
+
+    kiapi::common::project::TextVariables variables;
+    BOOST_REQUIRE( varsResponse.message().UnpackTo( &variables ) );
+    BOOST_CHECK( !variables.variables().contains( "VARIANT" ) );
 }
 
 
