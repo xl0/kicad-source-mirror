@@ -1293,8 +1293,8 @@ bool DIFF_PAIR_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForce
 
     if( m_currentTrace.EndsWithVias() )
     {
-        m_lastNode->Add( Clone( m_currentTrace.PLine().Via() ) );
-        m_lastNode->Add( Clone( m_currentTrace.NLine().Via() ) );
+        m_lastNode->Add( Clone( m_currentTrace.PLine().Via() ), false );
+        m_lastNode->Add( Clone( m_currentTrace.NLine().Via() ), false );
         m_chainedPlacement = false;
     }
     else
