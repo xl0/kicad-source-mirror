@@ -1082,12 +1082,19 @@ int EE_GRAPHIC_TOOL::ImportGraphics( const TOOL_EVENT& aEvent )
                     frame<SYMBOL_EDIT_FRAME>()->RebuildView();
             };
 
+    // Items on a sheet are stacked by UUID, so hand out new ones in the order of the file
+    std::vector<KIID> kiids( list.size() );
+    std::sort( kiids.begin(), kiids.end() );
+    auto kiid = kiids.begin();
+
     for( std::unique_ptr<EDA_ITEM>& ptr : list )
     {
         EDA_ITEM* eda_item = ptr.release();
         SCH_ITEM* item = dynamic_cast<SCH_ITEM*>( eda_item );
 
         wxCHECK2_MSG( item, continue, wxString::Format( "Bad item type: ", eda_item->Type() ) );
+
+        const_cast<KIID&>( item->m_Uuid ) = *kiid++;
 
         newItems.push_back( item );
         preview.Add( item );

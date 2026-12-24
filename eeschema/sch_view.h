@@ -30,6 +30,7 @@
 class SCH_SHEET;
 class SCH_SCREEN;
 class LIB_SYMBOL;
+class EDA_ITEM;
 class SCH_PIN;
 class SCH_BASE_FRAME;
 class SCH_EDIT_FRAME;
@@ -100,6 +101,17 @@ public:
     // It can be null.
     SCH_VIEW( SCH_BASE_FRAME* aFrame );
     ~SCH_VIEW();
+
+    /**
+     * Get the draw priority of an item placed on a sheet.
+     *
+     * Items on a sheet have no stacking order of their own: SCH_SCREEN keeps them in a spatial index and
+     * files are written in UUID order.  The UUID is the only thing which survives edits, undo and saving,
+     * so items sharing a layer are stacked in ascending UUID order.
+     */
+    static int DrawPriority( const EDA_ITEM* aItem );
+
+    void Add( KIGFX::VIEW_ITEM* aItem, int aDrawPriority = -1 ) override;
 
     void Update( const KIGFX::VIEW_ITEM* aItem, int aUpdateFlags ) const override;
     void Update( const KIGFX::VIEW_ITEM* aItem ) const override;
