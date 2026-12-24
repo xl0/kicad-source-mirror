@@ -27,6 +27,7 @@
 #include <board.h>
 #include <footprint.h>
 #include <eda_group.h>
+#include <embedded_model_extractor.h>
 #include <confirm.h>
 #include <core/kicad_algo.h>
 #include <dialogs/dialog_text_entry.h>
@@ -83,6 +84,7 @@ DIALOG_FOOTPRINT_PROPERTIES::DIALOG_FOOTPRINT_PROPERTIES( PCB_EDIT_FRAME* aParen
     embeddedFilesStack.push_back( m_embeddedFiles->GetLocalFiles() );
 
     m_fields = new PCB_FIELDS_GRID_TABLE( m_frame, this, std::move( embeddedFilesStack ) );
+    m_3dPanel->SetEditedFields( m_fields );
 
     m_delayedErrorMessage = wxEmptyString;
     m_delayedFocusGrid = nullptr;
@@ -548,7 +550,6 @@ bool DIALOG_FOOTPRINT_PROPERTIES::TransferDataFromWindow()
 
     (void) m_embeddedFiles->TransferDataFromWindow();
 
-    // Clear out embedded files that are no longer in use
     std::set<wxString> files;
     std::set<wxString> files_to_delete;
 
@@ -569,12 +570,6 @@ bool DIALOG_FOOTPRINT_PROPERTIES::TransferDataFromWindow()
             if( files.find( field->GetText() ) == files.end() )
                 files_to_delete.insert( field->GetText() );
         }
-    }
-
-    for( const wxString& file : files_to_delete )
-    {
-        wxString name = file.Mid( FILEEXT::KiCadUriPrefix.size() + 3 ); // Skip "kicad-embed://"
-        m_footprint->RemoveFile( name );
     }
 
     // Update fields
@@ -781,6 +776,15 @@ bool DIALOG_FOOTPRINT_PROPERTIES::TransferDataFromWindow()
     std::vector<FP_3DMODEL>* fpList    = &m_footprint->Models();
     fpList->clear();
     fpList->insert( fpList->end(), panelList.begin(), panelList.end() );
+
+    // Clear out embedded files the old fields linked, unless a model, a field or a variant still does
+    for( const wxString& file : files_to_delete )
+    {
+        wxString name = file.Mid( FILEEXT::KiCadUriPrefix.size() + 3 ); // Skip "kicad-embed://"
+
+        if( !EMBEDDED_MODEL_EXTRACTOR::IsLinked( name, *m_footprint, panelList, *m_fields, &m_frame->Prj() ) )
+            m_footprint->RemoveFile( name );
+    }
 
     // This is a simple edit, we must create an undo entry
     if( m_footprint->GetEditFlags() == 0 )    // i.e. not edited, or moved

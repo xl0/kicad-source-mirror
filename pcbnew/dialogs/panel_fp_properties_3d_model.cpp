@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <3d_viewer/eda_3d_viewer_frame.h>
 #include <dialogs/dialog_configure_paths.h>
+#include <embedded_model_extractor.h>
 #include <env_vars.h>
 #include <bitmaps.h>
 #include <widgets/grid_icon_text_helpers.h>
@@ -35,6 +36,7 @@
 #include <footprint.h>
 #include <footprint_library_adapter.h>
 #include <pcb_3d_body.h>
+#include <pcb_field.h>
 #include <footprint_edit_frame.h>
 #include <footprint_editor_settings.h>
 #include <dialog_footprint_properties_fp_editor.h>
@@ -539,6 +541,8 @@ void PANEL_FP_PROPERTIES_3D_MODEL::OnRemove3DModel( wxCommandEvent&  )
 
     m_modelsGrid->ClearSelection();
 
+    const wxString embeddedPrefix = wxString::FromUTF8( FILEEXT::KiCadUriPrefix ) + wxS( "://" );
+
     for( int ii = selectedRows.size() - 1; ii >= 0; --ii )
     {
         int row = selectedRows[ii];
@@ -551,10 +555,20 @@ void PANEL_FP_PROPERTIES_3D_MODEL::OnRemove3DModel( wxCommandEvent&  )
         if( row < 0 || row >= (int) m_shapes3D_list.size() )
             continue;
 
-        // Not all files are embedded but this will ignore the ones that are not
-        m_filesPanel->RemoveEmbeddedFile( m_shapes3D_list[row].m_Filename );
+        const wxString link = m_shapes3D_list[row].m_Filename;
+
         m_shapes3D_list.erase( m_shapes3D_list.begin() + row );
         m_modelsGrid->DeleteRows( row );
+
+        wxString name;
+
+        // Another model or a field can link the same file
+        if( link.StartsWith( embeddedPrefix, &name )
+            && !EMBEDDED_MODEL_EXTRACTOR::IsLinked( name, *m_footprint, m_shapes3D_list, *m_editedFields,
+                                                    &m_frame->Prj() ) )
+        {
+            m_filesPanel->RemoveEmbeddedFile( name );
+        }
     }
 
     if( m_modelsGrid->GetNumberRows() > 0 )

@@ -33,6 +33,7 @@
 class BOARD;
 class BOARD_COMMIT;
 class FOOTPRINT;
+class PCB_FIELD;
 class PROGRESS_REPORTER;
 class PROJECT;
 class FP_3DMODEL;
@@ -72,6 +73,16 @@ public:
      * @return true when a footprint of @a aBoard links an embedded 3D model, without planning the extraction.
      */
     static bool HasEmbeddedModels( const BOARD& aBoard );
+
+    /**
+     * Tell whether the embedded file @a aName must stay while @a aFootprint is edited in a dialog.
+     *
+     * @param aModels are the edited models, used instead of those of @a aFootprint.
+     * @param aFields are the edited fields, used in addition to the fields and variants of @a aFootprint.
+     * @return true when any of them links the file, or a linked VRML model has it as its STEP substitute.
+     */
+    static bool IsLinked( const wxString& aName, const FOOTPRINT& aFootprint, const std::vector<FP_3DMODEL>& aModels,
+                          const std::vector<PCB_FIELD>& aFields, const PROJECT* aProject );
 
     /**
      * @return the number of files to write, counting a model once together with the companions it is written with.
