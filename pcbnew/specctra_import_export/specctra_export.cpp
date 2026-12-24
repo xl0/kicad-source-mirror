@@ -1335,6 +1335,10 @@ void SPECCTRA_DB::FromBOARD( BOARD* aBoard )
         rules.push_back( rule );
     }
 
+    // Largest clearance of the copper zones of each net, by Specctra net id, where it exceeds the
+    // clearance of the net's class.
+    std::map<std::string, int> zoneClearances;
+
     //-----<zones (not keepout areas) become wiring polygons>-----------------------
     // Specctra treats (plane ...) as pins; export copper zones as (wire (polygon ...))
     // instead. Top-level polygon = fractured zone outline; windows = not allowed to fill areas.
@@ -1378,6 +1382,14 @@ void SPECCTRA_DB::FromBOARD( BOARD* aBoard )
                 no_net->m_net_id = "@:no_net_" + std::to_string( netlessZones++ );
                 m_pcb->m_network->m_nets.push_back( no_net );
                 netId = no_net->m_net_id;
+            }
+
+            int zoneClearance = zone->GetLocalClearance().value();
+
+            if( zoneClearance > zone->GetNet()->GetNetClass()->GetClearance() )
+            {
+                int& netClearance = zoneClearances[netId];
+                netClearance = std::max( netClearance, zoneClearance );
             }
 
             LSET layerset = zone->GetLayerSet() & LSET::AllCuMask( aBoard->GetCopperLayerCount() );
@@ -1797,10 +1809,71 @@ void SPECCTRA_DB::FromBOARD( BOARD* aBoard )
     //-----<output NETCLASSs>----------------------------------------------------
 
     // Export netclass info
+    std::vector<int> classClearances; // of each class in m_classes, zone clearance for those of zones
+
     exportNETCLASS( netSettings->GetDefaultNetclass().get(), aBoard );
+    classClearances.push_back( netSettings->GetDefaultNetclass()->GetClearance() );
 
     for( const auto& [name, netclass] : netclassesInUse )
+    {
         exportNETCLASS( netclass, aBoard );
+        classClearances.push_back( netclass->GetClearance() );
+    }
+
+    //-----<output the clearances of zones>--------------------------------------
+
+    // A wire descriptor, which holds the zone outline, cannot carry a rule, and Freerouting ignores
+    // the rules of a net.  So the net of the zone gets a class of its own, a copy of its former class,
+    // and a rule between that class and each other one.  The rule is limited to areas: the tracks,
+    // vias and pads of the net keep their clearance.
+    boost::ptr_vector<CLASS>& classes = m_pcb->m_network->m_classes;
+
+    for( const auto& [netId, zoneClearance] : zoneClearances )
+    {
+        CLASS* netClass = &classes.front(); // the default class, for zones without a net
+
+        for( CLASS& clazz : classes )
+        {
+            if( std::erase( clazz.m_net_ids, netId ) )
+            {
+                netClass = &clazz;
+                break;
+            }
+        }
+
+        CLASS* zoneClass = new CLASS( m_pcb->m_network );
+
+        zoneClass->m_class_id = "zone:" + netId;
+        zoneClass->m_net_ids.push_back( netId );
+        zoneClass->m_circuit = netClass->m_circuit;
+        zoneClass->m_rules = new RULE( zoneClass, T_rule );
+        zoneClass->m_rules->m_rules = netClass->m_rules->m_rules;
+
+        for( size_t ii = 0; ii < classes.size(); ++ii )
+        {
+            CLASS_CLASS* pair = new CLASS_CLASS( m_pcb->m_network, T_class_class );
+            m_pcb->m_network->m_class_classes.push_back( pair );
+
+            pair->classes = new CLASSES( pair );
+            pair->classes->class_ids = { classes[ii].m_class_id, zoneClass->m_class_id };
+
+            RULE* rule = new RULE( pair, T_rule );
+            pair->Append( rule );
+
+            // This rule overrides those of the classes, so it must not be smaller
+            double clearance = scale( std::max( zoneClearance, classClearances[ii] ) );
+
+            for( const char* type : { "wire_area", "via_area" } )
+            {
+                char text[80];
+                std::snprintf( text, sizeof( text ), "(clearance %.6g (type %s))", clearance, type );
+                rule->m_rules.push_back( text );
+            }
+        }
+
+        classes.push_back( zoneClass );
+        classClearances.push_back( zoneClearance );
+    }
 }
 
 
