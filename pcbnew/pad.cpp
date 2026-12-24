@@ -3006,7 +3006,6 @@ void PAD::ImportSettingsFrom( const PAD& aMasterPad )
                 Padstack().ZoneConnection( layer ) = aMasterPad.GetLocalZoneConnection( layer );
 
                 Padstack().ThermalSpokeWidth( layer ) = aMasterPad.Padstack().ThermalSpokeWidth( layer );
-                Padstack().ThermalSpokeAngle( layer ) = aMasterPad.Padstack().ThermalSpokeAngle( layer );
                 Padstack().ThermalGap( layer ) = aMasterPad.Padstack().ThermalGap( layer );
             } );
 

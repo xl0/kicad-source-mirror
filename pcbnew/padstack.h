@@ -520,7 +520,8 @@ public:
     const std::optional<int>& ThermalGap( PCB_LAYER_ID aLayer ) const;
 
     EDA_ANGLE DefaultThermalSpokeAngleForShape( PCB_LAYER_ID aLayer ) const;
-    EDA_ANGLE ThermalSpokeAngle( PCB_LAYER_ID aLayer ) const;
+    /// Returned as const so that assigning to the result, which would be lost, does not compile
+    const EDA_ANGLE ThermalSpokeAngle( PCB_LAYER_ID aLayer ) const;
     void SetThermalSpokeAngle( EDA_ANGLE aAngle, PCB_LAYER_ID aLayer );
 
     std::vector<std::shared_ptr<PCB_SHAPE>>& Primitives( PCB_LAYER_ID aLayer );

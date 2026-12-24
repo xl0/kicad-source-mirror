@@ -486,6 +486,65 @@ BOOST_AUTO_TEST_CASE( ExchangeFootprintPadOverridesFollowResetOption )
 }
 
 
+/**
+ * Without "Update/reset clearance overrides", pads keep the thermal spoke angle set on the board. An angle
+ * which is just the default for the old pad shape is no override and must not stick to a new shape.
+ *
+ * Related to https://gitlab.com/kicad/code/kicad/-/issues/26035
+ */
+BOOST_AUTO_TEST_CASE( ExchangeFootprintThermalSpokeAngle )
+{
+    BOARD        board;
+    TOOL_MANAGER mgr;
+    mgr.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+    KI_TEST::DUMMY_TOOL* dummyTool = new KI_TEST::DUMMY_TOOL();
+    mgr.RegisterTool( dummyTool );
+
+    auto addFootprint =
+            [&]( PAD_SHAPE aShape, const EDA_ANGLE& aSpokeAngle )
+            {
+                FOOTPRINT* footprint = new FOOTPRINT( &board );
+                footprint->SetFPID( LIB_ID( "Lib", "Part" ) );
+
+                PAD* pad = new PAD( footprint );
+                pad->SetNumber( "1" );
+                pad->SetShape( PADSTACK::ALL_LAYERS, aShape );
+                pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( pcbIUScale.mmToIU( 1 ), pcbIUScale.mmToIU( 1 ) ) );
+                pad->SetThermalSpokeAngle( PADSTACK::ALL_LAYERS, aSpokeAngle );
+                footprint->Add( pad );
+                return footprint;
+            };
+
+    // Exchange a footprint for one with a rectangular pad and the default angle, return the resulting angle
+    auto exchange =
+            [&]( PAD_SHAPE aOldShape, const EDA_ANGLE& aOldAngle, bool aResetClearanceOverrides )
+            {
+                FOOTPRINT* existing = addFootprint( aOldShape, aOldAngle );
+                KIID       padUuid = existing->Pads()[0]->m_Uuid;
+
+                board.Add( existing );
+                board.BuildConnectivity();
+
+                FOOTPRINT*   fromLibrary = addFootprint( PAD_SHAPE::RECTANGLE, ANGLE_90 );
+                BOARD_COMMIT commit( dummyTool );
+
+                board.ExchangeFootprint( existing, fromLibrary, commit, FLIP_DIRECTION::TOP_BOTTOM, true, true, true,
+                                         true, true, true, true, aResetClearanceOverrides, true, false );
+                commit.Push( wxT( "Update Footprint" ) );
+
+                BOOST_REQUIRE( fromLibrary->Pads()[0]->m_Uuid == padUuid );
+
+                return fromLibrary->Pads()[0]->GetThermalSpokeAngle( PADSTACK::ALL_LAYERS ).AsDegrees();
+            };
+
+    const EDA_ANGLE angle( 30.0, DEGREES_T );
+
+    BOOST_CHECK_EQUAL( exchange( PAD_SHAPE::RECTANGLE, angle, false ), 30.0 );
+    BOOST_CHECK_EQUAL( exchange( PAD_SHAPE::RECTANGLE, angle, true ), 90.0 );
+    BOOST_CHECK_EQUAL( exchange( PAD_SHAPE::CIRCLE, ANGLE_45, false ), 90.0 );
+}
+
+
 BOOST_AUTO_TEST_CASE( FootprintParityToleratesDriftedGraphics )
 {
     BOARD     board;
