@@ -226,8 +226,7 @@ HANDLER_RESULT<GetOpenDocumentsResponse> API_HANDLER_FOOTPRINT::handleGetOpenDoc
 
     if( !project().IsNullProject() )
     {
-        doc.mutable_project()->set_name( project().GetProjectName().ToStdString() );
-        doc.mutable_project()->set_path( project().GetProjectDirectory().ToStdString() );
+        kiapi::common::PackProject( *doc.mutable_project(), project() );
     }
 
     response.mutable_documents()->Add( std::move( doc ) );
