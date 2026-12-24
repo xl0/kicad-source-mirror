@@ -160,6 +160,12 @@ void SYMBOL_TREE_MODEL_ADAPTER::AddLibraries( SCH_BASE_FRAME* aFrame )
         for( const wxString& column : m_adapter->GetAvailableExtraFields( lib ) )
             addColumnIfNecessary( column );
 
+        for( const wxString& column : m_adapter->GetDefaultExtraFields( lib ) )
+        {
+            addColumnIfNecessary( column );
+            offerColumn( column );
+        }
+
         if( m_adapter->SupportsSubLibraries( lib ) )
         {
             for( const auto& [nickname, description] : m_adapter->GetSubLibraries( lib ) )

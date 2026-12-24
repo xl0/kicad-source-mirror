@@ -1,0 +1,43 @@
+{
+    "meta": {
+        "version": 1
+    },
+    "name": "Issue 23219",
+    "description": "Fields shown in the symbol chooser",
+    "source": {
+        "type": "sqlite",
+        "path": "${CWD}/database.sqlite",
+        "timeout_seconds": 2
+    },
+    "libraries": [
+        {
+            "name": "Resistors",
+            "table": "Resistors",
+            "key": "Part ID",
+            "symbols": "Symbols",
+            "footprints": "Footprints",
+            "fields": [
+                {
+                    "column": "Value",
+                    "name": "Value",
+                    "visible_in_chooser": true
+                },
+                {
+                    "column": "Power Rating",
+                    "name": "Power",
+                    "visible_in_chooser": true
+                },
+                {
+                    "column": "Manufacturer",
+                    "name": "Manufacturer",
+                    "visible_in_chooser": false
+                },
+                {
+                    "column": "MPN",
+                    "name": "MPN",
+                    "visible_in_chooser": true
+                }
+            ]
+        }
+    ]
+}
