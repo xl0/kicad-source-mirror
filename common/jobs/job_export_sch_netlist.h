@@ -62,6 +62,11 @@ public:
 
     // Variant names to export. Empty vector means default variant only.
     std::vector<wxString> m_variantNames;
+
+    std::optional<wxString> GetVariantName() const override
+    {
+        return m_variantNames.empty() ? std::nullopt : std::optional<wxString>( m_variantNames.front() );
+    }
 };
 
 #endif

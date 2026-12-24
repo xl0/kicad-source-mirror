@@ -45,6 +45,7 @@
 
 #include <jobs/job_export_sch_plot.h>
 #include <confirm.h>
+#include <wx/scopeguard.h>
 
 
 DIALOG_PLOT_SCHEMATIC::DIALOG_PLOT_SCHEMATIC( SCH_EDIT_FRAME* aEditFrame ) :
@@ -71,6 +72,11 @@ DIALOG_PLOT_SCHEMATIC::DIALOG_PLOT_SCHEMATIC( SCH_EDIT_FRAME* aEditFrame, wxWind
                                 SCHEMATIC& schematic = m_editFrame->Schematic();
                                 return schematic.ResolveTextVar( &schematic.CurrentSheet(), token, 0 );
                             };
+
+                    // The path must follow the variant chosen here, not the one active in the editor
+                    SCHEMATIC& schematic = m_editFrame->Schematic();
+                    wxON_BLOCK_EXIT_OBJ1( schematic, SCHEMATIC::SetCurrentVariant, schematic.GetCurrentVariant() );
+                    schematic.SetCurrentVariant( getSelectedVariant() );
 
                     return ExpandPathVariables( aRawPath, &Prj(), &textResolver );
                 },
