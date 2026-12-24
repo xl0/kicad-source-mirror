@@ -290,9 +290,16 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
                     [&]( PCB_LAYER_ID layer )
                     {
                         newPad->Padstack().ZoneConnection( layer ) = oldPad->Padstack().ZoneConnection( layer );
-                        newPad->Padstack().ThermalSpokeAngle( layer ) = oldPad->Padstack().ThermalSpokeAngle( layer );
                         newPad->Padstack().ThermalSpokeWidth( layer ) = oldPad->Padstack().ThermalSpokeWidth( layer );
                         newPad->Padstack().ThermalGap( layer ) = oldPad->Padstack().ThermalGap( layer );
+
+                        // The default angle depends on the pad shape, which may differ in the new footprint
+                        EDA_ANGLE spokeAngle = oldPad->Padstack().ThermalSpokeAngle( layer );
+
+                        if( spokeAngle == oldPad->Padstack().DefaultThermalSpokeAngleForShape( layer ) )
+                            spokeAngle = newPad->Padstack().DefaultThermalSpokeAngleForShape( layer );
+
+                        newPad->Padstack().SetThermalSpokeAngle( spokeAngle, layer );
                     } );
         }
 
