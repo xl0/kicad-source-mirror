@@ -4217,7 +4217,9 @@ BOOST_FIXTURE_TEST_CASE( RegressionHatchedZonePriorityRefill, ZONE_FILL_TEST_FIX
 }
 
 
-// Issue 25366: a higher-priority zone on the same net keeps its own thermal reliefs and clearances;
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25366
+//
+// A higher-priority zone on the same net keeps its own thermal reliefs and clearances;
 // the zone below must not pour into them, even where they leave the higher zone no copper at all.
 BOOST_FIXTURE_TEST_CASE( SameNetHigherPriorityZoneKeepsItsSettings, ZONE_FILL_TEST_FIXTURE )
 {
