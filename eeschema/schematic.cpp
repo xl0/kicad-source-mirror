@@ -3423,6 +3423,12 @@ SCH_SHEET* SCHEMATIC::GetTopLevelSheet( int aIndex ) const
 }
 
 
+void SCHEMATIC::AddMissingTopLevelSheet( size_t aIndex, const TOP_LEVEL_SHEET_INFO& aSheet )
+{
+    m_missingTopLevelSheets.emplace( aIndex, aSheet );
+}
+
+
 std::vector<TOP_LEVEL_SHEET_INFO> SCHEMATIC::TopLevelSheetInfos() const
 {
     std::vector<TOP_LEVEL_SHEET_INFO> infos;
@@ -3441,6 +3447,9 @@ std::vector<TOP_LEVEL_SHEET_INFO> SCHEMATIC::TopLevelSheetInfos() const
 
         infos.emplace_back( sheet->m_Uuid, sheet->GetName(), sheetFn.GetFullPath() );
     }
+
+    for( const auto& [index, info] : m_missingTopLevelSheets )
+        infos.insert( infos.begin() + std::min( index, infos.size() ), info );
 
     return infos;
 }

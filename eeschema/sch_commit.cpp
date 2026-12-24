@@ -37,6 +37,9 @@
 #include <sch_commit.h>
 #include <connection_graph.h>
 
+#include <live_files.h>
+
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <set>
@@ -619,6 +622,22 @@ void SCH_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
 {
     if( Empty() )
         return;
+
+    SCH_EDIT_FRAME* editFrame = m_isLibEditor ? nullptr : dynamic_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
+
+    // As in BOARD_COMMIT: a tool still holds what it added, so a commit adding anything goes through,
+    // and LIVE_FILES takes it back
+    if( editFrame && editFrame->IsContentReadOnly() && !( aCommitFlags & SKIP_SET_DIRTY )
+        && std::none_of( m_entries.begin(), m_entries.end(),
+                         []( const COMMIT_LINE& aEntry )
+                         {
+                             return ( aEntry.m_type & CHT_TYPE ) == CHT_ADD;
+                         } ) )
+    {
+        Revert();
+        editFrame->GetLiveFiles()->RefuseEdit();
+        return;
+    }
 
     if( m_isLibEditor )
         pushLibEdit( aMessage, aCommitFlags );

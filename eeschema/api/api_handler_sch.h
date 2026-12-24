@@ -101,6 +101,10 @@ protected:
 
     void onModified() override;
 
+    std::vector<wxString> documentFiles() const override;
+
+    bool convertDocument( wxString& aError ) override;
+
     void onNetSettingsChanged() override;
 
     SCH_CONTEXT* context() const { return m_context.get(); }

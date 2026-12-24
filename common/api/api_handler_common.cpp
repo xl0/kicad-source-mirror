@@ -38,6 +38,7 @@
 #include <project/net_settings.h>
 #include <project/project_file.h>
 #include <settings/settings_manager.h>
+#include <tracked_files.h>
 #include <wx/string.h>
 
 using namespace kiapi::common::commands;
@@ -79,6 +80,28 @@ API_HANDLER_COMMON::API_HANDLER_COMMON() :
             &API_HANDLER_COMMON::handleCreateDocument );
     registerHandler<tasks::GetTaskStatus, tasks::TaskStatusResponse>(
             &API_HANDLER_COMMON::handleGetTaskStatus, true );
+}
+
+
+std::optional<ApiResponseStatus> API_HANDLER_COMMON::checkRequest( const std::string& aTypeName,
+                                                                   const ApiRequest&  aRequest )
+{
+    static const std::set<std::string> changes = { "SetNetClassAssignments", "SetNetClasses", "SetTextVariables" };
+
+    if( !changes.contains( aTypeName ) )
+        return std::nullopt;
+
+    const wxString projectFile = Pgm().GetSettingsManager().Prj().GetProjectFullName();
+
+    if( projectFile.IsEmpty() || !TRACKED_FILES::Instance().IsReadOnly( projectFile ) )
+        return std::nullopt;
+
+    ApiResponseStatus e;
+    e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+    e.set_error_message( fmt::format( "read-only: all open documents of '{}' are in an older file format and open "
+                                      "read-only; ConvertDocument makes one of them editable, and with it the project",
+                                      projectFile.utf8_string() ) );
+    return e;
 }
 
 

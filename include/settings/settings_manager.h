@@ -401,8 +401,9 @@ public:
      *
      * @param aFullPath is the full filename to set for the project.
      * @param aProject is the project to save, or nullptr to save the active project (Prj() return).
+     * @return false if the project file could not be written, and then the project keeps its path.
      */
-    void SaveProjectAs( const wxString& aFullPath, PROJECT* aProject = nullptr );
+    bool SaveProjectAs( const wxString& aFullPath, PROJECT* aProject = nullptr );
 
     /**
      * Save a copy of the current project under the given path.

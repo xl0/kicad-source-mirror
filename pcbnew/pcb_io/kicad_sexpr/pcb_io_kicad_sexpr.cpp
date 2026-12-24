@@ -67,6 +67,7 @@
 #include <reporter.h>
 #include <string_utils.h>
 #include <trace_helpers.h>
+#include <tracked_files.h>
 #include <wildcards_and_files_ext.h>
 #include <zone.h>
 
@@ -3858,7 +3859,8 @@ PCB_IO_KICAD_SEXPR::~PCB_IO_KICAD_SEXPR()
 void PCB_IO_KICAD_SEXPR::loadBoard( const wxString& aFileName, BOARD& aBoard, bool aIsNewLoad,
                                     const std::map<std::string, UTF8>* aProperties, PROJECT* aProject )
 {
-    FILE_LINE_READER reader( aFileName );
+    const std::string  content = TRACKED_FILES::ReadForLoading( aFileName );
+    STRING_LINE_READER reader( content, aFileName );
 
     unsigned lineCount = 0;
 
@@ -3872,10 +3874,7 @@ void PCB_IO_KICAD_SEXPR::loadBoard( const wxString& aFileName, BOARD& aBoard, bo
         if( !m_progressReporter->KeepRefreshing() )
             THROW_IO_CANCELLED();
 
-        while( reader.ReadLine() )
-            lineCount++;
-
-        reader.Rewind();
+        lineCount = std::count( content.begin(), content.end(), '\n' );
     }
 
     DoLoad( reader, aBoard, aIsNewLoad, aProperties, m_progressReporter, lineCount );

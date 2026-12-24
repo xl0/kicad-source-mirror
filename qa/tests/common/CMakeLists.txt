@@ -67,6 +67,7 @@ set( QA_COMMON_SRCS
     test_save_dialog_extension.cpp
     test_expand_text_vars.cpp
     test_text_var_dependency.cpp
+    test_tracked_files.cpp
     test_drawing_sheet_reactive.cpp
     test_file_history.cpp
     test_filename_resolver.cpp

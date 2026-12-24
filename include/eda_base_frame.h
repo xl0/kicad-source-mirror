@@ -95,6 +95,7 @@ class ACTION_TOOLBAR_CONTROL;
 class TOOL_INTERACTIVE;
 class TOOLBAR_SETTINGS;
 class WX_INFOBAR;
+class LIVE_FILES;
 
 using ACTION_TOOLBAR_CONTROL_FACTORY = std::function<void( ACTION_TOOLBAR* )>;
 
@@ -292,6 +293,12 @@ public:
      * @return the #WX_INFOBAR that can be displayed on the top of the canvas.
      */
     WX_INFOBAR* GetInfoBar() { return m_infoBar; }
+
+    /**
+     * @return what keeps the open document and its files the same, or nullptr in a frame that
+     *         doesn't do so.
+     */
+    LIVE_FILES* GetLiveFiles() const { return m_liveFiles.get(); }
 
     /**
      * Show the #WX_INFOBAR displayed on the top of the canvas with a message and an error
@@ -701,7 +708,7 @@ public:
      * A frame might not accept commands if a long-running process is underway, a dialog is open,
      * the user is interacting with a tool, etc.
      */
-    virtual bool CanAcceptApiCommands() { return IsEnabled(); }
+    virtual bool CanAcceptApiCommands();
 
 protected:
     /// Default style flags used for wxAUI toolbars.
@@ -774,6 +781,16 @@ protected:
      */
     void CheckForAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions, int aCtl );
 
+public:
+    /**
+     * Rename the autosave files that were found at opening and not decided on, so that saving doesn't
+     * delete or replace them: to "<name>.recovered.<time>" beside the document.
+     *
+     * @return false if that failed, and nothing may be saved.
+     */
+    bool KeepUndecidedAutosaves();
+
+protected:
     virtual bool canCloseWindow( wxCloseEvent& aCloseEvent ) { return true; }
     virtual void doCloseWindow() { }
 
@@ -905,6 +922,7 @@ private:
     wxString                m_perspective;       // wxAuiManager perspective.
     std::unique_ptr<nlohmann::json> m_auiLayoutState;
     WX_INFOBAR*             m_infoBar;           // Infobar for the frame
+    std::unique_ptr<LIVE_FILES> m_liveFiles;
     APPEARANCE_CONTROLS_3D* m_appearancePanel;
     wxString                m_configName;        // Prefix used to identify some params (frame
                                                  // size) and to name some config files (legacy
@@ -917,6 +935,9 @@ private:
     bool                    m_autoSaveRequired;
     wxTimer*                m_autoSaveTimer;
     bool                    m_autoSavePermissionError;
+
+    /// Autosave file and document, for those found at opening that nobody has decided on
+    std::vector<std::pair<wxString, wxString>> m_undecidedAutosaves;
 
     // Wall-clock of the first autosave deferred by canRunAutoSave(), or an invalid time when no
     // deferral is outstanding.  Used to bound how long an interactive operation may starve the

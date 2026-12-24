@@ -19,6 +19,7 @@
 
 #include "api_e2e_utils.h"
 
+#include <optional>
 #include <utility>
 
 #include <boost/test/unit_test.hpp>
@@ -41,6 +42,7 @@
 #include <api/internal/annotation.pb.h>
 #include <api/schematic/schematic_types.pb.h>
 #include <kiid.h>
+#include <lockfile.h>
 #include <pcb_field.h>
 
 
@@ -196,10 +198,13 @@ BOOST_FIXTURE_TEST_CASE( SetPageSettingsRequiresPageSize, API_SERVER_E2E_FIXTURE
 {
     BOOST_REQUIRE_MESSAGE( Start(), LastError() );
 
-    kiapi::common::types::DocumentSpecifier document;
-    wxFileName boardPath( wxString::FromUTF8( KI_TEST::GetPcbnewTestDataDir() ), wxS( "api_kitchen_sink.kicad_pcb" ) );
+    TEMP_KITCHEN_SINK_COPY copy;
+    wxString               error;
+    BOOST_REQUIRE_MESSAGE( copy.Create( &error ), error );
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( boardPath.GetFullPath(), &document ),
+    kiapi::common::types::DocumentSpecifier document;
+
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath(), &document, true ),
                            "OpenDocument failed: " + Client().LastError() );
 
     kiapi::common::commands::SetPageSettings request;
@@ -220,10 +225,13 @@ BOOST_FIXTURE_TEST_CASE( DeleteMandatoryFieldIsRefused, API_SERVER_E2E_FIXTURE )
 {
     BOOST_REQUIRE_MESSAGE( Start(), LastError() );
 
-    kiapi::common::types::DocumentSpecifier document;
-    wxFileName boardPath( wxString::FromUTF8( KI_TEST::GetPcbnewTestDataDir() ), wxS( "api_kitchen_sink.kicad_pcb" ) );
+    TEMP_KITCHEN_SINK_COPY copy;
+    wxString               error;
+    BOOST_REQUIRE_MESSAGE( copy.Create( &error ), error );
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( boardPath.GetFullPath(), &document ),
+    kiapi::common::types::DocumentSpecifier document;
+
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath(), &document, true ),
                            "OpenDocument failed: " + Client().LastError() );
 
     FOOTPRINT footprint( nullptr );
@@ -345,7 +353,7 @@ BOOST_FIXTURE_TEST_CASE( SetBoardDesignRules, API_SERVER_E2E_FIXTURE )
 
     kiapi::common::types::DocumentSpecifier document;
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( fixtureCopy.BoardPath(), &document ),
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( fixtureCopy.BoardPath(), &document, true ),
                            "OpenDocument failed: " + Client().LastError() );
 
     kiapi::board::commands::BoardDesignRulesResponse getResponse;
@@ -391,7 +399,7 @@ BOOST_FIXTURE_TEST_CASE( SetBoardDesignRules_ValidationFailure, API_SERVER_E2E_F
 
     kiapi::common::types::DocumentSpecifier document;
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( fixtureCopy.BoardPath(), &document ),
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( fixtureCopy.BoardPath(), &document, true ),
                            "OpenDocument failed: " + Client().LastError() );
 
     kiapi::board::commands::BoardDesignRulesResponse getResponse;
@@ -425,7 +433,7 @@ BOOST_FIXTURE_TEST_CASE( SetBoardDesignRules_SeverityOverrides, API_SERVER_E2E_F
 
     kiapi::common::types::DocumentSpecifier document;
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( fixtureCopy.BoardPath(), &document ),
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( fixtureCopy.BoardPath(), &document, true ),
                            "OpenDocument failed: " + Client().LastError() );
 
     kiapi::board::commands::BoardDesignRulesResponse getResponse;
@@ -518,7 +526,7 @@ BOOST_FIXTURE_TEST_CASE( SetCustomDesignRules_RoundTripSingleRule, API_SERVER_E2
 
     kiapi::common::types::DocumentSpecifier document;
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( fixtureCopy.BoardPath(), &document ),
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( fixtureCopy.BoardPath(), &document, true ),
                            "OpenDocument failed: " + Client().LastError() );
 
     kiapi::board::commands::CustomRulesResponse response;
@@ -579,7 +587,7 @@ BOOST_FIXTURE_TEST_CASE( SetCustomDesignRules_RoundTripIsLossless, API_SERVER_E2
 
     kiapi::common::types::DocumentSpecifier document;
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( fixtureCopy.BoardPath(), &document ),
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( fixtureCopy.BoardPath(), &document, true ),
                            "OpenDocument failed: " + Client().LastError() );
 
     kiapi::board::commands::CustomRulesResponse getResponse;
@@ -751,10 +759,22 @@ BOOST_FIXTURE_TEST_CASE( CreateDocumentRejectsUnsavedModifications, API_SERVER_E
         {
             KI_TEST::SCOPED_TEMP_DIR tempDir( "kicad_api_e2e_createdoc" );
             wxString                 docFileName = tempDir.ChildPathStr( "new_doc" );
+            wxString                 existing = tempDir.ChildPathStr( wxFileName( aExistingPath ).GetFullName() );
+
+            BOOST_REQUIRE( wxCopyFile( aExistingPath, existing ) );
+
+            // A schematic with a sheet missing isn't converted
+            if( aType == kiapi::common::types::DOCTYPE_SCHEMATIC )
+            {
+                const wxString sheet = wxS( "erc_test_dynamic_power_symbol_subsheet.kicad_sch" );
+                const wxString dir = wxFileName( aExistingPath ).GetPathWithSep();
+
+                BOOST_REQUIRE( wxCopyFile( dir + sheet, tempDir.ChildPathStr( sheet ) ) );
+            }
 
             kiapi::common::types::DocumentSpecifier existingDoc;
 
-            BOOST_REQUIRE_MESSAGE( Client().OpenDocument( aExistingPath, aType, &existingDoc ),
+            BOOST_REQUIRE_MESSAGE( Client().OpenDocument( existing, aType, &existingDoc, true ),
                                    "OpenDocument failed: " + Client().LastError() );
 
             SetPageSettings modify;
@@ -800,6 +820,79 @@ BOOST_FIXTURE_TEST_CASE( CreateDocumentRejectsUnsavedModifications, API_SERVER_E
             test( docType, path );
         }
     }
+}
+
+
+// A board in an older file format is read-only until the client asks for its conversion
+BOOST_FIXTURE_TEST_CASE( OlderFormatIsReadOnlyUntilConverted, API_SERVER_E2E_FIXTURE )
+{
+    using namespace kiapi::common::commands;
+
+    BOOST_REQUIRE_MESSAGE( Start(), LastError() );
+
+    TEMP_KITCHEN_SINK_COPY copy;
+    wxString               error;
+    BOOST_REQUIRE_MESSAGE( copy.Create( &error ), error );
+
+    auto content = [&]()
+                   {
+                       wxFFile  file( copy.BoardPath(), "rb" );
+                       wxString text;
+                       BOOST_REQUIRE( file.ReadAll( &text ) );
+                       return text;
+                   };
+
+    const wxString original = content();
+
+    kiapi::common::types::DocumentSpecifier document;
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath(), &document ), Client().LastError() );
+
+    kiapi::common::ApiResponse response;
+
+    auto readOnly = [&]()
+                    {
+                        GetDocumentModifiedState         query;
+                        GetDocumentModifiedStateResponse state;
+                        *query.mutable_document() = document;
+                        BOOST_REQUIRE( Client().SendCommand( query, &response ) );
+                        BOOST_REQUIRE( response.message().UnpackTo( &state ) );
+                        BOOST_CHECK( state.state() == DocumentModifiedState::DMS_UNMODIFIED );
+                        return state.read_only();
+                    };
+
+    BOOST_CHECK( readOnly() );
+
+    SetPageSettings change;
+    *change.mutable_document() = document;
+    change.mutable_page_settings()->set_page_size( kiapi::common::types::PS_A3 );
+    change.mutable_page_settings()->set_orientation( kiapi::common::types::PO_LANDSCAPE );
+
+    SaveDocument save;
+    *save.mutable_document() = document;
+
+    BOOST_REQUIRE( Client().SendCommand( change, &response ) );
+    BOOST_CHECK_EQUAL( response.status().status(), kiapi::common::AS_BAD_REQUEST );
+    BOOST_CHECK( wxString( response.status().error_message() ).Contains( wxS( "ConvertDocument" ) ) );
+
+    BOOST_REQUIRE( Client().SendCommand( save, &response ) );
+    BOOST_CHECK_EQUAL( response.status().status(), kiapi::common::AS_BAD_REQUEST );
+    BOOST_CHECK( content() == original );
+
+    ConvertDocument convert;
+    *convert.mutable_document() = document;
+    BOOST_REQUIRE( Client().SendCommand( convert, &response ) );
+    BOOST_CHECK_EQUAL( response.status().error_message(), "" );
+    BOOST_CHECK_EQUAL( response.status().status(), kiapi::common::AS_OK );
+    BOOST_CHECK( content() != original );
+    BOOST_CHECK( !readOnly() );
+
+    BOOST_REQUIRE( Client().SendCommand( change, &response ) );
+    BOOST_CHECK_EQUAL( response.status().status(), kiapi::common::AS_OK );
+    BOOST_REQUIRE( Client().SendCommand( save, &response ) );
+    BOOST_CHECK_EQUAL( response.status().status(), kiapi::common::AS_OK );
+    BOOST_CHECK( content().Contains( wxS( "(paper \"A3\")" ) ) );
+
+    Client().CloseAllDocuments();
 }
 
 
@@ -1075,6 +1168,158 @@ BOOST_FIXTURE_TEST_CASE( SaveDocumentAsSwitchesProject, API_SERVER_E2E_FIXTURE )
 }
 
 
+BOOST_FIXTURE_TEST_CASE( SaveKeepsWhatAnEarlierSessionLeft, API_SERVER_E2E_FIXTURE )
+{
+    BOOST_REQUIRE_MESSAGE( Start(), LastError() );
+
+    TEMP_KITCHEN_SINK_COPY copy;
+    wxString               error;
+    BOOST_REQUIRE_MESSAGE( copy.Create( &error ), error );
+
+    // What KiCad leaves when it ends hard with unsaved edits
+    const wxFileName board( copy.BoardPath() );
+    const wxFileName left( board.GetPath(), wxS( "_autosave-" ) + board.GetFullName() );
+
+    auto leave = [&]()
+                 {
+                     BOOST_REQUIRE( wxCopyFile( board.GetFullPath(), left.GetFullPath() ) );
+
+                     {
+                         wxFFile file( left.GetFullPath(), wxS( "a" ) );
+                         BOOST_REQUIRE( file.IsOpened() && file.Write( wxS( "\n" ) ) );
+                     }
+
+                     wxDateTime newer = board.GetModificationTime() + wxTimeSpan::Seconds( 60 );
+                     BOOST_REQUIRE( wxFileName( left ).SetTimes( &newer, &newer, nullptr ) );
+                 };
+
+    kiapi::common::types::DocumentSpecifier document;
+
+    // Converting writes the file too
+    leave();
+    BOOST_REQUIRE( !Client().OpenDocument( copy.BoardPath(), &document, true ) );
+    BOOST_CHECK_MESSAGE( Client().LastError().Contains( left.GetFullPath() ), Client().LastError() );
+    BOOST_CHECK( left.FileExists() );
+
+    {
+        // A document that wasn't opened leaves no lock
+        wxFileName project( board );
+        project.SetExt( wxS( "kicad_pro" ) );
+        BOOST_CHECK( LOCKFILE::Inspect( project.GetFullPath() ).Valid() );
+        BOOST_CHECK( !wxFileExists( LOCKFILE::LockPathFor( project.GetFullPath() ) ) );
+    }
+
+    BOOST_REQUIRE( wxRemoveFile( left.GetFullPath() ) );
+    const bool opened = Client().OpenDocument( copy.BoardPath(), &document, true );
+    BOOST_REQUIRE_MESSAGE( opened, "OpenDocument failed: " + Client().LastError() );
+    leave();
+
+    kiapi::common::commands::SaveDocument save;
+    *save.mutable_document() = document;
+
+    kiapi::common::ApiResponse response;
+    BOOST_REQUIRE_MESSAGE( Client().SendCommand( save, &response ), Client().LastError() );
+    BOOST_CHECK( response.status().status() != kiapi::common::AS_OK );
+
+    const wxString message = wxString::FromUTF8( response.status().error_message() );
+    BOOST_CHECK_MESSAGE( message.Contains( left.GetFullPath() ), message );
+    BOOST_CHECK( left.FileExists() );
+    BOOST_CHECK( left.GetModificationTime().IsLaterThan( board.GetModificationTime() ) );
+
+    // Once that is settled it can be saved
+    BOOST_REQUIRE( wxRemoveFile( left.GetFullPath() ) );
+    BOOST_REQUIRE_MESSAGE( Client().SendCommand( save, &response ), Client().LastError() );
+    BOOST_CHECK_MESSAGE( response.status().status() == kiapi::common::AS_OK,
+                         wxString::FromUTF8( response.status().error_message() ) );
+
+    Client().CloseAllDocuments();
+}
+
+
+// A project that is open elsewhere is read-only.  A KiCad that is still exiting is enough for that.
+BOOST_FIXTURE_TEST_CASE( SavingWithoutTheProjectFileIsAnError, API_SERVER_E2E_FIXTURE )
+{
+    BOOST_REQUIRE_MESSAGE( Start(), LastError() );
+
+    TEMP_KITCHEN_SINK_COPY copy;
+    wxString               error;
+    BOOST_REQUIRE_MESSAGE( copy.Create( &error ), error );
+
+    wxFileName projectFile( copy.BoardPath() );
+    projectFile.SetExt( wxS( "kicad_pro" ) );
+
+    std::optional<LOCKFILE> lock( std::in_place, projectFile.GetFullPath() );
+    BOOST_REQUIRE( lock->Valid() );
+
+    kiapi::common::types::DocumentSpecifier document;
+
+    // Converting is a save
+    BOOST_REQUIRE( !Client().OpenDocument( copy.BoardPath(), &document, true ) );
+    BOOST_CHECK_MESSAGE( Client().LastError().Contains( wxS( "open in another KiCad" ) ), Client().LastError() );
+
+    lock.reset();
+    bool opened = Client().OpenDocument( copy.BoardPath(), &document, true );
+    BOOST_REQUIRE_MESSAGE( opened, "OpenDocument failed: " + Client().LastError() );
+    Client().CloseAllDocuments();
+
+    lock.emplace( projectFile.GetFullPath() );
+    BOOST_REQUIRE( lock->Valid() );
+    opened = Client().OpenDocument( copy.BoardPath(), &document );
+    BOOST_REQUIRE_MESSAGE( opened, "OpenDocument failed: " + Client().LastError() );
+
+    kiapi::common::ApiResponse response;
+
+    auto send = [&]( const google::protobuf::Message& aRequest )
+                {
+                    BOOST_REQUIRE_MESSAGE( Client().SendCommand( aRequest, &response ), Client().LastError() );
+                    return response.status().status();
+                };
+
+    auto message = [&]()
+                   {
+                       return wxString::FromUTF8( response.status().error_message() );
+                   };
+
+    kiapi::common::commands::SaveDocument save;
+    *save.mutable_document() = document;
+
+    const wxDateTime before = wxFileName( copy.BoardPath() ).GetModificationTime();
+
+    BOOST_CHECK( send( save ) != kiapi::common::AS_OK );
+    BOOST_CHECK_MESSAGE( message().Contains( wxS( "open in another KiCad" ) ), message() );
+    BOOST_CHECK_MESSAGE( message().Contains( projectFile.GetFullPath() ), message() );
+    BOOST_CHECK( wxFileName( copy.BoardPath() ).GetModificationTime() == before );
+
+    // Something is in the way of the new project file
+    wxFileName blocked( projectFile.GetPath(), wxS( "blocked.kicad_pcb" ) );
+    wxFileName inTheWay( projectFile.GetPath(), wxS( "blocked.kicad_pro" ) );
+    BOOST_REQUIRE( wxFileName::Mkdir( inTheWay.GetFullPath() ) );
+
+    kiapi::common::commands::SaveDocumentAs saveAs;
+    *saveAs.mutable_document() = document;
+    saveAs.set_path( blocked.GetFullPath().ToStdString() );
+
+    BOOST_CHECK( send( saveAs ) != kiapi::common::AS_OK );
+    BOOST_CHECK_MESSAGE( message().Contains( wxS( "was written" ) ), message() );
+    BOOST_CHECK( blocked.FileExists() );
+
+    // The open board is the one it was, and can be saved elsewhere with its project
+    wxFileName moved( projectFile.GetPath(), wxS( "moved.kicad_pcb" ) );
+    saveAs.set_path( moved.GetFullPath().ToStdString() );
+    BOOST_CHECK_MESSAGE( send( saveAs ) == kiapi::common::AS_OK, message() );
+    BOOST_CHECK( moved.FileExists() );
+
+    moved.SetExt( wxS( "kicad_pro" ) );
+    BOOST_CHECK( moved.FileExists() );
+
+    // Which can be saved like any other
+    save.mutable_document()->set_board_filename( "moved.kicad_pcb" );
+    BOOST_CHECK_MESSAGE( send( save ) == kiapi::common::AS_OK, message() );
+
+    Client().CloseAllDocuments();
+}
+
+
 BOOST_FIXTURE_TEST_CASE( AnnotationRoundTrip, API_SERVER_E2E_FIXTURE )
 {
     BOOST_REQUIRE_MESSAGE( Start(), LastError() );
@@ -1100,10 +1345,11 @@ BOOST_FIXTURE_TEST_CASE( AnnotationRoundTrip, API_SERVER_E2E_FIXTURE )
     kiapi::common::types::DocumentSpecifier board;
 
     BOOST_REQUIRE_MESSAGE(
-            Client().OpenDocument( schFile.GetFullPath(), kiapi::common::types::DOCTYPE_SCHEMATIC, &schematic ),
+            Client().OpenDocument( schFile.GetFullPath(), kiapi::common::types::DOCTYPE_SCHEMATIC, &schematic, true ),
             "OpenDocument(schematic) failed: " + Client().LastError() );
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( pcbFile.GetFullPath(), kiapi::common::types::DOCTYPE_PCB, &board ),
-                           "OpenDocument(board) failed: " + Client().LastError() );
+    BOOST_REQUIRE_MESSAGE(
+            Client().OpenDocument( pcbFile.GetFullPath(), kiapi::common::types::DOCTYPE_PCB, &board, true ),
+            "OpenDocument(board) failed: " + Client().LastError() );
 
     kiapi::common::ApiResponse response;
 
@@ -1254,7 +1500,7 @@ BOOST_FIXTURE_TEST_CASE( LibraryTableEntries, API_SERVER_E2E_FIXTURE )
     TEMP_KITCHEN_SINK_COPY copy;
     wxString                error;
     BOOST_REQUIRE_MESSAGE( copy.Create( &error ), error );
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath() ), Client().LastError() );
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath(), nullptr, true ), Client().LastError() );
 
     using namespace kiapi::common::commands;
     using namespace kiapi::common::types;
@@ -1370,7 +1616,7 @@ BOOST_FIXTURE_TEST_CASE( CreateLibraryCreatesDirectory, API_SERVER_E2E_FIXTURE )
     TEMP_KITCHEN_SINK_COPY copy;
     wxString                error;
     BOOST_REQUIRE_MESSAGE( copy.Create( &error ), error );
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath() ), Client().LastError() );
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath(), nullptr, true ), Client().LastError() );
 
     using namespace kiapi::common::commands;
     using namespace kiapi::common::types;
@@ -1439,7 +1685,7 @@ BOOST_FIXTURE_TEST_CASE( CreateLibraryDocuments, API_SERVER_E2E_FIXTURE )
     TEMP_KITCHEN_SINK_COPY copy;
     wxString                error;
     BOOST_REQUIRE_MESSAGE( copy.Create( &error ), error );
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath() ), Client().LastError() );
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath(), nullptr, true ), Client().LastError() );
 
     using kiapi::common::commands::AddLibraryTableEntry;
     using kiapi::common::commands::CreateLibrary;
@@ -1594,7 +1840,7 @@ BOOST_FIXTURE_TEST_CASE( SaveNewLibraryItems, API_SERVER_E2E_FIXTURE )
     TEMP_KITCHEN_SINK_COPY copy;
     wxString               error;
     BOOST_REQUIRE_MESSAGE( copy.Create( &error ), error );
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath() ), Client().LastError() );
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( copy.BoardPath(), nullptr, true ), Client().LastError() );
 
     wxFileName boardFile( copy.BoardPath() );
 

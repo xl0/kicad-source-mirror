@@ -1,0 +1,50 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef BORROWED_SCHEMATIC_SETTINGS_H
+#define BORROWED_SCHEMATIC_SETTINGS_H
+
+#include <erc/erc_settings.h>
+#include <project/project_file.h>
+#include <schematic_settings.h>
+
+/// A schematic bound to a project replaces its ERC and schematic settings, so an open editor's are put back
+struct BORROWED_SETTINGS
+{
+    explicit BORROWED_SETTINGS( PROJECT_FILE& aFile ) :
+            m_file( aFile ),
+            m_erc( aFile.m_ErcSettings ),
+            m_schematic( aFile.m_SchematicSettings )
+    {
+    }
+
+    ~BORROWED_SETTINGS()
+    {
+        delete m_file.m_ErcSettings;
+        delete m_file.m_SchematicSettings;
+        m_file.m_ErcSettings = m_erc;
+        m_file.m_SchematicSettings = m_schematic;
+    }
+
+    PROJECT_FILE&       m_file;
+    ERC_SETTINGS*       m_erc;
+    SCHEMATIC_SETTINGS* m_schematic;
+};
+
+#endif // BORROWED_SCHEMATIC_SETTINGS_H

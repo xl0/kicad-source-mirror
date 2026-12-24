@@ -19,8 +19,8 @@
 
 #include "mdw_placed_parts.h"
 
+#include <borrowed_schematic_settings.h>
 #include <diff_merge/sym_digest.h>
-#include <erc/erc_settings.h>
 #include <json_common.h>
 #include <mdw_part_field.h>
 #include <project.h>
@@ -42,30 +42,6 @@
 
 namespace
 {
-
-/// A schematic bound to a project replaces its ERC and schematic settings, so an open editor's are put back
-struct BORROWED_SETTINGS
-{
-    explicit BORROWED_SETTINGS( PROJECT_FILE& aFile ) :
-            m_file( aFile ),
-            m_erc( aFile.m_ErcSettings ),
-            m_schematic( aFile.m_SchematicSettings )
-    {
-    }
-
-    ~BORROWED_SETTINGS()
-    {
-        delete m_file.m_ErcSettings;
-        delete m_file.m_SchematicSettings;
-        m_file.m_ErcSettings = m_erc;
-        m_file.m_SchematicSettings = m_schematic;
-    }
-
-    PROJECT_FILE&       m_file;
-    ERC_SETTINGS*       m_erc;
-    SCHEMATIC_SETTINGS* m_schematic;
-};
-
 
 /// The schematic saved at aFile with every top-level sheet the project declares
 bool loadSchematic( SCH_IO_KICAD_SEXPR& aIo, const wxString& aFile, PROJECT& aProject, SCHEMATIC& aSchematic,

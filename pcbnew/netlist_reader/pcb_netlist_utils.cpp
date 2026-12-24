@@ -29,6 +29,9 @@ FOOTPRINT* LoadFootprintFromProject( BOARD* aBoard, const LIB_ID& aFootprintId, 
     try
     {
         FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( nullptr /* ignored */ );
+
+        // Another program may have changed the library since it was cached
+        adapter->RefreshLibraryIfChanged( aFootprintId.GetLibNickname() );
         footprint = adapter->LoadFootprintWithOptionalNickname( aFootprintId, aKeepUuid );
     }
     catch( const IO_ERROR& )

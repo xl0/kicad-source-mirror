@@ -21,6 +21,8 @@
 #include <api/sch_context.h>
 #include <api/sch_api_save.h>
 
+#include <live_files.h>
+#include <mdw/client/mdw_client.h>
 #include <sch_edit_frame.h>
 
 
@@ -67,12 +69,20 @@ public:
         return m_frame->GetCurrentSheet();
     }
 
-    bool SaveSchematic() override
+    bool SaveSchematic( wxString& aError ) override
     {
-        return SCH_API_SAVE::SaveSchematic( m_frame->Schematic(), m_frame->Prj() );
+        // Files checked out from a workspace are saved through it
+        if( MDW_CLIENT::Get().ProjectSource() || !m_frame->GetLiveFiles() )
+            return SCH_API_SAVE::SaveSchematic( m_frame->Schematic(), m_frame->Prj() );
+
+        if( m_frame->GetLiveFiles()->SaveNow() )
+            return true;
+
+        aError = m_frame->GetLiveFiles()->SaveError();
+        return false;
     }
 
-    bool SaveSchematicAs( const wxString& aFileName ) override
+    bool SaveSchematicAs( const wxString& aFileName, wxString& aError ) override
     {
         return false;
     }
@@ -83,14 +93,26 @@ public:
                                                 aCreateProject );
     }
 
-    bool RevertToSaved() override
+    bool RevertToSaved( wxString& aError ) override
     {
         wxFileName fn = m_frame->Prj().AbsolutePath( m_frame->Schematic().GetFileName() );
 
         if( fn.GetFullPath().IsEmpty() || !wxFileExists( fn.GetFullPath() ) )
             return false;
 
-        return m_frame->ReloadFromDisk();
+        if( m_frame->GetLiveFiles() && !m_frame->GetLiveFiles()->BeforeRevert( aError ) )
+            return false;
+
+        if( m_frame->ReloadFromDisk( KICTL_UNATTENDED ) )
+            return true;
+
+        aError = m_frame->GetOpenError();
+        return false;
+    }
+
+    bool Convert( wxString& aError ) override
+    {
+        return !m_frame->GetLiveFiles() || m_frame->GetLiveFiles()->Convert( &aError );
     }
 
 private:

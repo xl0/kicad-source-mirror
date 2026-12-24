@@ -355,8 +355,29 @@ bool KIPLATFORM::IO::RenameNoReplace( const wxString& aSrc, const wxString& aDst
 #endif // !_WIN32
 
 
+bool KIPLATFORM::IO::ExchangeFiles( const wxString& aFirst, const wxString& aSecond, bool& aSupported,
+                                    wxString* aError )
+{
+#if defined( __APPLE__ )
+    int result = renamex_np( aFirst.fn_str(), aSecond.fn_str(), RENAME_SWAP );
+#elif defined( RENAME_EXCHANGE )
+    int result = renameat2( AT_FDCWD, aFirst.fn_str(), AT_FDCWD, aSecond.fn_str(), RENAME_EXCHANGE );
+#else
+    int result = -1;
+    errno = ENOTSUP;
+#endif
+
+    aSupported = result == 0 || ( errno != ENOSYS && errno != EINVAL && errno != ENOTSUP );
+
+    if( result != 0 && aError )
+        *aError = wxString::FromUTF8( strerror( errno ) );
+
+    return result == 0;
+}
+
+
 bool KIPLATFORM::IO::CommitTempFile( const wxString& aTempPath, const wxString& aTargetPath,
-                                     wxString* aError )
+                                     wxString* aError, bool* aExchanged )
 {
     TARGET_ATTRS snapshot;
     const bool   targetExists = wxFileName::FileExists( aTargetPath );
@@ -385,8 +406,25 @@ bool KIPLATFORM::IO::CommitTempFile( const wxString& aTempPath, const wxString& 
 #endif
     }
 
-    wxString   renameError;
-    const bool renamed = AtomicRename( aTempPath, aTargetPath, &renameError );
+    wxString renameError;
+    bool     renamed = false;
+    bool     rename = true;
+
+    if( aExchanged && targetExists )
+    {
+        renamed = ExchangeFiles( aTempPath, aTargetPath, rename, &renameError );
+        *aExchanged = renamed;
+        rename = !rename;
+    }
+    else if( aExchanged )
+    {
+        renamed = RenameNoReplace( aTempPath, aTargetPath, nullptr, &renameError );
+        *aExchanged = false;
+        rename = false;
+    }
+
+    if( rename )
+        renamed = AtomicRename( aTempPath, aTargetPath, &renameError );
 
     if( targetExists )
     {

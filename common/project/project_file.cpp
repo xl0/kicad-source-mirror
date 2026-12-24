@@ -23,6 +23,7 @@
 #include <project/component_class_settings.h>
 #include <project/net_settings.h>
 #include <project/tuning_profiles.h>
+#include <tracked_files.h>
 #include <settings/json_settings_internals.h>
 #include <project/project_file.h>
 #include <mdw/client/mdw_file_lock.h>
@@ -911,7 +912,22 @@ bool PROJECT_FILE::MigrateFromLegacy( wxConfigBase* aCfg )
 bool PROJECT_FILE::LoadFromFile( const wxString& aDirectory )
 {
     std::vector<TOP_LEVEL_SHEET_INFO> previousSheets = m_topLevelSheets;
-    bool success = JSON_SETTINGS::LoadFromFile( aDirectory );
+
+    TRACKED_FILES&       tracked = TRACKED_FILES::Instance();
+    TRACKED_FILES::READS reads;
+    const wxString       path = m_project && !m_project->IsNullProject() ? m_project->GetProjectFullName()
+                                                                         : wxString();
+
+    // Read first: a write during the load then shows as a change
+    if( !path.IsEmpty() )
+        tracked.Track( path, TRACKED_FILES::ReadFile( path ) );
+
+    const bool known = !path.IsEmpty() && wxFileName::FileExists( path );
+    bool       success = JSON_SETTINGS::LoadFromFile( aDirectory );
+
+    // If it could not be read a second time these are default settings, which must not get into the file
+    if( known && !tracked.TakeRead( path ) )
+        tracked.Track( path, std::nullopt );
 
     m_topLevelSheetsChanged = false;
 

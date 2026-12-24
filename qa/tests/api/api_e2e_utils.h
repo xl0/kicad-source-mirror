@@ -154,12 +154,17 @@ public:
         return true;
     }
 
+    /**
+     * @param aConvertFormat converts a file in an older format, which is read-only otherwise. Only for
+     *                       copies of the test data.
+     */
     bool OpenDocument( const wxString& aPath, kiapi::common::types::DocumentType aType,
-                       kiapi::common::types::DocumentSpecifier* aDocument = nullptr )
+                       kiapi::common::types::DocumentSpecifier* aDocument = nullptr, bool aConvertFormat = false )
     {
         kiapi::common::commands::OpenDocument request;
         request.set_type( aType );
         request.set_path( aPath.ToStdString() );
+        request.set_convert_format( aConvertFormat );
 
         kiapi::common::ApiResponse response;
 
@@ -285,9 +290,10 @@ public:
     }
 
     // Convenience overload for PCB documents (backward compatible)
-    bool OpenDocument( const wxString& aPath, kiapi::common::types::DocumentSpecifier* aDocument = nullptr )
+    bool OpenDocument( const wxString& aPath, kiapi::common::types::DocumentSpecifier* aDocument = nullptr,
+                       bool aConvertFormat = false )
     {
-        return OpenDocument( aPath, kiapi::common::types::DOCTYPE_PCB, aDocument );
+        return OpenDocument( aPath, kiapi::common::types::DOCTYPE_PCB, aDocument, aConvertFormat );
     }
 
     bool GetItemsCount( const kiapi::common::types::DocumentSpecifier& aDocument,

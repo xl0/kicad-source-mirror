@@ -515,6 +515,7 @@ set( EESCHEMA_SRCS
     sch_junction.cpp
     sch_label.cpp
     sch_line.cpp
+    sch_live_files.cpp
     sch_marker.cpp
     sch_netchain.cpp
     sch_no_connect.cpp
