@@ -20,6 +20,7 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <boost/test/unit_test.hpp>
 
+#include <geometry/shape_circle.h>
 #include <geometry/shape_rect.h>
 
 BOOST_AUTO_TEST_CASE( ShapeRectCornerRadius )
@@ -27,4 +28,20 @@ BOOST_AUTO_TEST_CASE( ShapeRectCornerRadius )
     SHAPE_RECT rect( VECTOR2I( 0, 0 ), VECTOR2I( 10, 10 ) );
     rect.SetRadius( 2 );
     BOOST_CHECK_EQUAL( rect.GetRadius(), 2 );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25805
+BOOST_AUTO_TEST_CASE( CollideCircleInsideSolidRectangle )
+{
+    const SHAPE_RECT   rect( VECTOR2I( -1000000, -1000000 ), 2000000, 2000000 );
+    const SHAPE_CIRCLE inside( VECTOR2I( 0, 0 ), 100000 );
+    const SHAPE_CIRCLE outside( VECTOR2I( 1300000, 0 ), 100000 );
+    int                actual = -1;
+
+    BOOST_CHECK( rect.Collide( &inside, 300000, &actual ) );
+    BOOST_CHECK_EQUAL( actual, 0 );
+
+    BOOST_CHECK( rect.Collide( &outside, 300000, &actual ) );
+    BOOST_CHECK_EQUAL( actual, 200000 );
 }
