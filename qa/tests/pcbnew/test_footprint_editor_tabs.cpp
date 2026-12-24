@@ -262,4 +262,33 @@ BOOST_AUTO_TEST_CASE( SettingsOpenTabsRoundTrip )
 }
 
 
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25380
+ */
+BOOST_AUTO_TEST_CASE( SettingsDisplayOptionsRoundTrip )
+{
+    FOOTPRINT_EDITOR_SETTINGS settings;
+
+    settings.m_Display.m_ContrastModeDisplay = HIGH_CONTRAST_MODE::HIDDEN;
+    settings.m_Display.m_PadOpacity = 0.3;
+    settings.m_Display.m_FlipBoardView = true;
+    settings.m_ArcEditMode = ARC_EDIT_MODE::KEEP_CENTER_ENDS_ADJUST_ANGLE;
+    settings.m_SelectionFilter.gridItems = false;
+
+    settings.Store();
+
+    settings.m_Display = PCB_DISPLAY_OPTIONS();
+    settings.m_ArcEditMode = ARC_EDIT_MODE::KEEP_CENTER_ADJUST_ANGLE_RADIUS;
+    settings.m_SelectionFilter = PCB_SELECTION_FILTER_OPTIONS();
+
+    settings.Load();
+
+    BOOST_CHECK( settings.m_Display.m_ContrastModeDisplay == HIGH_CONTRAST_MODE::HIDDEN );
+    BOOST_CHECK_EQUAL( settings.m_Display.m_PadOpacity, 0.3 );
+    BOOST_CHECK( settings.m_Display.m_FlipBoardView );
+    BOOST_CHECK( settings.m_ArcEditMode == ARC_EDIT_MODE::KEEP_CENTER_ENDS_ADJUST_ANGLE );
+    BOOST_CHECK( !settings.m_SelectionFilter.gridItems );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
