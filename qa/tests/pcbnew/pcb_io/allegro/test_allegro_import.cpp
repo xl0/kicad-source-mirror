@@ -1388,6 +1388,84 @@ BOOST_AUTO_TEST_CASE( ConstraintSetsAreAssigned )
 
 
 /**
+ * Test that unused inner pads are suppressed on a board that does so, and kept on one that does not. The
+ * expected layers are those in the reports (.alg) that Allegro extracted from the boards.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26172
+ */
+BOOST_AUTO_TEST_CASE( UnusedInnerPadsAreSuppressed )
+{
+    std::unique_ptr<BOARD> board = LoadAllegroBoard( "BeagleBone-AI/BeagleBone-AI.brd" );
+
+    BOOST_REQUIRE( board );
+    board->BuildConnectivity();
+
+    const auto innerPads =
+            [&]( const auto* aItem )
+            {
+                wxString layers;
+
+                BOOST_REQUIRE( aItem );
+
+                for( PCB_LAYER_ID layer : board->GetEnabledLayers().CuStack() )
+                {
+                    if( IsInnerCopperLayer( layer ) && aItem->FlashLayer( layer ) )
+                        layers += board->GetLayerName( layer ) + " ";
+                }
+
+                return layers;
+            };
+
+    const auto viaAt =
+            [&]( int aXMils, int aYMils ) -> const PCB_VIA*
+            {
+                for( const PCB_TRACK* track : board->Tracks() )
+                {
+                    if( track->Type() == PCB_VIA_T
+                        && track->GetPosition() == VECTOR2I( pcbIUScale.MilsToIU( aXMils ),
+                                                             pcbIUScale.MilsToIU( -aYMils ) ) )
+                    {
+                        return static_cast<const PCB_VIA*>( track );
+                    }
+                }
+
+                return nullptr;
+            };
+
+    const auto pad =
+            [&]( const wxString& aRef, const wxString& aNumber ) -> const PAD*
+            {
+                const FOOTPRINT* fp = board->FindFootprintByReference( aRef );
+                return fp ? fp->FindPadByNumber( aNumber ) : nullptr;
+            };
+
+    // Not connected on any inner layer
+    BOOST_CHECK_EQUAL( innerPads( viaAt( 2026, 549 ) ), "" );
+    BOOST_CHECK_EQUAL( innerPads( pad( "P9", "40" ) ), "" );
+
+    // Connected by a track
+    BOOST_CHECK_EQUAL( innerPads( viaAt( 2174, 1205 ) ), "SIG_L10 " );
+    BOOST_CHECK_EQUAL( innerPads( pad( "P9", "13" ) ), "SIG_L5 " );
+
+    // Connected by zone fills
+    BOOST_CHECK_EQUAL( innerPads( viaAt( 850, 1675 ) ), "GND_L2 INT_L3 GND_L4 GND_L9 SIG_L10 GND_L11 " );
+    BOOST_CHECK_EQUAL( innerPads( pad( "MH3", "1" ) ), "GND_L2 GND_L11 " );
+
+    board = LoadAllegroBoard( "CutiePi_V2_3_v166/CutiePi_V2_3.brd" );
+    BOOST_REQUIRE( board );
+
+    for( const PCB_TRACK* track : board->Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T )
+            BOOST_CHECK( !static_cast<const PCB_VIA*>( track )->GetRemoveUnconnected() );
+    }
+
+    for( const PAD* boardPad : board->GetPads() )
+        BOOST_CHECK( !boardPad->GetRemoveUnconnected() );
+}
+
+
+/**
  * Test that pad mask and paste openings match the films Allegro plotted from the same boards
  */
 BOOST_AUTO_TEST_CASE( PadstackMaskAndPasteMargins )
