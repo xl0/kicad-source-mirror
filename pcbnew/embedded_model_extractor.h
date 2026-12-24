@@ -68,6 +68,9 @@ public:
     static void CollectLinks( const FOOTPRINT& aFootprint, const PROJECT* aProject, LINKS& aLinks,
                               const std::function<bool( const FP_3DMODEL& )>& aSkip = nullptr );
 
+    /// Add the embedded file the field text @a aText links to, if any, to @a aLinks.
+    static void CollectTextLink( const wxString& aText, const PROJECT* aProject, LINKS& aLinks );
+
     /**
      * @return true when a footprint of @a aBoard links an embedded 3D model, without planning the extraction.
      */
