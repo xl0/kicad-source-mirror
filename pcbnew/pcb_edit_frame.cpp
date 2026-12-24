@@ -51,6 +51,7 @@
 #include <geometry/geometry_utils.h>
 #include <bitmaps.h>
 #include <confirm.h>
+#include <string_utils.h>
 #include <footprint.h>
 #include <footprint_utils.h>
 #include <footprint_library_adapter.h>
@@ -1938,6 +1939,8 @@ void PCB_EDIT_FRAME::ShowBoardSetupDialog( const wxString& aInitialPage, wxWindo
     // Make sure everything's up-to-date
     GetBoard()->BuildListOfNets();
 
+    const BOARD_STACKUP oldStackup = GetBoard()->GetStackupOrDefault();
+
     DIALOG_BOARD_SETUP dlg( this, aParent );
 
     if( !aInitialPage.IsEmpty() )
@@ -1954,6 +1957,17 @@ void PCB_EDIT_FRAME::ShowBoardSetupDialog( const wxString& aInitialPage, wxWindo
 
         Kiway().CommonSettingsChanged( TEXTVARS_CHANGED );
         RefreshProjectSettings();
+
+        const std::vector<wxString> outdated = GetBoard()->GetTuningProfilesOutdatedByStackup( oldStackup );
+
+        if( !outdated.empty() )
+        {
+            DisplayInfoMessage( this,
+                                _( "The board stackup has changed. Track widths and delays stored in tuning "
+                                   "profiles are not updated automatically; recalculate them in Board Setup "
+                                   "if needed." ),
+                                _( "Tuning profiles to check:" ) + wxS( " " ) + AccumulateDescriptions( outdated ) );
+        }
     }
 
     GetCanvas()->SetFocus();
