@@ -1222,7 +1222,6 @@ private:
 
     std::unique_ptr<LIB_SYMBOL>            m_part;          ///< A flattened copy of the #LIB_SYMBOL from the
                                                             ///< #PROJECT object's libraries.
-    bool                                   m_doNetlist;     ///< True if the symbol should appear in netlist
 
     PASSTHROUGH_MODE                       m_passthroughMode;
 
