@@ -20,12 +20,15 @@
 #ifndef KICAD_PG_EDITORS_H
 #define KICAD_PG_EDITORS_H
 
+#include <functional>
 #include <memory>
+#include <vector>
 
 #include <wx/propgrid/propgrid.h>
 #include <wx/propgrid/editors.h>
 
 class EDA_DRAW_FRAME;
+class EMBEDDED_FILES;
 class PROPERTY_EDITOR_UNIT_BINDER;
 
 class PG_UNIT_EDITOR : public wxPGTextCtrlEditor
@@ -160,13 +163,18 @@ class PG_URL_EDITOR : public wxPGTextCtrlEditor
 public:
     static const wxString EDITOR_NAME;
 
-    PG_URL_EDITOR( EDA_DRAW_FRAME* aFrame );
+    /// Get the files to search for kicad-embed:// links, in the order GetAssociatedDocument() expects
+    using FILES_STACK_CALLBACK = std::function<std::vector<EMBEDDED_FILES*>()>;
+
+    PG_URL_EDITOR( EDA_DRAW_FRAME* aFrame, const FILES_STACK_CALLBACK& aFilesStackCallback = nullptr );
 
     virtual ~PG_URL_EDITOR() {}
 
     wxString GetName() const override { return m_editorName; }
 
     void UpdateFrame( EDA_DRAW_FRAME* aFrame );
+
+    void UpdateCallback( const FILES_STACK_CALLBACK& aFilesStackCallback );
 
     static wxString BuildEditorName( EDA_DRAW_FRAME* aFrame );
 
@@ -177,8 +185,9 @@ public:
                   wxEvent& aEvent ) const override;
 
 private:
-    EDA_DRAW_FRAME* m_frame;
-    wxString        m_editorName;
+    EDA_DRAW_FRAME*      m_frame;
+    wxString             m_editorName;
+    FILES_STACK_CALLBACK m_filesStackCallback;
 };
 
 

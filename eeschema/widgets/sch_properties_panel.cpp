@@ -194,16 +194,42 @@ SCH_PROPERTIES_PANEL::SCH_PROPERTIES_PANEL( wxWindow* aParent, SCH_BASE_FRAME* a
         m_fpEditorInstance = static_cast<PG_FPID_EDITOR*>( wxPropertyGrid::RegisterEditorClass( fpEditor ) );
     }
 
+    auto filesStackCallback = [this]()
+    {
+        std::vector<EMBEDDED_FILES*> filesStack;
+        EDA_ITEM*                    item = getFrontItem();
+
+        if( item && item->Type() == SCH_SYMBOL_T )
+        {
+            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+
+            filesStack.push_back( symbol->Schematic() );
+
+            if( EMBEDDED_FILES* symbolFiles = symbol->GetEmbeddedFiles() )
+                filesStack.push_back( symbolFiles );
+        }
+        else if( item && item->Type() == LIB_SYMBOL_T )
+        {
+            LIB_SYMBOL* symbol = static_cast<LIB_SYMBOL*>( item );
+
+            symbol->AppendParentEmbeddedFiles( filesStack );
+            filesStack.push_back( symbol );
+        }
+
+        return filesStack;
+    };
+
     it = wxPGGlobalVars->m_mapEditorClasses.find( PG_URL_EDITOR::BuildEditorName( m_frame ) );
 
     if( it != wxPGGlobalVars->m_mapEditorClasses.end() )
     {
         m_urlEditorInstance = static_cast<PG_URL_EDITOR*>( it->second );
         m_urlEditorInstance->UpdateFrame( m_frame );
+        m_urlEditorInstance->UpdateCallback( filesStackCallback );
     }
     else
     {
-        PG_URL_EDITOR* urlEditor = new PG_URL_EDITOR( m_frame );
+        PG_URL_EDITOR* urlEditor = new PG_URL_EDITOR( m_frame, filesStackCallback );
         m_urlEditorInstance = static_cast<PG_URL_EDITOR*>( wxPropertyGrid::RegisterEditorClass( urlEditor ) );
     }
 

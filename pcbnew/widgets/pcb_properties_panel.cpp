@@ -460,16 +460,28 @@ PCB_PROPERTIES_PANEL::PCB_PROPERTIES_PANEL( wxWindow* aParent, PCB_BASE_EDIT_FRA
         m_fpEditorInstance = static_cast<PG_FPID_EDITOR*>( wxPropertyGrid::RegisterEditorClass( fpEditor ) );
     }
 
+    auto filesStackCallback = [this]()
+    {
+        std::vector<EMBEDDED_FILES*> filesStack = { m_frame->GetBoard()->GetEmbeddedFiles() };
+        EDA_ITEM*                    item = getFrontItem();
+
+        if( item && item->Type() == PCB_FOOTPRINT_T )
+            filesStack.push_back( static_cast<FOOTPRINT*>( item )->GetEmbeddedFiles() );
+
+        return filesStack;
+    };
+
     it = wxPGGlobalVars->m_mapEditorClasses.find( PG_URL_EDITOR::BuildEditorName( m_frame ) );
 
     if( it != wxPGGlobalVars->m_mapEditorClasses.end() )
     {
         m_urlEditorInstance = static_cast<PG_URL_EDITOR*>( it->second );
         m_urlEditorInstance->UpdateFrame( m_frame );
+        m_urlEditorInstance->UpdateCallback( filesStackCallback );
     }
     else
     {
-        PG_URL_EDITOR* urlEditor = new PG_URL_EDITOR( m_frame );
+        PG_URL_EDITOR* urlEditor = new PG_URL_EDITOR( m_frame, filesStackCallback );
         m_urlEditorInstance = static_cast<PG_URL_EDITOR*>( wxPropertyGrid::RegisterEditorClass( urlEditor ) );
     }
 
