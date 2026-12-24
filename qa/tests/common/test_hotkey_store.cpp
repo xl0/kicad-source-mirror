@@ -22,6 +22,7 @@
 #include <hotkey_store.h>
 #include <hotkeys_basic.h>
 #include <tool/tool_action.h>
+#include <tool/tool_dispatcher.h>
 #include <tool/tool_event.h>
 #include <tool/tool_manager.h>
 #include <widgets/widget_hotkey_list.h>
