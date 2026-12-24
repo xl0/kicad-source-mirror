@@ -524,6 +524,18 @@ EDA_ITEM* PCB_PROPERTIES_PANEL::getFrontItem()
 }
 
 
+std::vector<EMBEDDED_FILES*> PCB_PROPERTIES_PANEL::GetEmbeddedFilesStack()
+{
+    std::vector<EMBEDDED_FILES*> filesStack = { m_frame->GetBoard()->GetEmbeddedFiles() };
+    EDA_ITEM*                    item = getFrontItem();
+
+    if( item && item->GetEmbeddedFiles() )
+        filesStack.push_back( item->GetEmbeddedFiles() );
+
+    return filesStack;
+}
+
+
 void PCB_PROPERTIES_PANEL::UpdateData()
 {
     BOARD* board = m_frame->GetBoard();

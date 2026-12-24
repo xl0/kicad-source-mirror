@@ -253,6 +253,26 @@ EDA_ITEM* SCH_PROPERTIES_PANEL::getFrontItem()
 }
 
 
+std::vector<EMBEDDED_FILES*> SCH_PROPERTIES_PANEL::GetEmbeddedFilesStack()
+{
+    std::vector<EMBEDDED_FILES*> filesStack;
+    EDA_ITEM*                    item = getFrontItem();
+
+    if( !item )
+        return filesStack;
+
+    if( item->Type() == SCH_SYMBOL_T )
+        filesStack.push_back( static_cast<SCH_SYMBOL*>( item )->Schematic() );
+    else if( item->Type() == LIB_SYMBOL_T )
+        static_cast<LIB_SYMBOL*>( item )->AppendParentEmbeddedFiles( filesStack );
+
+    if( EMBEDDED_FILES* itemFiles = item->GetEmbeddedFiles() )
+        filesStack.push_back( itemFiles );
+
+    return filesStack;
+}
+
+
 void SCH_PROPERTIES_PANEL::UpdateData()
 {
     SELECTION fallbackSelection;

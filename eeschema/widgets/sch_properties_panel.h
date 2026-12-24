@@ -50,6 +50,8 @@ public:
 
     void AfterCommit() override;
 
+    std::vector<EMBEDDED_FILES*> GetEmbeddedFilesStack() override;
+
 protected:
     void rebuildProperties( const SELECTION& aSelection ) override;
     wxPGProperty* createPGProperty( const PROPERTY_BASE* aProperty ) const override;

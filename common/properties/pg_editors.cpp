@@ -24,6 +24,7 @@
 #include <properties/pg_editors.h>
 #include <properties/pg_properties.h>
 #include <widgets/color_swatch.h>
+#include <widgets/properties_panel.h>
 #include <widgets/ui_common.h>
 #include <widgets/unit_binder.h>
 #include <bitmaps.h>
@@ -670,7 +671,8 @@ bool PG_URL_EDITOR::OnEvent( wxPropertyGrid* aGrid, wxPGProperty* aProperty, wxW
         }
         else
         {
-            GetAssociatedDocument( m_frame, filename, &m_frame->Prj() );
+            GetAssociatedDocument( m_frame, filename, &m_frame->Prj(), nullptr,
+                                   m_frame->GetPropertiesPanel()->GetEmbeddedFilesStack() );
         }
 
         // Update the button icon to reflect presence/absence of URL
