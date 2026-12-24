@@ -279,6 +279,8 @@ message SheetPin
   repeated kiapi.common.types.CustomProperty custom_properties = 8;
 }
 
+// On creating one for a file that the schematic uses already, the symbols below it are left to be annotated, such as "U?".
+// With the ID of a sheet deleted from the same place since the document was opened, they have their references again.
 message SheetSymbol
 {
   kiapi.common.types.KIID id = 1;
@@ -654,6 +656,10 @@ message SchematicSymbolInstance
   // The reference as shown on this sheet path, which includes the path's reference suffix.  On a
   // create or update request a trailing suffix of this path is stripped, and a suffix that belongs
   // to another instance of the same sheet file is refused.
+  //
+  // A symbol created on a sheet that is used more than once shows on all of its sheet paths.  The other ones get the
+  // unit, and the reference without its number, such as "U?": give them theirs with UpdateItems on their paths, after the
+  // commit.  If the schematic numbers such sheets alike and tells them apart by a suffix, they get the same reference.
   SchematicField reference_field = 7;
   SchematicField value_field = 8;
   SchematicField footprint_field = 9;
