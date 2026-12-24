@@ -350,6 +350,16 @@ private:
         int        translationX = -1;
     };
 
+    /// A relation between the directions of two segments
+    struct DIRECTION_LINK
+    {
+        int    tag;
+        KIID   from;   ///< niluuid stands for the x axis
+        KIID   to;
+        double angle;  ///< direction of @p to less that of @p from, in radians
+        double period; ///< the relation also holds when either segment turns by this much
+    };
+
     static BOARD_ITEM* itemOf( const SHAPE_VARS& aVars );
 
     /// Tie every mapped child of each footprint in @p aFootprints to one shared translation, or
@@ -378,6 +388,30 @@ private:
     /// Radius hold on the free arcs in @p aShapes tagged @p aTag so an angle change rotates an
     /// endpoint instead of collapsing the arc a real FIXED_RADIUS still wins
     void holdFreeArcRadii( int aTag, const std::set<KIID>& aShapes );
+
+    /// Whatever keeps its place relative to other parts when it moves: a dimension's end point, or
+    /// with WHOLE any other item
+    using BODY = std::pair<KIID, CONSTRAINT_ANCHOR>;
+
+    /// A segment that can take any direction at its present length, because what is attached to its
+    /// ends and its middle can move along
+    struct FREE_SEGMENT
+    {
+        /// The one point that stays when the segment turns, WHOLE standing for the middle
+        CONSTRAINT_ANCHOR                           pivot = CONSTRAINT_ANCHOR::WHOLE;
+        std::map<CONSTRAINT_ANCHOR, std::set<BODY>> attached; ///< what each point carries along
+    };
+
+    BODY bodyOf( const CONSTRAINT_MEMBER& aMember ) const;
+
+    /// The direction-constrained segments that need not change length while the shapes in
+    /// @p aPlaced stay put, those shapes excepted
+    std::map<KIID, FREE_SEGMENT> collectFreeSegments( const std::set<KIID>& aPlaced ) const;
+
+    /// Turn @p aSegments to the direction the shapes in @p aPlaced ask for, each at its present
+    /// length, as a start for the solver: from far off it would rather shrink a segment than turn
+    /// it. False, with nothing changed, when none follows or the directions clash.
+    bool turnFreeSegments( const std::map<KIID, FREE_SEGMENT>& aSegments, std::set<KIID> aPlaced );
 
     /// Hold the shapes in @p aShapes rigid, tagged @p aTag, so a shape the solve moves translates
     /// instead of stretching
@@ -466,6 +500,13 @@ private:
     /// Shapes a direction or angle constraint could collapse to a point only these get a
     /// stabilize length or radius hold
     std::set<KIID> m_angleConstrainedShapes;
+
+    std::vector<DIRECTION_LINK> m_directionLinks;
+
+    /// The mapped driving constraints that tie the positions of their members to each other
+    std::vector<PCB_CONSTRAINT*> m_positionLinks;
+    std::set<KIID>               m_immovableItems;  ///< locked, held by the caller or in a rigid footprint
+    std::set<KIID>               m_boundLengths;    ///< segments whose length a constraint sets
 
     double m_scale = 1.0;    ///< IU per normalized unit.
     double m_invScale = 1.0; ///< 1 / m_scale.

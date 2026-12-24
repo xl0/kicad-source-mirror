@@ -2319,4 +2319,175 @@ BOOST_FIXTURE_TEST_CASE( RefusedDragRestoresPreSeedGeometry, STALE_DIMENSION_FIX
     BOOST_CHECK_EQUAL( stale->GetEnd(), staleEnd );
 }
 
+// Turning a segment must turn the segments tied to its direction, not shrink them to a point
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25047
+BOOST_AUTO_TEST_CASE( DirectionConstraintKeepsNeighborLength )
+{
+    struct CASE
+    {
+        const char*           name;
+        PCB_CONSTRAINT_TYPE   type;
+        std::optional<double> value;
+        VECTOR2I              start;      ///< Neighbour start; the turned segment is (0, 0) to (10, 0)
+        VECTOR2I              end;
+        bool                  sharedCorner;
+        bool                  tail;       ///< More items hang on the far end of the neighbour
+    };
+
+    const std::vector<CASE> cases = {
+        { "perpendicular", PCB_CONSTRAINT_TYPE::PERPENDICULAR, std::nullopt, { 0, 20 * MM }, { 0, 26 * MM }, false, false },
+        { "parallel", PCB_CONSTRAINT_TYPE::PARALLEL, std::nullopt, { 0, 20 * MM }, { 6 * MM, 20 * MM }, false, false },
+        { "angle", PCB_CONSTRAINT_TYPE::ANGULAR_DIMENSION, 45.0, { 0, 20 * MM }, { 4 * MM, 24 * MM }, false, false },
+        { "corner", PCB_CONSTRAINT_TYPE::PERPENDICULAR, std::nullopt, { 0, 0 }, { 0, 6 * MM }, true, false },
+        { "chain", PCB_CONSTRAINT_TYPE::PERPENDICULAR, std::nullopt, { 0, 0 }, { 0, 6 * MM }, true, true },
+    };
+
+    const auto direction = []( const PCB_SHAPE* aShape )
+    {
+        return EDA_ANGLE( aShape->GetEnd() - aShape->GetStart() );
+    };
+
+    for( const CASE& c : cases )
+    {
+        for( const char* edit : { "drag", "rotate", "block" } )
+        {
+            BOOST_TEST_CONTEXT( c.name << " " << edit )
+            {
+                DRAG_FIXTURE f;
+
+                PCB_SHAPE* turned = f.addSegment( { 0, 0 }, { 10 * MM, 0 } );
+                PCB_SHAPE* neighbor = f.addSegment( c.start, c.end );
+                const double length = neighbor->GetLength();
+
+                KI_TEST::addConstraint( f.board, c.type,
+                                        { { turned->m_Uuid, CONSTRAINT_ANCHOR::WHOLE },
+                                          { neighbor->m_Uuid, CONSTRAINT_ANCHOR::WHOLE } },
+                                        c.value );
+
+                if( c.sharedCorner )
+                    f.addCoincident( turned, CONSTRAINT_ANCHOR::START, neighbor, CONSTRAINT_ANCHOR::START );
+
+                PCB_SHAPE*       tail = nullptr;
+                PCB_DIM_ALIGNED* dimension = nullptr;
+
+                if( c.tail )
+                {
+                    tail = f.addSegment( c.end, c.end + VECTOR2I( 8 * MM, 0 ) );
+                    f.addCoincident( neighbor, CONSTRAINT_ANCHOR::END, tail, CONSTRAINT_ANCHOR::START );
+                    KI_TEST::addConstraint( f.board, PCB_CONSTRAINT_TYPE::PERPENDICULAR,
+                                            { { neighbor->m_Uuid, CONSTRAINT_ANCHOR::WHOLE },
+                                              { tail->m_Uuid, CONSTRAINT_ANCHOR::WHOLE } } );
+
+                    // Measuring the neighbour does not tie its ends together
+                    dimension = new PCB_DIM_ALIGNED( &f.board, PCB_DIM_ALIGNED_T );
+                    dimension->SetStart( c.start );
+                    dimension->SetEnd( c.end );
+                    f.board.Add( dimension );
+
+                    for( CONSTRAINT_ANCHOR end : { CONSTRAINT_ANCHOR::START, CONSTRAINT_ANCHOR::END } )
+                    {
+                        KI_TEST::addConstraint( f.board, PCB_CONSTRAINT_TYPE::COINCIDENT,
+                                                { { dimension->m_Uuid, end }, { neighbor->m_Uuid, end } } );
+                    }
+                }
+
+                const auto check = [&]()
+                {
+                    // The lines keep the angle between them, on whichever side
+                    double angle = std::remainder( ( direction( neighbor ) - direction( turned ) ).AsDegrees(), 180.0 );
+                    double expected = std::remainder( EDA_ANGLE( c.end - c.start ).AsDegrees(), 180.0 );
+
+                    BOOST_CHECK_SMALL( std::abs( angle ) - std::abs( expected ), 0.01 );
+                    BOOST_CHECK_CLOSE( neighbor->GetLength(), length, 0.001 );
+                    BOOST_CHECK_EQUAL( turned->GetStart(), VECTOR2I( 0, 0 ) );
+
+                    if( tail )
+                    {
+                        BOOST_CHECK_CLOSE( tail->GetLength(), 8.0 * MM, 0.001 );
+                        BOOST_CHECK_LE( ( tail->GetStart() - neighbor->GetEnd() ).EuclideanNorm(), 2 );
+                        BOOST_CHECK_LE( ( dimension->GetEnd() - neighbor->GetEnd() ).EuclideanNorm(), 2 );
+                    }
+                };
+
+                if( edit == std::string( "rotate" ) )
+                {
+                    for( int quarter = 0; quarter < 4; ++quarter )
+                    {
+                        turned->Rotate( { 0, 0 }, ANGLE_90 );
+                        const VECTOR2I end = turned->GetEnd();
+
+                        ReSolveShapeClusters( &f.board, { turned }, nullptr, {} );
+                        BOOST_CHECK_EQUAL( turned->GetEnd(), end );
+                        check();
+                    }
+
+                    continue;
+                }
+
+                CONSTRAINT_MEMBER              dragged( turned->m_Uuid, CONSTRAINT_ANCHOR::END );
+                BOARD_CONSTRAINT_DRAG_SESSION  dragSession;
+                BOARD_CONSTRAINT_BLOCK_SESSION blockSession;
+                const bool                     block = edit == std::string( "block" );
+
+                BOOST_REQUIRE( block ? blockSession.Build( &f.board, { turned } )
+                                     : dragSession.Build( &f.board, dragged ) );
+
+                for( int degrees = 5; degrees <= 360; degrees += 5 )
+                {
+                    VECTOR2I target( 10 * MM, 0 );
+                    RotatePoint( target, EDA_ANGLE( degrees, DEGREES_T ) );
+                    turned->SetEnd( target );
+
+                    if( block )
+                    {
+                        BOOST_REQUIRE( blockSession.Solve( { { { turned->m_Uuid, CONSTRAINT_ANCHOR::START }, { 0, 0 } },
+                                                             { dragged, target } },
+                                                           {}, {}, nullptr, {} ) == CONSTRAINT_BLOCK_RESULT::SOLVED );
+                    }
+                    else
+                    {
+                        BOOST_REQUIRE( dragSession.Solve( target, nullptr, {}, true, false ).solved );
+                    }
+
+                    BOOST_CHECK_EQUAL( turned->GetEnd(), target );
+                    check();
+                }
+            }
+        }
+    }
+}
+
+
+// A segment tied down at both ends has to change its length when a corner of the outline is dragged
+BOOST_FIXTURE_TEST_CASE( DirectionConstraintLetsBoundNeighborStretch, DRAG_FIXTURE )
+{
+    PCB_SHAPE* bottom = addSegment( { 0, 0 }, { 10 * MM, 0 } );
+    PCB_SHAPE* right = addSegment( { 10 * MM, 0 }, { 10 * MM, 5 * MM } );
+    PCB_SHAPE* top = addSegment( { 10 * MM, 5 * MM }, { 0, 5 * MM } );
+    PCB_SHAPE* left = addSegment( { 0, 5 * MM }, { 0, 0 } );
+
+    const std::vector<PCB_SHAPE*> sides = { bottom, right, top, left };
+
+    for( size_t i = 0; i < sides.size(); ++i )
+        addCoincident( sides[i], CONSTRAINT_ANCHOR::END, sides[( i + 1 ) % 4], CONSTRAINT_ANCHOR::START );
+
+    for( size_t i = 0; i < 3; ++i )
+    {
+        KI_TEST::addConstraint( board, PCB_CONSTRAINT_TYPE::PERPENDICULAR,
+                                { { sides[i]->m_Uuid, CONSTRAINT_ANCHOR::WHOLE },
+                                  { sides[i + 1]->m_Uuid, CONSTRAINT_ANCHOR::WHOLE } } );
+    }
+
+    addHorizontal( bottom );
+
+    BOARD_CONSTRAINT_DRAG_SESSION session;
+    BOOST_REQUIRE( session.Build( &board, { bottom->m_Uuid, CONSTRAINT_ANCHOR::END } ) );
+    BOOST_REQUIRE( session.Solve( { 14 * MM, 0 }, nullptr, {}, true, false ).solved );
+
+    BOOST_CHECK_EQUAL( bottom->GetStart(), VECTOR2I( 0, 0 ) );
+    BOOST_CHECK_EQUAL( bottom->GetEnd(), VECTOR2I( 14 * MM, 0 ) );
+    BOOST_CHECK_CLOSE( top->GetLength(), 14.0 * MM, 0.001 );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
