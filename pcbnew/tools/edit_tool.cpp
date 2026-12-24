@@ -4134,7 +4134,8 @@ bool EDIT_TOOL::updateModificationPoint( PCB_SELECTION& aSelection )
                 refPt = nonFieldsBBox.GetCenter();
         }
 
-        aSelection.SetReferencePoint( grid.ResolveSnap( refPt, nullptr ).position );
+        // Grid only: an object snap could put the point off the grid, and all the items with it
+        aSelection.SetReferencePoint( grid.Align( refPt, grid.GetSelectionGrid( aSelection ) ) );
     }
 
     return true;
