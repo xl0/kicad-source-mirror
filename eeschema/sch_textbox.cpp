@@ -263,16 +263,16 @@ VECTOR2I SCH_TEXTBOX::GetMinSize() const
 
     BOX2I textBox = GetTextBox( nullptr );
 
-    int textHeight = std::abs( textBox.GetHeight() );
+    int  textHeight = std::abs( textBox.GetHeight() );
+    bool vertical = GetTextAngle().IsVertical();
 
-    if( GetTextAngle().IsVertical() )
-    {
-        textHeight += GetMarginLeft() + GetMarginRight();
-        return VECTOR2I( textHeight, 0 );
-    }
+    // Only the margin on the side the text is aligned to offsets the text (see GetDrawPos()).
+    if( GetVertJustify() == GR_TEXT_V_ALIGN_TOP )
+        textHeight += vertical ? GetMarginLeft() : GetMarginTop();
+    else if( GetVertJustify() == GR_TEXT_V_ALIGN_BOTTOM )
+        textHeight += vertical ? GetMarginRight() : GetMarginBottom();
 
-    textHeight += GetMarginTop() + GetMarginBottom();
-    return VECTOR2I( 0, textHeight );
+    return vertical ? VECTOR2I( textHeight, 0 ) : VECTOR2I( 0, textHeight );
 }
 
 
