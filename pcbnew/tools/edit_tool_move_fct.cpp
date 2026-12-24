@@ -1588,6 +1588,9 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
                     }
 
                     clearJustAdded( item );
+
+                    if( item->Type() == PCB_GROUP_T )
+                        item->RunOnChildren( clearJustAdded, RECURSE_MODE::RECURSE );
                 }
 
                 // Set up the courtyard collision and creepage checks.  This must happen
