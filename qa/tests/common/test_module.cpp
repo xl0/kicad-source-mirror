@@ -46,6 +46,10 @@ bool init_unit_test()
 
 #if defined( __WXMSW__ ) || defined( __WXMAC__ )
     wxApp::SetInstance( new wxApp );
+#else
+    // Tests of windows are skipped without a GUI app, which needs a display
+    if( wxGetEnv( wxS( "KICAD_QA_GUI" ), nullptr ) )
+        wxApp::SetInstance( new wxApp );
 #endif
 
     bool ok = wxInitialize();
