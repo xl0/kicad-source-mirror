@@ -1334,17 +1334,23 @@ void LIVE_FILES::loadFiles( const std::vector<wxString>& aChanged, const wxStrin
     }
 
     for( LIBRARY_TABLE_TYPE type : tables )
+    {
         Pgm().GetLibraryManager().ReloadTables( LIBRARY_TABLE_SCOPE::PROJECT, { type } );
+
+        // That ended a running load of these libraries, which nothing else begins again
+        const KIWAY::FACE_T face = type == LIBRARY_TABLE_TYPE::SYMBOL ? KIWAY::FACE_SCH : KIWAY::FACE_PCB;
+
+        if( KIFACE* kiface = m_frame.Kiway().KiFACE( face, false ) )
+            kiface->PreloadLibraries( &m_frame.Kiway() );
+    }
 
     if( !tables.empty() )
     {
-        for( FRAME_T frame : { FRAME_SCH, FRAME_PCB_EDITOR, FRAME_SCH_SYMBOL_EDITOR, FRAME_FOOTPRINT_EDITOR } )
+        // The others wait for the mail that the load sends at its end, as the symbol editor blocks until then
+        for( FRAME_T frame : { FRAME_FOOTPRINT_EDITOR, FRAME_FOOTPRINT_VIEWER } )
         {
-            if( m_frame.Kiway().Player( frame, false ) )
-            {
-                std::string payload;
-                m_frame.Kiway().ExpressMail( frame, MAIL_RELOAD_LIB, payload );
-            }
+            std::string payload;
+            m_frame.Kiway().ExpressMail( frame, MAIL_RELOAD_LIB, payload );
         }
     }
 
