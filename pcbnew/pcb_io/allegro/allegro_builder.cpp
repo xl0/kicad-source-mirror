@@ -5463,6 +5463,86 @@ void BOARD_BUILDER::applyZoneFills()
 }
 
 
+/**
+ * The shapes of a plane layer plotted as negative artwork are solid: Allegro draws the clearances only on the
+ * film. KiCad has to fill these zones itself.
+ *
+ * Where the file stores the polarity is not known, but the shapes show it: they clear the holes of other nets on
+ * a positive layer and cover them on a negative one.
+ */
+void BOARD_BUILDER::unfillNegativePlanes()
+{
+    const std::vector<BOARD_CONNECTED_ITEM*> items = m_board.AllConnectedItems();
+
+    for( int i = 0; i < m_layerMapper->GetEtchLayerCount(); i++ )
+    {
+        const LAYER_INFO layerInfo{ LAYER_INFO::CLASS::ETCH, static_cast<uint8_t>( i ) };
+
+        if( !m_layerMapper->IsPlaneLayer( layerInfo ) )
+            continue;
+
+        const PCB_LAYER_ID layer = getLayer( layerInfo );
+        std::vector<ZONE*> planes;
+
+        for( ZONE* zone : m_board.Zones() )
+        {
+            // Some boards have shapes without a net that lie over the real planes
+            if( zone->GetNetCode() > 0 && zone->HasFilledPolysForLayer( layer ) )
+                planes.push_back( zone );
+        }
+
+        int coveredMinusCleared = 0;
+
+        for( const BOARD_CONNECTED_ITEM* item : items )
+        {
+            // Testing every hole is slow on a detailed fill
+            if( std::abs( coveredMinusCleared ) >= 50 )
+                break;
+
+            if( !item->HasHole() || !item->IsOnLayer( layer ) )
+                continue;
+
+            const VECTOR2I pos = item->GetPosition();
+            int            vote = 0;
+
+            for( ZONE* zone : planes )
+            {
+                if( !zone->Outline()->Contains( pos ) )
+                    continue;
+
+                // A hole in a plane of its own net has copper round it on either kind of layer
+                if( zone->GetNetCode() == item->GetNetCode() )
+                {
+                    vote = 0;
+                    break;
+                }
+
+                if( vote <= 0 )
+                    vote = zone->GetFill( layer )->Contains( pos ) ? 1 : -1;
+            }
+
+            coveredMinusCleared += vote;
+        }
+
+        if( coveredMinusCleared <= 0 )
+            continue;
+
+        for( ZONE* zone : planes )
+        {
+            // The zone may be on positive layers too, which keep their fill
+            zone->SetFilledPolysList( layer, SHAPE_POLY_SET() );
+            zone->SetIsFilled( zone->CalculateFilledArea() > 0 );
+            zone->SetNeedRefill( true );
+        }
+
+        m_reporter.Report( wxString::Format( "Layer '%s' is a negative plane. Its zones were imported unfilled "
+                                             "on this layer.",
+                                             m_board.GetLayerName( layer ) ),
+                           RPT_SEVERITY_WARNING );
+    }
+}
+
+
 void BOARD_BUILDER::enablePadTeardrops()
 {
     std::unordered_map<int, std::vector<ZONE*>> teardropsByNet;
@@ -5672,6 +5752,8 @@ bool BOARD_BUILDER::BuildBoard()
 
     // the footprints have added their voids by now
     createPlaneVoidAreas();
+
+    unfillNegativePlanes();
 
     enablePadTeardrops();
     wxLogTrace( traceAllegroPerf, wxT( "  enablePadTeardrops: %.3f ms" ), buildTimer.msecs( true ) ); //format:allow
