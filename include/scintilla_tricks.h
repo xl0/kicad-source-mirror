@@ -58,6 +58,7 @@ protected:
 
     virtual void onCharHook( wxKeyEvent& aEvent );
     void onChar( wxStyledTextEvent& aEvent );
+    void onAutocompleted( wxStyledTextEvent& aEvent );
     void onModified( wxStyledTextEvent& aEvent );
     void onScintillaUpdateUI( wxStyledTextEvent& aEvent );
     void onThemeChanged( wxSysColourChangedEvent &aEvent );
