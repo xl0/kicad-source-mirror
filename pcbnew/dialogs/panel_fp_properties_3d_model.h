@@ -30,6 +30,7 @@ class DIALOG_SHIM;
 class PANEL_EMBEDDED_FILES;
 class PANEL_PREVIEW_3D_MODEL;
 class PCB_BASE_EDIT_FRAME;
+class PCB_FIELD;
 class wxBookCtrlEvent;
 
 enum class MODEL_VALIDATE_ERRORS
@@ -61,6 +62,9 @@ public:
     void ReloadModelsFromFootprint();
 
     std::vector<FP_3DMODEL>& GetModelList() { return m_shapes3D_list; }
+
+    /// Set the fields being edited in the parent dialog, which can link embedded files too.
+    void SetEditedFields( const std::vector<PCB_FIELD>* aFields ) { m_editedFields = aFields; }
 
 private:
     // virtual event functions
@@ -120,6 +124,7 @@ private:
     bool                      m_userSetSashPosition = false;
     PANEL_PREVIEW_3D_MODEL*   m_previewPane;
     PANEL_EMBEDDED_FILES*     m_filesPanel;
+    const std::vector<PCB_FIELD>* m_editedFields = nullptr;
 
     bool                      m_inSelect;
     bool                      m_userSetExtrusionColor;
