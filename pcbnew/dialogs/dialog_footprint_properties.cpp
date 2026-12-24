@@ -747,6 +747,9 @@ bool DIALOG_FOOTPRINT_PROPERTIES::TransferDataFromWindow()
             attributes |= FP_DNP;
     }
 
+    // Not in the dialog; moving the footprint has already cleared it
+    attributes |= m_footprint->GetAttributes() & FP_JUST_ADDED;
+
     m_footprint->SetAttributes( attributes );
 
     m_footprint->SetAllowSolderMaskBridges( m_allowSolderMaskBridges->GetValue() );

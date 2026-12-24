@@ -3649,6 +3649,7 @@ void FOOTPRINT::Flip( const VECTOR2I& aCentre, FLIP_DIRECTION aFlipDirection )
     MIRROR( finalPos.y, aCentre.y );     /// Mirror the Y position (around the X axis)
 
     SetPosition( finalPos );
+    m_attributes &= ~FP_JUST_ADDED;
 
     // Flip layer
     BOARD_ITEM::SetLayer( GetFlippedLayer( GetLayer() ) );
@@ -3791,6 +3792,9 @@ void FOOTPRINT::SetPosition( const VECTOR2I& aPos )
 {
     VECTOR2I delta = aPos - m_transform.GetTranslate();
 
+    if( delta != VECTOR2I( 0, 0 ) )
+        m_attributes &= ~FP_JUST_ADDED;
+
     m_transform.SetTranslate( aPos );
 
     for( PCB_FIELD* field : m_fields )
@@ -3905,6 +3909,10 @@ void FOOTPRINT::SetOrientation( const EDA_ANGLE& aNewAngle )
 
     EDA_ANGLE newAngle = aNewAngle;
     newAngle.Normalize180();
+
+    if( newAngle != m_transform.GetRotate() )
+        m_attributes &= ~FP_JUST_ADDED;
+
     m_transform.SetRotate( newAngle );
 
     const VECTOR2I rotationCenter = GetPosition();
