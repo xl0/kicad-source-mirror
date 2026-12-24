@@ -242,7 +242,7 @@ void DIALOG_SYMBOL_REMAP::createProjectSymbolLibTable( REPORTER& aReporter )
                     } );
 
             // Trigger a reload of the table and cancel an in-progress background load
-            Pgm().GetLibraryManager().ProjectChanged();
+            manager.LoadProjectTables( { LIBRARY_TABLE_TYPE::SYMBOL } );
 
             aReporter.ReportTail( _( "Created project symbol library table.\n" ), RPT_SEVERITY_INFO );
         }

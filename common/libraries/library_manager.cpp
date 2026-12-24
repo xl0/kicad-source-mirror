@@ -1110,6 +1110,9 @@ std::optional<LIB_STATUS> LIBRARY_MANAGER::LoadLibraryEntry( LIBRARY_TABLE_TYPE 
 void LIBRARY_MANAGER::LoadProjectTables( const wxString& aProjectPath,
                                          std::initializer_list<LIBRARY_TABLE_TYPE> aTablesToLoad )
 {
+    // A preload thread may start a load at any time, which must not queue the rows freed below
+    std::unique_lock globalTablesLock = LockGlobalTables();
+
     // Cancel any in-progress loads and clear adapter caches before destroying project
     // tables. Cached LIB_DATA entries hold raw LIBRARY_TABLE_ROW pointers into the old
     // tables, which would dangle once loadTables() replaces them. Mirrors the safety
@@ -1203,15 +1206,11 @@ void LIBRARY_MANAGER::ReloadChangedTables( LIBRARY_TABLE_TYPE aType )
 void LIBRARY_MANAGER::ReloadTables( LIBRARY_TABLE_SCOPE aScope,
                                     std::initializer_list<LIBRARY_TABLE_TYPE> aTablesToLoad )
 {
+    // Both abort the loads of the given types themselves. Loads of other types must go on, as nothing restarts them
     if( aScope == LIBRARY_TABLE_SCOPE::PROJECT )
-    {
-        AbortAsyncLoads();
         LoadProjectTables( aTablesToLoad );
-    }
     else
-    {
         LoadGlobalTables( aTablesToLoad );
-    }
 }
 
 
@@ -2486,7 +2485,7 @@ std::optional<LIB_STATUS> LIBRARY_MANAGER_ADAPTER::GetLibraryStatus( const wxStr
 
 void LIBRARY_MANAGER_ADAPTER::AsyncLoad()
 {
-    // Waits out a global reload on another thread, which frees the rows this would queue
+    // Waits out a table reload on another thread, which frees the rows this would queue
     std::unique_lock globalTablesLock = m_manager.LockGlobalTables();
     std::unique_lock<std::mutex> asyncLock( m_loadMutex, std::try_to_lock );
 

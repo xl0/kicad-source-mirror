@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <limits>
 #include <optional>
 #include <shared_mutex>
@@ -541,6 +542,133 @@ BOOST_AUTO_TEST_CASE( AbortReachesAdapterQueuedBehindAnother )
     }
 
     settings.UnloadProject( &settings.Prj(), false );
+}
+
+
+/// An empty project, loaded as long as the test runs
+struct RELOAD_FIXTURE
+{
+    RELOAD_FIXTURE()
+    {
+        {
+            std::ofstream proFile( m_dir.Path() / "reload.kicad_pro" );
+            proFile << R"({ "meta": { "filename": "reload.kicad_pro", "version": 3 } })";
+        }
+
+        BOOST_REQUIRE( m_settings.LoadProject( m_dir.ChildPathStr( wxS( "reload.kicad_pro" ) ) ) );
+    }
+
+    ~RELOAD_FIXTURE() { m_settings.UnloadProject( &m_settings.Prj(), false ); }
+
+    static void AddRow( LIBRARY_MANAGER& aManager, LIBRARY_TABLE_TYPE aType, const wxString& aNickname )
+    {
+        LIBRARY_TABLE_ROW& row = aManager.Table( aType, LIBRARY_TABLE_SCOPE::PROJECT ).value()->InsertRow();
+        row.SetNickname( aNickname );
+        row.SetType( wxS( "KiCad" ) );
+        row.SetURI( wxS( "/nowhere/" ) + aNickname );
+    }
+
+    KI_TEST::SCOPED_TEMP_DIR m_dir{ "kicad_qa_project_table_reload" };
+    SETTINGS_MANAGER&        m_settings = Pgm().GetSettingsManager();
+};
+
+
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25229
+/// A reload of the project's footprint table must not end the load of its symbol libraries early
+BOOST_FIXTURE_TEST_CASE( ProjectTableReloadKeepsOtherTypes, RELOAD_FIXTURE )
+{
+    // 200 ms of libraries for each worker, so the load is still running when the other table is reloaded
+    const int count = static_cast<int>( GetKiCadThreadPool().get_thread_count() ) * 20;
+
+    LIBRARY_MANAGER manager;
+
+    for( int ii = 0; ii < count; ++ii )
+        AddRow( manager, LIBRARY_TABLE_TYPE::SYMBOL, wxString::Format( wxS( "lib%d" ), ii ) );
+
+    for( LIBRARY_TABLE_TYPE type : { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } )
+        manager.RegisterAdapter( type, std::make_unique<SLOW_LIBRARY_ADAPTER>( manager, type ) );
+
+    LIBRARY_MANAGER_ADAPTER& symbols = *manager.Adapter( LIBRARY_TABLE_TYPE::SYMBOL ).value();
+
+    symbols.AsyncLoad();
+    manager.ReloadTables( LIBRARY_TABLE_SCOPE::PROJECT, { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+    symbols.BlockUntilLoaded();
+    BOOST_CHECK_EQUAL( symbols.GetLibraryNames().size(), count );
+}
+
+
+namespace
+{
+
+/// Its library stays in flight until a reload aborts it, then starts another adapter's load from another thread
+class LOAD_DURING_RELOAD_ADAPTER : public SLOW_LIBRARY_ADAPTER
+{
+public:
+    LOAD_DURING_RELOAD_ADAPTER( LIBRARY_MANAGER& aManager, LIBRARY_TABLE_TYPE aType,
+                                LIBRARY_MANAGER_ADAPTER& aOther ) :
+            SLOW_LIBRARY_ADAPTER( aManager, aType ),
+            m_other( aOther )
+    {
+    }
+
+    std::atomic<bool> m_started = false;
+    std::future<void> m_otherLoad;
+
+protected:
+    void enumerateLibrary( LIB_DATA* aLib, const wxString& aUri ) override
+    {
+        m_started.store( true );
+
+        while( !m_abort.load() )
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+
+        m_otherLoad = std::async( std::launch::async,
+                                  [this]()
+                                  {
+                                      m_other.AsyncLoad();
+                                  } );
+
+        // Time to load the old rows, unless the other load waits for the reload, which waits for this library
+        std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+    }
+
+private:
+    LIBRARY_MANAGER_ADAPTER& m_other;
+};
+
+} // namespace
+
+
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25229
+/// A load started on another thread while the project tables are reloaded must not queue the rows about to be freed
+BOOST_FIXTURE_TEST_CASE( ProjectTableReloadHoldsOffNewLoads, RELOAD_FIXTURE )
+{
+    LIBRARY_MANAGER manager;
+
+    AddRow( manager, LIBRARY_TABLE_TYPE::SYMBOL, wxS( "lib" ) );
+    AddRow( manager, LIBRARY_TABLE_TYPE::FOOTPRINT, wxS( "lib" ) );
+
+    // A reload aborts the symbol adapter first, so its new load comes between the abort and the new tables
+    auto  symbolAdapter = std::make_unique<SLOW_LIBRARY_ADAPTER>( manager, LIBRARY_TABLE_TYPE::SYMBOL );
+    auto& symbols = *symbolAdapter;
+    auto  footprintAdapter =
+            std::make_unique<LOAD_DURING_RELOAD_ADAPTER>( manager, LIBRARY_TABLE_TYPE::FOOTPRINT, symbols );
+    auto& footprints = *footprintAdapter;
+
+    manager.RegisterAdapter( LIBRARY_TABLE_TYPE::SYMBOL, std::move( symbolAdapter ) );
+    manager.RegisterAdapter( LIBRARY_TABLE_TYPE::FOOTPRINT, std::move( footprintAdapter ) );
+
+    footprints.AsyncLoad();
+
+    while( !footprints.m_started.load() )
+        std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+
+    // The project has no table files, so no library is left to load afterwards
+    manager.LoadProjectTables( { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } );
+
+    footprints.m_otherLoad.get();
+    symbols.BlockUntilLoaded();
+    BOOST_CHECK_EQUAL( symbols.Loaded(), 0 );
 }
 
 
