@@ -1463,6 +1463,9 @@ void DIALOG_LIB_SYMBOL_PROPERTIES::OnPageChanging( wxBookCtrlEvent& aEvent )
 {
     if( !m_grid->CommitPendingChanges() )
         aEvent.Veto();
+
+    // The footprint chooser of the fields grid must see the filters as edited
+    m_fields->SetFootprintFilters( m_fpFiltersPanel->GetFilters() );
 }
 
 
