@@ -117,9 +117,15 @@ int COMMON_TOOLS::CursorControl( const TOOL_EVENT& aEvent )
 
     SELECTION& selection = m_frame->GetCurrentSelection();
 
-    if( !getViewControls()->GetSettings().m_lastKeyboardCursorPositionValid && selection.HasReferencePoint() )
+    if( selection.HasReferencePoint() )
     {
-        cursor = selection.GetReferencePoint();
+        const KIGFX::VC_SETTINGS& settings = getViewControls()->GetSettings();
+
+        // Not the cursor itself: it follows the mouse pointer, which is only warped to the nearest pixel
+        if( settings.m_lastKeyboardCursorPositionValid )
+            cursor = settings.m_lastKeyboardCursorPosition;
+        else
+            cursor = selection.GetReferencePoint();
     }
 
     switch( type )
