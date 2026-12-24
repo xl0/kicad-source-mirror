@@ -150,6 +150,26 @@ std::optional<LIB_STATUS> SYMBOL_LIBRARY_ADAPTER::LoadOne( const wxString& nickn
 }
 
 
+void SYMBOL_LIBRARY_ADAPTER::LoadSourceLibrary( const wxString& aNickname )
+{
+    std::optional<LIBRARY_TABLE_ROW*> row = GetRow( aNickname );
+
+    if( !row || ( *row )->Disabled() )
+        return;
+
+    // The caller holds the mutex of its own plugin, so two libraries referring to each other would deadlock
+    SCH_IO_MGR::SCH_FILE_T type = SCH_IO_MGR::EnumFromStr( ( *row )->Type() );
+
+    if( type == SCH_IO_MGR::SCH_DATABASE || type == SCH_IO_MGR::SCH_HTTP )
+        return;
+
+    std::lock_guard pluginGuard( pluginMutex( aNickname ) );
+
+    if( !fetchIfLoaded( aNickname ) )
+        LoadOne( aNickname );
+}
+
+
 LIBRARY_RESULT<IO_BASE*> SYMBOL_LIBRARY_ADAPTER::createPlugin( const LIBRARY_TABLE_ROW* row )
 {
     SCH_IO_MGR::SCH_FILE_T type = SCH_IO_MGR::EnumFromStr( row->Type() );

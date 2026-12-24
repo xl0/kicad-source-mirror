@@ -548,6 +548,35 @@ void SCH_IO_DATABASE::cacheLib( const std::shared_ptr<DATABASE_CONNECTION>& aCon
         }
     }
 
+    // A source library that is not loaded yet would leave its parts without graphics and pins
+    std::set<wxString> sourceLibs;
+
+    for( const auto& [table, results] : tableResults )
+    {
+        for( const DATABASE_CONNECTION::ROW& row : results )
+        {
+            auto it = row.find( table->symbols_col );
+
+            if( it == row.end() )
+                continue;
+
+            wxStringTokenizer tokenizer( wxString::FromUTF8( std::any_cast<std::string>( it->second ) ), ";\t\r\n",
+                                         wxTOKEN_STRTOK );
+
+            while( tokenizer.HasMoreTokens() )
+            {
+                LIB_ID id;
+                id.Parse( tokenizer.GetNextToken() );
+
+                if( id.IsValid() )
+                    sourceLibs.insert( id.GetLibNickname() );
+            }
+        }
+    }
+
+    for( const wxString& sourceLib : sourceLibs )
+        m_adapter->LoadSourceLibrary( sourceLib );
+
     if( m_loadCancelled.load() )
         THROW_IO_ERROR( _( "Database library load cancelled" ) );
 
@@ -1504,7 +1533,12 @@ std::unique_ptr<LIB_SYMBOL>  SCH_IO_DATABASE::loadSymbolFromRow( const wxString&
         wxString value( std::any_cast<std::string>( aRow.at( aTable.properties.footprint_filters ) )
                                 .c_str(),
                         wxConvUTF8 );
-        footprintsList.push_back( value );
+
+        // Split like the filters of a saved symbol, or the copy in a schematic differs once it is reloaded
+        wxStringTokenizer tokenizer( value, "\t\r\n", wxTOKEN_STRTOK );
+
+        while( tokenizer.HasMoreTokens() )
+            footprintsList.Add( tokenizer.GetNextToken() );
     }
 
     symbol->SetFPFilters( footprintsList );
