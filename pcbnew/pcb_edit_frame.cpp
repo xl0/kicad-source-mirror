@@ -1902,7 +1902,7 @@ void PCB_EDIT_FRAME::doCloseWindow()
     // Delete the auto save file if it exists.  Only sweep when the board was actually dirtied in this session;
     // otherwise an existing autosave is a previous-session leftover the user explicitly deferred in the recovery
     // dialog.
-    if( !Prj().IsNullProject() && GetBoard() && IsContentModified() )
+    if( !Prj().IsNullProject() && GetBoard() && IsContentModified() && KeepUndecidedAutosaves() )
     {
         Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), { GetBoard()->GetFileName() } );
     }

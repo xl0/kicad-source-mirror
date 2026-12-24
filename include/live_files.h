@@ -57,6 +57,9 @@ public:
     /// True while an operation is going on that a save or a reload would disturb.
     virtual bool Busy() const = 0;
 
+    /// See LIVE_EDITOR::LoadBlocker().  Dialogs of the editor are asked by LIVE_FILES.
+    virtual wxString LoadBlocker() const = 0;
+
     /// True while an API client has changes staged that it may still drop.
     virtual bool CommitOpen() const = 0;
 
@@ -112,7 +115,8 @@ public:
  * - The editor's edits are saved by themselves, see COMMON_SETTINGS::SYSTEM::file_autosave.
  * - A file changed by another program is loaded if there are no unsaved edits and nothing is
  *   going on in any editor of the project.  All files changed together are taken in together, once
- *   they have stopped changing and every one of them can be read.
+ *   they have stopped changing and every one of them can be read.  It waits as long as something
+ *   is open that would be lost, such as an edited fields table or the simulator.
  * - If both changed, nothing is written or loaded until the user has chosen a side in the
  *   infobar, which blocks neither editing nor the API.  The other side is put in the local
  *   history first, or in a copy beside the file if there is no local history.
@@ -226,13 +230,14 @@ public:
     wxString ProjectFile() const override;
     void     Tick() override;
     bool     Idle() const override { return m_loading == 0 && !busy(); }
+    wxString LoadBlocker() const override;
     bool     Unsaved() const override { return !m_readOnly && edited(); }
     bool     PreserveEdits() override;
     void     CheckProjectLoadable() override { m_document->CheckLoadable( true ); }
     void     SyncProject() override { m_document->SyncProject(); }
     void     BeginLoading() override;
     void     EndLoading() override { m_loading--; }
-    void     ProjectLoaded() override { m_kept.erase( ProjectFile() ); }
+    void     ProjectLoaded() override;
 
     static CONDITION Condition( const std::vector<wxString>& aFiles, bool aModified );
 
@@ -312,8 +317,13 @@ private:
     bool     projectIdle() const;
     bool     othersUnsaved() const;
     bool     edited() const;
+    bool     projectWritable() const;
     bool     projectEdited();
+    void     writeOwedProject();
     bool     gitIsWriting();
+
+    /// @return what a save would write to the project file, or empty if that is not edited.
+    std::string editedProject();
     bool     keepOriginals();
     wxString preserve( const CONTENTS& aContents, const wxString& aTitle, KEEP aKeep );
     void     recordSaved( const std::vector<wxString>& aFiles, const wxString& aTitle );
@@ -345,6 +355,7 @@ private:
 
     bool              m_edited = false;                  ///< Edited since the last load or save
     bool              m_owed = false;                    ///< A save failed, maybe after some of the files
+    bool              m_projectOwed = false;             ///< The project file is not ours, but is to be
     bool              m_modifiedByLoad = false;          ///< Loading repaired something
     bool              m_readOnly = false;                ///< In an older format and not converted
     bool              m_ask = false;                     ///< Whether to convert is to be asked
@@ -360,6 +371,8 @@ private:
     CLOCK::time_point m_changeSeen;
     CLOCK::time_point m_nextCheck;
     std::string       m_readableStamp;                   ///< The m_changeStamp found to be loadable
+    wxString          m_loadError;                       ///< Why loading that failed even so
+    CLOCK::time_point m_nextLoadAttempt;
     CHOICE            m_choice = CHOICE::NONE;
     wxString          m_shownState;
 

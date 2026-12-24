@@ -130,6 +130,13 @@ public:
     void ClearModify();
 
     /**
+     * @return true while a dialog that isn't modal holds something that loading the document of its
+     *         parent window again would lose or invalidate: input not applied yet, or items it is
+     *         about to act on.
+     */
+    virtual bool HoldsUnappliedInput() const { return false; }
+
+    /**
      * Force the position of the dialog to a new position
      * @param aNewPosition is the new forced position
      */

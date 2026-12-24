@@ -441,6 +441,36 @@ static bool moveLastSaveToHead( git_repository* repo, const wxString& aFileType 
 static bool documentsMatchDisk( const wxString& aHistoryPath, const wxString& aProjectPath );
 
 
+/// Read back from the newest snapshot what was put there
+static bool headHolds( git_repository* aRepo, const std::vector<HISTORY_FILE_DATA>& aFiles )
+{
+    return std::all_of( aFiles.begin(), aFiles.end(),
+                        [&]( const HISTORY_FILE_DATA& aFile )
+                        {
+                            if( aFile.content.empty() )
+                                return true;
+
+                            wxString path = aFile.relativePath;
+                            path.Replace( wxS( "\\" ), wxS( "/" ) );
+
+                            git_object* object = nullptr;
+                            bool        same = false;
+
+                            if( git_revparse_single( &object, aRepo, ( "HEAD:" + path.utf8_string() ).c_str() ) == 0
+                                && git_object_type( object ) == GIT_OBJECT_BLOB )
+                            {
+                                const git_blob*        blob = reinterpret_cast<const git_blob*>( object );
+                                const std::string_view stored( static_cast<const char*>( git_blob_rawcontent( blob ) ),
+                                                               git_blob_rawsize( blob ) );
+                                same = stored == aFile.content;
+                            }
+
+                            git_object_free( object );
+                            return same;
+                        } );
+}
+
+
 bool LOCAL_HISTORY::RunRegisteredSaversAndCommit( const wxString& aProjectPath, const wxString& aTitle,
                                                   const wxString& aTagFileType )
 {
@@ -568,7 +598,7 @@ bool LOCAL_HISTORY::CommitContents( const wxString& aProjectPath, const std::vec
 
     HISTORY_LOCK_MANAGER lock( aProjectPath );
 
-    if( !lock.IsLocked() )
+    if( !lock.IsLocked() || !headHolds( lock.GetRepository(), aFiles ) )
         return false;
 
     if( !hasUnsavedWork )
@@ -865,46 +895,6 @@ LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::
     }
 
     return results;
-}
-
-
-std::vector<std::pair<wxString, wxString>>
-LOCAL_HISTORY::ResolveAutosavesForLoad( const wxString& aProjectPath, const std::vector<wxString>& aExtensions,
-                                        bool aReverting ) const
-{
-    if( !aReverting )
-        return FindStaleAutosaveFiles( aProjectPath, aExtensions );
-
-    std::vector<wxString> sources;
-
-    for( const auto& [autosavePath, srcPath] : findAutosaveFilePairs( aProjectPath ) )
-    {
-        wxString ext = wxFileName( srcPath ).GetExt();
-
-        auto matches = [&]( const wxString& aExt )
-        {
-            return ext.IsSameAs( aExt, false );
-        };
-
-        if( std::any_of( aExtensions.begin(), aExtensions.end(), matches ) )
-            sources.push_back( srcPath );
-    }
-
-    RemoveAutosaveFiles( aProjectPath, sources );
-    return {};
-}
-
-
-void LOCAL_HISTORY::RemoveAutosaveFiles( const wxString& aProjectPath ) const
-{
-    // After a successful manual save the source typically has a newer mtime than its
-    // autosave, so we cannot rely on FindStaleAutosaveFiles() here -- we need to remove
-    // every autosave file associated with the project regardless of mtime.
-    for( const auto& [autosavePath, srcPath] : findAutosaveFilePairs( aProjectPath ) )
-    {
-        if( wxFileExists( autosavePath ) )
-            wxRemoveFile( autosavePath );
-    }
 }
 
 

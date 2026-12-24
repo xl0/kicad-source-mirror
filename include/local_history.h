@@ -180,15 +180,6 @@ public:
                                                                        const std::vector<wxString>& aExtensions ) const;
 
     /**
-     * Resolve the autosaves a document load must offer for recovery.  A revert discards the
-     * edits the autosaves hold, so the autosaves of @p aExtensions are removed and nothing is
-     * returned; any other load returns FindStaleAutosaveFiles().
-     */
-    std::vector<std::pair<wxString, wxString>> ResolveAutosavesForLoad( const wxString&              aProjectPath,
-                                                                        const std::vector<wxString>& aExtensions,
-                                                                        bool                         aReverting ) const;
-
-    /**
      * Enumerate every (autosave, source) pair found under @p aAutosaveRoot for the project
      * at @p aProjectPath, honoring @p aLocation for name resolution.  The walk terminates on
      * symlink cycles and refuses to follow links out of @p aAutosaveRoot, so a project
@@ -205,25 +196,15 @@ public:
                               BACKUP_LOCATION aLocation );
 
     /**
-     * Remove every autosave file under the project at @p aProjectPath regardless of
-     * which source it shadowed.  Used by the project manager to sweep autosaves on
-     * project close so nothing is left to prompt on next launch.  Manual-save callers
-     * should prefer the source-scoped overload below to avoid wiping autosaves for
-     * files this save did not actually persist.
-     */
-    void RemoveAutosaveFiles( const wxString& aProjectPath ) const;
-
-    /**
      * @return which file with this extension has a newer autosave file that nobody has decided on,
      *         as a message, or an empty string.  A save would take it out of the offer to restore it.
      */
     wxString UndecidedAutosaves( const wxString& aProjectPath, const wxString& aExtension ) const;
 
     /**
-     * Remove only the autosave files corresponding to @p aSourcePaths.  Called after a
-     * successful manual save so we drop autosaves the save just superseded without
-     * touching unsaved siblings (e.g. a PCB save must not erase a dirty schematic
-     * sheet's autosave when both editors are open).
+     * Remove only the autosave files corresponding to @p aSourcePaths, which were saved or whose
+     * edits were given up, without touching unsaved siblings (e.g. a PCB save must not erase a
+     * dirty schematic sheet's autosave when both editors are open).
      */
     void RemoveAutosaveFiles( const wxString& aProjectPath,
                               const std::vector<wxString>& aSourcePaths ) const;

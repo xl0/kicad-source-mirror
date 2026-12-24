@@ -971,8 +971,9 @@ BOOST_AUTO_TEST_CASE( UndecidedAutosavesOfAProjectThatIsNotOpen )
 }
 
 
-// Revert discards the edits an autosave holds, so a reload must not offer it for recovery (WIN-49).
-BOOST_AUTO_TEST_CASE( RevertDiscardsTheReloadedDocumentsAutosave )
+// Saving or reverting a document must cost no other file its autosave, which may be all there is
+// of unsaved work in it.
+BOOST_AUTO_TEST_CASE( OnlyTheGivenFilesAutosavesAreRemoved )
 {
     SCOPED_PGM_BACKUP_SETTINGS restorePgmBackup;
     Pgm().GetCommonSettings()->m_Backup.location = BACKUP_LOCATION::PROJECT_DIR;
@@ -988,30 +989,26 @@ BOOST_AUTO_TEST_CASE( RevertDiscardsTheReloadedDocumentsAutosave )
 
     const wxString sourcePath = path + sep + wxS( "p.kicad_pcb" );
     const wxString autosavePath = path + sep + wxS( "_autosave-p.kicad_pcb" );
-    const wxString schAutosave = path + sep + wxS( "_autosave-p.kicad_sch" );
-    const wxString board =
-            wxString::FromUTF8( readTextFile( KI_TEST::GetPcbnewTestDataDir() + "api_kitchen_sink.kicad_pcb" ) );
+    const wxString others[] = { path + sep + wxS( "_autosave-p.kicad_sch" ),
+                                path + sep + wxS( "_autosave-other.kicad_pcb" ),
+                                path + sep + wxS( "p.recovered.2026-01-01_000000.kicad_pcb" ) };
 
-    writeTextFile( sourcePath, board );
-    writeTextFile( autosavePath, board + wxS( "\n" ) );
-    writeTextFile( path + sep + wxS( "p.kicad_sch" ), wxS( "(kicad_sch)\n" ) );
-    writeTextFile( schAutosave, wxS( "(kicad_sch (edited yes))\n" ) );
+    writeTextFile( sourcePath, wxS( "(kicad_pcb)\n" ) );
+    writeTextFile( autosavePath, wxS( "(kicad_pcb (edited yes))\n" ) );
 
-    wxDateTime newerMtime = wxFileName( sourcePath ).GetModificationTime() + wxTimeSpan::Seconds( 60 );
-    BOOST_REQUIRE( wxFileName( autosavePath ).SetTimes( &newerMtime, &newerMtime, nullptr ) );
-    BOOST_REQUIRE( wxFileName( schAutosave ).SetTimes( &newerMtime, &newerMtime, nullptr ) );
+    for( const wxString& other : others )
+        writeTextFile( other, wxS( "(edited yes)\n" ) );
 
-    LOCAL_HISTORY         history;
-    std::vector<wxString> exts{ wxS( "kicad_pcb" ) };
+    LOCAL_HISTORY history;
 
-    auto offered = history.ResolveAutosavesForLoad( path, exts, false );
-    BOOST_CHECK_EQUAL( offered.size(), 1u );
-    BOOST_REQUIRE( wxFileExists( autosavePath ) );
+    history.RemoveAutosaveFiles( path, {} );
+    BOOST_CHECK( wxFileExists( autosavePath ) );
 
-    offered = history.ResolveAutosavesForLoad( path, exts, true );
-    BOOST_CHECK( offered.empty() );
+    history.RemoveAutosaveFiles( path, { sourcePath } );
     BOOST_CHECK( !wxFileExists( autosavePath ) );
-    BOOST_CHECK_MESSAGE( wxFileExists( schAutosave ), "revert of a board must not drop the schematic autosave" );
+
+    for( const wxString& other : others )
+        BOOST_CHECK_MESSAGE( wxFileExists( other ), other );
 }
 
 

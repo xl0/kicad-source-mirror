@@ -31,13 +31,16 @@
 #include <wx/filename.h>
 #include <wx/log.h>
 
+#include <dialog_shim.h>
 #include <eda_base_frame.h>
 #include <ki_exception.h>
 #include <kidialog.h>
 #include <kiplatform/io.h>
 #include <kiway.h>
+#include <kiway_player.h>
 #include <libraries/library_manager.h>
 #include <local_history.h>
+#include <lockfile.h>
 #include <mail_type.h>
 #include <mdw/client/mdw_client.h>
 #include <pgm_base.h>
@@ -77,6 +80,9 @@ static constexpr int  LONGEST_DELAY_FACTOR = 20;
 
 static constexpr auto RETRY_FAILED_SAVE = 10s;
 
+/// A file that can be read and still not be opened is left alone this long, unless it changes
+static constexpr auto RETRY_FAILED_LOAD = 60s;
+
 /// An API commit open this long, with edits waiting to be saved, is worth a word
 static constexpr auto COMMIT_PATIENCE = 60s;
 
@@ -106,6 +112,30 @@ static std::map<wxString, std::string> knownContents( const std::vector<wxString
         contents[path] = TRACKED_FILES::Instance().KnownContent( path );
 
     return contents;
+}
+
+
+/// Whether the disk holds what this process has just written to each file, rather than read from it
+static bool areWritten( const std::vector<wxString>& aFiles )
+{
+    TRACKED_FILES& tracked = TRACKED_FILES::Instance();
+
+    return std::all_of( aFiles.begin(), aFiles.end(),
+                        [&]( const wxString& aPath )
+                        {
+                            return tracked.HasSerialized( aPath )
+                                   && TRACKED_FILES::ReadFile( aPath ) == tracked.KnownContent( aPath );
+                        } );
+}
+
+
+/// Who somebody else is that took over the lock of an open document, or empty
+static wxString lockHolder( const wxString& aPath )
+{
+    LOCKFILE lock = LOCKFILE::Inspect( aPath );
+
+    return lock.IsLockedByMe() ? wxString()
+                               : wxString::Format( _( "'%s' at '%s'" ), lock.GetUsername(), lock.GetHostname() );
 }
 
 
@@ -377,10 +407,19 @@ void LIVE_FILES::DocumentSaved()
     m_waitNoted = false;
     m_nextSaveAttempt = {};
 
+    writeOwedProject();
+
     // A manual save only tells about the document itself
     m_owed = !ProjectSaveError( m_frame.Prj() ).IsEmpty();
 
     trackNewFiles();
+}
+
+
+void LIVE_FILES::ProjectLoaded()
+{
+    m_kept.erase( ProjectFile() );
+    m_projectOwed = false;
 }
 
 
@@ -631,19 +670,73 @@ bool LIVE_FILES::edited() const
 }
 
 
-bool LIVE_FILES::projectEdited()
+wxString LIVE_FILES::LoadBlocker() const
+{
+    for( wxWindow* window : wxTopLevelWindows )
+    {
+        const DIALOG_SHIM* dialog = dynamic_cast<const DIALOG_SHIM*>( window );
+
+        if( !dialog || !dialog->IsShown() || !dialog->HoldsUnappliedInput() )
+            continue;
+
+        for( const wxWindow* parent = dialog->GetParent(); parent; parent = parent->GetParent() )
+        {
+            if( parent == &m_frame )
+            {
+                wxString title = dialog->GetTitle();
+                title.StartsWith( wxS( "*" ), &title );
+                return wxString::Format( _( "'%s' is closed" ), title );
+            }
+        }
+    }
+
+    return m_document->LoadBlocker();
+}
+
+
+bool LIVE_FILES::projectWritable() const
 {
     PROJECT& project = m_frame.Prj();
 
-    if( project.IsNullProject() || project.IsReadOnly()
-        || TRACKED_FILES::Instance().IsReadOnly( project.GetProjectFullName() ) )
-    {
-        return false;
-    }
+    return !project.IsNullProject() && !project.IsReadOnly()
+           && !TRACKED_FILES::Instance().IsReadOnly( project.GetProjectFullName() );
+}
+
+
+std::string LIVE_FILES::editedProject()
+{
+    PROJECT& project = m_frame.Prj();
+
+    if( project.IsNullProject() )
+        return {};
 
     m_document->SyncProject();
-    return !TRACKED_FILES::Instance().IsUnedited( project.GetProjectFullName(),
-                                                  project.GetProjectFile().SerializeToString() );
+
+    std::string content = project.GetProjectFile().SerializeToString();
+
+    if( TRACKED_FILES::Instance().IsUnedited( project.GetProjectFullName(), content ) )
+        content.clear();
+
+    return content;
+}
+
+
+bool LIVE_FILES::projectEdited()
+{
+    return projectWritable() && !editedProject().empty();
+}
+
+
+void LIVE_FILES::writeOwedProject()
+{
+    if( !m_projectOwed || !projectWritable() )
+        return;
+
+    PROJECT_FILE& project = m_frame.Prj().GetProjectFile();
+
+    // Nothing in it may have been edited, and it is the file that differs
+    project.SaveToFile( m_frame.Prj().GetProjectPath(), true );
+    m_projectOwed = project.LastSaveFailed();
 }
 
 
@@ -808,6 +901,7 @@ void LIVE_FILES::handleChange( const std::vector<wxString>& aChanged )
         m_changeStamp = stamp;
         m_changeSeen = now;
         m_nextCheck = now;
+        m_nextLoadAttempt = now;
         m_choice = CHOICE::NONE;    // It was made for another version of the files
         return;
     }
@@ -862,11 +956,25 @@ void LIVE_FILES::handleChange( const std::vector<wxString>& aChanged )
         return;
     }
 
-    const bool projectInvolved = projectChanged && !isBusy && projectEdited();
-    const bool automatic = Pgm().GetCommonSettings()->m_System.file_auto_reload;
-    bool       isEdited = Unsaved() || projectInvolved;
+    // Settings of a read-only project can't be saved, so there is no choice, but they are put away
+    const bool        knowsEdits = projectWritable() || TRACKED_FILES::Instance().HasSerialized( projectFile );
+    const std::string settings = projectChanged && !isBusy && knowsEdits ? editedProject() : std::string();
+    const bool        projectInvolved = !settings.empty() && projectWritable();
+    const bool        automatic = Pgm().GetCommonSettings()->m_System.file_auto_reload;
+    bool              isEdited = Unsaved() || projectInvolved;
+    wxString          blocker = LoadBlocker();
 
-    if( isEdited && automatic && !isBusy && !projectInvolved && m_choice == CHOICE::NONE && now >= m_nextSaveAttempt
+    if( projectChanged )
+    {
+        for( LIVE_EDITOR* editor : LIVE_EDITORS::Instance().Others( this ) )
+        {
+            if( blocker.IsEmpty() )
+                blocker = editor->LoadBlocker();
+        }
+    }
+
+    if( isEdited && automatic && !isBusy && !projectInvolved && m_choice == CHOICE::NONE
+        && now >= std::max( m_nextLoadAttempt, m_nextSaveAttempt )
         && Pgm().GetCommonSettings()->m_System.file_autosave != FILE_AUTOSAVE::OFF )
     {
         // Edits to files other than those that changed can simply be saved first
@@ -889,15 +997,20 @@ void LIVE_FILES::handleChange( const std::vector<wxString>& aChanged )
         }
     }
 
-    if( m_choice == CHOICE::LOAD_FILES && !isBusy )
+    const bool isChosen = m_choice == CHOICE::LOAD_FILES;
+
+    if( !isBusy && blocker.IsEmpty() && ( isChosen || ( automatic && !isEdited && now >= m_nextLoadAttempt ) ) )
     {
+        CONTENTS mine;
         wxString where;
         m_choice = CHOICE::NONE;
 
+        // Should one of these fail, it isn't tried over and over
+        m_readableStamp.clear();
+        m_nextCheck = now + RETRY_FAILED_SAVE;
+
         if( isEdited )
         {
-            CONTENTS mine;
-
             try
             {
                 mine = m_document->Serialize();
@@ -909,10 +1022,13 @@ void LIVE_FILES::handleChange( const std::vector<wxString>& aChanged )
                           wxICON_ERROR );
                 return;
             }
+        }
 
-            if( projectInvolved )
-                mine[projectFile] = m_frame.Prj().GetProjectFile().SerializeToString();
+        if( !settings.empty() )
+            mine[projectFile] = settings;
 
+        if( !mine.empty() )
+        {
             where = preserve( mine, _( "Unsaved edits, before loading files changed by another program" ),
                               KEEP::FOR_GOOD );
 
@@ -930,11 +1046,27 @@ void LIVE_FILES::handleChange( const std::vector<wxString>& aChanged )
             }
         }
 
+        m_readableStamp = stamp;
+        m_nextCheck = now;
+
         loadFiles( aChanged, where );
         return;
     }
 
-    if( isEdited )
+    if( now < m_nextLoadAttempt )
+    {
+        showState( wxString::Format( _( "%s was changed by another program, but could not be loaded. What you have "
+                                        "open is kept, and is not saved over it. (%s)" ),
+                                     nameList( aChanged ), m_loadError ),
+                   keepButton | LOAD_BUTTON );
+    }
+    else if( !isBusy && !blocker.IsEmpty() && ( isChosen || ( automatic && !isEdited ) ) )
+    {
+        showState( wxString::Format( _( "%s was changed by another program, and is loaded once %s." ),
+                                     nameList( aChanged ), blocker ),
+                   keepButton );
+    }
+    else if( isEdited )
     {
         showState( wxString::Format( _( "%s was changed by another program while you have unsaved edits. Nothing is "
                                         "saved or loaded until you choose; the other version goes to the local "
@@ -949,14 +1081,10 @@ void LIVE_FILES::handleChange( const std::vector<wxString>& aChanged )
                                      nameList( aChanged ) ),
                    NO_BUTTONS );
     }
-    else if( !automatic )
+    else
     {
         showState( wxString::Format( _( "%s was changed by another program." ), nameList( aChanged ) ),
                    keepButton | LOAD_BUTTON );
-    }
-    else
-    {
-        loadFiles( aChanged, wxEmptyString );
     }
 }
 
@@ -1064,7 +1192,8 @@ wxString LIVE_FILES::preserveIn( PROJECT& aProject, LOCAL_HISTORY* aHistory, con
                 copy.SetName( copy.GetName() + wxS( "+" ) );
         }
 
-        if( !KIPLATFORM::IO::AtomicWriteFile( copy.GetFullPath(), content.data(), content.size(), &error ) )
+        if( !KIPLATFORM::IO::AtomicWriteFile( copy.GetFullPath(), content.data(), content.size(), &error )
+            || TRACKED_FILES::ReadFile( copy.GetFullPath() ) != content )
         {
             aError = wxString::Format( _( "a copy of the original, '%s', could not be written. %s" ),
                                        copy.GetFullPath(), error );
@@ -1195,8 +1324,23 @@ void LIVE_FILES::loadFiles( const std::vector<wxString>& aChanged, const wxStrin
     {
         if( !m_document->Reload() )
         {
+            KIWAY_PLAYER* player = dynamic_cast<KIWAY_PLAYER*>( &m_frame );
+
+            m_loadError = player ? player->GetOpenError() : wxString();
+            m_nextLoadAttempt = CLOCK::now() + RETRY_FAILED_LOAD;
+
             // The known contents stay as they were, so nothing can be saved over the file
-            showNote( wxString::Format( _( "%s could not be loaded." ), nameList( left ) ), wxICON_ERROR );
+            showNote( wxString::Format( _( "%s could not be loaded. %s" ), nameList( left ), m_loadError ),
+                      wxICON_ERROR );
+
+            // Refused before it was begun, or else there is no document left.  It was counted as
+            // unmodified for the load.
+            if( !m_document->Files().empty() && !aWhereEditsAre.IsEmpty() )
+            {
+                m_owed = true;
+                m_frame.OnModify();
+            }
+
             return;
         }
     }
@@ -1214,6 +1358,9 @@ void LIVE_FILES::loadFiles( const std::vector<wxString>& aChanged, const wxStrin
     else if( !whereBefore.IsEmpty() )
         message += wxS( " " ) + wxString::Format( _( "The state before is in %s." ), whereBefore );
 
+    if( const wxString holder = files.empty() ? wxString() : lockHolder( files.front() ); !holder.IsEmpty() )
+        message += wxS( " " ) + wxString::Format( _( "%s has it open as well." ), holder );
+
     showNote( message, wxICON_INFORMATION );
 }
 
@@ -1225,15 +1372,21 @@ void LIVE_FILES::keepMine( const std::vector<wxString>& aChanged )
     std::map<wxString, std::optional<std::string>> theirs;
     CONTENTS                                       contents;
     std::vector<wxString>                          notOurs;
+    std::vector<wxString>                          overwritten;
+    wxString                                       whereSettings;
+    const wxString                                 projectFile = ProjectFile();
 
     for( const wxString& path : aChanged )
     {
-        // Rules and library tables have no unsaved state here that could be kept
-        if( path != m_frame.Prj().GetProjectFullName() && !contains( files, path ) )
+        // Rules and library tables have no unsaved state here that could be kept, and a read-only
+        // project is somebody else's to write
+        if( path == projectFile ? !projectWritable() : !contains( files, path ) )
         {
             notOurs.push_back( path );
             continue;
         }
+
+        overwritten.push_back( path );
 
         theirs[path] = TRACKED_FILES::ReadFile( path );
         contents[path] = theirs[path].value_or( std::string() );
@@ -1250,14 +1403,44 @@ void LIVE_FILES::keepMine( const std::vector<wxString>& aChanged )
         }
     }
 
+    const wxString blocker = LoadBlocker();
+
+    if( !blocker.IsEmpty() && contains( notOurs, projectFile ) )
+    {
+        showNote( wxString::Format( _( "The project is read-only here, and its file can be loaded once %s." ),
+                                    blocker ),
+                  wxICON_WARNING );
+        return;
+    }
+
     const wxString where = preserve( contents, _( "Files changed by another program, before overwriting them" ),
                                      KEEP::FOR_GOOD );
 
     if( where.IsEmpty() )
         return;
 
+    if( contains( notOurs, projectFile ) && tracked.HasSerialized( projectFile ) )
+    {
+        if( const std::string settings = editedProject(); !settings.empty() )
+        {
+            whereSettings = preserve( { { projectFile, settings } },
+                                      _( "Unsaved edits, before loading files changed by another program" ),
+                                      KEEP::FOR_GOOD );
+
+            if( whereSettings.IsEmpty() )
+                return;
+        }
+    }
+
+    if( overwritten.empty() )
+    {
+        loadFiles( notOurs, whereSettings );
+        return;
+    }
+
     // Until it is saved, what is open is nowhere else
     m_owed = true;
+    m_projectOwed |= contains( overwritten, projectFile );
     m_frame.OnModify();
 
     // Just the version put away may be overwritten.  If there is a newer one by now, the save refuses.
@@ -1270,13 +1453,40 @@ void LIVE_FILES::keepMine( const std::vector<wxString>& aChanged )
     dismiss();
 
     if( !notOurs.empty() )
-        loadFiles( notOurs, wxEmptyString );
+        loadFiles( notOurs, whereSettings );
 
-    if( SaveNow() )
+    if( !SaveNow() )
+        return;
+
+    if( !areWritten( overwritten ) )
     {
-        showNote( wxString::Format( _( "Saved. The version by the other program is in %s." ), where ),
-                  wxICON_INFORMATION );
+        m_owed = true;
+        m_nextSaveAttempt = CLOCK::now() + RETRY_FAILED_SAVE;
+        m_saveError = wxString::Format( _( "%s does not hold your version." ), nameList( overwritten ) );
+        showNote( m_saveError, wxICON_ERROR );
+        return;
     }
+
+    wxString message = _( "Saved." );
+
+    if( std::any_of( contents.begin(), contents.end(),
+                     []( const auto& aEntry )
+                     {
+                         return !aEntry.second.empty();
+                     } ) )
+    {
+        message += wxS( " " ) + wxString::Format( _( "The version by the other program is in %s." ), where );
+    }
+
+    if( !whereSettings.IsEmpty() )
+    {
+        message += wxS( " " )
+                   + wxString::Format( _( "The project is read-only here, so its file was loaded; the settings you "
+                                          "had are in %s." ),
+                                       whereSettings );
+    }
+
+    showNote( message, wxICON_INFORMATION );
 }
 
 
@@ -1300,6 +1510,9 @@ bool LIVE_FILES::SaveNow()
     const auto start = CLOCK::now();
 
     const bool documentSaved = kept && m_document->Save();
+
+    if( documentSaved )
+        writeOwedProject();
 
     m_saveError = documentSaved ? ProjectSaveError( m_frame.Prj() ) : _( "The document could not be saved." );
 
@@ -1398,7 +1611,7 @@ void LIVE_FILES::keepReadOnly()
 {
     const auto now = CLOCK::now();
 
-    if( busy() )
+    if( busy() || !LoadBlocker().IsEmpty() )
         return;
 
     // There are more ways to change a document than the editors refuse
@@ -1407,8 +1620,7 @@ void LIVE_FILES::keepReadOnly()
         // Not over and over, should loading itself bring the edit about
         if( now >= m_nextSaveAttempt )
         {
-            m_document->Reload();
-            m_nextSaveAttempt = now + 2s;
+            m_nextSaveAttempt = now + ( m_document->Reload() ? 2s : RETRY_FAILED_LOAD );
             RefuseEdit();
         }
 
@@ -1568,7 +1780,9 @@ bool LIVE_FILES::Convert( wxString* aError )
         where = ConvertFiles( m_frame.Prj(), &m_frame.Kiway().LocalHistory(), files,
                               [&]()
                               {
-                                  return m_document->Save() && ProjectSaveError( m_frame.Prj() ).IsEmpty();
+                                  return m_document->Save() && ProjectSaveError( m_frame.Prj() ).IsEmpty()
+                                         && areWritten( files )
+                                         && !OlderFormat( files, m_document->FormatVersion() );
                               },
                               error );
     }
@@ -1746,9 +1960,14 @@ bool LIVE_FILES::MaySave( const std::vector<wxString>& aFiles )
 
         // Saving on purpose is how one gets a removed file back
         if( state == TRACKED_FILES::STATE::MISSING )
+        {
             TRACKED_FILES::Instance().Track( path, std::nullopt );
+            m_projectOwed |= path == ProjectFile();
+        }
         else if( state == TRACKED_FILES::STATE::CHANGED )
+        {
             changed.push_back( path );
+        }
     }
 
     if( changed.empty() )
@@ -1764,6 +1983,12 @@ bool LIVE_FILES::MaySave( const std::vector<wxString>& aFiles )
 
 bool LIVE_FILES::BeforeRevert( wxString& aError )
 {
+    if( const wxString blocker = LoadBlocker(); !blocker.IsEmpty() )
+    {
+        aError = wxString::Format( _( "The files can be loaded once %s." ), blocker );
+        return false;
+    }
+
     try
     {
         m_document->CheckLoadable( false );

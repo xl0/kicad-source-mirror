@@ -222,13 +222,15 @@ private:
     };
 
     static STAMP    stampOf( const wxString& aPath );
-    static wxString key( const wxString& aPath );
+    static wxString target( const wxString& aPath );        ///< The file a path leads to now
+    wxString        key( const wxString& aPath ) const;     ///< The file it led to when it was tracked
     bool            isReadOnly( const wxString& aKey ) const;
     wxString        refusedReason( const wxString& aKey ) const;
     bool            holdsKnown( const wxString& aKey, ENTRY& aEntry );
 
     mutable std::recursive_mutex    m_mutex;
     std::map<wxString, ENTRY>       m_files;
+    std::map<wxString, wxString>    m_links;        ///< Tracked paths that are symlinks, and their files
     std::map<const void*, DOCUMENT> m_documents;
 
     int                             m_reading = 0;

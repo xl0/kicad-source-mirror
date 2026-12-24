@@ -366,6 +366,12 @@ DIALOG_FIELDS_TABLE::~DIALOG_FIELDS_TABLE()
 }
 
 
+bool DIALOG_FIELDS_TABLE::HoldsUnappliedInput() const
+{
+    return getDataModel()->IsEdited() || m_grid->IsCellEditControlShown();
+}
+
+
 void DIALOG_FIELDS_TABLE::ShowEditTab()
 {
     m_nbPages->SetSelection( 0 );
