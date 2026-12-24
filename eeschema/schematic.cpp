@@ -2991,6 +2991,39 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
             }
         }
     }
+
+    // Bus entries divide the wires and buses they touch.  Only look at what is being edited, so that
+    // cleaning up a schematic nobody has changed (e.g. after loading it) doesn't modify it.
+    std::set<VECTOR2I> breakPoints;
+
+    for( SCH_ITEM* entry : aScreen->Items().OfType( SCH_BUS_WIRE_ENTRY_T ) )
+    {
+        for( const VECTOR2I& pt : entry->GetConnectionPoints() )
+        {
+            for( SCH_LINE* line : aScreen->GetBusesAndWires( pt, true ) )
+            {
+                if( aCommit->GetStatus( entry, aScreen ) || aCommit->GetStatus( line, aScreen ) )
+                    breakPoints.insert( pt );
+            }
+        }
+    }
+
+    for( const VECTOR2I& pt : breakPoints )
+    {
+        for( SCH_LINE* line : aScreen->GetBusesAndWires( pt, true ) )
+        {
+            aCommit->Modify( line, aScreen );
+
+            SCH_LINE* newLine = line->BreakAt( aCommit, pt );
+
+            if( m_schematicHolder )
+                m_schematicHolder->AddToScreen( newLine, aScreen );
+            else
+                aScreen->Append( newLine );
+
+            aCommit->Added( newLine, aScreen );
+        }
+    }
 }
 
 
