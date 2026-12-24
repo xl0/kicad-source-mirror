@@ -32,12 +32,10 @@
 #include <confirm.h>            // DisplayErrorMessage()
 #include <fast_float/fast_float.h>
 #include <pcb_edit_frame.h>
-#include <project/net_settings.h>
 #include <locale_io.h>
 #include <macros.h>
 #include <board.h>
 #include <board_commit.h>
-#include <board_design_settings.h>
 #include <commit.h>
 #include <footprint.h>
 #include <pcb_track.h>
@@ -184,7 +182,7 @@ PCB_ARC* SPECCTRA_DB::makeARC( WIRE* wire, QARC* aQarc, int aNetcode )
 
 
 PCB_VIA* SPECCTRA_DB::makeVIA( WIRE_VIA* aVia, PADSTACK* aPadstack, const POINT& aPoint,
-                               int aNetCode, int aViaDrillDefault )
+                               int aNetCode )
 {
     PCB_VIA* via = nullptr;
     SHAPE*   shape;
@@ -213,9 +211,6 @@ PCB_VIA* SPECCTRA_DB::makeVIA( WIRE_VIA* aVia, PADSTACK* aPadstack, const POINT&
                                     fast_float::chars_format::skip_white_space );
 
             drill_diam_iu = static_cast<int>( drill_um * ( pcbIUScale.IU_PER_MM / 1000.0 ) );
-
-            if( drill_diam_iu == aViaDrillDefault )
-                drill_diam_iu = UNDEFINED_DRILL_DIAMETER;
         }
     }
 
@@ -534,15 +529,8 @@ void SPECCTRA_DB::FromSESSION( BOARD* aBoard, COMMIT& aCommit )
                             THROW_IO_ERRORF( _( "A wire_via refers to missing padstack '%s'." ), psid );
                         }
 
-                        std::shared_ptr<NET_SETTINGS>& netSettings = aBoard->GetDesignSettings().m_NetSettings;
-
-                        int via_drill_default = netSettings->GetDefaultNetclass()->GetViaDrill();
-
                         for( unsigned v = 0; v < wire_via.m_vertexes.size(); ++v )
-                        {
-                            aCommit.Add( makeVIA( &wire_via, padstack, wire_via.m_vertexes[v], netCode,
-                                                  via_drill_default ) );
-                        }
+                            aCommit.Add( makeVIA( &wire_via, padstack, wire_via.m_vertexes[v], netCode ) );
                     } );
         }
     }
