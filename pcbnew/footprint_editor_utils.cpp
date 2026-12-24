@@ -256,11 +256,14 @@ void FOOTPRINT_EDIT_FRAME::editFootprintProperties( FOOTPRINT* aFootprint )
     // Update design settings for footprint layers
     updateEnabledLayers();
 
-    // Update library tree and title in case of a name change
-    wxDataViewItem treeItem = m_adapter->FindItem( oldFPID );
-    UpdateLibraryTree( treeItem, aFootprint );
+    // Update library tree and title in case of a name change.  A board footprint is not the one in the tree.
+    if( !IsCurrentFPFromBoard() )
+    {
+        wxDataViewItem treeItem = m_adapter->FindItem( oldFPID );
+        UpdateLibraryTree( treeItem, aFootprint );
 
-    RenameFootprintTab( oldFPID, aFootprint->GetFPID() );
+        RenameFootprintTab( aFootprint->GetFPID() );
+    }
 
     UpdateMsgPanel();
     UpdateUserInterface();

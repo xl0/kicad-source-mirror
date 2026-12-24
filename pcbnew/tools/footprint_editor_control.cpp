@@ -498,6 +498,16 @@ int FOOTPRINT_EDITOR_CONTROL::RenameFootprint( const TOOL_EVENT& aEvent )
     wxString newName;
     wxString msg;
 
+    // The footprint on the canvas is renamed there, and in the library with its next save
+    FOOTPRINT* openFootprint = m_frame->GetBoard()->GetFirstFootprint();
+
+    if( openFootprint
+        && ( m_frame->IsCurrentFPFromBoard()
+             || ( fpID != m_frame->GetLoadedFPID() && fpID != openFootprint->GetFPID() ) ) )
+    {
+        openFootprint = nullptr;
+    }
+
     if( !libTool->RenameLibrary( _( "Change Footprint Name" ), oldName,
             [&]( const wxString& aNewName )
             {
@@ -516,7 +526,18 @@ int FOOTPRINT_EDITOR_CONTROL::RenameFootprint( const TOOL_EVENT& aEvent )
                 }
 
                 // If no change, accept it without prompting
-                if( oldName != newName && adapter->FootprintExists( libraryName, newName ) )
+                if( oldName == newName )
+                    return true;
+
+                msg = m_frame->GetRenameRefusal( fpID, LIB_ID( libraryName, newName ), openFootprint );
+
+                if( !msg.IsEmpty() )
+                {
+                    wxMessageBox( msg );
+                    return false;
+                }
+
+                if( adapter->FootprintExists( libraryName, newName ) )
                 {
                     msg = wxString::Format( _( "Footprint '%s' already exists in library '%s'." ),
                                             newName,
@@ -542,63 +563,41 @@ int FOOTPRINT_EDITOR_CONTROL::RenameFootprint( const TOOL_EVENT& aEvent )
     if( m_frame->RefuseReleasedChange( fpID ) || m_frame->RefuseReleasedChange( LIB_ID( libraryName, newName ) ) )
         return 0;
 
-    FOOTPRINT* footprint = nullptr;
-
-    if( fpID == m_frame->GetLoadedFPID() )
+    if( openFootprint )
     {
-        footprint = m_frame->GetBoard()->GetFirstFootprint();
+        wxDataViewItem treeItem = m_frame->GetLibTreeAdapter()->FindItem( fpID );
 
-        if( footprint )
-        {
-            footprint->SetFPID( LIB_ID( libraryName, newName ) );
+        openFootprint->SetFPID( LIB_ID( libraryName, newName ) );
 
-            if( footprint->GetValue() == oldName )
-                footprint->SetValue( newName );
+        if( openFootprint->GetValue() == oldName )
+            openFootprint->SetValue( newName );
 
-            m_frame->OnModify();
-            m_frame->UpdateView();
-        }
+        m_frame->OnModify();
+        m_frame->UpdateView();
+        m_frame->RenameFootprintTab( openFootprint->GetFPID() );
+        m_frame->UpdateLibraryTree( treeItem, openFootprint );
     }
     else
     {
-        footprint = m_frame->LoadFootprint( fpID );
+        std::unique_ptr<FOOTPRINT> footprint( m_frame->LoadFootprint( fpID ) );
 
-        if( footprint )
-        {
-            try
-            {
-                footprint->SetFPID( LIB_ID( libraryName, newName ) );
+        if( !footprint )
+            return 0;
 
-                if( footprint->GetValue() == oldName )
-                    footprint->SetValue( newName );
+        footprint->SetFPID( LIB_ID( libraryName, newName ) );
 
-                // Both names are one file on a case-insensitive filesystem.
-                adapter->DeleteFootprint( libraryName, oldName );
+        if( footprint->GetValue() == oldName )
+            footprint->SetValue( newName );
 
-                m_frame->SaveFootprintInLibrary( footprint, libraryName );
-            }
-            catch( const IO_ERROR& ioe )
-            {
-                DisplayErrorMessage( m_frame, _( "Error renaming footprint" ), ioe.What() );
-            }
-            catch( ... )
-            {
-                // Best efforts...
-            }
-        }
+        // Delete the old file only once the new one is there
+        if( !m_frame->SaveFootprintInLibrary( footprint.get(), libraryName ) )
+            return 0;
+
+        m_frame->DeleteFootprintFromLibrary( fpID, false );
+        m_frame->SyncLibraryTree( true );
     }
 
-    if( footprint )
-        m_frame->RenameFootprintTab( fpID, LIB_ID( libraryName, newName ) );
-
-    wxDataViewItem treeItem = m_frame->GetLibTreeAdapter()->FindItem( fpID );
-
-    if( footprint )
-    {
-        m_frame->UpdateLibraryTree( treeItem, footprint );
-        m_frame->FocusOnLibID( LIB_ID( libraryName, newName ) );
-    }
-
+    m_frame->FocusOnLibID( LIB_ID( libraryName, newName ) );
     return 0;
 }
 
@@ -1022,8 +1021,8 @@ int FOOTPRINT_EDITOR_CONTROL::Properties( const TOOL_EVENT& aEvent )
     {
         LIB_ID treeLibId = m_frame->GetLibTree()->GetSelectedLibId();
 
-        // Check if a different footprint is selected in the tree
-        if( treeLibId.IsValid()
+        // Check if a different footprint is selected in the tree, which keeps its selection while hidden
+        if( m_frame->IsLibraryTreeShown() && treeLibId.IsValid()
                 && (  !m_frame->GetBoard()->GetFirstFootprint()
                     || m_frame->GetBoard()->GetFirstFootprint()->GetFPID() != treeLibId ) )
         {
@@ -1087,30 +1086,19 @@ void FOOTPRINT_EDITOR_CONTROL::editFootprintPropertiesFromLibrary( const LIB_ID&
     tempBoard->Remove( tempFootprint );
 
     // Save the modified footprint back to the library
-    FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &m_frame->Prj() );
-    wxString libName = aLibId.GetLibNickname();
-
-    try
+    if( m_frame->SaveFootprintInLibrary( tempFootprint, aLibId.GetLibNickname() ) )
     {
-        if( adapter->SaveFootprint( libName, tempFootprint, true ) == FOOTPRINT_LIBRARY_ADAPTER::SAVE_OK )
-        {
-            if( std::optional<LIBRARY_TABLE_ROW*> row = adapter->GetRow( libName ) )
-                MdwWarnLocalSave( m_frame, MDW_LIBRARY_TYPE::FOOTPRINT, **row );
-        }
+        // Delete the old file only once the new one is there
+        if( tempFootprint->GetFPID() != oldFPID )
+            m_frame->DeleteFootprintFromLibrary( oldFPID, false );
 
         // Update the tree view
         wxDataViewItem treeItem = m_frame->GetLibTreeAdapter()->FindItem( oldFPID );
         m_frame->UpdateLibraryTree( treeItem, tempFootprint );
         m_frame->SyncLibraryTree( true );
+    }
 
-        // Clean up
-        delete tempFootprint;
-    }
-    catch( const IO_ERROR& ioe )
-    {
-        delete tempFootprint;
-        DisplayError( m_frame, ioe.What() );
-    }
+    delete tempFootprint;
 }
 
 

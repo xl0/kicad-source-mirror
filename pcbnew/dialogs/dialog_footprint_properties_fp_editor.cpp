@@ -513,7 +513,7 @@ bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::TransferDataToWindow()
 }
 
 
-bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::checkFootprintName( const wxString& aFootprintName, LIB_ID* doOverwrite )
+bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::checkFootprintName( const wxString& aFootprintName )
 {
     if( aFootprintName.IsEmpty() )
     {
@@ -531,9 +531,19 @@ bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::checkFootprintName( const wxString& 
     wxString      libraryName = fpID.GetLibNickname();
     wxString      originalFPName = fpID.GetLibItemName();
 
+    // A board footprint is saved to the board only, so its name says nothing about the library
+    if( aFootprintName == originalFPName || m_footprint->GetLink() != niluuid )
+        return true;
+
+    m_delayedErrorMessage = m_frame->GetRenameRefusal( fpID, LIB_ID( libraryName, aFootprintName ), m_footprint );
+
+    if( !m_delayedErrorMessage.IsEmpty() )
+        return false;
+
     FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &m_frame->Prj() );
 
-    if( aFootprintName != originalFPName && adapter->FootprintExists( libraryName, aFootprintName ) )
+    // Saving the footprint replaces the existing one
+    if( adapter->FootprintExists( libraryName, aFootprintName ) )
     {
         wxString msg = wxString::Format( _( "Footprint '%s' already exists in library '%s'." ),
                                          aFootprintName,
@@ -542,12 +552,7 @@ bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::checkFootprintName( const wxString& 
         KIDIALOG errorDlg( m_frame, msg, _( "Confirmation" ), wxOK | wxCANCEL | wxICON_WARNING );
         errorDlg.SetOKLabel( _( "Overwrite" ) );
 
-        if( errorDlg.ShowModal() == wxID_OK )
-        {
-            doOverwrite->SetLibNickname( libraryName );
-            doOverwrite->SetLibItemName( aFootprintName );
-            return true;
-        }
+        return errorDlg.ShowModal() == wxID_OK;
     }
 
     return true;
@@ -588,7 +593,6 @@ bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::Validate()
 
     // First, test for invalid chars in footprint name
     wxString footprintName = m_FootprintNameCtrl->GetValue();
-    LIB_ID   overwrite;
 
     // Symbols can't reference a name with outer whitespace: SCH_FIELD strips it from the footprint field.
     // Leave an unedited name alone: a rename nobody asked for could overwrite another footprint.
@@ -598,7 +602,7 @@ bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::Validate()
         m_FootprintNameCtrl->ChangeValue( footprintName );
     }
 
-    if( !checkFootprintName( footprintName, &overwrite ) )
+    if( !checkFootprintName( footprintName ) )
     {
         if( m_NoteBook->GetSelection() != 0 )
             m_NoteBook->SetSelection( 0 );
@@ -671,12 +675,6 @@ bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::Validate()
 
     if( !m_netClearance.Validate( 0, INT_MAX ) )
         return false;
-
-    if( overwrite.IsValid() )
-    {
-        if( m_frame->DeleteFootprintFromLibrary( overwrite, false /* already confirmed */ ) )
-            m_frame->SyncLibraryTree( true );
-    }
 
     // A custom layer set restricts which layers the footprint may use, so check that the user
     // isn't removing a layer that is still used by the footprint. The default stackup imposes no
