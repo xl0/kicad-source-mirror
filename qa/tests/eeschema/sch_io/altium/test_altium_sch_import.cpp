@@ -701,4 +701,62 @@ BOOST_AUTO_TEST_CASE( ReusedImporterLeavesPreviousRootAlone )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26132
+// Symbols and sheets take their uuids from the Altium unique ids, as the board's footprint paths do
+// (Issue26132_FootprintPathsFollowSchematic in the board importer's tests)
+BOOST_AUTO_TEST_CASE( Issue26132_SymbolPathsFollowAltiumIds )
+{
+    SCH_IO_ALTIUM plugin;
+    plugin.SetReporter( &NULL_REPORTER::GetInstance() );
+
+    std::map<std::string, UTF8> properties;
+    properties.emplace( "project_file", UTF8( issue24861DataFile( wxT( "Repeated_Schematic.PrjPcb" ) ) ) );
+    properties.emplace( "sch0", UTF8( issue24861DataFile( wxT( "Repeated_Schematic.SchDoc" ) ) ) );
+    properties.emplace( "sch1", UTF8( issue24861DataFile( wxT( "Channel.SchDoc" ) ) ) );
+
+    BOOST_REQUIRE( plugin.LoadSchematicFile( wxEmptyString, &m_schematic, nullptr, &properties ) );
+    m_schematic.RefreshHierarchy();
+
+    std::set<wxString> paths;
+
+    for( const SCH_SHEET_PATH& sheetPath : m_schematic.Hierarchy() )
+    {
+        for( SCH_ITEM* item : sheetPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+            paths.insert( sheetPath.PathAsString() + item->m_Uuid.AsString() );
+    }
+
+    // One of the sheet symbols, and a component on the sheet
+    KIID_PATH expected;
+    expected.push_back( AltiumUniqueIdToKiid( wxT( "UHSCBQFU" ) ) );
+    expected.push_back( AltiumUniqueIdToKiid( wxT( "STJEYYZL" ) ) );
+
+    BOOST_CHECK( paths.contains( expected.AsString() ) );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26132
+// Appending a file the schematic already holds repeats its unique ids, but uuids must stay unique
+BOOST_AUTO_TEST_CASE( Issue26132_RepeatedAltiumIdsGiveDistinctUuids )
+{
+    SCH_IO_ALTIUM  plugin;
+    const wxString file = issue24861DataFile( wxT( "Channel.SchDoc" ) );
+    plugin.SetReporter( &NULL_REPORTER::GetInstance() );
+
+    BOOST_REQUIRE( plugin.LoadSchematicFile( file, &m_schematic ) );
+
+    SCH_SHEET appended( &m_schematic );
+    BOOST_REQUIRE( plugin.LoadSchematicFile( file, &m_schematic, &appended ) );
+
+    std::set<KIID> uuids;
+
+    for( SCH_ITEM* item : m_schematic.GetTopLevelSheets().front()->GetScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        uuids.insert( item->m_Uuid );
+
+    BOOST_CHECK( uuids.contains( AltiumUniqueIdToKiid( wxT( "STJEYYZL" ) ) ) );
+
+    for( SCH_ITEM* item : appended.GetScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        BOOST_CHECK( !uuids.contains( item->m_Uuid ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
