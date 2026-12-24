@@ -248,7 +248,9 @@ bool DESIGN_BLOCK_PANE::AddDesignBlockLibrary( const wxString& aDialogTitle, con
         libName = fn.GetFullName();
 
     // try to use path normalized to an environmental variable or project path
-    wxString normalizedPath = NormalizePath( libPath, &Pgm().GetLocalEnvVariables(), &m_frame->Prj() );
+    // The global table is shared by all projects, so its paths must not depend on the current one.
+    wxString normalizedPath = NormalizePath( libPath, &Pgm().GetLocalEnvVariables(),
+                                             aScope == LIBRARY_TABLE_SCOPE::GLOBAL ? nullptr : &m_frame->Prj() );
 
     std::optional<LIBRARY_TABLE*> optTable = manager.Table( LIBRARY_TABLE_TYPE::DESIGN_BLOCK, aScope );
     wxCHECK( optTable.has_value(), false );

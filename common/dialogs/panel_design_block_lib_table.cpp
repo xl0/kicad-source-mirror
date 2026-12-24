@@ -685,7 +685,9 @@ void PANEL_DESIGN_BLOCK_LIB_TABLE::onMigrateLibraries( wxCommandEvent& event )
 
         if( DESIGN_BLOCK_IO_MGR::ConvertLibrary( &props, legacyLib.GetFullPath(), newLib.GetFullPath() ) )
         {
-            relPath = NormalizePath( newLib.GetFullPath(), &Pgm().GetLocalEnvVariables(), m_project );
+            // Do not use the project path in the global library table.
+            relPath = NormalizePath( newLib.GetFullPath(), &Pgm().GetLocalEnvVariables(),
+                                     m_notebook->GetSelection() == 0 ? nullptr : m_project );
 
             cur_grid()->SetCellValue( row, COL_URI, relPath );
             cur_grid()->SetCellValue( row, COL_TYPE, kicadType );
