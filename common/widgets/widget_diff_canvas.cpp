@@ -173,7 +173,7 @@ void WIDGET_DIFF_CANVAS::SetContextPainter( std::unique_ptr<KIGFX::PAINTER> aPai
     m_painter = std::move( aPainter );
     m_view->SetPainter( m_painter.get() );
     m_view->MarkDirty();
-    Refresh();
+    RequestRefresh();
 }
 
 
@@ -547,7 +547,7 @@ void WIDGET_DIFF_CANVAS::CenterOnHighlight()
     const VECTOR2I center = bb->GetCenter();
     m_view->SetCenter( VECTOR2D( center.x, center.y ) );
     m_view->MarkDirty();
-    Refresh();
+    RequestRefresh();
 }
 
 
@@ -621,7 +621,8 @@ void WIDGET_DIFF_CANVAS::rebuildOverlay( bool aOverlayOnly )
     else
         m_view->MarkDirty();
 
-    Refresh();
+    // A change of the scene comes in several steps, so paint only once all are done
+    RequestRefresh();
 }
 
 
