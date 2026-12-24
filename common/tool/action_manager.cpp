@@ -152,7 +152,7 @@ bool ACTION_MANAGER::RunHotKey( int aHotKey ) const
     // Hardcoding ? as Shift+/ is a bad idea, as on another layout you may need to press a
     // different combination.
     // This doesn't apply for letters, as we already handled case normalisation.
-    if( it == m_actionHotKeys.end() && !std::isalpha( key ) )
+    if( it == m_actionHotKeys.end() && !IsLetterKeyCode( key ) )
     {
         matchedHotKey = key | ( mod & ~MD_SHIFT );
 

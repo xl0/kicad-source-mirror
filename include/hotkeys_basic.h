@@ -35,6 +35,7 @@
 // strings to translate
 #include <i18n_utility.h>       // _HKI definition
 
+class wxKeyEvent;
 class TOOL_ACTION;
 class TOOL_MANAGER;
 class EDA_BASE_FRAME;
@@ -48,6 +49,21 @@ class EDA_BASE_FRAME;
 #define PSEUDO_WXK_WHEEL    402
 
 /**
+ * Return true if \a aKeycode (without modifiers) is an upper case letter, either A-Z or one of the
+ * Latin-1 letters found on national keyboards, such as A with ring or N with tilde.
+ */
+bool IsLetterKeyCode( int aKeycode );
+
+/**
+ * Return the key code of a key event, without its modifiers, as it is stored in hotkeys.
+ *
+ * This is wxKeyEvent::GetKeyCode() except for the printable Latin-1 characters above ASCII.  Their
+ * key code is their (upper case) character, which GetKeyCode() does not reliably return: it depends
+ * on the locale for wxEVT_CHAR and is WXK_NONE in UTF-8 ones.
+ */
+int KeyCodeFromKeyEvent( const wxKeyEvent& aEvent );
+
+/**
  * Return the key code from its user-friendly key name (ie: "Ctrl+M").
  */
 int KeyCodeFromKeyName( const wxString& keyname );
@@ -57,7 +73,7 @@ int KeyCodeFromKeyName( const wxString& keyname );
  *
  * Only some wxWidgets key values are handled for function key ( see hotkeyNameList[] )
  *
- * @param aKeycode key code (ASCII value, or wxWidgets value for function keys).
+ * @param aKeycode key code (Latin-1 value, or wxWidgets value for function keys).
  * @param aIsFound a pointer to a bool to return true if found, or false. an be nullptr default).
  * @return the key name in a wxString.
  */
