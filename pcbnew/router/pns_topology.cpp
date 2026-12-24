@@ -632,6 +632,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
     struct STATE
     {
         VECTOR2I        endpoint;
+        int             layer; ///< Layer of the line that ends at endpoint
         ITEM_SET        pathItems;
         int64_t         pathLength;
         std::set<ITEM*> visited;
@@ -641,6 +642,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
 
     STATE initial;
     initial.endpoint = aStartFromBack ? aStartLine.CLastPoint() : aStartLine.CPoint( 0 );
+    initial.layer = aStartLine.Layer();
     initial.pathLength = 0;
     initial.visited = aVisited;
     stateStack.push( std::move( initial ) );
@@ -660,11 +662,32 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
 
         ITEM_SET hits = m_world->HitTest( current.endpoint );
 
+        // HitTest ignores layers. An item on another layer is connected only through vias and pads at the
+        // endpoint, possibly several stacked ones: collect the layers that can be reached from the line.
+        PNS_LAYER_RANGE reached( current.layer );
+
+        for( bool grown = true; grown; )
+        {
+            const PNS_LAYER_RANGE before = reached;
+
+            for( const ITEM* item : hits.CItems() )
+            {
+                if( item->OfKind( ITEM::VIA_T | ITEM::SOLID_T ) && item->Net() == net && !item->IsVirtual()
+                    && item->Layers().Overlaps( reached ) )
+                {
+                    reached.Merge( item->Layers() );
+                }
+            }
+
+            grown = reached != before;
+        }
+
         SOLID* pad = nullptr;
 
         for( ITEM* item : hits )
         {
-            if( item->OfKind( ITEM::SOLID_T ) && item->Net() == net && !current.visited.contains( item ) )
+            if( item->OfKind( ITEM::SOLID_T ) && item->Net() == net && !current.visited.contains( item )
+                && item->Layers().Overlaps( reached ) )
             {
                 pad = static_cast<SOLID*>( item );
                 break;
@@ -688,7 +711,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
                 if( !item->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T ) )
                     continue;
 
-                if( item->Net() != net || current.visited.contains( item ) )
+                if( item->Net() != net || current.visited.contains( item ) || !item->Layers().Overlaps( reached ) )
                     continue;
 
                 LINE contLine = m_world->AssembleLine( static_cast<LINKED_ITEM*>( item ), nullptr, false, true );
@@ -699,6 +722,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
 
                 STATE nextState;
                 nextState.endpoint = startNear ? contLine.CLastPoint() : contLine.CPoint( 0 );
+                nextState.layer = contLine.Layer();
                 nextState.pathItems = current.pathItems;
                 nextState.pathItems.Add( contLine );
                 nextState.pathLength = current.pathLength + contLine.CLine().Length();
@@ -718,7 +742,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
         for( ITEM* item : hits )
         {
             if( item->OfKind( ITEM::VIA_T ) && item->Net() == net && !item->IsVirtual()
-                && !current.visited.contains( item ) )
+                && !current.visited.contains( item ) && item->Layers().Overlaps( reached ) )
             {
                 via = static_cast<VIA*>( item );
                 break;
@@ -753,6 +777,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
 
                 STATE nextState;
                 nextState.endpoint = forwardEndpoint;
+                nextState.layer = contLine.Layer();
                 nextState.pathItems = current.pathItems;
                 nextState.pathItems.Add( via );
                 nextState.pathItems.Add( contLine );
