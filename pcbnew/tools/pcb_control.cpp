@@ -2130,6 +2130,9 @@ bool PCB_CONTROL::placeBoardItems( BOARD_COMMIT* aCommit, std::vector<BOARD_ITEM
 
     for( BOARD_ITEM* item : aItems )
     {
+        // Locked items must follow the cursor until they are placed. The commit clears the flag.
+        item->SetFlags( IS_PASTED );
+
         if( aIsNew )
         {
             resetUuidOnce( item );
