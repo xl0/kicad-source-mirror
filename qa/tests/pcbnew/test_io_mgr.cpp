@@ -310,6 +310,25 @@ BOOST_DATA_TEST_CASE( CheckCanReadBoard, boost::unit_test::data::make( BoardPlug
     }
 }
 
+
+/**
+ * Older Altium boards are the same compound file as a PcbDoc, but named .pcb like the boards of many other tools.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26133
+ */
+BOOST_AUTO_TEST_CASE( AltiumBoardWithPcbExtension )
+{
+    const std::filesystem::path source = std::filesystem::path( KI_TEST::GetPcbnewTestDataDir() )
+                                         / "plugins/altium/issue25362/OpenRex_V1I1_PCB_reduced.PcbDoc";
+
+    KI_TEST::SCOPED_TEMP_DIR    temp( "kicad_qa_altium_pcb_ext" );
+    const std::filesystem::path board = temp.Path() / "board.pcb";
+
+    std::filesystem::copy_file( source, board );
+
+    BOOST_CHECK_EQUAL( PCB_IO_MGR::FindPluginTypeFromBoardPath( FromFsPath( board ) ), PCB_IO_MGR::ALTIUM_DESIGNER );
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 
