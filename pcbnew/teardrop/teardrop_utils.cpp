@@ -399,6 +399,16 @@ bool TEARDROP_MANAGER::computeFittedTeardropPolygon( const TEARDROP_PARAMETERS& 
     // two-segment extension when it differs from aSourceTrack, so both have to be named.
     const std::vector<const BOARD_ITEM*> exempt = { aOther, aSourceTrack, aTrack };
 
+    // A flare past a bend cuts the corner, where another net may be. The one ending at the bend
+    // follows the track.
+    if( computeTeardropPolygon( aParams, aPoints, aTrack, aSourceTrack, aOther, aOtherPos, true )
+        && !collidesWithOtherNets( aPoints, aSourceTrack, exempt ) )
+    {
+        return true;
+    }
+
+    aPoints.clear();
+
     if( !computeTeardropPolygon( aParams, aPoints, aTrack, aSourceTrack, aOther, aOtherPos ) )
         return false;
 
@@ -1360,7 +1370,7 @@ bool TEARDROP_MANAGER::findAnchorPointsOnTrack( const TEARDROP_PARAMETERS& aPara
 bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParams,
                                                std::vector<VECTOR2I>& aCorners, PCB_TRACK* aTrack,
                                                PCB_TRACK* aSourceTrack, BOARD_ITEM* aOther,
-                                               const VECTOR2I& aOtherPos ) const
+                                               const VECTOR2I& aOtherPos, bool aFlarePastBend ) const
 {
     VECTOR2I start, end;    // Start and end points of the track anchor of the teardrop
                             // the start point is inside the teardrop shape
@@ -1400,6 +1410,16 @@ bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParam
 
     if( twoSegments && start != intersection )
         vecVia = NormalizeVector( start - intersection );
+
+    // Flaring only up to the junction leaves next to nothing when the first segment barely leaves
+    // the pad/via. When most of the teardrop is on the second segment, it can flare past the junction.
+    if( aFlarePastBend )
+    {
+        if( !twoSegments || ( start - intersection ).EuclideanNorm() >= track_stub_len )
+            return false;
+
+        twoSegments = false;
+    }
 
     // find the 2 points on the track, sharp end of the teardrop
     int track_halfwidth = aTrack->GetWidth() / 2;
@@ -1707,12 +1727,9 @@ bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParam
         {
             aCorners = std::move( pts );
         }
-
-        return true;
     }
-
     // See if we can use curved teardrop shape
-    if( IsRound( aOther, layer ) )
+    else if( IsRound( aOther, layer ) )
     {
         if( twoSegments )
         {
@@ -1768,6 +1785,13 @@ bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParam
             computeCurvedForRectShape( aParams, aCorners, td_width, track_halfwidth, pts, intersection, aOther,
                                        aOtherPos, layer );
         }
+    }
+
+    // A narrow flare can miss the bend, and would run beside the track and enclose a hole with it
+    if( aFlarePastBend )
+    {
+        SHAPE_LINE_CHAIN outline( aCorners, true );
+        return outline.PointInside( intersection ) && outline.PointInside( start );
     }
 
     return true;
