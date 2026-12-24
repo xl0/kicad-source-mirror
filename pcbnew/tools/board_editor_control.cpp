@@ -969,7 +969,8 @@ int BOARD_EDITOR_CONTROL::ShowEeschema( const TOOL_EVENT& aEvent )
     // A project need not name a sheet after itself, so its list says which file to open
     wxString firstSheet = project.GetProjectFile().FirstExistingTopLevelSheetFile();
 
-    if( !firstSheet.IsEmpty() )
+    // A separate process finds the project by the name of the file, so there the project's own name goes first
+    if( !firstSheet.IsEmpty() && !( Kiface().IsSingle() && schematic.FileExists() ) )
         schematic = firstSheet;
 
     if( !schematic.FileExists() )
