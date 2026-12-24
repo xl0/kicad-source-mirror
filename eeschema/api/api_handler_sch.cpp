@@ -597,6 +597,14 @@ HANDLER_RESULT<google::protobuf::Empty> API_HANDLER_SCH::handleSaveDocument( con
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
         e.set_error_message( "failed to save schematic" );
+
+        if( wxString file = SCH_SCREENS( schematic()->Root() ).FindFileWrittenTwice(); !file.IsEmpty() )
+        {
+            e.set_error_message( fmt::format( "two sheets with different contents would both be saved to '{}'; "
+                                              "nothing was saved",
+                                              file.ToStdString() ) );
+        }
+
         return tl::unexpected( e );
     }
 
@@ -1456,6 +1464,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
         // in the schematic.
         kiapi::schematic::types::SchematicSymbolInstance symbolProto;
         kiapi::schematic::types::SheetSymbol             sheetProto;
+        bool                                             sharesScreen = false;
 
         if( *type == SCH_SYMBOL_T )
         {
@@ -1665,27 +1674,73 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 continue;
             }
 
-            if( aCreate && !sheet->GetScreen() )
+            SCH_SHEET* existingSheet = static_cast<SCH_SHEET*>( existingItem );
+            wxString   rawFilename = sheet->GetFileName();
+
+            if( aCreate || rawFilename != existingSheet->GetFileName() )
             {
-                sheet->SetScreen( new SCH_SCREEN( schematic() ) );
+                wxFileName fileName( ExpandTextVars( rawFilename, &schematic()->Project(), INTERNAL ) );
+                wxFileName parentFileName( targetPath.LastScreen()->GetFileName() );
 
-                if( wxString rawFilename = sheet->GetFileName(); !rawFilename.IsEmpty() )
+                if( !fileName.Normalize( FN_NORMALIZE_FLAGS | wxPATH_NORM_ENV_VARS, parentFileName.GetPath() ) )
                 {
-                    wxFileName fileName( ExpandTextVars( rawFilename, &schematic()->Project(), INTERNAL ) );
-                    wxFileName parentFileName( targetPath.LastScreen()->GetFileName() );
+                    status.set_code( ItemStatusCode::ISC_INVALID_DATA );
+                    status.set_error_message( fmt::format( "could not resolve sheet filename '{}'",
+                                                           rawFilename.ToStdString() ) );
+                    aItemHandler( status, anyItem );
+                    continue;
+                }
 
-                    if( !fileName.Normalize( FN_NORMALIZE_FLAGS | wxPATH_NORM_ENV_VARS,
-                                             parentFileName.GetPath() ) )
+                if( !aCreate && !fileName.SameAs( existingSheet->GetScreen()->GetFileName() ) )
+                {
+                    status.set_code( ItemStatusCode::ISC_INVALID_DATA );
+                    status.set_error_message( "changing the file of an existing sheet is not supported" );
+                    aItemHandler( status, anyItem );
+                    continue;
+                }
+
+                if( aCreate )
+                {
+                    // Every sheet of one file shares its screen: a second one would overwrite the file
+                    std::vector<SCH_SCREEN*> screens;
+                    SCH_SCREENS              loadedScreens( schematic()->Root() );
+
+                    for( SCH_SCREEN* screen = loadedScreens.GetFirst(); screen; screen = loadedScreens.GetNext() )
+                        screens.push_back( screen );
+
+                    for( const auto& [stagedItem, changeType] : commit->StagedItems() )
+                    {
+                        if( stagedItem->Type() == SCH_SHEET_T && ( changeType & CHT_TYPE ) == CHT_ADD )
+                            screens.push_back( static_cast<SCH_SHEET*>( stagedItem )->GetScreen() );
+                    }
+
+                    auto shared = std::ranges::find_if( screens,
+                                                        [&]( const SCH_SCREEN* aScreen )
+                                                        {
+                                                            return !aScreen->GetFileName().IsEmpty()
+                                                                   && fileName.SameAs( aScreen->GetFileName() );
+                                                        } );
+
+                    if( shared != screens.end() )
+                    {
+                        sheet->SetScreen( *shared );
+                        sharesScreen = true;
+                    }
+                    else if( fileName.FileExists() )
                     {
                         status.set_code( ItemStatusCode::ISC_INVALID_DATA );
-                        status.set_error_message( fmt::format( "could not resolve sheet filename '{}' for new sheet",
-                                                               rawFilename.ToStdString() ) );
+                        status.set_error_message( fmt::format( "'{}' exists, but is not part of this schematic; "
+                                                               "a new sheet would overwrite it",
+                                                               fileName.GetFullPath().ToStdString() ) );
                         aItemHandler( status, anyItem );
                         continue;
                     }
-
-                    sheet->GetScreen()->SetFileName( fileName.GetFullPath() );
-                    sheet->GetScreen()->SetContentModified();
+                    else
+                    {
+                        sheet->SetScreen( new SCH_SCREEN( schematic() ) );
+                        sheet->GetScreen()->SetFileName( fileName.GetFullPath() );
+                        sheet->GetScreen()->SetContentModified();
+                    }
                 }
             }
 
@@ -1822,6 +1877,21 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 {
                     aItemHandler( status, anyItem );
                     continue;
+                }
+
+                if( sharesScreen )
+                {
+                    // The symbols and sheets below get an instance here, not annotated yet
+                    SCH_SHEET_LIST sheetHierarchy( sheet );
+
+                    sheetHierarchy.AddNewSymbolInstances( targetPath, schematic()->Project().GetProjectName() );
+                    sheetHierarchy.AddNewSheetInstances( targetPath, hierarchy.GetLastVirtualPageNumber() );
+
+                    for( const SCH_SHEET_PATH& below : sheetHierarchy )
+                    {
+                        SCH_SHEET_PATH newPath = SCH_SHEET_PATH( targetPath ) + below;
+                        newPath.LastScreen()->ClearAnnotation( &newPath, false );
+                    }
                 }
 
                 if( PackSheet( &packed, sheet, targetPath ) )
