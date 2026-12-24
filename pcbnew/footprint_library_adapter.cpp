@@ -82,8 +82,21 @@ void FOOTPRINT_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString
     // FP_CACHE pointers, so no other thread may rebuild the cache until we finish cloning.
     std::lock_guard pluginGuard( pluginMutex( nickname ) );
 
+    std::optional<LIBRARY_ERROR> error;
+
     // FootprintEnumerate populates the plugin's internal FP_CACHE with parsed footprints
-    plugin->FootprintEnumerate( namesAS, aUri, false, &options );
+    try
+    {
+        plugin->FootprintEnumerate( namesAS, aUri, false, &options );
+    }
+    catch( const IO_ERROR& e )
+    {
+        // Damaged files are reported, but don't take the library's readable footprints with them
+        if( namesAS.empty() )
+            throw;
+
+        error = LIBRARY_ERROR( e.Problem(), e.Where() );
+    }
 
     std::vector<std::unique_ptr<FOOTPRINT>> footprints;
     footprints.reserve( namesAS.size() );
@@ -134,6 +147,8 @@ void FOOTPRINT_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString
     // Clear the plugin's FP_CACHE now that we've copied footprints to PreloadedFootprints.
     // This eliminates the double-caching that was consuming ~1.2GB of extra RAM.
     plugin->ClearCachedFootprints( aUri );
+
+    setStatus( aLib, { LOAD_STATUS::LOADED, error } );
 }
 
 
@@ -144,7 +159,9 @@ std::optional<LIB_STATUS> FOOTPRINT_LIBRARY_ADAPTER::LoadOne( LIB_DATA* aLib )
     try
     {
         enumerateLibrary( aLib, getUri( aLib->row ) );
-        return setStatus( aLib, { LOAD_STATUS::LOADED } );
+
+        std::shared_lock lock( scopeMutex( aLib->row->Scope() ) );
+        return aLib->status;
     }
     catch( IO_ERROR& e )
     {
@@ -211,7 +228,7 @@ std::vector<wxString> FOOTPRINT_LIBRARY_ADAPTER::GetFootprintNames( const wxStri
         {
             wxLogTrace( traceLibraries, "FP: Exception enumerating library %s: %s", lib->row->Nickname(), e.What() );
 
-            if( !aBestEfforts )
+            if( !aBestEfforts && namesAS.empty() )
                 throw;
         }
     }
@@ -467,10 +484,8 @@ FOOTPRINT_LIBRARY_ADAPTER::SAVE_T FOOTPRINT_LIBRARY_ADAPTER::SaveFootprint( cons
 
             try
             {
-                std::unique_ptr<FOOTPRINT> existing =
-                        pcbplugin( *lib )->FootprintLoad( getUri( ( *lib )->row ), fpname, false );
-
-                if( existing )
+                // A damaged footprint does not load, but its file must not be overwritten either
+                if( pcbplugin( *lib )->FootprintExists( getUri( ( *lib )->row ), fpname ) )
                     return SAVE_SKIPPED;
             }
             catch( IO_ERROR& e )

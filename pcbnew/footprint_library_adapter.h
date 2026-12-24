@@ -194,6 +194,7 @@ protected:
     std::shared_mutex& globalLibsMutex() override { return GlobalLibraryMutex.Get(); }
     std::shared_mutex& globalLibsMutex() const override { return GlobalLibraryMutex.Get(); }
 
+    /// Sets the status too, with an error if some footprints are damaged.  Throws if none could be read.
     void enumerateLibrary( LIB_DATA* aLib, const wxString& aUri ) override;
 
     LIBRARY_RESULT<IO_BASE*> createPlugin( const LIBRARY_TABLE_ROW* row ) override;
