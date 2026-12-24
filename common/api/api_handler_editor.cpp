@@ -180,7 +180,7 @@ void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
     if( it == m_commits.end() || m_activeClients.count( aClientName ) )
         return;
 
-    // Called from the handler's catch: an exception here would end KiCad
+    // Handle() doesn't catch what is thrown here: it would end KiCad
     try
     {
         it->second.second->Revert();
