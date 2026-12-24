@@ -24,8 +24,11 @@
 
 #include <wx/filename.h>
 
+#include <advanced_config.h>
 #include <api/common/types/base_types.pb.h>
 #include <api/ide_text.h>
+#include <connectivity/conn_engine.h>
+#include <connectivity/conn_facade.h>
 #include <connectivity/conn_navigation.h>
 #include <connectivity/conn_netchain_manager.h>
 #include <erc/erc_item.h>
@@ -98,12 +101,14 @@ wxString labelShape( const SCH_LABEL_BASE* aLabel )
 class DESCRIBER
 {
 public:
-    DESCRIBER( SCH_EDIT_FRAME* aFrame, IDE_DETAIL aDetail ) :
+    /// @param aNetsKnown is false when the published connectivity may not hold for what is drawn
+    DESCRIBER( SCH_EDIT_FRAME* aFrame, IDE_DETAIL aDetail, bool aNetsKnown ) :
             m_frame( aFrame ),
             m_schematic( aFrame->Schematic() ),
             m_sheet( aFrame->GetCurrentSheet() ),
             m_variant( m_schematic.GetCurrentVariant() ),
             m_query( m_schematic ),
+            m_netsKnown( aNetsKnown ),
             m_detail( aDetail ),
             m_full( aDetail == IDE_DETAIL::FULL )
     {
@@ -113,9 +118,6 @@ public:
                               const wxString& aChain )
     {
         IDE_DESCRIPTION result;
-
-        if( aSelection.Empty() && aHighlighted.empty() )
-            return result;
 
         m_highlighted.insert( aHighlighted.begin(), aHighlighted.end() );
         sortSelection( aSelection );
@@ -160,6 +162,9 @@ public:
 
         if( m_full )
             text << wxS( " Positions are in mm, y points down." );
+
+        if( !m_netsKnown )
+            text << wxS( " What is connected is not known now: KiCad has yet to work it out after an edit." );
 
         describeParts( text );
         describeLines( text, m_pins,
@@ -275,6 +280,9 @@ private:
 
     void addNet( const SCH_ITEM* aItem )
     {
+        if( !m_netsKnown )
+            return;
+
         const wxString net = netOf( aItem, m_sheet );
 
         if( !net.IsEmpty() )
@@ -360,7 +368,8 @@ private:
         else if( !m_wires.empty() )
         {
             pieces.push_back( Count( m_wires.size(), wxS( "wire" ) )
-                              + ( m_selectedNets.empty() ? wxString( wxS( " without a net" ) )
+                              + ( !m_netsKnown             ? wxString()
+                                  : m_selectedNets.empty() ? wxString( wxS( " without a net" ) )
                                                          : wxS( " and junctions of " )
                                                                    + Count( m_selectedNets.size(), wxS( "net" ) ) ) );
         }
@@ -435,6 +444,9 @@ private:
 
             aText << wxS( ", at " ) << position( part->GetPosition() ) << id( part );
 
+            if( !m_netsKnown )
+                continue;
+
             std::vector<PIN> pins;
 
             for( const SCH_PIN* pin : part->GetPins( &m_sheet ) )
@@ -463,6 +475,9 @@ private:
 
     wxString netPhrase( const SCH_ITEM* aItem )
     {
+        if( !m_netsKnown )
+            return wxS( ", net not known" );
+
         const wxString net = netOf( aItem, m_sheet );
         return net.IsEmpty() ? wxString( wxS( ", not connected" ) ) : wxS( ", net " ) + netName( net );
     }
@@ -498,7 +513,9 @@ private:
             const wxString net = netOf( pin, m_sheet );
 
             pins.push_back( Data( UnescapeString( pin->GetText() ) ) + labelShape( pin ) + wxS( ": " )
-                            + ( net.IsEmpty() ? wxString( wxS( "not connected" ) ) : netName( net ) ) );
+                            + ( !m_netsKnown    ? wxString( wxS( "not known" ) )
+                                : net.IsEmpty() ? wxString( wxS( "not connected" ) )
+                                                : netName( net ) ) );
         }
 
         SortNatural( pins );
@@ -544,6 +561,9 @@ private:
 
     void describeNets( wxString& aText )
     {
+        if( !m_netsKnown )
+            return;
+
         std::vector<wxString> nets( m_highlighted.begin(), m_highlighted.end() );
         std::vector<wxString> selected;
 
@@ -597,7 +617,8 @@ private:
                     const SCH_PIN*    pin = static_cast<const SCH_PIN*>( item );
                     const SCH_SYMBOL* symbol = dynamic_cast<const SCH_SYMBOL*>( pin->GetParentSymbol() );
 
-                    if( symbol && !symbol->IsPower() )
+                    // As the netlist has it: also a power symbol whose library lacks the flag is no part
+                    if( symbol && !symbol->IsPower() && !symbol->GetRef( &path ).StartsWith( wxS( "#" ) ) )
                         pins.emplace_back( pin, &path );
                     else if( symbol && pin->IsPower() ) // PWR_FLAG has a pin that names nothing
                         power[valueOf( symbol, path )]++;
@@ -720,6 +741,7 @@ private:
     const SCH_SHEET_PATH               m_sheet;
     const wxString                     m_variant; ///< The one shown, empty for the default
     SCH_CONNECTIVITY::NAVIGATION_QUERY m_query;
+    bool                               m_netsKnown;
     IDE_DETAIL                         m_detail;
     bool                               m_full;
 
@@ -776,12 +798,58 @@ bool SCH_IDE_TOOL::IsDocument( const kiapi::common::types::DocumentSpecifier& aD
 }
 
 
+/// False when the sheet was changed after its connectivity was published, which then gives no nets for its items
+static bool isPublished( const SCHEMATIC& aSchematic, const SCH_SCREEN& aScreen )
+{
+    const auto& revisions = aSchematic.Connectivity().Published().Auxiliary().ScreenRevisions();
+    const auto  revision = revisions.find( aScreen.ConnectivityId() );
+
+    return revision != revisions.end() && revision->second == aScreen.ConnectivityRevision();
+}
+
+
+bool SCH_IDE_TOOL::updateConnectivity()
+{
+    // The old connection graph keeps what it knew
+    if( !ADVANCED_CFG::GetCfg().m_ConnectivityEngine )
+        return true;
+
+    auto allPublished = [&]()
+    {
+        const SCH_SHEET_LIST sheets = frame()->Schematic().Hierarchy();
+
+        return std::all_of( sheets.begin(), sheets.end(),
+                            [&]( const SCH_SHEET_PATH& aSheet )
+                            {
+                                const SCH_SCREEN* screen = aSheet.LastScreen();
+                                return !screen || isPublished( frame()->Schematic(), *screen );
+                            } );
+    };
+
+    if( allPublished() )
+        return true;
+
+    // An edit that moves no connection, such as placing a field, or the undo of one, leaves this to whoever
+    // needs the nets next. Not while a tool has half of an edit on the sheet, though. This one is the current
+    // tool while it sends the selection, whatever tool is at work below it.
+    const bool idle = m_toolMgr->GetCurrentTool() == this ? frame()->ToolStackIsEmpty()
+                                                          : frame()->CanAcceptApiCommands();
+
+    return idle && frame()->RecalculateConnections( nullptr, NO_CLEANUP )
+           && allPublished();
+}
+
+
 IDE_DESCRIPTION SCH_IDE_TOOL::IdeDescribe( IDE_DETAIL aDetail )
 {
-    DESCRIBER describer( frame(), aDetail );
+    const SCH_SELECTION& selection = m_toolMgr->GetTool<SCH_SELECTION_TOOL>()->GetSelection();
 
-    return describer.Describe( m_toolMgr->GetTool<SCH_SELECTION_TOOL>()->GetSelection(), HighlightedNets(),
-                               HighlightedNetChain() );
+    if( selection.Empty() && HighlightedNets().empty() )
+        return {};
+
+    DESCRIBER describer( frame(), aDetail, updateConnectivity() );
+
+    return describer.Describe( selection, HighlightedNets(), HighlightedNetChain() );
 }
 
 
@@ -816,7 +884,12 @@ size_t SCH_IDE_TOOL::fingerprint()
                                            frame()->Schematic().GetCurrentVariant() );
 
     if( const SCH_SCREEN* screen = sheet.LastScreen() )
+    {
         hash_combine( hash, screen->ConnectivityRevision() );
+
+        // Described without its nets while a tool was at work, it is worth another description after that
+        hash_combine( hash, !isPublished( frame()->Schematic(), *screen ) && !frame()->CanAcceptApiCommands() );
+    }
 
     for( const EDA_ITEM* item : m_toolMgr->GetTool<SCH_SELECTION_TOOL>()->GetSelection() )
         hash_combine( hash, item );
@@ -897,7 +970,8 @@ std::unique_ptr<KIGFX::PAINTER> SCH_IDE_TOOL::createPainter( KIGFX::GAL* aGal )
 }
 
 
-std::vector<IDE_DIAGNOSTICS> SCH_IDE_TOOL::IdeDiagnostics()
+std::vector<IDE_DIAGNOSTICS> SCH_IDE_TOOL::IdeDiagnostics( const std::function<bool( const wxString& )>& aWanted,
+                                                           size_t aLimit )
 {
     SCHEMATIC&                   schematic = frame()->Schematic();
     const SCH_SHEET_LIST         sheets = schematic.Hierarchy();
@@ -921,8 +995,18 @@ std::vector<IDE_DIAGNOSTICS> SCH_IDE_TOOL::IdeDiagnostics()
         if( !screen || !seen.insert( screen ).second )
             continue;
 
-        IDE_DIAGNOSTICS file{ frame()->Prj().AbsolutePath( screen->GetFileName() ), wxS( "ERC" ),
-                              schematic.GetErcState(), {} };
+        const wxString filePath = frame()->Prj().AbsolutePath( screen->GetFileName() );
+
+        if( !aWanted( filePath ) )
+            continue;
+
+        std::vector<const MARKER_BASE*> markers;
+
+        for( const SCH_ITEM* item : screen->Items().OfType( SCH_MARKER_T ) )
+            markers.push_back( static_cast<const SCH_MARKER*>( item ) );
+
+        const size_t    omitted = keepMostSevere( markers, aLimit );
+        IDE_DIAGNOSTICS file{ filePath, wxS( "ERC" ), schematic.GetErcState(), {}, omitted };
 
         std::vector<wxString> uses;
 
@@ -932,13 +1016,8 @@ std::vector<IDE_DIAGNOSTICS> SCH_IDE_TOOL::IdeDiagnostics()
                 uses.push_back( sheetName( use ) );
         }
 
-        for( const SCH_ITEM* item : screen->Items().OfType( SCH_MARKER_T ) )
+        for( const MARKER_BASE* marker : markers )
         {
-            const SCH_MARKER* marker = static_cast<const SCH_MARKER*>( item );
-
-            if( marker->IsExcluded() )
-                continue;
-
             const std::shared_ptr<ERC_ITEM> violation = std::static_pointer_cast<ERC_ITEM>( marker->GetRCItem() );
             wxString                        place = wxS( " on sheet " );
 
@@ -958,7 +1037,7 @@ std::vector<IDE_DIAGNOSTICS> SCH_IDE_TOOL::IdeDiagnostics()
                 place << wxS( ", its second item on sheet " ) << sheetName( violation->GetAuxItemSheetPath() );
             }
 
-            place << wxS( " at " ) << position( marker->GetPosition() ) << wxS( " mm" );
+            place << wxS( " at " ) << position( marker->GetPos() ) << wxS( " mm" );
             file.entries.push_back( describeViolation( *violation, marker->GetSeverity(), place, resolver ) );
         }
 
