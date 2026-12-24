@@ -177,6 +177,7 @@ set( QA_EESCHEMA_SRCS
     test_issue25978_operating_point_voltages.cpp
     test_issue24760_plot_page_numbers.cpp
     test_issue24858_variant_persistence.cpp
+    test_issue24840_search_hits_on_sheets.cpp
     test_issue24915_job_variant_fields.cpp
     test_issue24943_variant_unit_sync.cpp
     test_issue25119_bom_netlist_variant.cpp

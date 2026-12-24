@@ -43,6 +43,9 @@ public:
 
     std::vector<long> Sort();
 
+    /// Show the results of a new search.
+    void UpdateResults( int aCount );
+
 protected:
     wxString OnGetItemText( long item, long column ) const override;
     void     OnItemSelected( wxListEvent& aEvent );

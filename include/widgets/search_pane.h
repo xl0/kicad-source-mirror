@@ -53,6 +53,11 @@ public:
     virtual wxString GetResultCell( int row, int col ) = 0;
     virtual void Sort( int aCol, bool aAscending, std::vector<long>* aSelection ) = 0;
 
+    /**
+     * @return true if the first Sort() after a Search() maps rows of the previous results to the new ones.
+     */
+    virtual bool SortFollowsItems() const { return false; }
+
     virtual void SelectItems( std::vector<long>& aItemRows ) {}
     virtual void ActivateItem( long aItemRow ) {}
 

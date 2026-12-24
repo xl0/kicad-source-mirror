@@ -112,6 +112,16 @@ public:
     SCH_SELECTION& GetSelection();
 
     /**
+     * Items picked in the search pane on more than one sheet, each with the path of its sheet.
+     *
+     * The selection only holds items of the displayed sheet, so these are kept beside it, for the
+     * properties panel, until the selection is changed or cleared.
+     */
+    const std::set<std::pair<KIID_PATH, KIID>>& GetSearchHits() const { return m_searchHits; }
+
+    void SetSearchHits( const std::set<std::pair<KIID_PATH, KIID>>& aHits ) { m_searchHits = aHits; }
+
+    /**
      * Return either an existing selection (filtered), or the selection at the current cursor
      * position if the existing selection is empty.
      *
@@ -394,6 +404,8 @@ private:
 private:
     SCH_BASE_FRAME* m_frame;     // Pointer to the parent frame
     SCH_SELECTION   m_selection; // Current state of selection
+
+    std::set<std::pair<KIID_PATH, KIID>> m_searchHits; // See GetSearchHits()
 
     KICURSOR m_nonModifiedCursor; // Cursor in the absence of shift/ctrl/alt
 
