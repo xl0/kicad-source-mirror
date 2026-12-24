@@ -23,6 +23,7 @@
 
 #include <tools/sch_tool_base.h>
 #include <sch_base_frame.h>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -207,6 +208,9 @@ private:
     };
 
     std::vector<HIDDEN_JUNCTION> m_hiddenJunctions;
+
+    /// Unconnected ends of wires and buses before the move.
+    std::set<VECTOR2I>    m_freeLineEnds;
 
     VECTOR2I              m_moveOffset;
 

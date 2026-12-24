@@ -1412,6 +1412,7 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
     m_specialCaseSheetPins.clear();
     m_sheetPinDragArc.clear();
     aInternalPoints.clear();
+    m_freeLineEnds.clear();
     clearNewDragLines();
 
     for( SCH_ITEM* it : m_frame->GetScreen()->Items() )
@@ -1420,6 +1421,17 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
 
         if( !it->IsSelected() )
             it->ClearFlags( STARTPOINT | ENDPOINT );
+
+        if( it->Type() == SCH_LINE_T )
+        {
+            SCH_LINE* line = static_cast<SCH_LINE*>( it );
+
+            if( line->IsStartDangling() )
+                m_freeLineEnds.insert( line->GetStartPoint() );
+
+            if( line->IsEndDangling() )
+                m_freeLineEnds.insert( line->GetEndPoint() );
+        }
     }
 
     setupItemsForDrag( aSelection, aCommit );
@@ -2432,16 +2444,19 @@ void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit )
                     return;
 
                 // Split segments that are dangling get trimmed back since they extend
-                // past the break point.
-                if( line->HasFlag( IS_BROKEN ) && line->IsDangling() )
+                // past the break point.  An end that was free before the drag is no such stub.
+                if( line->HasFlag( IS_BROKEN ) )
                 {
-                    danglers.insert( aChangedItem );
+                    if( ( line->IsStartDangling() && !m_freeLineEnds.contains( line->GetStartPoint() ) )
+                        || ( line->IsEndDangling() && !m_freeLineEnds.contains( line->GetEndPoint() ) ) )
+                    {
+                        danglers.insert( aChangedItem );
+                    }
                 }
                 // Drag wires that are completely disconnected (both ends dangling) are
                 // stubs that should be removed. Wires with only one connected end are
                 // still providing connectivity and must be preserved.
-                else if( line->HasFlag( IS_NEW ) && !line->HasFlag( IS_BROKEN )
-                         && line->IsStartDangling() && line->IsEndDangling() )
+                else if( line->HasFlag( IS_NEW ) && line->IsStartDangling() && line->IsEndDangling() )
                 {
                     danglers.insert( aChangedItem );
                 }
