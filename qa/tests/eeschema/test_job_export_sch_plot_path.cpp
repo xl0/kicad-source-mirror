@@ -31,11 +31,19 @@
 #include <jobs/job_sch_erc.h>
 #include <kiway.h>
 #include <locale_io.h>
+#include <pgm_base.h>
+#include <project.h>
 #include <reporter.h>
+#include <sch_reference_list.h>
+#include <sch_symbol.h>
+#include <schematic.h>
+#include <settings/settings_manager.h>
 
 #include <wx/filename.h>
 
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 
 
 // A schematic PDF job whose output is a folder names the file after the schematic
@@ -187,4 +195,80 @@ BOOST_AUTO_TEST_CASE( SchJobsRunKeepEmptyOutputPath )
     BOOST_CHECK_EQUAL( handler.JobExportBom( &variantBomJob ), CLI::EXIT_CODES::OK );
     BOOST_CHECK( fs::is_regular_file( outputDir.Path() / "variants-Variant 1.csv" ) );
     BOOST_CHECK( fs::is_regular_file( outputDir.Path() / "variants-Variant2.csv" ) );
+}
+
+
+struct EESCHEMA_JOBS_HANDLER_TEST_FIXTURE
+{
+    static SCHEMATIC* getSchematic( EESCHEMA_JOBS_HANDLER& aHandler ) { return aHandler.getSchematic( wxEmptyString ); }
+};
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24373
+// A job for the default variant names none, and must neither export nor change the one shown in the editor
+BOOST_FIXTURE_TEST_CASE( SchJobsForDefaultVariantIgnoreTheShownOne, EESCHEMA_JOBS_HANDLER_TEST_FIXTURE )
+{
+    LOCALE_IO dummy;
+
+    namespace fs = std::filesystem;
+
+    KI_TEST::SCOPED_TEMP_DIR tempDir( wxS( "kicad_sch_job_variant" ) );
+    fs::path                 projectDir = tempDir.Path() / "variants";
+
+    fs::copy( fs::path( KI_TEST::GetTestDataRootDir() ) / "cli" / "variants", projectDir );
+
+    // The handler keeps its schematic between jobs only with a project open
+    SETTINGS_MANAGER& manager = Pgm().GetSettingsManager();
+    BOOST_REQUIRE( manager.LoadProject( FromFsPath( projectDir / "variants.kicad_pro" ) ) );
+    PROJECT* project = &manager.Prj();
+
+    {
+        NO_FACE_KIWAY         kiway;
+        EESCHEMA_JOBS_HANDLER handler( &kiway );
+        WX_STRING_REPORTER    reporter;
+        handler.SetReporter( &reporter );
+
+        SCHEMATIC* schematic = getSchematic( handler );
+        BOOST_REQUIRE( schematic );
+
+        // In a BOM only the text variables in fields depend on the current variant of the schematic
+        SCH_REFERENCE_LIST references;
+        schematic->Hierarchy().GetSymbols( references, SYMBOL_FILTER_NON_POWER );
+        BOOST_REQUIRE( references.GetCount() > 0 );
+
+        SCH_SYMBOL* symbol = references[0].GetSymbol();
+        SCH_FIELD   field( symbol, FIELD_T::USER, wxS( "Shown" ) );
+        field.SetText( wxS( "<${VARIANT}>" ) );
+        symbol->AddField( field );
+
+        JOB_EXPORT_SCH_NETLIST netJob;
+        netJob.format = JOB_EXPORT_SCH_NETLIST::FORMAT::SPICE;
+        netJob.SetConfiguredOutputPath( tempDir.ChildPathStr( "out.cir" ) );
+
+        JOB_EXPORT_BOM bomJob;
+        bomJob.m_fieldsOrdered = { wxS( "Reference" ), wxS( "Shown" ) };
+        bomJob.SetConfiguredOutputPath( tempDir.ChildPathStr( "out.csv" ) );
+
+        auto runJobs =
+                [&]() -> std::string
+                {
+                    BOOST_CHECK_EQUAL( handler.JobExportNetlist( &netJob ), CLI::EXIT_CODES::OK );
+                    BOOST_CHECK_EQUAL( handler.JobExportBom( &bomJob ), CLI::EXIT_CODES::OK );
+
+                    std::stringstream content;
+                    content << std::ifstream( tempDir.Path() / "out.cir" ).rdbuf()
+                            << std::ifstream( tempDir.Path() / "out.csv" ).rdbuf();
+                    return content.str();
+                };
+
+        std::string expected = runJobs();
+
+        schematic->SetCurrentVariant( wxS( "Variant2" ) );
+        BOOST_CHECK_EQUAL( runJobs(), expected );
+        BOOST_CHECK_EQUAL( schematic->GetCurrentVariant(), "Variant2" );
+
+        handler.ClearCachedSchematic();
+    }
+
+    manager.UnloadProject( project, false );
 }

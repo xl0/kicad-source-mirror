@@ -1483,4 +1483,22 @@ BOOST_AUTO_TEST_CASE( ExchangeFootprintPreservesVariantsAndUnits )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24373
+// A job for the default variant names none and must not export the one shown in the editor
+BOOST_AUTO_TEST_CASE( JobForDefaultVariantIgnoresTheShownOne )
+{
+    BOARD board;
+    board.AddVariant( "Shown" );
+    board.SetCurrentVariant( "Shown" );
+
+    {
+        SCOPED_BOARD_VARIANT scope( board );
+        scope.Select( wxEmptyString );
+        BOOST_CHECK_EQUAL( board.GetCurrentVariant(), wxEmptyString );
+    }
+
+    BOOST_CHECK_EQUAL( board.GetCurrentVariant(), "Shown" );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

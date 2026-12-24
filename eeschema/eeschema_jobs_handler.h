@@ -110,6 +110,8 @@ public:
                              const wxString& aDrawingSheetOverride = wxEmptyString );
 
 private:
+    friend struct EESCHEMA_JOBS_HANDLER_TEST_FIXTURE;
+
     SCHEMATIC* getSchematic( const wxString& aPath, bool aRequireRoot = true );
 
     int doSymExportSvg( JOB_SYM_EXPORT_SVG* aSvgJob, SCH_RENDER_SETTINGS* aRenderSettings,
