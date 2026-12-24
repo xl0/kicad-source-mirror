@@ -59,6 +59,8 @@ public:
 
     bool HandleInternalApiRequest( const std::string& aRequest, std::string& aResponse ) override;
 
+    bool mayHaveUnsavedChanges() override;
+
 protected:
     virtual bool processApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest,
                                     std::string& aResponse );
@@ -262,11 +264,16 @@ protected:
 
     void onModified() override;
 
+    unsigned timesUnmodified() override { return pcbContext()->GetTimesUnmodified(); }
+
+    bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
+
     void onNetSettingsChanged() override;
 
     void onCommitReverted() override;
 
-    void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage ) override;
+    void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                            int aCommitFlags = 0 ) override;
 
     HANDLER_RESULT<commands::GetDocumentModifiedStateResponse>
     handleGetDocumentModifiedState( const HANDLER_CONTEXT<commands::GetDocumentModifiedState>& aCtx ) override;

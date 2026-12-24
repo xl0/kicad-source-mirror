@@ -43,6 +43,8 @@ message OpenLibraryItem
 }
 
 // Retrieves a list of open documents of the given type
+// Since 11.0, DOCTYPE_PROJECT gives the project that is loaded, also while no editor is open.  The
+// list is empty if there is none.
 message GetOpenDocuments
 {
   // Which type of documents to query
@@ -198,11 +200,117 @@ message EndCommit
 
   // Specifies which document to associate the commit with
   kiapi.common.types.ItemHeader header = 4;
+
+  // Boards only: refill the zones that the changes touch, and any that are unfilled, whether or not
+  // the user has automatic refilling on.  It is part of the commit's undo step and done before the
+  // response is sent.  If the user cancels the filling, the commit stays and the zones are as they
+  // were.  Without a window all zones are refilled.  Has no effect with CMA_DROP or an empty commit.
+  // Since: 11.0
+  bool refill_zones = 5;
 }
 
 
 message EndCommitResponse
 {
+}
+
+// Undoes a commit made through the API, just as the user's Undo command does.  Only the last change
+// to the document can be undone: if the commit is not that, because the user or a client has changed
+// something since or has undone the commit already, the request fails with AS_BAD_REQUEST and
+// nothing changes.  Fails with AS_BUSY while any client has a commit open.
+// Returns UndoCommitResponse.  Available only in interactive mode.
+// Since: 11.0
+message UndoCommit
+{
+  // Specifies which document the commit was made to
+  kiapi.common.types.ItemHeader header = 1;
+
+  oneof commit
+  {
+    // As given by BeginCommit, GetUnsavedChanges or the response to an update of the board
+    kiapi.common.types.KIID id = 2;
+
+    // As given to EndCommit
+    string message = 3;
+  }
+}
+
+message UndoCommitResponse
+{
+  // The commit that was undone.  RedoCommit takes the same ID.
+  kiapi.common.types.KIID id = 1;
+  string message = 2;
+}
+
+// Redoes a commit made through the API, just as the user's Redo command does.  It must be the last
+// one that was undone, with no change to the document since, else the request fails with
+// AS_BAD_REQUEST and nothing changes.  Fails with AS_BUSY while any client has a commit open.
+// Returns RedoCommitResponse.  Available only in interactive mode.
+// Since: 11.0
+message RedoCommit
+{
+  // Specifies which document the commit was made to
+  kiapi.common.types.ItemHeader header = 1;
+
+  oneof commit
+  {
+    kiapi.common.types.KIID id = 2;
+    string message = 3;
+  }
+}
+
+message RedoCommitResponse
+{
+  kiapi.common.types.KIID id = 1;
+  string message = 2;
+}
+
+// Tells what makes an open board or schematic differ from its state when it was last saved, and
+// whether that came through the API or from the user.
+// Returns UnsavedChangesResponse
+// Since: 11.0
+message GetUnsavedChanges
+{
+  kiapi.common.types.DocumentSpecifier document = 1;
+}
+
+message UnsavedChange
+{
+  // Of a commit through the API, the ID of the commit.  Empty for a change by the user.
+  kiapi.common.types.KIID id = 1;
+
+  // As shown in the user's Undo or Redo command
+  string message = 2;
+
+  // Made, or if undone is set undone, through the API, not by the user
+  bool by_api = 3;
+
+  // The change was saved and has been undone since, which is the unsaved change
+  bool undone = 4;
+
+  // KiCad itself made the change when it opened the file, for example to replace outdated references.
+  // It is neither the user's nor made through the API, also if a client asked to open the file.
+  bool on_opening = 5;
+}
+
+message UnsavedChangesResponse
+{
+  // The undo steps, the last one first
+  repeated UnsavedChange changes = 1;
+
+  // How many of them have by_api set, and how many have neither that nor on_opening
+  uint32 api_change_count = 2;
+  uint32 user_change_count = 3;
+
+  // Whether there were also changes that are not in the undo list, such as to the board setup, or
+  // that can no longer be told apart.  A document without a window has no undo list: only
+  // other_api_changes is set there.
+  bool other_api_changes = 4;
+  bool other_user_changes = 5;
+
+  // Likewise, whether KiCad itself changed something when it opened the file, such as to repair it.
+  // Set for a new or an imported document as well.
+  bool other_opening_changes = 6;
 }
 
 // Creates new items on a given document
@@ -400,6 +508,104 @@ message SelectionResponse
   repeated google.protobuf.Any items = 1;
 }
 
+enum SelectionDetail
+{
+  // The same as SD_FULL
+  SD_UNKNOWN = 0;
+
+  // One line
+  SD_BRIEF = 1;
+
+  // What KiCad sends to a connected coding agent when the selection changes: a few lines, big
+  // selections are summarized
+  SD_NORMAL = 2;
+
+  // Everything, with item IDs.  Only very long lists are cut.
+  SD_FULL = 3;
+}
+
+// Describes what the user has selected and which nets they have highlighted, in words and in terms
+// of the design: nets with their pins and routing, parts with the net of each pin.
+// Returns DescribeSelectionResponse.  Available only in interactive mode.
+message DescribeSelection
+{
+  // Specifies which document to describe the selection of
+  kiapi.common.types.ItemHeader header = 1;
+
+  SelectionDetail detail = 2;
+}
+
+message DescribeSelectionResponse
+{
+  // Plain text in English.  Empty if nothing is selected or highlighted.
+  string text = 1;
+}
+
+// Retrieves the nets the user has highlighted, which is independent of the selection.
+// Returns HighlightedNetsResponse.  Available only in interactive mode.
+message GetHighlightedNets
+{
+  // Specifies which document to query for highlighted nets
+  kiapi.common.types.ItemHeader header = 1;
+}
+
+message HighlightedNetsResponse
+{
+  // As in the name of a kiapi.board.types.Net.  In a schematic it can also be a bus.
+  repeated string net_names = 1;
+
+  // The name of the highlighted net chain, if there is one.  The nets are its members.
+  string net_chain = 2;
+}
+
+// Writes a PNG of the canvas as the user sees it: their viewport, visible layers, selection and
+// highlighting.  Shows the document as it is, saved or not.
+// Returns SnapshotResponse.  Available only in interactive mode.
+message CaptureView
+{
+  // Specifies which document to take the picture of
+  kiapi.common.types.ItemHeader header = 1;
+}
+
+// Writes a PNG of a part of a document without moving the user's view.  Draws the layers the user
+// has made visible, with their colors, selection and highlighting.  Of a schematic, only the sheet
+// that is open in the editor can be drawn.
+// Returns SnapshotResponse.  Available only in interactive mode.
+message RenderArea
+{
+  // Specifies which document to draw
+  kiapi.common.types.ItemHeader header = 1;
+
+  // Draw the surroundings of these items.
+  repeated kiapi.common.types.KIID items = 2;
+
+  // Draw this area.  Must not be combined with items.  With neither, the whole board or sheet is
+  // drawn.
+  kiapi.common.types.Box2 area = 3;
+
+  // What to add on each side.  By default nothing for an area, else a part of its size.
+  optional kiapi.common.types.Distance margin = 4;
+
+  // Size of the picture in pixels, up to 8192.  If only one is given, the other follows from the
+  // proportions of the area; if neither is, the longer side is 1400.  If both are given, more than
+  // the area is shown when the proportions differ.
+  uint32 width = 5;
+  uint32 height = 6;
+}
+
+message SnapshotResponse
+{
+  // A file that only the user can read.  KiCad removes it when it exits or has written some 20 more.
+  string path = 1;
+
+  // Size of the picture in pixels
+  uint32 width = 2;
+  uint32 height = 3;
+
+  // The part of the document that the picture shows
+  kiapi.common.types.Box2 area = 4;
+}
+
 // Adds the given items to the selection.  Returns SelectionResponse
 message AddToSelection
 {
@@ -435,9 +641,75 @@ message FocusOnItems
   kiapi.common.types.DocumentSpecifier document = 1;
 
   // The items to fit in the view.  Schematic items must all be on one sheet.
+  // Since 11.0, the bodies of footprints and symbols are in the middle, and their texts in the view.
   repeated kiapi.common.types.KIID items = 2;
 
   optional kiapi.common.types.Distance margin = 3;
+}
+
+// Highlights nets for the user, in place of any that were highlighted.  If the user has turned on
+// "Center view on cross-probed items", the board editor also moves its view to the first net.
+// Fails with AS_BAD_REQUEST if no document has any of the nets, and then changes nothing.
+// Returns SetHighlightedNetsResponse.  Available only in interactive mode.
+// Since: 11.0
+message SetHighlightedNets
+{
+  // An open board or schematic.  If not set, the board and the schematic that are open in this
+  // instance of KiCad.
+  optional kiapi.common.types.DocumentSpecifier document = 1;
+
+  // As in the name of a kiapi.board.types.Net.  Empty ends the highlighting.
+  repeated string net_names = 2;
+}
+
+message DocumentHighlight
+{
+  // DOCTYPE_PCB or DOCTYPE_SCHEMATIC
+  kiapi.common.types.DocumentType type = 1;
+
+  // Those of the requested nets that are highlighted now.  The board editor highlights all that it
+  // has.  The schematic editor can highlight only one, the first that it has.
+  // The other nets of a net's chain are highlighted too, but not named here.
+  repeated string net_names = 2;
+}
+
+message SetHighlightedNetsResponse
+{
+  repeated DocumentHighlight documents = 1;
+}
+
+// Tells what an editor is showing to the user.
+// Returns EditorViewResponse.  Available only in interactive mode.
+// Since: 11.0
+message GetEditorView
+{
+  kiapi.common.types.DocumentSpecifier document = 1;
+}
+
+message EditorViewResponse
+{
+  // The following in words, in English, with coordinates in mm
+  string text = 1;
+
+  // The part of the document that is visible.  Absolute coordinates like all in the API; those the
+  // user reads off may count from an origin of their own.
+  kiapi.common.types.Box2 visible_area = 2;
+
+  // As in the editor's zoom box
+  double zoom = 3;
+
+  // The action that started the active tool, such as "pcbnew.InteractiveRouter.SingleTrack".
+  // That of the selection tool if no other is active.
+  string active_tool = 4;
+
+  // The window has the keyboard focus
+  bool window_active = 5;
+
+  // Schematics only: the sheet that is open
+  kiapi.common.types.SheetPath sheet = 6;
+
+  // Boards and footprints only: the name of the active layer, as the user sees it
+  string active_layer = 7;
 }
 
 // Tests if a certain point falls within tolerance of an item's geometry
@@ -492,7 +764,21 @@ message SetPageSettings
 
 message SaveDocumentToString
 {
+  // For schematics, a document with a sheet path gives that sheet; without one, the root sheet
   kiapi.common.types.DocumentSpecifier document = 1;
+
+  // Schematics only: also give the files of all sheets below that one.
+  // Since: 11.0
+  bool include_subsheets = 2;
+}
+
+// Since: 11.0
+message SavedSheetFile
+{
+  // The full path of the file that saving the document would write
+  string path = 1;
+
+  string contents = 2;
 }
 
 message SavedDocumentResponse
@@ -500,6 +786,11 @@ message SavedDocumentResponse
   kiapi.common.types.DocumentSpecifier document = 1;
 
   string contents = 2;
+
+  // If include_subsheets was set, the files of the sheets below the one in contents.  A file that is
+  // used by several sheets is given once.
+  // Since: 11.0
+  repeated SavedSheetFile subsheets = 3;
 }
 
 message SaveSelectionToString

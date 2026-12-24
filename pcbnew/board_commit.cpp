@@ -433,7 +433,8 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
 
     // Without a frame (headless API, QA) nothing refills: the zones hit are only marked as needing it
     if( m_isBoardEditor && !( aCommitFlags & ZONE_FILL_OP )
-                        && ( !frame || frame->GetPcbNewSettings()->m_AutoRefillZones ) )
+                        && ( !frame || frame->GetPcbNewSettings()->m_AutoRefillZones
+                             || ( aCommitFlags & CALLER_FILLS_ZONES ) ) )
     {
         autofillZones = frame != nullptr;
         staleZones = &staleZonesStorage;
@@ -1013,7 +1014,8 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
         for( ZONE* zone : *staleZones )
             zoneFillerTool->DirtyZone( zone );
 
-        m_toolMgr->PostAction( PCB_ACTIONS::zoneFillDirty );
+        if( !( aCommitFlags & CALLER_FILLS_ZONES ) )
+            m_toolMgr->PostAction( PCB_ACTIONS::zoneFillDirty );
     }
     else if( staleZones )
     {

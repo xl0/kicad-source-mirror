@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <api/api_handler_sch.h>
+#include <api/sch_ide_tool.h>
 #include <api/api_server.h>
 #include <base_units.h>
 #include <bitmaps.h>
@@ -770,6 +771,7 @@ void SCH_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new SCH_EDIT_TABLE_TOOL );
     m_toolManager->RegisterTool( new SCH_GROUP_TOOL );
     m_toolManager->RegisterTool( new SCH_INSPECTION_TOOL );
+    m_toolManager->RegisterTool( new SCH_IDE_TOOL );
     m_toolManager->RegisterTool( new SCH_MDW_PART_TOOL );
     m_toolManager->RegisterTool( new SCH_DESIGN_BLOCK_CONTROL );
     m_toolManager->RegisterTool( new SCH_EDITOR_CONTROL );
@@ -1457,6 +1459,9 @@ bool SCH_EDIT_FRAME::HandleApiRequest( const std::string& aRequest, std::string&
 void SCH_EDIT_FRAME::OnModify()
 {
     EDA_BASE_FRAME::OnModify();
+
+    if( m_schematic && m_schematic->GetErcState() == RC_RUN_STATE::CURRENT )
+        m_schematic->SetErcState( RC_RUN_STATE::OUTDATED );
 
     if( GetScreen() )
     {

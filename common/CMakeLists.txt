@@ -389,6 +389,7 @@ set( KICOMMON_SRCS
     io/io_utils.cpp
 
     api/api_capabilities.cpp
+    api/api_change_scope.cpp
     api/api_client.cpp
     api/api_enums.cpp
     api/api_handler.cpp
@@ -398,6 +399,9 @@ set( KICOMMON_SRCS
     api/api_task_scheduler.cpp
     api/api_utils.cpp
     api/cross_probe_client.cpp
+    api/ide_files.cpp
+    api/ide_server.cpp
+    api/ide_text.cpp
     api/python_manager.cpp
     api/serializable.cpp
 
@@ -1213,7 +1217,11 @@ endif()
 list( APPEND COMMON_SRCS
     api/api_handler_common.cpp
     api/api_handler_editor.cpp
+    api/api_handler_editor_undo.cpp
+    api/api_handler_editor_view.cpp
     api/api_handler_libraries.cpp
+    api/ide_snapshot.cpp
+    api/ide_tool.cpp
 )
 
 add_library( common STATIC

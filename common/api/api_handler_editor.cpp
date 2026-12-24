@@ -22,9 +22,12 @@
 #include <wx/app.h>
 #include <wx/evtloop.h>
 
+#include <api/api_change_scope.h>
 #include <api/api_enums.h>
+#include <api/api_server.h>
 #include <api/api_utils.h>
-#include <eda_base_frame.h>
+#include <base_screen.h>
+#include <eda_draw_frame.h>
 #include <eda_item.h>
 #include <title_block.h>
 #include <wx/wx.h>
@@ -38,6 +41,11 @@ API_HANDLER_EDITOR::API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame ) :
 {
     registerHandler<BeginCommit, BeginCommitResponse>( &API_HANDLER_EDITOR::handleBeginCommit );
     registerHandler<EndCommit, EndCommitResponse>( &API_HANDLER_EDITOR::handleEndCommit );
+    registerHandler<UndoCommit, UndoCommitResponse>( &API_HANDLER_EDITOR::handleUndoCommit );
+    registerHandler<RedoCommit, RedoCommitResponse>( &API_HANDLER_EDITOR::handleRedoCommit );
+    registerHandler<GetUnsavedChanges, UnsavedChangesResponse>( &API_HANDLER_EDITOR::handleGetUnsavedChanges );
+    registerHandler<SetHighlightedNets, SetHighlightedNetsResponse>( &API_HANDLER_EDITOR::handleSetHighlightedNets );
+    registerHandler<GetEditorView, EditorViewResponse>( &API_HANDLER_EDITOR::handleGetEditorView );
     registerHandler<CreateItems, CreateItemsResponse>( &API_HANDLER_EDITOR::handleCreateItems );
     registerHandler<UpdateItems, UpdateItemsResponse>( &API_HANDLER_EDITOR::handleUpdateItems );
     registerHandler<DeleteItems, DeleteItemsResponse>( &API_HANDLER_EDITOR::handleDeleteItems );
@@ -77,13 +85,20 @@ HANDLER_RESULT<BeginCommitResponse> API_HANDLER_EDITOR::handleBeginCommit(
 
     BeginCommitResponse response;
 
+    if( m_frame )
+        m_frame->NoteChangesSoFar();
+
     KIID id;
     m_commits[aCtx.ClientName] = std::make_pair( id, createCommit() );
+    m_commitTimesUnmodified[aCtx.ClientName] = timesUnmodified();
     response.mutable_id()->set_value( id.AsStdString() );
 
     m_activeClients.insert( aCtx.ClientName );
     m_endedCommits.erase( aCtx.ClientName );
     m_commitUsed[aCtx.ClientName] = std::chrono::steady_clock::now();
+
+    if( apiServer() )
+        m_commitConnections[aCtx.ClientName] = apiServer()->CurrentConnection();
 
     return response;
 }
@@ -120,7 +135,6 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
 
     const std::pair<KIID, std::unique_ptr<COMMIT>>& pair = m_commits.at( aCtx.ClientName );
     const KIID& id = pair.first;
-    const std::unique_ptr<COMMIT>& commit = pair.second;
 
     EndCommitResponse response;
 
@@ -129,10 +143,8 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
     {
     case kiapi::common::commands::CMA_DROP:
     {
-        commit->Revert();
-        m_commits.erase( aCtx.ClientName );
         m_activeClients.erase( aCtx.ClientName );
-        onCommitReverted();
+        dropCommit( aCtx.ClientName );
         break;
     }
 
@@ -147,7 +159,20 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
             return tl::unexpected( e );
         }
 
-        pushCurrentCommit( aCtx.ClientName, wxString( aCtx.Request.message().c_str(), wxConvUTF8 ) );
+        const wxString message( aCtx.Request.message().c_str(), wxConvUTF8 );
+
+        if( !aCtx.Request.refill_zones() )
+        {
+            pushCurrentCommit( aCtx.ClientName, message );
+        }
+        else if( !pushAndRefillZones( aCtx.ClientName, message ) )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( "refill_zones is for boards only; the commit is still open" );
+            return tl::unexpected( e );
+        }
+
         break;
     }
 
@@ -159,6 +184,35 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
 }
 
 
+bool API_HANDLER_EDITOR::onConnectionClosed( std::uint32_t aConnection )
+{
+    for( auto it = m_commitConnections.begin(); it != m_commitConnections.end(); )
+    {
+        const std::string client = it->first;
+
+        if( it->second != aConnection )
+        {
+            ++it;
+            continue;
+        }
+
+        if( m_activeClients.contains( client ) )
+        {
+            if( checkForBusy() )
+                return false;
+
+            m_activeClients.erase( client );
+            onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
+        }
+
+        m_endedCommits.erase( client );     // Another may come by the same name
+        it = m_commitConnections.erase( it );
+    }
+
+    return true;
+}
+
+
 void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
 {
     auto it = m_commits.find( aClientName );
@@ -166,18 +220,63 @@ void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
     if( it == m_commits.end() || m_activeClients.count( aClientName ) )
         return;
 
-    std::unique_ptr<COMMIT> commit = std::move( it->second.second );
-    m_commits.erase( it );
-
     // Handle() doesn't catch what is thrown here: it would end KiCad
     try
     {
-        commit->Revert();
-        onCommitReverted();
+        dropCommit( aClientName );
     }
     catch( const std::exception& )
     {
+        m_commits.erase( aClientName );
     }
+}
+
+
+void API_HANDLER_EDITOR::dropCommit( const std::string& aClientName )
+{
+    COMMIT*    commit = m_commits.at( aClientName ).second.get();
+    const bool edited = !commit->Empty();
+
+    commit->Revert();
+    m_commits.erase( aClientName );
+    onCommitReverted();
+    noteSavedEdit( aClientName, edited );
+}
+
+
+void API_HANDLER_EDITOR::noteSavedEdit( const std::string& aClientName, bool aEdited )
+{
+    // A commit for a single request has no entry; nobody can have saved in between
+    auto begun = m_commitTimesUnmodified.find( aClientName );
+
+    if( begun == m_commitTimesUnmodified.end() )
+        return;
+
+    const bool saved = begun->second != timesUnmodified();
+    m_commitTimesUnmodified.erase( begun );
+
+    if( aEdited && saved )
+    {
+        API_CHANGE_SCOPE changeScope;
+        onEditSavedEarly();
+    }
+}
+
+
+unsigned API_HANDLER_EDITOR::timesUnmodified()
+{
+    const EDA_DRAW_FRAME* frame = dynamic_cast<const EDA_DRAW_FRAME*>( m_frame );
+
+    return frame && frame->GetScreen() ? frame->GetScreen()->GetTimesUnmodified() : 0;
+}
+
+
+void API_HANDLER_EDITOR::onEditSavedEarly()
+{
+    if( m_frame )
+        m_frame->OnModify();
+    else
+        onModified();
 }
 
 
@@ -271,6 +370,7 @@ void API_HANDLER_EDITOR::ForgetCommits()
 
     m_commits.clear();
     m_activeClients.clear();
+    m_commitTimesUnmodified.clear();
 }
 
 
@@ -283,6 +383,9 @@ COMMIT* API_HANDLER_EDITOR::getCurrentCommit( const std::string& aClientName )
 
     if( !m_commits.count( aClientName ) )
     {
+        if( m_frame )
+            m_frame->NoteChangesSoFar();
+
         KIID id;
         m_commits[aClientName] = std::make_pair( id, createCommit() );
     }
@@ -292,7 +395,7 @@ COMMIT* API_HANDLER_EDITOR::getCurrentCommit( const std::string& aClientName )
 
 
 void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
-                                            const wxString& aMessage )
+                                            const wxString& aMessage, int aCommitFlags )
 {
     auto it = m_commits.find( aClientName );
 
@@ -301,11 +404,15 @@ void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
 
     // Out of the map before the push: one that throws halfway has given its copies away, and must
     // be neither reverted (onRequestFailed) nor pushed again
+    API_CHANGE_SCOPE        changeScope( it->second.first );
     std::unique_ptr<COMMIT> commit = std::move( it->second.second );
     m_commits.erase( it );
     m_activeClients.erase( aClientName );
 
-    commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, commitFlags() );
+    // Before the push, or it would pass for a part of the new command: undoing that does not change the file
+    noteSavedEdit( aClientName, !commit->Empty() );
+
+    commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, aCommitFlags | commitFlags() );
 }
 
 

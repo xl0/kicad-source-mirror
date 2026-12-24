@@ -477,6 +477,17 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
                 }
             };
 
+    // From the last one to the first: nets come back before anything is put on them, and go when nothing
+    // is on them any more.  The board would take a net that goes from all that is on it, for good.
+    aList->SortPickers(
+            []( const ITEM_PICKER& aPicker )
+            {
+                if( !aPicker.GetItem() || aPicker.GetItem()->Type() != PCB_NETINFO_T )
+                    return 1;
+
+                return aPicker.GetStatus() == UNDO_REDO::DELETED ? 2 : 0;
+            } );
+
     UNDO_GROUP_STATE  groupState( *GetBoard(), *aList );
     UNDO_CONNECTIVITY connectivityUpdate;
 

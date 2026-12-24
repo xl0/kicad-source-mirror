@@ -51,6 +51,9 @@ public:
     /// that its edits do not stay in the document and the next request does not push them
     void onRequestFailed( const std::string& aClientName ) override;
 
+    /// Drops the commits that were begun over the connection
+    bool onConnectionClosed( std::uint32_t aConnection ) override;
+
     /**
      * Prepares for an undo or redo by the person.  It must not meet a client's commit that is under way: what that has
      * put on the document or taken off belongs to the commit, and an undo step may be about the same items.
@@ -108,7 +111,46 @@ protected:
     /// What to call an item in a message.
     std::string describe( const EDA_ITEM* aItem ) const;
 
-    virtual void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage );
+    /// @param aCommitFlags are those of COMMIT::Push()
+    virtual void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                                    int aCommitFlags = 0 );
+
+    /**
+     * Push the client's commit and refill the zones that its changes touch, in the same undo command.
+     * @return false, and leave the commit open, in an editor without zones to fill
+     */
+    virtual bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) { return false; }
+
+    HANDLER_RESULT<commands::UndoCommitResponse> handleUndoCommit(
+        const HANDLER_CONTEXT<commands::UndoCommit>& aCtx );
+
+    HANDLER_RESULT<commands::RedoCommitResponse> handleRedoCommit(
+        const HANDLER_CONTEXT<commands::RedoCommit>& aCtx );
+
+    /**
+     * Undo or redo the last command if it is the commit named.
+     *
+     * @param aId is the commit's ID, or empty to go by the message
+     * @return the ID and message of the commit
+     */
+    HANDLER_RESULT<std::pair<KIID, wxString>> undoRedoCommit( const types::ItemHeader& aHeader,
+                                                              const std::string& aId, const wxString& aMessage,
+                                                              bool aUndo );
+
+    HANDLER_RESULT<commands::UnsavedChangesResponse> handleGetUnsavedChanges(
+        const HANDLER_CONTEXT<commands::GetUnsavedChanges>& aCtx );
+
+    HANDLER_RESULT<commands::SetHighlightedNetsResponse> handleSetHighlightedNets(
+        const HANDLER_CONTEXT<commands::SetHighlightedNets>& aCtx );
+
+    HANDLER_RESULT<commands::EditorViewResponse> handleGetEditorView(
+        const HANDLER_CONTEXT<commands::GetEditorView>& aCtx );
+
+    /**
+     * Fill in what only this kind of editor has, such as the active layer.  Called with a frame only.
+     * @return the same in words, in whole lines
+     */
+    virtual std::string describeView( commands::EditorViewResponse& aView ) { return {}; }
 
     /// Flags for COMMIT::Push() when a client's commit ends
     virtual int commitFlags() const { return 0; }
@@ -193,10 +235,32 @@ protected:
 
     virtual void onModified() {}
 
+    /// See BASE_SCREEN::GetTimesUnmodified()
+    virtual unsigned timesUnmodified();
+
+    /// Mark the document as modified: the file has an edit whose commit was open when it was saved, so that
+    /// the document can lose the edit without a command that tells of it
+    virtual void onEditSavedEarly();
+
+    /// Call the above if there were edits and the document was saved since the client's BeginCommit
+    void noteSavedEdit( const std::string& aClientName, bool aEdited );
+
+    /// @return true if Undo would take the command with this ID next.  Never without a frame.
+    bool isLastCommand( const KIID& aId ) const;
+
+    /// Take back what the client's open commit did so far, and forget the commit
+    void dropCommit( const std::string& aClientName );
+
 protected:
     std::map<std::string, std::pair<KIID, std::unique_ptr<COMMIT>>> m_commits;
 
     std::set<std::string> m_activeClients;
+
+    /// The connection over which each client began its last commit
+    std::map<std::string, std::uint32_t> m_commitConnections;
+
+    /// timesUnmodified() when each client began its last commit
+    std::map<std::string, unsigned> m_commitTimesUnmodified;
 
     /// When each client last used its commit
     std::map<std::string, std::chrono::steady_clock::time_point> m_commitUsed;

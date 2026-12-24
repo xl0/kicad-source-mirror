@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_change_scope.h>
 #include <kiplatform/ui.h>
 #include <widgets/wx_event_utils.h>
 #include <widgets/wx_progress_reporters.h>
@@ -35,17 +36,24 @@ static wxString getPlaceholderText()
 }
 
 
+static int getDialogStyle( int aCanAbort )
+{
+    // wxPD_APP_MODAL |   // Don't use; messes up OSX when called from
+    // quasi-modal dialog
+    return wxPD_AUTO_HIDE | // *MUST* use; otherwise wxWidgets will spin
+                            // up another event loop on completion which
+                            // causes all sorts of grief
+           aCanAbort | wxPD_ELAPSED_TIME;
+}
+
+
 WX_PROGRESS_REPORTER::WX_PROGRESS_REPORTER( wxWindow* aParent, const wxString& aTitle, int aNumPhases, int aCanAbort,
                                             bool aReserveSpaceForMessage ) :
         PROGRESS_REPORTER_BASE( aNumPhases ),
+#ifndef __WXGTK__
         WX_PROGRESS_REPORTER_BASE( aTitle, aReserveSpaceForMessage ? getPlaceholderText() : wxString( wxEmptyString ),
-                                   1, aParent,
-                                   // wxPD_APP_MODAL |   // Don't use; messes up OSX when called from
-                                   // quasi-modal dialog
-                                   wxPD_AUTO_HIDE | // *MUST* use; otherwise wxWidgets will spin
-                                                    // up another event loop on completion which
-                                                    // causes all sorts of grief
-                                           aCanAbort | wxPD_ELAPSED_TIME ),
+                                   1, aParent, getDialogStyle( aCanAbort ) ),
+#endif
         m_appProgressIndicator( aParent ),
         m_reservedSize( aReserveSpaceForMessage ),
         m_updateThrottle( std::chrono::milliseconds( 100 ) ),
@@ -54,8 +62,10 @@ WX_PROGRESS_REPORTER::WX_PROGRESS_REPORTER( wxWindow* aParent, const wxString& a
         m_shownPhase( -1 )
 {
 #ifdef __WXGTK__
-    // Disabling unrelated frames makes GTK repaint even covered GL canvases, where a buffer swap can block.
-    KIPLATFORM::UI::MakeProgressDialogModal( this );
+    // This shows the dialog, by our Show() only because it is not done in the base's constructor
+    WX_PROGRESS_REPORTER_BASE::Create( aTitle,
+                                       aReserveSpaceForMessage ? getPlaceholderText() : wxString( wxEmptyString ), 1,
+                                       aParent, getDialogStyle( aCanAbort ) );
 #endif
 
     // wxAppProgressIndicator doesn't like value > max, ever. However there are some risks
@@ -63,6 +73,19 @@ WX_PROGRESS_REPORTER::WX_PROGRESS_REPORTER( wxWindow* aParent, const wxString& a
     // the cop out is just to set the progress to "indeterminate"
     m_appProgressIndicator.Pulse();
 }
+
+
+#ifdef __WXGTK__
+bool WX_PROGRESS_REPORTER::Show( bool aShow )
+{
+    // Before it is shown: the window manager decides then whether the dialog gets the keyboard.
+    // Disabling unrelated frames makes GTK repaint even covered GL canvases, where a buffer swap can block.
+    if( aShow )
+        KIPLATFORM::UI::MakeProgressDialogModal( this, !API_CHANGE_SCOPE::IsActive() );
+
+    return WX_PROGRESS_REPORTER_BASE::Show( aShow );
+}
+#endif
 
 
 WX_PROGRESS_REPORTER::~WX_PROGRESS_REPORTER()

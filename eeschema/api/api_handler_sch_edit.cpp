@@ -28,6 +28,7 @@
 #include <wx/log.h>
 
 #include <advanced_config.h>
+#include <api/api_change_scope.h>
 #include <api/api_sch_utils.h>
 #include <api/api_utils.h>
 #include <connectivity/conn_facade.h>
@@ -203,10 +204,12 @@ void API_HANDLER_SCH::EndCommitsWith( const std::vector<const EDA_ITEM*>& aItems
         const std::string       item = describe( *shared );
         const std::string       id = it->second.first.AsStdString();
         const wxString          message = _( "Unfinished edit through the API" );
+        API_CHANGE_SCOPE        changeScope( it->second.first );
         std::unique_ptr<COMMIT> commit = std::move( it->second.second );
 
         it = m_commits.erase( it );
         m_activeClients.erase( client );
+        noteSavedEdit( client, !commit->Empty() );
 
         if( !static_cast<SCH_COMMIT*>( commit.get() )->HandOver( message ) )
         {

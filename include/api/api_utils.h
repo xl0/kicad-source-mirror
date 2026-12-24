@@ -80,6 +80,9 @@ KICOMMON_API void PackBox2( types::Box2& aOutput, const BOX2I& aInput, const EDA
 
 KICOMMON_API BOX2I UnpackBox2( const types::Box2& aInput, const EDA_IU_SCALE& aScale = pcbIUScale );
 
+/// @return the smallest box that contains aBox and has aCenter in its middle
+KICOMMON_API BOX2I CenterBoxOn( const BOX2I& aBox, const VECTOR2I& aCenter );
+
 KICOMMON_API void PackPolyLine( types::PolyLine& aOutput, const SHAPE_LINE_CHAIN& aSlc,
                                 const EDA_IU_SCALE& aScale = pcbIUScale );
 

@@ -23,6 +23,7 @@
 
 #include <api/pcb_context.h>
 #include <board.h>
+#include <board_connected_item.h>
 #include <footprint.h>
 #include <netlist_reader/board_netlist_updater.h>
 #include <netlist_reader/netlist_reader.h>
@@ -32,6 +33,7 @@
 #include <pcb_field.h>
 #include <reporter.h>
 #include <richio.h>
+#include <string_utils.h>
 
 
 bool GenerateBoardNetlist( BOARD& aBoard, std::string& aNetlist )
@@ -165,6 +167,8 @@ bool ApplyNetlist( PCB_CONTEXT& aContext, NETLIST& aNetlist,
     if( !aSettings.dry_run() && success )
         aContext.OnNetlistChanged( *updater, false );
 
+    aResult.copperNetChangedCount = updater->GetCopperNetChangedCount();
+    aResult.copperNetLostCount = updater->GetCopperNetLostCount();
     aResult.errorCount = updater->GetErrorCount();
     aResult.warningCount = updater->GetWarningCount();
     aResult.newFootprintCount = updater->GetNewFootprintCount();

@@ -22,18 +22,22 @@
 #define KICAD_API_SERVER_H
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <wx/event.h>
 #include <wx/filename.h>
+#include <wx/timer.h>
 
 #include <kicommon.h>
 #include <api/common/types/base_types.pb.h>
 
 class API_HANDLER;
+class IDE_SERVER;
 class KINNG_REQUEST_SERVER;
 class wxEvtHandler;
 
@@ -97,7 +101,22 @@ public:
 
     std::string SocketPath() const;
 
+    /// Identifies the connection of the request being handled.  A client that connects anew has another.
+    std::uint32_t CurrentConnection() const;
+
+    /// How many clients are connected now
+    int ConnectionCount() const;
+
+    /// @return true if a document of the registered handlers has, or may have, unsaved changes
+    bool MayHaveUnsavedChanges() const;
+
     const std::string& Token() const { return m_token; }
+
+    /**
+     * The server that coding agents connect to.  It has its own setting and runs whether or not
+     * this server does.  Null in a headless API server.
+     */
+    std::shared_ptr<IDE_SERVER> IdeServer() const { return m_ideServer; }
 
     /**
      * Return the default API socket path (without the ipc:// scheme).
@@ -153,7 +172,16 @@ private:
 
     void log( const std::string& aOutput );
 
+    /// Tell the handlers about closed connections, again later if one of them cannot deal with it now
+    void reportClosedConnections();
+
+    std::vector<std::uint32_t> m_closedConnections; ///< Not dealt with by all handlers yet
+
+    std::unique_ptr<wxTimer> m_closedConnectionsTimer;
+
     std::unique_ptr<KINNG_REQUEST_SERVER> m_server;
+
+    std::shared_ptr<IDE_SERVER> m_ideServer;
 
     std::set<API_HANDLER*> m_handlers;
 
