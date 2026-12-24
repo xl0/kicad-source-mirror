@@ -30,7 +30,9 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <pcbnew_utils/board_test_utils.h>
 #include <board.h>
+#include <board_design_settings.h>
 #include <footprint.h>
+#include <length_delay_calculation/length_delay_calculation.h>
 #include <pad.h>
 #include <pcb_track.h>
 #include <settings/settings_manager.h>
@@ -130,4 +132,97 @@ BOOST_FIXTURE_TEST_CASE( TuningPathWalksThroughInlinePad, TUNING_PATH_FIXTURE )
     BOOST_TEST_MESSAGE( wxString::Format( "tuned path = %lld nm, full net = %lld nm", pathLength, fullNetLength ) );
 
     BOOST_CHECK_GT( pathLength, fullNetLength * 9 / 10 );
+}
+
+
+/**
+ * A track of 2.2 mm on F.Cu runs from the centre of a pad on F.Cu to a point over a pad on B.Cu,
+ * all on one net.  The pad on B.Cu is an end of the path only if a via connects it to the track.
+ * https://gitlab.com/kicad/code/kicad/-/issues/25497
+ */
+BOOST_AUTO_TEST_CASE( TuningPathIgnoresPadOnOtherLayer )
+{
+    for( bool withVia : { false, true } )
+    {
+        BOOST_TEST_CONTEXT( ( withVia ? "with via" : "without via" ) )
+        {
+            BOARD board;
+            board.SetCopperLayerCount( 2 );
+            board.GetDesignSettings().m_UseHeightForLengthCalcs = true;
+
+            NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "NET" ), 1 );
+            board.Add( net );
+
+            const VECTOR2I trackStart( 0, 0 );
+            const VECTOR2I trackEnd( pcbIUScale.mmToIU( 2.2 ), 0 );
+
+            auto addPad =
+                    [&]( const wxString& aRef, PCB_LAYER_ID aLayer, const VECTOR2I& aPos )
+                    {
+                        FOOTPRINT* footprint = new FOOTPRINT( &board );
+                        footprint->SetReference( aRef );
+                        board.Add( footprint );
+
+                        PAD* pad = new PAD( footprint );
+                        pad->SetAttribute( PAD_ATTRIB::SMD );
+                        pad->SetLayerSet( LSET( { aLayer } ) );
+                        pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::RECTANGLE );
+                        pad->SetSize( PADSTACK::ALL_LAYERS,
+                                      VECTOR2I( pcbIUScale.mmToIU( 1.95 ), pcbIUScale.mmToIU( 0.6 ) ) );
+                        pad->SetPosition( aPos );
+                        pad->SetNet( net );
+                        footprint->Add( pad );
+                    };
+
+            addPad( wxT( "U1" ), F_Cu, trackStart );
+            addPad( wxT( "U2" ), B_Cu, VECTOR2I( pcbIUScale.mmToIU( 3.1 ), 0 ) );
+
+            PCB_TRACK* track = new PCB_TRACK( &board );
+            track->SetStart( trackStart );
+            track->SetEnd( trackEnd );
+            track->SetWidth( pcbIUScale.mmToIU( 0.2 ) );
+            track->SetLayer( F_Cu );
+            track->SetNet( net );
+            board.Add( track );
+
+            if( withVia )
+            {
+                PCB_VIA* via = new PCB_VIA( &board );
+                via->SetPosition( trackEnd );
+                via->SetWidth( PADSTACK::ALL_LAYERS, pcbIUScale.mmToIU( 0.5 ) );
+                via->SetDrill( pcbIUScale.mmToIU( 0.3 ) );
+                via->SetNet( net );
+                board.Add( via );
+            }
+
+            board.BuildConnectivity();
+
+            PNS::ROUTER          router;
+            PNS_KICAD_IFACE_BASE iface;
+            iface.SetBoard( &board );
+            router.SetInterface( &iface );
+            router.ClearWorld();
+            router.SyncWorld();
+
+            PNS::ITEM* startItem = router.GetWorld()->FindItemByParent( track );
+            BOOST_REQUIRE( startItem );
+
+            PNS::TOPOLOGY topo( router.GetWorld() );
+            PNS::SOLID*   startPad = nullptr;
+            PNS::SOLID*   endPad = nullptr;
+
+            const PNS::ITEM_SET path = topo.AssembleTuningPath( &iface, startItem, &startPad, &endPad );
+
+            const std::set<wxString> terminals = { refOfSolid( startPad ), refOfSolid( endPad ) };
+
+            BOOST_CHECK( terminals.contains( wxT( "U1" ) ) );
+            BOOST_CHECK_EQUAL( terminals.contains( wxT( "U2" ) ), withVia );
+
+            const int viaHeight = board.GetLengthCalculation()->StackupHeight( F_Cu, B_Cu );
+            BOOST_REQUIRE_GT( viaHeight, 0 );
+
+            BOOST_CHECK_EQUAL( iface.CalculateRoutedPathLength( path, startPad, endPad, nullptr ),
+                               track->GetLength() + ( withVia ? viaHeight : 0 ) );
+        }
+    }
 }
