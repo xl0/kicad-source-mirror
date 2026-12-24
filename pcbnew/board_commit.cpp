@@ -197,6 +197,78 @@ bool BOARD_COMMIT::RemoveOrDiscard( BOARD_ITEM* aItem )
 }
 
 
+void BOARD_COMMIT::swapWithImage( BOARD_ITEM* aItem, BOARD_ITEM* aImage )
+{
+    KIGFX::VIEW*                       view = m_toolMgr->GetView();   // null in headless sessions
+    std::shared_ptr<CONNECTIVITY_DATA> connectivity = GetBoard()->GetConnectivity();
+
+    if( view && !isNoGeometryItem( aItem ) )
+        view->Remove( aItem );
+
+    connectivity->Remove( aItem );
+    aItem->SwapItemData( aImage );
+
+    // Some items swap their flags too, and the live item is not owned by undo
+    aItem->ClearFlags( UR_TRANSIENT );
+
+    if( view && !isNoGeometryItem( aItem ) )
+        view->Add( aItem );
+
+    connectivity->Add( aItem );
+}
+
+
+void BOARD_COMMIT::RestoreItem( BOARD_ITEM* aItem )
+{
+    COMMIT_LINE* entry = findEntry( aItem );
+
+    if( !entry || ( entry->m_type & CHT_TYPE ) != CHT_MODIFY )
+        return;
+
+    BOARD_ITEM* image = static_cast<BOARD_ITEM*>( entry->m_copy );
+
+    // The children of now are freed with the image; those the commit removed are among the restored ones again
+    std::erase_if( m_entries,
+                   [&]( const COMMIT_LINE& line )
+                   {
+                       if( line.m_item == aItem || !line.m_item->IsBOARD_ITEM()
+                           || static_cast<BOARD_ITEM*>( line.m_item )->GetParentFootprint() != aItem )
+                       {
+                           return false;
+                       }
+
+                       m_deletedItems.erase( { line.m_item, line.m_screen } );
+                       delete line.m_copy;
+                       return true;
+                   } );
+
+    // A member that has gone to another group stays there
+    std::vector<std::pair<EDA_ITEM*, EDA_GROUP*>> elsewhere;
+
+    if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( image ) )
+    {
+        for( EDA_ITEM* member : group->GetItems() )
+        {
+            if( member->GetParentGroup() && member->GetParentGroup() != static_cast<PCB_GROUP*>( aItem ) )
+                elsewhere.emplace_back( member, member->GetParentGroup() );
+        }
+    }
+
+    swapWithImage( aItem, image );
+
+    if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( image ) )
+        group->RemoveAll();
+
+    for( const auto& [member, group] : elsewhere )
+        member->SetParentGroup( group );
+
+    Unmodify( aItem, nullptr );
+
+    if( PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
+        selTool->RebuildSelection();
+}
+
+
 void BOARD_COMMIT::propagateDamage( BOARD_ITEM* aChangedItem, std::vector<ZONE*>* aStaleZones,
                                     std::vector<BOX2I>& aStaleRuleAreas )
 {
@@ -802,6 +874,13 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
                     item->ClearEditFlags();
                 },
                 RECURSE_MODE::RECURSE );
+
+        // Members that stay must not point at a group the undo list frees one day; undo links them again
+        if( changeType == CHT_REMOVE )
+        {
+            if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( boardItem ) )
+                group->RemoveAll();
+        }
     } // ... and regenerate them.
 
     // Deselection above keys off the SELECTED flag on the removed item itself, but the selection
@@ -1150,6 +1229,7 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
     std::vector<BOARD_ITEM*> bulkRemovedItems;
     std::vector<BOARD_ITEM*> itemsChanged;
     std::vector<BOARD_ITEM*> itemsToDelete;
+    std::vector<PCB_GROUP*>  groups;
     bool                     containsDrillMap = false;
 
     for( int ii = aCheckpoint; ii < (int) m_entries.size(); ++ii )
@@ -1171,6 +1251,9 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
         // A pending removal of a modified item is still on the board with its edits
         if( entry.m_copyIsPreEdit && !( changeFlags & CHT_DONE ) )
             changeType = CHT_MODIFY;
+
+        if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( boardItem ); group && changeType != CHT_ADD )
+            groups.push_back( group );
 
         switch( changeType )
         {
@@ -1246,27 +1329,19 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
         case CHT_MODIFY:
         {
-            if( view && !isNoGeometryItem( boardItem ) )
-                view->Remove( boardItem );
-
-            connectivity->Remove( boardItem );
-
             wxASSERT( entry.m_copy && entry.m_copy->IsBOARD_ITEM() );
-            BOARD_ITEM* boardItemCopy = static_cast<BOARD_ITEM*>( entry.m_copy );
+            BOARD_ITEM* image = static_cast<BOARD_ITEM*>( entry.m_copy );
 
             // An image held for a removal predates display changes the caller made since
             if( entry.m_copyIsPreEdit )
-                takeDisplayState( boardItemCopy, boardItem );
+                takeDisplayState( image, boardItem );
 
-            boardItem->SwapItemData( boardItemCopy );
+            swapWithImage( boardItem, image );
 
-            // Some items swap their flags too, and the live item is not owned by undo
-            boardItem->ClearFlags( UR_TRANSIENT );
+            // Members the commit had added
+            if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( image ) )
+                group->RemoveAll();
 
-            if( view && !isNoGeometryItem( boardItem ) )
-                view->Add( boardItem );
-
-            connectivity->Add( boardItem );
             itemsChanged.push_back( boardItem );
 
             updateComponentClasses( boardItem );
@@ -1282,6 +1357,13 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
         revertedImages.emplace_back( std::exchange( entry.m_copy, nullptr ) );
 
         boardItem->ClearEditFlags();
+    }
+
+    // Whatever the order of the entries, a member belongs to the group that lists it now
+    for( PCB_GROUP* group : groups )
+    {
+        for( EDA_ITEM* member : group->GetItems() )
+            member->SetParentGroup( group );
     }
 
     // Invalidate component classes

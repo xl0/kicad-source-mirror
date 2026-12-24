@@ -19,6 +19,7 @@
 
 #include <eda_group.h>
 
+#include <algorithm>
 #include <set>
 #include <vector>
 
@@ -86,9 +87,49 @@ void EDA_GROUP::RemoveItem( EDA_ITEM* aItem )
 void EDA_GROUP::RemoveAll()
 {
     for( EDA_ITEM* item : m_items )
-        item->SetParentGroup( nullptr );
+    {
+        // An undo image and a group restored from it list the same items
+        if( item->GetParentGroup() == this )
+            item->SetParentGroup( nullptr );
+    }
 
     m_items.clear();
+}
+
+
+void EDA_GROUP::ReplaceItems( const std::vector<EDA_ITEM*>& aItems, COMMIT& aCommit, BASE_SCREEN* aScreen )
+{
+    auto stage =
+            [&]( EDA_ITEM* aItem )
+            {
+                if( ( aCommit.GetStatus( aItem, aScreen ) & CHT_TYPE ) != CHT_REMOVE )
+                    aCommit.Modify( aItem, aScreen );
+            };
+
+    // All before any changes: the images record the membership
+    for( EDA_ITEM* item : m_items )
+    {
+        if( std::ranges::find( aItems, item ) == aItems.end() )
+            stage( item );
+    }
+
+    for( EDA_ITEM* item : aItems )
+    {
+        EDA_GROUP* previous = item->GetParentGroup();
+
+        if( previous == this )
+            continue;
+
+        if( previous )
+            stage( previous->AsEdaItem() );
+
+        stage( item );
+    }
+
+    RemoveAll();
+
+    for( EDA_ITEM* item : aItems )
+        AddItem( item );
 }
 
 

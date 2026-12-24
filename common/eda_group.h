@@ -94,6 +94,16 @@ public:
     void RemoveItem( EDA_ITEM* aItem );
     void RemoveAll();
 
+    /**
+     * Make \a aItems the group's members, staging every other group and item whose membership changes.
+     *
+     * The caller stages the group itself.  Groups the commit deletes are left alone: staging a modification
+     * would cancel that.
+     *
+     * @param aScreen is where the items are staged; null for a board.
+     */
+    void ReplaceItems( const std::vector<EDA_ITEM*>& aItems, COMMIT& aCommit, BASE_SCREEN* aScreen = nullptr );
+
     std::vector<KIID> GetGroupMemberIds() const;
 
     bool HasDesignBlockLink() const { return m_designBlockLibId.IsValid(); }
