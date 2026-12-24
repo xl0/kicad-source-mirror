@@ -1465,7 +1465,17 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
         m_lastTargetLayer = targetLayer;
 
         if( targetLayer == currentLayer )
+        {
+            // Back on the router's own layer: a pending via would take the route to another one
+            if( m_router->IsPlacingVia() )
+            {
+                m_router->ToggleViaPlacement();
+                updateEndItem( aEvent );
+                m_router->Move( m_endSnapPoint, m_endItem );
+            }
+
             return 0;
+        }
 
         if( !aForceVia && m_router && m_router->SwitchLayer( m_iface->GetPNSLayerFromBoardLayer( targetLayer ) ) )
         {
