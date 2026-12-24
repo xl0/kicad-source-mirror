@@ -32,6 +32,18 @@ int sgn( T aVal )
     return ( T( 0 ) < aVal ) - ( aVal < T( 0 ) );
 }
 
+/**
+ * @return true if the sum of two products of these deltas may not fit into 64 bits: some are beyond about 1 m.
+ */
+template <typename... T>
+static bool needWideProducts( T... aDelta )
+{
+    constexpr SEG::ecoord limit = SEG::ecoord( 1 ) << 30;
+
+    return ( ( ( aDelta + limit ) | ... ) >> 31 ) != 0;
+}
+
+
 SEG::ecoord SEG::SquaredDistance( const SEG& aSeg ) const
 {
     // Handle zero-length segments (points) specially.
@@ -264,6 +276,7 @@ bool SEG::checkCollinearOverlap( const SEG& aSeg, bool useXAxis, bool aIgnoreEnd
 }
 
 
+template <typename T>
 bool SEG::intersects( const SEG& aSeg, bool aIgnoreEndpoints, bool aLines, VECTOR2I* aPt ) const
 {
     // Quick rejection: check if segment bounding boxes overlap
@@ -301,14 +314,26 @@ bool SEG::intersects( const SEG& aSeg, bool aIgnoreEndpoints, bool aLines, VECTO
     const VECTOR2L dir1 = VECTOR2L( B ) - A;           // direction vector e
     const VECTOR2L dir2 = VECTOR2L( aSeg.B ) - aSeg.A; // direction vector f
     const VECTOR2L offset = VECTOR2L( aSeg.A ) - A;    // offset vector ac
-    const ecoord determinant = dir2.Cross( dir1 );
+
+    if constexpr( std::is_same_v<T, ecoord> )
+    {
+        if( needWideProducts( dir1.x, dir1.y, dir2.x, dir2.y, offset.x, offset.y ) ) [[unlikely]]
+            return intersects<KI_INT128>( aSeg, aIgnoreEndpoints, aLines, aPt );
+    }
+
+    auto cross = []( const VECTOR2L& aA, const VECTOR2L& aB ) -> T
+    {
+        return T( aA.x ) * aB.y - T( aA.y ) * aB.x;
+    };
+
+    const T determinant = cross( dir2, dir1 );
 
     // Handle parallel/collinear case
     if( determinant == 0 )
     {
         // Check if lines are collinear (not just parallel) using cross product
         // Lines are collinear if offset vector is also parallel to direction vector
-        const ecoord collinear_test = dir1.Cross( offset );
+        const T collinear_test = cross( dir1, offset );
 
         if( collinear_test != 0 )
             return false;  // Parallel but not collinear
@@ -347,8 +372,8 @@ bool SEG::intersects( const SEG& aSeg, bool aIgnoreEndpoints, bool aLines, VECTO
 
     // param2_num = f × ac (parameter for second segment: s = p/d)
     // param1_num = e × ac (parameter for first segment: t = q/d)
-    const ecoord param2_num = dir2.Cross( offset );
-    const ecoord param1_num = dir1.Cross( offset );
+    const T param2_num = cross( dir2, offset );
+    const T param1_num = cross( dir1, offset );
 
     // For segments (not infinite lines), check if intersection is within both segments
     if( !aLines )
@@ -382,8 +407,22 @@ bool SEG::intersects( const SEG& aSeg, bool aIgnoreEndpoints, bool aLines, VECTO
     if( aPt )
     {
         // Use parametric equation: intersection = aSeg.A + (q/d) * f
-        const VECTOR2L scaled_dir2( rescale( param1_num, dir2.x, determinant ),
-                                   rescale( param1_num, dir2.y, determinant ) );
+        VECTOR2L scaled_dir2;
+
+        if constexpr( std::is_same_v<T, ecoord> )
+        {
+            scaled_dir2 = VECTOR2L( rescale( param1_num, dir2.x, determinant ),
+                                    rescale( param1_num, dir2.y, determinant ) );
+        }
+        else
+        {
+            // Off by far less than 1 nm
+            const double t = ToDouble( param1_num ) / ToDouble( determinant );
+
+            scaled_dir2 = VECTOR2L( KiROUND<double, ecoord>( t * dir2.x, true ),
+                                    KiROUND<double, ecoord>( t * dir2.y, true ) );
+        }
+
         const VECTOR2L result = VECTOR2L( aSeg.A ) + scaled_dir2;
 
         // Verify result fits in coordinate type range
@@ -584,7 +623,7 @@ bool SEG::Collide( const SEG& aSeg, int aClearance, int* aActual ) const
     }
 
     if( aActual )
-        *aActual = static_cast<int>( isqrt( min_dist_sq ) );
+        *aActual = KiROUND<ecoord, int>( isqrt( min_dist_sq ), true );
 
     return false;
 }
@@ -678,13 +717,14 @@ VECTOR2I SEG::LineProject( const VECTOR2I& aP ) const
 
 int SEG::Distance( const SEG& aSeg ) const
 {
-    return int( isqrt( SquaredDistance( aSeg ) ) );
+    return KiROUND<ecoord, int>( isqrt( SquaredDistance( aSeg ) ), true );
 }
 
 
 int SEG::Distance( const VECTOR2I& aP ) const
 {
-    return int( isqrt( SquaredDistance( aP ) ) );
+    // Clamp quietly: points can be further apart than an int can hold
+    return KiROUND<ecoord, int>( isqrt( SquaredDistance( aP ) ), true );
 }
 
 
@@ -698,6 +738,24 @@ SEG::ecoord SEG::SquaredDistance( const VECTOR2I& aP ) const
     const ecoord abY = ecoord( B.y ) - A.y;
     const ecoord apX = ecoord( aP.x ) - A.x;
     const ecoord apY = ecoord( aP.y ) - A.y;
+
+    if( needWideProducts( abX, abY, apX, apY ) ) [[unlikely]]
+    {
+        const VECTOR2L  ab( abX, abY );
+        const VECTOR2L  ap( apX, apY );
+        const KI_INT128 e = DotWide( ap, ab );
+        const KI_INT128 f = DotWide( ab, ab );
+
+        if( e <= 0 )
+            return ap.SquaredEuclideanNorm();
+
+        if( e >= f )
+            return ( ap - ab ).SquaredEuclideanNorm();
+
+        const double cross = ToDouble( CrossWide( ab, ap ) );
+
+        return KiROUND<double, ecoord>( cross * cross / ToDouble( f ), true );
+    }
 
     // Axis-aligned segments need only one coordinate for the projection.
     if( abY == 0 )
