@@ -32,6 +32,8 @@
 #include <vector>
 
 #include <wx/ffile.h>
+#include <wx/frame.h>
+#include <wx/menu.h>
 
 #include <mock_pgm_base.h>
 #include <richio.h>
@@ -44,6 +46,8 @@
 #include <pegtl/contrib/analyze.hpp>
 
 #include <env_vars.h>
+#include <lib_table_grid_data_model.h>
+#include <lib_table_grid_tricks.h>
 #include <pgm_base.h>
 #include <settings/common_settings.h>
 #include <libraries/library_manager.h>
@@ -53,6 +57,7 @@
 #include <scoped_set_reset.h>
 #include <settings/kicad_settings.h>
 #include <startwizard/startwizard_provider_libraries.h>
+#include <widgets/wx_grid.h>
 
 
 BOOST_AUTO_TEST_SUITE( LibraryTables )
@@ -1115,6 +1120,105 @@ BOOST_AUTO_TEST_CASE( QuotedTextRoundTripsEscapes )
 
     if( reparsed.has_value() && !reparsed->rows.empty() )
         BOOST_CHECK_EQUAL( reparsed->rows[0].description, row.Description() );
+}
+
+
+namespace
+{
+/// Notes the items of the grid's context menu instead of showing it.
+class MENU_TEST_GRID : public WX_GRID
+{
+public:
+    using WX_GRID::WX_GRID;
+
+    std::vector<wxString> m_items;
+
+protected:
+    bool DoPopupMenu( wxMenu* aMenu, int, int ) override
+    {
+        for( const wxMenuItem* item : aMenu->GetMenuItems() )
+            m_items.push_back( item->GetItemLabelText() );
+
+        return true;
+    }
+};
+
+
+class MENU_TEST_GRID_DATA_MODEL : public LIB_TABLE_GRID_DATA_MODEL
+{
+public:
+    using LIB_TABLE_GRID_DATA_MODEL::LIB_TABLE_GRID_DATA_MODEL;
+
+protected:
+    wxString getFileTypes( WX_GRID*, int ) override { return wxEmptyString; }
+};
+
+
+class MENU_TEST_GRID_TRICKS : public LIB_TABLE_GRID_TRICKS
+{
+public:
+    using LIB_TABLE_GRID_TRICKS::LIB_TABLE_GRID_TRICKS;
+
+protected:
+    void     optionsEditor( int ) override {}
+    void     openTable( const LIBRARY_TABLE_ROW& ) override {}
+    bool     supportsVisibilityColumn() override { return true; }
+    wxString getTablePreamble() override { return wxS( "(sym_lib_table" ); }
+};
+} // namespace
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24137
+// The context menu of a read-only library table offers the Enable and Show flags, and nothing else.
+BOOST_AUTO_TEST_CASE( ReadOnlyTableHasContextMenu )
+{
+    if( !KI_TEST::CanDoDisplayTests() )
+    {
+        BOOST_TEST_MESSAGE( "Skipping test - no display available" );
+        return;
+    }
+
+    KI_TEST::SCOPED_TEMP_DIR tempDir( "kicad_test_table_menu" );
+    wxFileName               fn = tempDir.CreateChildFileStr( "sym-lib-table" );
+
+    {
+        wxFFile file( fn.GetFullPath(), wxS( "w" ) );
+        file.Write( wxS( "(sym_lib_table (version 7)"
+                         "(lib (name \"a\")(type \"KiCad\")(uri \"a.kicad_sym\")(options \"\")(descr \"\")))" ) );
+    }
+
+    fn.SetPermissions( wxS_IRUSR );
+
+    LIBRARY_TABLE table( fn, LIBRARY_TABLE_SCOPE::GLOBAL );
+
+    // root may write to any file
+    if( !table.IsReadOnly() )
+    {
+        BOOST_TEST_MESSAGE( "Skipping test - the file remains writable" );
+        return;
+    }
+
+    wxFrame*        frame = new wxFrame( nullptr, wxID_ANY, wxS( "test" ) );
+    MENU_TEST_GRID* grid = new MENU_TEST_GRID( frame, wxID_ANY );
+    wxString        mruDir;
+
+    grid->CreateGrid( 0, COL_COUNT );
+    grid->SetTable( new MENU_TEST_GRID_DATA_MODEL( nullptr, grid, table, nullptr, {}, &mruDir, wxEmptyString ), true );
+    grid->SelectRow( 0 );
+
+    {
+        MENU_TEST_GRID_TRICKS tricks( grid );
+        wxMenu                menu;
+        wxGridEvent           evt;
+
+        tricks.showPopupMenu( menu, evt );
+    }
+
+    const std::vector<wxString> expected = { _( "Deactivate Selected" ), _( "Unset Visible Flag" ) };
+    BOOST_CHECK_EQUAL_COLLECTIONS( grid->m_items.begin(), grid->m_items.end(), expected.begin(), expected.end() );
+
+    frame->Destroy();
+    fn.SetPermissions( wxS_IRUSR | wxS_IWUSR );
 }
 
 
