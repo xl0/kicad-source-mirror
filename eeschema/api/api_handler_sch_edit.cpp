@@ -52,15 +52,21 @@
 #include <sch_tablecell.h>
 #include <sch_text.h>
 #include <sch_textbox.h>
+#include <sch_wire_router.h>
+#include <sch_wiring_edit.h>
 #include <schematic.h>
 #include <symb_transforms_utils.h>
+#include <tool/tool_manager.h>
 #include <tools/sch_move_tool.h>
+#include <tools/sch_selection_tool.h>
 #include <trace_helpers.h>
 
 using namespace kiapi::common::commands;
 
 using kiapi::schematic::commands::AutoplaceFields;
 using kiapi::schematic::commands::AutoplaceFieldsResponse;
+using kiapi::schematic::commands::ConnectPins;
+using kiapi::schematic::commands::ConnectPinsResponse;
 using kiapi::schematic::commands::GetItemBounds;
 using kiapi::schematic::commands::GetItemNets;
 using kiapi::schematic::commands::GetTextOverlaps;
@@ -71,7 +77,9 @@ using kiapi::schematic::commands::ItemNetsResponse;
 using kiapi::schematic::commands::MoveItems;
 using kiapi::schematic::commands::MoveItemsResponse;
 using kiapi::schematic::commands::NetChange;
+using kiapi::schematic::commands::PairResult;
 using kiapi::schematic::commands::PinBounds;
+using kiapi::schematic::commands::PinPair;
 using kiapi::schematic::commands::TextOverlap;
 using kiapi::schematic::commands::TextOverlapsResponse;
 
@@ -79,6 +87,7 @@ using kiapi::schematic::commands::TextOverlapsResponse;
 void API_HANDLER_SCH::registerEditHandlers()
 {
     registerHandler<MoveItems, MoveItemsResponse>( &API_HANDLER_SCH::handleMoveItems );
+    registerHandler<ConnectPins, ConnectPinsResponse>( &API_HANDLER_SCH::handleConnectPins );
     registerHandler<AutoplaceFields, AutoplaceFieldsResponse>( &API_HANDLER_SCH::handleAutoplaceFields );
     registerHandler<GetBoundingBox, GetBoundingBoxResponse>( &API_HANDLER_SCH::handleGetBoundingBox );
     registerHandler<GetItemBounds, ItemBoundsResponse>( &API_HANDLER_SCH::handleGetItemBounds );
@@ -127,6 +136,14 @@ std::optional<ApiResponseStatus> API_HANDLER_SCH::rebuildConnectivity()
 
         return MakeResponseStatus( ApiStatusCode::AS_UNKNOWN, error.what() );
     }
+}
+
+
+void API_HANDLER_SCH::applyStaged( const std::string& aClientName )
+{
+    // Of a client whose commit was dropped, getCurrentCommit() complains
+    if( m_activeClients.contains( aClientName ) || m_droppedClients.contains( aClientName ) )
+        static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) )->ApplyStaged();
 }
 
 
@@ -267,6 +284,30 @@ struct NETS
         }
     }
 
+    /// Makes one net of the two in which the items are, if this instance of their sheet has both.
+    void Join( const SCH_SHEET_PATH& aPath, const SCH_ITEM* aFirst, const SCH_ITEM* aSecond )
+    {
+        auto first = entries.find( { aPath.Path(), aFirst->m_Uuid } );
+        auto second = entries.find( { aPath.Path(), aSecond->m_Uuid } );
+
+        if( first == entries.end() || second == entries.end() )
+            return;
+
+        for( auto it : { first, second } )
+        {
+            if( it->second.net.IsEmpty() )
+                it->second.net = it->first.first.AsString() + it->first.second.AsString();
+        }
+
+        const wxString other = second->second.net;
+
+        for( auto& [key, entry] : entries )
+        {
+            if( entry.net == other )
+                entry.net = first->second.net;
+        }
+    }
+
     /**
      * Which entries are connected to others than in @p aBefore.  Net names alone don't count.
      *
@@ -357,7 +398,45 @@ struct PLACES : public std::map<KIID, std::pair<VECTOR2I, VECTOR2I>>
 
         return { aItem->GetPosition(), aItem->GetPosition() };
     }
+
+    /// Lists what is new, elsewhere or gone since, and @p aTouched in any case.
+    template <typename RESPONSE>
+    void PackChanges( RESPONSE& aResponse, SCH_SCREEN& aScreen, const std::vector<SCH_ITEM*>& aTouched,
+                      const std::function<void( google::protobuf::Any&, SCH_ITEM* )>& aPack ) const
+    {
+        std::set<KIID> left;
+
+        for( SCH_ITEM* item : aScreen.Items() )
+        {
+            left.insert( item->m_Uuid );
+
+            auto it = find( item->m_Uuid );
+
+            if( it == end() )
+                aPack( *aResponse.add_created_items(), item );
+            else if( it->second != Of( item ) || alg::contains( aTouched, item ) )
+                aPack( *aResponse.add_updated_items(), item );
+        }
+
+        for( const auto& [id, place] : *this )
+        {
+            if( !left.contains( id ) )
+                aResponse.add_removed_items()->set_value( id.AsStdString() );
+        }
+    }
 };
+
+
+std::string inBrief( const std::set<wxString>& aSummary )
+{
+    if( aSummary.empty() )
+        return {};
+
+    if( aSummary.size() == 1 )
+        return aSummary.begin()->utf8_string();
+
+    return fmt::format( "{}, and {} more", aSummary.begin()->utf8_string(), aSummary.size() - 1 );
+}
 
 } // namespace
 
@@ -369,12 +448,10 @@ HANDLER_RESULT<MoveItemsResponse> API_HANDLER_SCH::handleMoveItems( const HANDLE
     if( std::optional<ApiResponseStatus> error = checkEditRequest( document ) )
         return tl::unexpected( *error );
 
-    const bool           inCommit = m_activeClients.contains( aCtx.ClientName );
     const SCH_SHEET_PATH path = requestedSheet( document );
     SCH_SCREEN*          screen = path.LastScreen();
 
-    if( inCommit )
-        static_cast<SCH_COMMIT*>( getCurrentCommit( aCtx.ClientName ) )->ApplyStaged();
+    applyStaged( aCtx.ClientName );
 
     HANDLER_RESULT<std::vector<SCH_ITEM*>> found = findOnSheet( path, aCtx.Request.items() );
 
@@ -419,27 +496,105 @@ HANDLER_RESULT<MoveItemsResponse> API_HANDLER_SCH::handleMoveItems( const HANDLE
     const NETS        netsBefore( *schematic() );
     MoveItemsResponse response;
 
-    // Nobody sees this one if it is reverted
-    std::unique_ptr<COMMIT> ownCommit = createCommit();
-    SCH_COMMIT*             trial = static_cast<SCH_COMMIT*>( ownCommit.get() );
-
-    auto move =
+    HANDLER_RESULT<bool> done = tryEdit(
+            aCtx.ClientName, drag ? _( "Dragged items via API" ) : _( "Moved items via API" ),
             [&]( SCH_COMMIT* aCommit )
             {
                 SCH_MOVE_TOOL::MoveItems( toolManager(), aCommit, screen, items, offset,
                                           drag ? SCH_MOVE_TOOL::DRAG : SCH_MOVE_TOOL::MOVE );
+            },
+            [&]()
+            {
+                std::set<wxString> summary;
+
+                for( const NetChange& change : NETS( *schematic() ).ChangesSince( netsBefore, summary ) )
+                    *response.add_net_changes() = change;
+
+                response.set_message( inBrief( summary ) );
+                return !drag || response.net_changes().empty() || aCtx.Request.allow_net_changes();
+            } );
+
+    if( !done )
+        return tl::unexpected( done.error() );
+
+    if( !*done )
+    {
+        response.set_status( schematic::commands::MS_NETS_WOULD_CHANGE );
+        return response;
+    }
+
+    response.set_status( schematic::commands::MS_OK );
+    response.clear_message();
+    before.PackChanges( response, *screen, items,
+                        [&]( google::protobuf::Any& aOut, SCH_ITEM* aItem )
+                        {
+                            packSchItem( aOut, aItem, path );
+                        } );
+    return response;
+}
+
+
+HANDLER_RESULT<bool> API_HANDLER_SCH::tryEdit( const std::string& aClientName, const wxString& aDescription,
+                                               const std::function<void( SCH_COMMIT* )>& aEdit,
+                                               const std::function<bool()>&              aAccept )
+{
+    // Nobody sees this one if it is reverted
+    std::unique_ptr<COMMIT> ownCommit = createCommit();
+    SCH_COMMIT*             trial = static_cast<SCH_COMMIT*>( ownCommit.get() );
+
+    // The person's selection, which the edit takes apart where it replaces or restores wires
+    const EDA_ITEM_FLAGS                 selectionFlags = SELECTED | STARTPOINT | ENDPOINT;
+    std::map<SCH_ITEM*, EDA_ITEM_FLAGS> selected;
+
+    auto forEachShownItem =
+            [&]( const std::function<void( SCH_ITEM* )>& aFunction )
+            {
+                if( !m_frame )
+                    return;
+
+                for( SCH_ITEM* item : frame()->GetScreen()->Items() )
+                {
+                    aFunction( item );
+
+                    if( item->Type() != SCH_GROUP_T )
+                        item->RunOnChildren( aFunction, RECURSE_MODE::NO_RECURSE );
+                }
+            };
+
+    auto restoreSelection =
+            [&]()
+            {
+                forEachShownItem(
+                        [&]( SCH_ITEM* aItem )
+                        {
+                            aItem->ClearFlags( selectionFlags );
+
+                            if( auto it = selected.find( aItem ); it != selected.end() )
+                                aItem->SetFlags( it->second );
+                        } );
+
+                if( m_frame )
+                    toolManager()->GetTool<SCH_SELECTION_TOOL>()->RebuildSelection();
             };
 
     auto revert =
             [&]()
             {
                 trial->Revert();
+                restoreSelection();
                 return rebuildConnectivity();
             };
 
+    forEachShownItem(
+            [&]( SCH_ITEM* aItem )
+            {
+                if( aItem->IsSelected() )
+                    selected[aItem] = aItem->GetFlags() & selectionFlags;
+            } );
+
     try
     {
-        move( trial );
+        aEdit( trial );
     }
     catch( const std::exception& )
     {
@@ -453,55 +608,190 @@ HANDLER_RESULT<MoveItemsResponse> API_HANDLER_SCH::handleMoveItems( const HANDLE
         return tl::unexpected( *error );
     }
 
-    std::set<wxString> summary;
-
-    for( const NetChange& change : NETS( *schematic() ).ChangesSince( netsBefore, summary ) )
-        *response.add_net_changes() = change;
-
-    if( drag && response.net_changes_size() > 0 && !aCtx.Request.allow_net_changes() )
+    if( !aAccept() )
     {
         if( std::optional<ApiResponseStatus> error = revert() )
             return tl::unexpected( *error );
 
-        response.set_status( schematic::commands::MS_NETS_WOULD_CHANGE );
-        response.set_message( fmt::format( "{}{}", summary.begin()->utf8_string(),
-                                           summary.size() > 1 ? fmt::format( ", and {} more", summary.size() - 1 )
-                                                              : std::string() ) );
+        return false;
+    }
+
+    // Not done again in the client's commit: what was accepted is what they get
+    if( m_activeClients.contains( aClientName ) )
+        static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) )->Absorb( *trial );
+    else
+        trial->Push( aDescription, commitFlags() );
+
+    restoreSelection();
+    return true;
+}
+
+
+//--------------------------------------------------------------------------------------------------- connecting
+
+HANDLER_RESULT<ConnectPinsResponse> API_HANDLER_SCH::handleConnectPins( const HANDLER_CONTEXT<ConnectPins>& aCtx )
+{
+    const DocumentSpecifier& document = aCtx.Request.header().document();
+
+    if( std::optional<ApiResponseStatus> error = checkEditRequest( document ) )
+        return tl::unexpected( *error );
+
+    const SCH_SHEET_PATH path = requestedSheet( document );
+    SCH_SCREEN*          screen = path.LastScreen();
+
+    applyStaged( aCtx.ClientName );
+
+    if( std::optional<ApiResponseStatus> error = rebuildConnectivity() )
+        return tl::unexpected( *error );
+
+    std::vector<std::pair<SCH_ITEM*, SCH_ITEM*>> pairs;
+
+    for( const PinPair& pair : aCtx.Request.pairs() )
+    {
+        google::protobuf::RepeatedPtrField<types::KIID> ids;
+        *ids.Add() = pair.first();
+        *ids.Add() = pair.second();
+
+        HANDLER_RESULT<std::vector<SCH_ITEM*>> found = findOnSheet( path, ids );
+
+        if( !found )
+            return tl::unexpected( found.error() );
+
+        std::string problem;
+
+        for( SCH_ITEM* item : *found )
+        {
+            if( !item->IsType( { SCH_PIN_T, SCH_SHEET_PIN_T, SCH_LABEL_T, SCH_GLOBAL_LABEL_T, SCH_HIER_LABEL_T } ) )
+                problem = "is no pin or label";
+            else if( const SCH_CONNECTION* connection = item->Connection( &path ); connection && connection->IsBus() )
+                problem = "is a bus";
+            else if( item->Type() == SCH_PIN_T
+                     && !alg::contains( static_cast<SCH_SYMBOL*>( item->GetParentSymbol() )->GetPins( &path ), item ) )
+                problem = "belongs to another unit";
+
+            if( !problem.empty() )
+            {
+                problem = fmt::format( "item {} {}", item->m_Uuid.AsStdString(), problem );
+                break;
+            }
+        }
+
+        if( found->size() != 2 )
+            problem = fmt::format( "item {} is paired with itself", pair.first().value() );
+
+        if( !problem.empty() )
+            return tl::unexpected( MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, problem ) );
+
+        pairs.emplace_back( found->front(), found->back() );
+    }
+
+    const PLACES before( *screen );
+    NETS         wanted( *schematic() ); // What the nets should be afterwards
+
+    ConnectPinsResponse                          response;
+    std::vector<std::pair<VECTOR2I, VECTOR2I>>   ends;
+    std::vector<std::pair<SCH_ITEM*, SCH_ITEM*>> toConnect;
+    std::vector<PairResult*>                     results;
+
+    for( const auto& [first, second] : pairs )
+    {
+        PairResult*    result = response.add_pairs();
+        const wxString net = wanted.entries.at( { path.Path(), first->m_Uuid } ).net;
+
+        if( !net.IsEmpty() && net == wanted.entries.at( { path.Path(), second->m_Uuid } ).net )
+        {
+            result->set_status( schematic::commands::CS_ALREADY_CONNECTED );
+            continue;
+        }
+
+        ends.emplace_back( first->GetPosition(), second->GetPosition() );
+        toConnect.emplace_back( first, second );
+        results.push_back( result );
+    }
+
+    SCH_WIRE_ROUTER router( *screen, path, schematic()->Settings().m_ConnectionGridSize );
+    const auto      routes = router.RouteAll( ends );
+    bool            isAny = false;
+
+    for( size_t ii = 0; ii < routes.size(); ++ii )
+    {
+        PairResult* result = results[ii];
+
+        if( !routes[ii].problem.empty() )
+        {
+            result->set_status( schematic::commands::CS_USE_LABELS );
+            result->set_message( routes[ii].problem );
+            continue;
+        }
+
+        // By the wires of the other pairs
+        if( routes[ii].points.empty() )
+        {
+            result->set_status( schematic::commands::CS_ALREADY_CONNECTED );
+            continue;
+        }
+
+        isAny = true;
+        result->set_status( schematic::commands::CS_OK );
+        result->set_crossings( routes[ii].crossings );
+
+        for( const VECTOR2I& point : routes[ii].points )
+            PackVector2( *result->add_path(), point, schIUScale );
+
+        // A sheet that is used several times is changed in all places
+        for( const SCH_SHEET_PATH& instance : schematic()->Hierarchy() )
+        {
+            if( instance.LastScreen() == screen )
+                wanted.Join( instance, toConnect[ii].first, toConnect[ii].second );
+        }
+    }
+
+    if( !isAny )
+        return response;
+
+    std::set<wxString> summary;
+
+    HANDLER_RESULT<bool> done = tryEdit(
+            aCtx.ClientName, _( "Connected pins via API" ),
+            [&]( SCH_COMMIT* aCommit )
+            {
+                SCH_WIRING_EDIT wiring( *aCommit, screen, frame() );
+
+                // One after the other: two that end on a third from both sides would pass for one that crosses it
+                for( const SCH_WIRE_ROUTER::ROUTE& route : routes )
+                {
+                    const std::vector<SCH_LINE*> wires = wiring.AddWires( route.points );
+                    wiring.AddNeededJunctions( { wires.begin(), wires.end() } );
+                }
+
+                schematic()->CleanUp( aCommit, screen );
+            },
+            [&]()
+            {
+                return NETS( *schematic() ).ChangesSince( wanted, summary ).empty();
+            } );
+
+    if( !done )
+        return tl::unexpected( done.error() );
+
+    if( *done )
+    {
+        before.PackChanges( response, *screen, {},
+                            [&]( google::protobuf::Any& aOut, SCH_ITEM* aItem )
+                            {
+                                packSchItem( aOut, aItem, path );
+                            } );
         return response;
     }
 
-    if( inCommit )
+    for( PairResult* result : results )
     {
-        if( std::optional<ApiResponseStatus> error = revert() )
-            return tl::unexpected( *error );
-
-        move( static_cast<SCH_COMMIT*>( getCurrentCommit( aCtx.ClientName ) ) );
-    }
-    else
-    {
-        trial->Push( drag ? _( "Dragged items via API" ) : _( "Moved items via API" ), commitFlags() );
-    }
-
-    response.set_status( schematic::commands::MS_OK );
-
-    std::set<KIID> left;
-
-    for( SCH_ITEM* item : screen->Items() )
-    {
-        left.insert( item->m_Uuid );
-
-        auto it = before.find( item->m_Uuid );
-
-        if( it == before.end() )
-            packSchItem( *response.add_created_items(), item, path );
-        else if( it->second != PLACES::Of( item ) || alg::contains( items, item ) )
-            packSchItem( *response.add_updated_items(), item, path );
-    }
-
-    for( const auto& [id, place] : before )
-    {
-        if( !left.contains( id ) )
-            response.add_removed_items()->set_value( id.AsStdString() );
+        if( result->status() == schematic::commands::CS_OK )
+        {
+            result->Clear();
+            result->set_status( schematic::commands::CS_NETS_WOULD_CHANGE );
+            result->set_message( inBrief( summary ) );
+        }
     }
 
     return response;
@@ -519,8 +809,7 @@ API_HANDLER_SCH::handleAutoplaceFields( const HANDLER_CONTEXT<AutoplaceFields>& 
     const SCH_SHEET_PATH path = requestedSheet( document );
     SCH_SCREEN*          screen = path.LastScreen();
 
-    if( m_activeClients.contains( aCtx.ClientName ) )
-        static_cast<SCH_COMMIT*>( getCurrentCommit( aCtx.ClientName ) )->ApplyStaged();
+    applyStaged( aCtx.ClientName );
 
     HANDLER_RESULT<std::vector<SCH_ITEM*>> items = findOnSheet( path, aCtx.Request.items() );
 
@@ -677,6 +966,7 @@ API_HANDLER_SCH::handleGetItemBounds( const HANDLER_CONTEXT<GetItemBounds>& aCtx
                 PackVector2( *bounds->mutable_position(), aPin->GetPosition(), schIUScale );
                 bounds->set_direction_x( aDirection.x );
                 bounds->set_direction_y( aDirection.y );
+                return bounds;
             };
 
     for( SCH_ITEM* item : *items )
@@ -706,34 +996,17 @@ API_HANDLER_SCH::handleGetItemBounds( const HANDLER_CONTEXT<GetItemBounds>& aCtx
 
             for( const SCH_PIN* pin : symbol->GetPins( &path ) )
             {
-                VECTOR2I direction;
-
-                switch( pin->PinDrawOrient( symbol->GetTransform() ) )
-                {
-                case PIN_ORIENTATION::PIN_LEFT: direction = { 1, 0 };  break;
-                case PIN_ORIENTATION::PIN_UP:   direction = { 0, 1 };  break;
-                case PIN_ORIENTATION::PIN_DOWN: direction = { 0, -1 }; break;
-                default:                        direction = { -1, 0 }; break;
-                }
-
-                addPin( bounds, pin, pin->GetShownNumber(), pin->GetShownName(), direction );
+                addPin( bounds, pin, pin->GetShownNumber(), pin->GetShownName(),
+                        SCH_WIRE_ROUTER::ExitOf( *pin, *symbol ) )
+                        ->set_hidden( !pin->IsVisible() );
             }
         }
         else if( item->Type() == SCH_SHEET_T )
         {
             for( const SCH_SHEET_PIN* pin : static_cast<SCH_SHEET*>( item )->GetPins() )
             {
-                VECTOR2I direction;
-
-                switch( pin->GetSide() )
-                {
-                case SHEET_SIDE::RIGHT:  direction = { 1, 0 };  break;
-                case SHEET_SIDE::TOP:    direction = { 0, -1 }; break;
-                case SHEET_SIDE::BOTTOM: direction = { 0, 1 };  break;
-                default:                 direction = { -1, 0 }; break;
-                }
-
-                addPin( bounds, pin, wxEmptyString, pin->GetShownText( &path, INTERNAL ), direction );
+                addPin( bounds, pin, wxEmptyString, pin->GetShownText( &path, INTERNAL ),
+                        SCH_WIRE_ROUTER::ExitOf( *pin ) );
             }
         }
     }

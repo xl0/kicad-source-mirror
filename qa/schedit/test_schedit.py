@@ -5,6 +5,7 @@ test_schedit.py [-k part of a test's name] project.kicad_pro ...
 
 Works on scratch copies, without a window. Exit status 1 if anything failed."""
 import argparse
+import difflib
 import itertools
 import random
 import re
@@ -12,9 +13,11 @@ import sys
 import time
 import traceback
 
+from redraw import redraw
 from sch_api import *  # noqa: F403
 
 JUNCTION, LINE = enums.KOT_SCH_JUNCTION, enums.KOT_SCH_LINE
+SEED = 1
 
 
 def free_corner(s, sheet):
@@ -150,7 +153,7 @@ def test_autoplace(s):
 
 def test_drag(s):
     """Every symbol of every sheet, there and further: nets stay or nothing happens."""
-    rng = random.Random(1)
+    rng = random.Random(SEED)
     want = partition(s.pins())
     n = refused = changed = 0
     for sheet in s.sheets():
@@ -166,7 +169,9 @@ def test_drag(s):
             n += 1
             if r.status == se.MS_NETS_WOULD_CHANGE:
                 refused += 1
-                assert r.net_changes and s.content(sheet.path) == before, 'a refused drag changed the sheet'
+                assert r.net_changes
+                changes = list(difflib.unified_diff(before.splitlines(), s.content(sheet.path).splitlines(), n=4))
+                assert not changes, f'a refused drag of {sym.id.value} by {d} changed the sheet: ' + '\n'.join(changes[:60])
                 continue
             assert r.status == se.MS_OK and not r.net_changes
             now, = s.by_id(sym.id.value, sheet=sheet.path)
@@ -179,6 +184,284 @@ def test_drag(s):
             sym.CopyFrom(now)
     assert refused < n, 'every drag refused'
     return f'{n} drags, {refused} refused'
+
+
+def refuse(s, sheet, symbol):
+    """A drag onto a pin of another net: tried and taken back."""
+    before = s.content(sheet)
+    bounds = s.bounds(sheet=sheet)
+    nets = {n.item.value: n.net for n in s.nets(sheet=sheet)}
+    own = [(p.id.value, at(p.position)) for p in bounds[symbol].pins]
+    others = [(p.id.value, at(p.position)) for i, b in bounds.items() if i != symbol for p in b.pins]
+    for pin, (x, y) in own:
+        for other, (ox, oy) in others[:20]:
+            if nets.get(pin) != nets.get(other):
+                r = s.move([symbol], ox - x, oy - y, sheet=sheet)
+                assert r.status == se.MS_NETS_WOULD_CHANGE, (symbol, other, r.status)
+                assert s.content(sheet) == before, f'a refused drag of {symbol} onto {other} changed the sheet'
+                return True
+    return False
+
+
+def connections(s):
+    """The nets as sets of what doesn't change by itself: pins, sheet pins, labels."""
+    kinds = LINE, JUNCTION, enums.KOT_SCH_BUS_WIRE_ENTRY, enums.KOT_SCH_BUS_BUS_ENTRY
+    drawn = {i.id.value for sheet in s.sheets() for k in kinds for i in s.items(sheet.path, k)}
+    nets = {}
+    for n in s.nets():
+        if n.net and n.item.value not in drawn:
+            nets.setdefault(n.net, set()).add(('/'.join(p.value for p in n.path.path), n.item.value))
+    return {frozenset(i) for i in nets.values()}
+
+
+def drawing(s, sheet):
+    """Where everything is, whatever the ids of wires."""
+    lines = {(w.type, *sorted((at(w.start), at(w.end)))) for w in s.items(sheet, LINE)}
+    others = {(i.id.value, at(i.position)) for k in (enums.KOT_SCH_SYMBOL, enums.KOT_SCH_LABEL, enums.KOT_SCH_GLOBAL_LABEL,
+                                                    enums.KOT_SCH_HIER_LABEL, enums.KOT_SCH_SHEET) for i in s.items(sheet, k)}
+    return lines | others | {('junction', p) for p in junctions(s, sheet)}
+
+
+def draggable(s, sheet):
+    """[(kind, place, id)], in the same order wherever the drawing is the same."""
+    found = [('wire', tuple(sorted((at(w.start), at(w.end)))), w.id.value) for w in s.items(sheet, LINE) if w.type != st.SLT_GRAPHIC]
+    for name, k in (('symbol', enums.KOT_SCH_SYMBOL), ('label', enums.KOT_SCH_LABEL), ('label', enums.KOT_SCH_GLOBAL_LABEL),
+                    ('label', enums.KOT_SCH_HIER_LABEL), ('sheet', enums.KOT_SCH_SHEET)):
+        found += [(name, (at(i.position), i.id.value), i.id.value) for i in s.items(sheet, k)]
+    return sorted(found)
+
+
+def test_drag_wires(s):
+    """Wires and labels, each in a commit after a refused drag, which must leave no trace."""
+    rng = random.Random(SEED)
+    want = connections(s)
+    n = 0
+    for sheet in s.sheets()[:3]:
+        symbols = [x.id.value for x in s.symbols(sheet.path) if not x.reference_field.text.text.startswith('#')]
+        items = [i for i in draggable(s, sheet.path) if i[0] != 'symbol']
+        for kind, _, ident in rng.sample(items, min(len(items), 25)):
+            if ident not in s.bounds(sheet=sheet.path):
+                continue            # joined to another by one of the drags
+            if symbols:
+                refuse(s, sheet.path, rng.choice(symbols))
+            d = rng.choice(((0, 2.54), (0, -2.54), (2.54, 0), (-2.54, 0)))
+            before = s.content(sheet.path)
+            try:
+                with s.commit():
+                    s.move([ident], *d, sheet=sheet.path)
+                    raise KeyboardInterrupt
+            except KeyboardInterrupt:
+                assert s.content(sheet.path) == before, f'a dropped drag of {kind} {ident} by {d} left something'
+            with s.commit():
+                r = s.move([ident], *d, sheet=sheet.path)
+            n += r.status == se.MS_OK
+            assert connections(s) == want, f'{kind} {ident} by {d} changed nets, and said {r.status}'
+    assert n
+    return f'{n} drags'
+
+
+def test_same_in_commit(s):
+    """The same drags alone, and in commits with refused ones before them, end in the same drawing."""
+    rng = random.Random(SEED)
+    sheet = s.sheets()[0].path
+    with server(s.project) as other:
+        n = 0
+        for _ in range(12):
+            items, same = draggable(s, sheet), draggable(other, sheet)
+            assert [i[:2] for i in items] == [i[:2] for i in same]
+            at_ = rng.randrange(len(items))
+            d = rng.choice([-2.54, 0, 2.54]), rng.choice([-5.08, -2.54, 2.54, 5.08])
+            symbols = [x.id.value for x in other.symbols(sheet) if not x.reference_field.text.text.startswith('#')]
+            refuse(other, sheet, rng.choice(symbols))
+            r = s.move([items[at_][2]], *d, sheet=sheet)
+            with other.commit():
+                r2 = other.move([same[at_][2]], *d, sheet=sheet)
+            assert r.status == r2.status, (items[at_], d, r.status, r2.status)
+            n += r.status == se.MS_OK
+            a, b = drawing(s, sheet), drawing(other, sheet)
+            assert a == b, f'{items[at_]} by {d}: alone {a - b}, in a commit {b - a}'
+    return f'{n} drags'
+
+
+def on_free_wire(s, sheet, x, y, kind, by, begins_free):
+    """A wire with a free end or two, and something on it, or away from it by the way of the drag.
+
+    Returns the id of what to drag, and where the free ends are to be afterwards."""
+    def part(px, py, reference):
+        """With a pin there."""
+        r, = s.create(copy_of(two_pin(s), px, py - 50.8, reference), sheet=sheet)
+        pin = at(s.bounds(r.id.value, sheet=sheet)[r.id.value].pins[0].position)
+        s.move([r.id.value], px - pin[0], py - pin[1], sheet=sheet, drag=False)
+        return r.id.value
+
+    def away(p):
+        return p[0] - by[0], p[1] - by[1]
+
+    free, middle, end = (x, y), (x + 20.32, y), (x + 40.64, y)
+    if kind == 'wire dropped on a part':
+        part(*middle, 'U911')
+        w, = s.create(wire(away(free), away(end)), sheet=sheet)
+        return w.id.value, (free, end)
+    s.create(wire(free, end) if begins_free else wire(end, free), sheet=sheet)
+    if kind == 'part dropped on a wire':
+        return part(*away(middle), 'U911'), (free, end)
+    part(*end, 'U910')
+    if kind == 'label':
+        label = st.LocalLabel(id=kiid(new_id()), spin_style=st.SLSS_RIGHT)
+        label.text.text = 'ON_A_FREE_WIRE'
+        label.position.x_nm, label.position.y_nm = nm(middle[0]), nm(middle[1])
+        s.create(label, sheet=sheet)
+        return label.id.value, (free,)
+    if kind == 'part on a wire':
+        s.create(wire(middle, (middle[0], y + 10.16)), sheet=sheet)
+        middle = middle[0], y + 10.16
+    return part(*middle, 'U911'), (free,)
+
+
+def check_free_end(s, sheet, kind, there, by, x, y, begins_free=False):
+    """A drag leaves the free end of a wire where it is, or takes it along with the wire.
+
+    See https://gitlab.com/kicad/code/kicad/-/work_items/25373"""
+    case = f'{kind}, {there}, by {by}, free end first: {begins_free}'
+    ident, free = on_free_wire(s, sheet, x, y, kind, by, begins_free)
+    want = connections(s)
+    with s.commit() if there == 'commit' else contextlib.nullcontext():
+        r = s.move([ident], *by, sheet=sheet, allow_net_changes='dropped' in kind)
+    assert 'dropped' in kind or connections(s) == want, f'{case}: nets changed'
+    assert 'dropped' not in kind or r.status == se.MS_OK, f'{case}: {r}'
+    ends = {p for w in s.items(sheet, LINE) for p in (at(w.start), at(w.end))}
+    assert all(any(near(f, p) for p in ends) for f in free), f'{case}: a free end is gone'
+    s.delete(*[w.id.value for w in s.items(sheet, LINE) if at(w.start)[0] >= x - 1 and at(w.end)[0] >= x - 1],
+             *[i.id.value for i in s.symbols(sheet) if i.reference_field.text.text in ('U910', 'U911')],
+             *[i.id.value for i in s.items(sheet, enums.KOT_SCH_LABEL) if i.text.text == 'ON_A_FREE_WIRE'], sheet=sheet)
+
+
+FREE_ENDS = 'label', 'part', 'part on a wire', 'part dropped on a wire', 'wire dropped on a part'
+
+
+def test_free_end(s):
+    wrong = []
+    for sheet in (s.sheets()[0].path, s.sheets()[-1].path):
+        x, y = free_corner(s, sheet)
+        for kind, by, (there, begins_free) in itertools.product(FREE_ENDS, ((0, 5.08), (0, -5.08), (2.54, 0), (-5.08, 0)),
+                                                                (('alone', True), ('commit', False))):
+            if 'dropped' in kind:
+                if not by[1]:
+                    continue        # along the wire: on it already
+                by = by[0], 3 * by[1]       # from farther away than the part's other pin
+            try:
+                check_free_end(s, sheet, kind, there, by, x, y + 101.6, begins_free)
+            except AssertionError as error:
+                wrong.append(str(error))
+                x += 101.6      # away from what is left
+    assert not wrong, '\n'.join(wrong)
+
+
+def test_junction_taken_away(s):
+    """A junction that was deleted stays away when a wire there is sent back where it was."""
+    sheet = s.sheets()[0].path
+    x, y = free_corner(s, sheet)
+    stub = wire((x + 10.16, y), (x + 10.16, y + 10.16))
+    s.create(wire((x, y), (x + 20.32, y)), stub, sheet=sheet)
+    j, = [j for j in s.items(sheet, JUNCTION) if near(at(j.position), (x + 10.16, y))]
+    s.delete(j.id.value, sheet=sheet)
+    count = len(junctions(s, sheet))
+    now, = s.by_id(stub.id.value, sheet=sheet)
+    now.stroke.width.value_nm = nm(0.3)
+    with s.commit():
+        s.update(now, sheet=sheet)
+        s.create(wire((x, y + 40.64), (x + 20.32, y + 40.64)), sheet=sheet)
+    assert len(junctions(s, sheet)) == count
+    # Moved, it is a new meeting of wires
+    now.start.y_nm = now.end.y_nm
+    now.end.y_nm = nm(y)
+    now.start.x_nm = now.end.x_nm = nm(x + 5.08)
+    s.update(now, sheet=sheet)
+    assert len(junctions(s, sheet)) == count + 1
+
+
+def test_connect(s):
+    """Parts beside the drawing: round what is in the way, together, not twice, and not at any price."""
+    sheet = s.sheets()[0].path
+    x, y = free_corner(s, sheet)
+    src = two_pin(s)
+    want = partition(s.pins())
+
+    def part(dx, dy, ref):
+        n = copy_of(src, x + dx, y + dy, ref)
+        n.transform.orientation = st.SSO_0
+        place_fields(n, x + dx, y + dy)
+        r, = s.create(n, sheet=sheet)
+        return r.id.value, s.bounds(r.id.value, sheet=sheet)[r.id.value].pins
+
+    (a, ap), (_, _), (c, cp), (_, dp), (_, ep) = [part(dx, dy, f'U90{n}') for n, (dx, dy) in enumerate(
+        ((0, 0), (25.4, 0), (50.8, 0), (25.4, 25.4), (50.8, 25.4)))]
+    before = s.content(sheet)
+    pairs = [(ap[0].id.value, cp[1].id.value), (ap[1].id.value, dp[0].id.value), (cp[0].id.value, ep[1].id.value),
+             (dp[1].id.value, ep[0].id.value)]
+
+    def path(result):
+        points = [at(p) for p in result.path]
+        assert all((p[0] == q[0]) != (p[1] == q[1]) for p, q in zip(points, points[1:])), points
+        return tuple(points)
+
+    # In any order the same
+    drawn = []
+    for order in (pairs, pairs[::-1], pairs[2:] + pairs[:2]):
+        try:
+            with s.commit():
+                r = s.connect(*order, sheet=sheet)
+                assert all(p.status == se.CS_OK for p in r.pairs), r.pairs
+                assert r.created_items
+                drawn.append({pair: path(p) for pair, p in zip(order, r.pairs)})
+                raise KeyboardInterrupt
+        except KeyboardInterrupt:
+            assert s.content(sheet) == before, 'a dropped commit left something'
+    assert drawn[0] == drawn[1] == drawn[2], drawn
+
+    r = s.connect(*pairs, sheet=sheet)
+    nets = {n.item.value: n.net for n in s.nets(sheet=sheet)}
+    for i, j in pairs:
+        assert nets[i] == nets[j], (i, j)
+    assert len({nets[i] for i, _ in pairs}) == len(pairs), 'pairs joined'
+    now = partition(s.pins())
+    assert {n for n in now if not any(p[1].startswith('U90') for p in n)} == \
+        {n for n in want if not any(p[1].startswith('U90') for p in n)}, 'other nets changed'
+    assert all(p.status == se.CS_ALREADY_CONNECTED for p in s.connect(*pairs, sheet=sheet).pairs)
+
+    # Too far
+    far, fp = part(0, 400, 'U908')
+    drawing = s.content(sheet)
+    r = s.connect((ap[0].id.value, fp[0].id.value), sheet=sheet).pairs[0]
+    assert r.status == se.CS_USE_LABELS and r.message and not r.path, r
+    assert s.content(sheet) == drawing
+    for bad in ((ap[0].id.value, a), (ap[0].id.value, new_id()), (ap[0].id.value, ap[0].id.value)):
+        try:
+            s.connect((ap[0].id.value, fp[0].id.value), bad, sheet=sheet)
+            raise AssertionError(f'accepted {bad}')
+        except ApiError as e:
+            assert 'BAD_REQUEST' in str(e), e
+    assert s.content(sheet) == drawing
+
+
+def test_redraw(s):
+    """Every sheet's wires, drawn again: what is connected was connected before, and most is."""
+    want = partition(s.pins())
+    asked = drawn = 0
+    seen = set()
+    for sheet in s.sheets():
+        key = frozenset(x.id.value for x in s.symbols(sheet.path))
+        if key in seen:
+            continue
+        seen.add(key)
+        pairs, results = redraw(s, sheet.path)
+        assert se.CS_NETS_WOULD_CHANGE not in [r.status for r in results], [r.message for r in results if r.message][:3]
+        asked += len(pairs)
+        drawn += sum(r.status in (se.CS_OK, se.CS_ALREADY_CONNECTED) for r in results)
+    now = partition(s.pins())
+    assert all(any(n <= w for w in want) for n in now), 'joined others'
+    assert drawn < asked or now == want
+    return f'{drawn} of {asked} pairs'
 
 
 def test_drag_in_commit(s):
@@ -230,12 +513,14 @@ def test_bounds(s):
         bounds = s.bounds(sheet=sheet.path)
         for sym in s.symbols(sheet.path):
             b = bounds[sym.id.value]
-            assert b.pins or not sym.definition.items
+            drawn = [i for i in sym.definition.items if i.item.type_url.endswith('.SchematicPin')
+                     and i.unit.unit in (0, sym.unit.unit) and i.body_style.style in (0, sym.body_style.style or 1)]
+            assert len(b.pins) == len(drawn), (sym.reference_field.text.text, len(b.pins), len(drawn))
             for p in b.pins:
                 x, y = p.position.x_nm, p.position.y_nm
                 f = b.full
-                assert f.position.x_nm - 1e5 <= x <= f.position.x_nm + f.size.x_nm + 1e5, (sym.reference_field.text.text, b)
-                assert f.position.y_nm - 1e5 <= y <= f.position.y_nm + f.size.y_nm + 1e5, (sym.reference_field.text.text, b)
+                assert p.hidden or (f.position.x_nm - 1e5 <= x <= f.position.x_nm + f.size.x_nm + 1e5
+                                    and f.position.y_nm - 1e5 <= y <= f.position.y_nm + f.size.y_nm + 1e5), (at(p.position), b)
                 assert abs(p.direction_x) + abs(p.direction_y) == 1
         common = s.send(editor.GetBoundingBox(header=s.header(sheet.path), items=[kiid(i) for i in bounds],
                                               mode=editor.BBM_ITEM_AND_CHILD_TEXT))
@@ -368,10 +653,13 @@ def test_orientation_from_file(s):
 
 
 def main():
+    global SEED
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('-k', default='')
+    p.add_argument('--seed', type=int, default=SEED, help='for what is dragged and where to')
     p.add_argument('project', nargs='+')
     a = p.parse_args()
+    SEED = a.seed
     failed = 0
     for project_file in a.project:
         for name, test in [(n, t) for n, t in globals().items() if n.startswith('test_') and a.k in n]:

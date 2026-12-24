@@ -1994,6 +1994,10 @@ int SCH_EDITOR_CONTROL::Undo( const TOOL_EVENT& aEvent )
 {
     wxCHECK( m_frame, 0 );
 
+    if( m_frame->GetUndoCommandCount() <= 0 || !m_frame->ReadyForUndo() )
+        return 0;
+
+    // A commit of the API that was dropped takes its items out of the list
     if( m_frame->GetUndoCommandCount() <= 0 )
         return 0;
 
@@ -2023,6 +2027,9 @@ int SCH_EDITOR_CONTROL::Undo( const TOOL_EVENT& aEvent )
 int SCH_EDITOR_CONTROL::Redo( const TOOL_EVENT& aEvent )
 {
     wxCHECK( m_frame, 0 );
+
+    if( m_frame->GetRedoCommandCount() == 0 || !m_frame->ReadyForUndo() )
+        return 0;
 
     if( m_frame->GetRedoCommandCount() == 0 )
         return 0;

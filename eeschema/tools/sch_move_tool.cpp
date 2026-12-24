@@ -1185,6 +1185,9 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
 
         m_selectionTool->RemoveItemsFromSel( &m_dragAdditions, QUIET_MODE );
 
+        // Not in the commit yet, so its Revert() would leave them on the sheet
+        clearNewDragLines();
+
         // Clear the split-segment selection that preprocessBreakOrSliceSelection() built
         // before the caller's Revert() runs.  Revert() rebuilds selection from the screen,
         // so leaving the splits selected keeps the restored wire hidden until the next
@@ -1207,6 +1210,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
     }
 
     m_dragAdditions.clear();
+    m_changedDragLines.clear();     // They may be deleted before the next move, which would still preview them
     m_lineConnectionCache.clear();
     m_dragBends.clear();
     m_moveInProgress = false;
@@ -2399,23 +2403,7 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
             sch_item->SetConnectivityDirty( true );
     }
 
-    // Where the free line ends are now, before lines get merged and split below
-    std::set<VECTOR2I> freeLineEnds;
-
-    // An end that stayed in place may belong to a line created by the drag by now
-    for( const auto& [lineEnd, position] : m_freeLineEnds )
-        freeLineEnds.insert( position );
-
-    for( SCH_ITEM* item : m_frame->GetScreen()->Items().OfType( SCH_LINE_T ) )
-    {
-        SCH_LINE* line = static_cast<SCH_LINE*>( item );
-
-        if( m_freeLineEnds.contains( { line, STARTPOINT } ) )
-            freeLineEnds.insert( line->GetStartPoint() );
-
-        if( m_freeLineEnds.contains( { line, ENDPOINT } ) )
-            freeLineEnds.insert( line->GetEndPoint() );
-    }
+    const std::set<VECTOR2I> freeLineEnds = freeLineEndPositions();
 
     if( aSelection.GetSize() == 1 && aSelection.Front()->IsNew() )
         m_frame->SaveCopyForRepeatItem( static_cast<SCH_ITEM*>( aSelection.Front() ) );
@@ -2600,6 +2588,29 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET* 
             aCommit->Stage( copy, CHT_ADD | CHT_DONE, destScreen );
         }
     }
+}
+
+
+std::set<VECTOR2I> SCH_MOVE_TOOL::freeLineEndPositions() const
+{
+    std::set<VECTOR2I> positions;
+
+    // An end that stayed in place may belong to a line created by the drag by now
+    for( const auto& [lineEnd, position] : m_freeLineEnds )
+        positions.insert( position );
+
+    for( SCH_ITEM* item : screen()->Items().OfType( SCH_LINE_T ) )
+    {
+        SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+        if( m_freeLineEnds.contains( { line, STARTPOINT } ) )
+            positions.insert( line->GetStartPoint() );
+
+        if( m_freeLineEnds.contains( { line, ENDPOINT } ) )
+            positions.insert( line->GetEndPoint() );
+    }
+
+    return positions;
 }
 
 

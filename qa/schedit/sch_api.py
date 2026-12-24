@@ -124,7 +124,8 @@ class Sch:
         return [unpack(i) for i in r.items]
 
     def symbols(self, sheet=None):
-        return self.items(sheet, enums.KOT_SCH_SYMBOL)
+        """In the same order every time, other than KiCad's."""
+        return sorted(self.items(sheet, enums.KOT_SCH_SYMBOL), key=lambda s: s.id.value)
 
     def by_id(self, *ids, sheet=None):
         r = self.send(editor.GetItemsById(header=self.header(sheet), items=[kiid(i) for i in ids]))
@@ -149,8 +150,8 @@ class Sch:
         r = self.send(self._pack(editor.UpdateItems(header=self.header(sheet)), items))
         return self._status(r.updated_items)
 
-    def delete(self, *ids):
-        r = self.send(editor.DeleteItems(header=self.header(), item_ids=[kiid(i) for i in ids]))
+    def delete(self, *ids, sheet=None):
+        r = self.send(editor.DeleteItems(header=self.header(sheet), item_ids=[kiid(i) for i in ids]))
         assert all(d.status == editor.IDS_OK for d in r.deleted_items), r
 
     @contextlib.contextmanager
@@ -170,6 +171,11 @@ class Sch:
         """By millimetres. Look at .status: a drag that would change nets does nothing."""
         return self._ids(se.MoveItems, sheet, ids, offset=base.Vector2(x_nm=nm(dx), y_nm=nm(dy)),
                          mode=se.MM_DRAG if drag else se.MM_MOVE, allow_net_changes=allow_net_changes)
+
+    def connect(self, *pairs, sheet=None):
+        """Wires between (pin or label id, pin or label id). One PairResult each in .pairs: look at .status."""
+        return self.send(se.ConnectPins(header=self.header(sheet), pairs=[se.PinPair(first=kiid(a), second=kiid(b))
+                                                                          for a, b in pairs]))
 
     def autoplace(self, *ids, sheet=None):
         return [unpack(i) for i in self._ids(se.AutoplaceFields, sheet, ids).items]
@@ -209,6 +215,21 @@ class Sch:
     def save(self):
         self.send(project.SaveDocument(document=self.doc))
 
+    def picture(self, png, sheet=None, box=None, dpi=150):
+        """Saves the schematic and draws the sheet, or only box = (x, y, width, height) of it in mm. Needs inkscape."""
+        self.save()
+        with tempfile.TemporaryDirectory(prefix='sce-') as d:
+            env = dict(os.environ, KICAD_CONFIG_HOME=d, XDG_DATA_HOME=d)
+            subprocess.run([f'{PREFIX}/bin/kicad-cli', 'sch', 'export', 'svg', '-e', '-n', '-o', d, self.path], check=True,
+                           env=env, capture_output=True)
+            number = 0 if sheet is None else [s.path for s in self.sheets()].index(sheet)
+            name = self.sheets()[number].path.path_human_readable.strip('/').replace('/', '-')
+            stem = os.path.basename(self.path).removesuffix('.kicad_sch')
+            x, y, w, h = box or (0, 0, 1189, 841)
+            subprocess.run(['inkscape', '-o', os.path.abspath(png), '-d', str(dpi), '-b', 'white',
+                            f'--export-area={x * 96 / 25.4}:{y * 96 / 25.4}:{(x + w) * 96 / 25.4}:{(y + h) * 96 / 25.4}',
+                            f'{d}/{stem}-{name}.svg' if name else f'{d}/{stem}.svg'], check=True, capture_output=True)
+
 
 def partition(pins):
     """The nets as sets of pins, without their names."""
@@ -224,9 +245,15 @@ def wire(a, b, kind=st.SLT_WIRE):
     return w
 
 
+# For the environment of a KiCad: ends it at the first misuse of the heap, and overwrites what is freed
+HEAP_CHECKS = {'GLIBC_TUNABLES': 'glibc.malloc.check=3:glibc.malloc.perturb=165', 'LD_PRELOAD': 'libc_malloc_debug.so.0'}
+
+
 @contextlib.contextmanager
 def server(project_file, client='test'):
-    """kicad-cli api-server on a scratch copy of the project, in this build's file format. Yields its Sch."""
+    """kicad-cli api-server on a scratch copy of the project, in this build's file format. Yields its Sch.
+
+    HEAP=1 in the environment: with HEAP_CHECKS."""
     d = tempfile.mkdtemp(prefix='sce-')
     process = None
     try:
@@ -238,6 +265,14 @@ def server(project_file, client='test'):
                         ignore=shutil.ignore_patterns('*.lck', '*-backups', '.history', '.git', '3d*', '*.step'))
         sch = f'{d}/p/' + os.path.basename(project_file).replace('.kicad_pro', '.kicad_sch')
         subprocess.run([f'{PREFIX}/bin/kicad-cli', 'sch', 'upgrade', sch], check=True, env=e, capture_output=True)
+        # Room for the tests beside the drawing: to KiCad's field placement everything off the page is as bad as a collision
+        for path in glob.glob(f'{d}/p/**/*.kicad_sch', recursive=True):
+            with open(path) as f:
+                text = f.read()
+            with open(path, 'w') as f:
+                f.write(re.sub(r'\(paper "[^)]*\)', '(paper "A0")', text, count=1))
+        if os.environ.get('HEAP'):
+            e.update(HEAP_CHECKS)
         with open(f'{d}/log', 'w') as log:
             process = subprocess.Popen([f'{PREFIX}/bin/kicad-cli', 'api-server', '--socket', f'{d}/s'], env=e,
                                        stdout=log, stderr=log, stdin=subprocess.DEVNULL)
@@ -246,7 +281,7 @@ def server(project_file, client='test'):
                 break
             time.sleep(0.1)
         s = Sch(f'ipc://{d}/s', client)
-        s.path, s.process, s.log = sch, process, f'{d}/log'
+        s.project, s.path, s.process, s.log = project_file, sch, process, f'{d}/log'
         # Rather than wait for the answer of a dead one
         threading.Thread(target=lambda: (process.wait(), s.conn.close()), daemon=True).start()
         for _ in range(100):

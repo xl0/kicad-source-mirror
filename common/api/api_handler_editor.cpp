@@ -33,6 +33,9 @@
 
 using namespace kiapi::common::commands;
 
+static const std::string COMMIT_DROPPED = "the commit was dropped, as it was not used for a while and the person wanted "
+                                          "to undo or redo something";
+
 
 API_HANDLER_EDITOR::API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame ) :
         API_HANDLER(),
@@ -85,6 +88,8 @@ HANDLER_RESULT<BeginCommitResponse> API_HANDLER_EDITOR::handleBeginCommit(
     response.mutable_id()->set_value( id.AsStdString() );
 
     m_activeClients.insert( aCtx.ClientName );
+    m_droppedClients.erase( aCtx.ClientName );
+    m_commitUsed[aCtx.ClientName] = std::chrono::steady_clock::now();
 
     return response;
 }
@@ -109,8 +114,10 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( fmt::format( "the client {} does not has a commit in progress",
-                                          aCtx.ClientName ) );
+        e.set_error_message( m_droppedClients.erase( aCtx.ClientName )
+                                     ? COMMIT_DROPPED
+                                     : fmt::format( "the client {} does not has a commit in progress",
+                                                    aCtx.ClientName ) );
         return tl::unexpected( e );
     }
 
@@ -186,8 +193,37 @@ void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
 }
 
 
+bool API_HANDLER_EDITOR::ReadyForUndo()
+{
+    const auto quietSince = std::chrono::steady_clock::now() - std::chrono::seconds( 10 );
+
+    for( const std::string& client : m_activeClients )
+    {
+        if( !m_commits.at( client ).second->Empty() && m_commitUsed[client] > quietSince )
+            return false;
+    }
+
+    for( const std::string& client : std::set<std::string>( m_activeClients ) )
+    {
+        if( m_commits.at( client ).second->Empty() )
+            continue;
+
+        m_activeClients.erase( client );
+        onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
+        m_droppedClients.insert( client );
+    }
+
+    return true;
+}
+
+
 COMMIT* API_HANDLER_EDITOR::getCurrentCommit( const std::string& aClientName )
 {
+    if( m_droppedClients.erase( aClientName ) )
+        throw std::runtime_error( COMMIT_DROPPED );
+
+    m_commitUsed[aClientName] = std::chrono::steady_clock::now();
+
     if( !m_commits.count( aClientName ) )
     {
         KIID id;

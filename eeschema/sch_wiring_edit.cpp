@@ -19,18 +19,21 @@
 
 #include <sch_wiring_edit.h>
 
+#include <algorithm>
+#include <iterator>
 #include <map>
-#include <optional>
 
-#include <geometry/seg.h>
+#include <core/kicad_algo.h>
 #include <sch_commit.h>
 #include <sch_edit_frame.h>
 #include <sch_junction.h>
 #include <sch_line.h>
 #include <sch_screen.h>
-#include <sch_sheet.h>
-#include <sch_symbol.h>
+#include <sch_sheet_path.h>
+#include <sch_wire_router.h>
+#include <schematic.h>
 #include <tool/tool_manager.h>
+#include <tools/sch_actions.h>
 #include <tools/sch_selection_tool.h>
 #include <trigo.h>
 
@@ -61,7 +64,7 @@ void SCH_WIRING_EDIT::Remove( SCH_ITEM* aItem )
     else
         m_screen->Remove( aItem );
 
-    m_commit.Removed( aItem, m_screen );
+    m_commit.RemovedForCleanup( aItem, m_screen );
 }
 
 
@@ -80,121 +83,71 @@ SCH_LINE* SCH_WIRING_EDIT::BreakLine( SCH_LINE* aLine, const VECTOR2I& aPoint )
 }
 
 
-/// @return how bad it is to lay a wire along @p aPath, or nothing if that would join something between its ends.
-static std::optional<int> pathCost( const SCH_SCREEN* aScreen, const SCH_LINE* aLine,
-                                    const std::vector<VECTOR2I>& aPath )
+std::vector<SCH_LINE*> SCH_WIRING_EDIT::SquareLines( const std::vector<SCH_LINE*>& aLines, int aGrid )
 {
-    int   cost = aPath.size();
-    BOX2I area( aPath.front() );
+    std::vector<std::pair<VECTOR2I, VECTOR2I>> ends;
+    std::vector<SCH_LINE*>                     parts;
 
-    for( const VECTOR2I& point : aPath )
-        area.Merge( point );
-
-    auto onPath =
-            [&]( const VECTOR2I& aPoint )
-            {
-                for( size_t i = 1; i < aPath.size(); ++i )
-                {
-                    if( IsPointOnSegment( aPath[i - 1], aPath[i], aPoint ) )
-                        return true;
-                }
-
-                return false;
-            };
-
-    for( SCH_ITEM* item : aScreen->Items().Overlapping( area.GetInflated( 1 ) ) )
+    if( std::ranges::all_of( aLines,
+                             []( const SCH_LINE* aLine )
+                             {
+                                 return aLine->GetStartPoint().x == aLine->GetEndPoint().x
+                                        || aLine->GetStartPoint().y == aLine->GetEndPoint().y;
+                             } ) )
     {
-        if( item == aLine )
+        return parts;
+    }
+
+    for( const SCH_LINE* line : aLines )
+        ends.emplace_back( line->GetStartPoint(), line->GetEndPoint() );
+
+    const SCH_SHEET_PATH  sheet = m_screen->Schematic()->Hierarchy().FindSheetForScreen( m_screen );
+    const SCH_WIRE_ROUTER router( *m_screen, sheet, aGrid, aLines, true );
+    const auto            routes = router.RouteAll( ends );
+
+    for( size_t ii = 0; ii < aLines.size(); ++ii )
+    {
+        SCH_LINE*                    line = aLines[ii];
+        const std::vector<VECTOR2I>& corners = routes[ii].points;
+
+        if( !routes[ii].problem.empty() )
             continue;
 
-        for( const VECTOR2I& point : item->GetConnectionPoints() )
+        if( corners.empty() )
         {
-            if( point != aPath.front() && point != aPath.back() && onPath( point ) )
-                return std::nullopt;
+            Remove( line );
+            continue;
         }
 
-        if( item->Type() == SCH_LINE_T && item->IsConnectable() )
+        m_commit.Modify( line, m_screen );
+        line->SetStartPoint( corners.front() );
+        line->SetEndPoint( corners.back() );
+        m_screen->Update( line );
+
+        for( size_t corner = 1; corner + 1 < corners.size(); ++corner )
         {
-            const SCH_LINE* line = static_cast<const SCH_LINE*>( item );
-
-            for( size_t i = 1; i < aPath.size(); ++i )
-            {
-                if( i + 1 < aPath.size() && IsPointOnSegment( line->GetStartPoint(), line->GetEndPoint(), aPath[i] ) )
-                    return std::nullopt;
-
-                if( SEG( aPath[i - 1], aPath[i] ).Intersects( SEG( line->GetStartPoint(), line->GetEndPoint() ) ) )
-                    cost += 2;
-            }
-        }
-        else if( item->Type() == SCH_SYMBOL_T || item->Type() == SCH_SHEET_T )
-        {
-            const BOX2I body = item->Type() == SCH_SYMBOL_T
-                                       ? static_cast<const SCH_SYMBOL*>( item )->GetBodyBoundingBox()
-                                       : static_cast<const SCH_SHEET*>( item )->GetBodyBoundingBox();
-
-            for( size_t i = 1; i < aPath.size(); ++i )
-            {
-                if( body.GetInflated( -1 ).Intersects( aPath[i - 1], aPath[i] ) )
-                    cost += 10;
-            }
+            line = BreakLine( line, corners[corner] );
+            parts.push_back( line );
         }
     }
 
-    return cost;
+    return parts;
 }
 
 
-std::vector<SCH_LINE*> SCH_WIRING_EDIT::SquareLine( SCH_LINE* aLine, int aGrid )
+std::vector<SCH_LINE*> SCH_WIRING_EDIT::AddWires( const std::vector<VECTOR2I>& aCorners )
 {
-    const VECTOR2I start = aLine->GetStartPoint();
-    const VECTOR2I end = aLine->GetEndPoint();
-    const VECTOR2I delta = end - start;
+    std::vector<SCH_LINE*> wires;
 
-    if( delta.x == 0 || delta.y == 0 )
-        return {};
-
-    std::vector<VECTOR2I> best;
-    int                   bestCost = 0;
-
-    // Along one axis up to some point, along the other all the way, then the rest
-    auto tryBend =
-            [&]( const VECTOR2I& aFirst, const VECTOR2I& aSecond )
-            {
-                std::vector<VECTOR2I> path = { start };
-
-                for( const VECTOR2I& point : { aFirst, aSecond, end } )
-                {
-                    if( point != path.back() )
-                        path.push_back( point );
-                }
-
-                std::optional<int> cost = pathCost( m_screen, aLine, path );
-
-                if( cost && ( best.empty() || *cost < bestCost ) )
-                {
-                    best = path;
-                    bestCost = *cost;
-                }
-            };
-
-    for( int along = 0;; along += aGrid )
+    for( size_t ii = 1; ii < aCorners.size(); ++ii )
     {
-        const int x = std::min( along, std::abs( delta.x ) ) * sign( delta.x );
-        const int y = std::min( along, std::abs( delta.y ) ) * sign( delta.y );
-
-        tryBend( start + VECTOR2I( x, 0 ), start + VECTOR2I( x, delta.y ) );
-        tryBend( start + VECTOR2I( 0, y ), start + VECTOR2I( delta.x, y ) );
-
-        if( along >= std::max( std::abs( delta.x ), std::abs( delta.y ) ) )
-            break;
+        SCH_LINE* wire = new SCH_LINE( aCorners[ii - 1], LAYER_WIRE );
+        wire->SetEndPoint( aCorners[ii] );
+        Add( wire );
+        wires.push_back( wire );
     }
 
-    std::vector<SCH_LINE*> parts;
-
-    for( size_t i = 1; i + 1 < best.size(); ++i )
-        parts.push_back( BreakLine( parts.empty() ? aLine : parts.back(), best[i] ) );
-
-    return parts;
+    return wires;
 }
 
 
@@ -270,6 +223,9 @@ void SCH_COMMIT::ApplyStaged()
 {
     SCH_EDIT_FRAME*     frame = static_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
     SCH_SELECTION_TOOL* selTool = m_toolMgr->GetTool<SCH_SELECTION_TOOL>();
+    SCHEMATIC*          changedHierarchy = nullptr;
+
+    dropLostEntries();
 
     for( COMMIT_LINE& entry : m_entries )
     {
@@ -278,6 +234,9 @@ void SCH_COMMIT::ApplyStaged()
 
         if( entry.m_type & CHT_DONE )
             continue;
+
+        if( item->Type() == SCH_SHEET_T && ( entry.m_type & CHT_TYPE ) != CHT_MODIFY )
+            changedHierarchy = screen->Schematic();
 
         if( ( entry.m_type & CHT_TYPE ) == CHT_ADD )
         {
@@ -303,10 +262,120 @@ void SCH_COMMIT::ApplyStaged()
 
         entry.m_type = entry.m_type | CHT_DONE;
     }
+
+    if( changedHierarchy )
+        sheetsChanged( changedHierarchy );
 }
 
 
-void SCH_COMMIT::finishEdit( const std::vector<COMMIT_LINE>& aPushed )
+void SCH_COMMIT::Absorb( SCH_COMMIT& aOther )
+{
+    for( COMMIT_LINE& entry : aOther.m_entries )
+    {
+        SCH_ITEM*   item = static_cast<SCH_ITEM*>( entry.m_item );
+        SCH_SCREEN* screen = static_cast<SCH_SCREEN*>( entry.m_screen );
+
+        switch( entry.m_type & CHT_TYPE )
+        {
+        case CHT_ADD:
+            wxASSERT( entry.m_type & CHT_DONE );
+            Added( item, screen );
+            break;
+
+        case CHT_REMOVE:
+            wxASSERT( entry.m_type & CHT_DONE );
+            delete entry.m_copy;
+            RemovedForCleanup( item, screen );
+            break;
+
+        default:
+            // An older image, or none for an item that this one has added, goes further back
+            if( GetStatus( item, screen ) )
+                delete entry.m_copy;
+            else
+                Modified( item, entry.m_copy, screen );
+
+            break;
+        }
+    }
+
+    aOther.clear();
+}
+
+
+void SCH_COMMIT::dropLostEntries()
+{
+    std::erase_if( m_entries,
+                   []( COMMIT_LINE& aEntry )
+                   {
+                       SCH_ITEM*   item = static_cast<SCH_ITEM*>( aEntry.m_item );
+                       SCH_SCREEN* screen = static_cast<SCH_SCREEN*>( aEntry.m_screen );
+                       const bool  isAdd = ( aEntry.m_type & CHT_TYPE ) == CHT_ADD;
+                       const bool  isRemove = ( aEntry.m_type & CHT_TYPE ) == CHT_REMOVE;
+                       const bool  isDone = aEntry.m_type & CHT_DONE;
+
+                       if( !screen || ( isAdd && !isDone ) || ( isRemove && isDone ) || screen->CheckIfOnDrawList( item ) )
+                           return false;
+
+                       // These are on no screen, or part of something that is
+                       if( item->IsType( { SCH_FIELD_T, SCH_PIN_T, SCH_SHEET_PIN_T, SCH_TABLECELL_T } )
+                           || ( item->Type() == SCH_SHEET_T && static_cast<SCH_SHEET*>( item )->IsTopLevelSheet() ) )
+                       {
+                           return false;
+                       }
+
+                       delete aEntry.m_copy;
+                       return true;
+                   } );
+
+    // Brings the sets up to date
+    dropEntriesAfter( m_entries.size() );
+}
+
+
+void SCH_COMMIT::sheetsChanged( SCHEMATIC* aSchematic )
+{
+    aSchematic->RefreshHierarchy();
+
+    SCH_EDIT_FRAME* frame = static_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
+
+    if( !frame )
+        return;
+
+    const SCH_SHEET_LIST hierarchy = aSchematic->Hierarchy();
+    SCH_SHEET_PATH       path = frame->GetCurrentSheet();
+
+    while( path.size() > 1 && !alg::contains( hierarchy, path ) )
+        path.pop_back();
+
+    if( path != frame->GetCurrentSheet() )
+        m_toolMgr->RunAction<SCH_SHEET_PATH*>( SCH_ACTIONS::changeSheet, &path );
+
+    frame->UpdateHierarchyNavigator();
+}
+
+
+std::set<const EDA_ITEM*> SCH_COMMIT::unmovedItems() const
+{
+    std::set<const EDA_ITEM*> items;
+
+    for( const COMMIT_LINE& entry : m_entries )
+    {
+        const SCH_ITEM* item = static_cast<const SCH_ITEM*>( entry.m_item );
+        const SCH_ITEM* copy = static_cast<const SCH_ITEM*>( entry.m_copy );
+
+        if( ( entry.m_type & CHT_TYPE ) == CHT_MODIFY && copy && item->GetLayer() == copy->GetLayer()
+            && item->GetConnectionPoints() == copy->GetConnectionPoints() )
+        {
+            items.insert( item );
+        }
+    }
+
+    return items;
+}
+
+
+void SCH_COMMIT::finishEdit( const std::vector<COMMIT_LINE>& aPushed, const std::set<const EDA_ITEM*>& aUnmoved )
 {
     SCH_EDIT_FRAME* frame = static_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
 
@@ -328,7 +397,17 @@ void SCH_COMMIT::finishEdit( const std::vector<COMMIT_LINE>& aPushed )
     }
 
     for( const auto& [screen, items] : changed )
-        SCH_WIRING_EDIT( *this, screen, frame ).AddNeededJunctions( items, withoutJunction[screen] );
+    {
+        std::deque<EDA_ITEM*> moved;
+
+        std::ranges::copy_if( items, std::back_inserter( moved ),
+                              [&]( const EDA_ITEM* aItem )
+                              {
+                                  return !aUnmoved.contains( aItem );
+                              } );
+
+        SCH_WIRING_EDIT( *this, screen, frame ).AddNeededJunctions( moved, withoutJunction[screen] );
+    }
 
     for( const auto& [screen, items] : changed )
     {
