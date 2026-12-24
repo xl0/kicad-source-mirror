@@ -1026,18 +1026,6 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
     // mid-move by the find dialog (issue 24884).
     std::unordered_set<EDA_ITEM*> moved_items;
 
-    // The netlist updater sets this flag on new footprints so that they are skipped in the initial
-    // connectivity update in OnNetlistChanged
-    auto clearJustAdded =
-            []( BOARD_ITEM* aItem )
-            {
-                if( aItem->Type() == PCB_FOOTPRINT_T )
-                {
-                    FOOTPRINT* footprint = static_cast<FOOTPRINT*>( aItem );
-                    footprint->SetAttributes( footprint->GetAttributes() & ~FP_JUST_ADDED );
-                }
-            };
-
     for( EDA_ITEM* item : selection )
     {
         if( item->IsBOARD_ITEM() )
@@ -1049,11 +1037,6 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
 
             sel_items.push_back( boardItem );
             moved_items.insert( boardItem );
-
-            clearJustAdded( boardItem );
-
-            if( boardItem->Type() == PCB_GROUP_T )
-                boardItem->RunOnChildren( clearJustAdded, RECURSE_MODE::RECURSE );
         }
 
         if( item->Type() == PCB_FOOTPRINT_T )
@@ -1605,6 +1588,9 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
                     }
 
                     clearJustAdded( item );
+
+                    if( item->Type() == PCB_GROUP_T )
+                        item->RunOnChildren( clearJustAdded, RECURSE_MODE::RECURSE );
                 }
 
                 // Set up the courtyard collision and creepage checks.  This must happen
