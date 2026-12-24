@@ -174,6 +174,24 @@ static std::vector<std::pair<T*, T*>> matchItemsBySimilarity( const std::vector<
 }
 
 
+// Fonts are left out, since saving adds and removes them
+static bool hasNewFiles( const FOOTPRINT* aFootprint, const FOOTPRINT* aOther )
+{
+    for( const auto& [name, file] : aFootprint->EmbeddedFileMap() )
+    {
+        const EMBEDDED_FILES::EMBEDDED_FILE* other = aOther->GetEmbeddedFile( name );
+
+        if( file->type != EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE::FONT
+            && ( !other || other->data_hash != file->data_hash ) )
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
 void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMMIT& aCommit,
                                FLIP_DIRECTION aFlipDirection,
                                bool aMatchPadPositions,
@@ -653,7 +671,8 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
     {
         // We've replaced the existing footprint with the library one, so the 3D models are
         // already reset.  Just set the aUpdated flag if appropriate.
-        if( aNew->Models().size() != aExisting->Models().size() )
+        if( aNew->Models().size() != aExisting->Models().size() || hasNewFiles( aNew, aExisting )
+            || hasNewFiles( aExisting, aNew ) )
         {
             *aUpdated = true;
         }
@@ -680,7 +699,14 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
 
         for( const auto& [name, file] : aExisting->GetEmbeddedFiles()->EmbeddedFileMap() )
         {
-            if( file->type != EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE::MODEL )
+            // Compressed STEP and IGES files are not embedded as type MODEL
+            bool isLinked = std::any_of( aExisting->Models().begin(), aExisting->Models().end(),
+                    [link = file->GetLink()]( const FP_3DMODEL& aModel )
+                    {
+                        return aModel.m_Filename == link;
+                    } );
+
+            if( file->type != EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE::MODEL && !isLinked )
                 continue;
 
             aNew->GetEmbeddedFiles()->RemoveFile( name, true );

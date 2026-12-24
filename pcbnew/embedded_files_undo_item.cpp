@@ -77,3 +77,32 @@ void EMBEDDED_FILES_UNDO_ITEM::Toggle( BOARD* aBoard )
 
     m_removed = !m_removed;
 }
+
+
+EMBEDDED_FILES_SWAP_ITEM::EMBEDDED_FILES_SWAP_ITEM(
+        std::map<wxString, std::shared_ptr<EMBEDDED_FILES::EMBEDDED_FILE>> aFiles ) :
+        EMBEDDED_FILES_UNDO_ITEM( {} ),
+        m_swapFiles( std::move( aFiles ) )
+{
+}
+
+
+void EMBEDDED_FILES_SWAP_ITEM::Toggle( BOARD* aBoard )
+{
+    EMBEDDED_FILES* store = aBoard->GetEmbeddedFiles();
+
+    for( auto& [name, file] : m_swapFiles )
+    {
+        std::shared_ptr<EMBEDDED_FILES::EMBEDDED_FILE> current;
+
+        if( auto it = store->EmbeddedFileMap().find( name ); it != store->EmbeddedFileMap().end() )
+            current = it->second;
+
+        store->RemoveFile( name );
+
+        if( file )
+            store->AddFile( file );
+
+        file = current;
+    }
+}

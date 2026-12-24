@@ -96,6 +96,9 @@ private:
     void propagateDamage( BOARD_ITEM* aItem, std::vector<ZONE*>* aStaleZones,
                           std::vector<BOX2I>& aStaleRuleAreas );
 
+    /// Copy embedded files that are new or changed in the footprints of this commit to the board.
+    void updateBoardEmbeddedFiles( PICKED_ITEMS_LIST& aUndoList, int aCommitFlags );
+
 private:
     TOOL_MANAGER*  m_toolMgr;
     bool           m_isBoardEditor;
