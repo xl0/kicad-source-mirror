@@ -164,10 +164,12 @@ bool NETINFO_LIST::AppendNet( NETINFO_ITEM* aNewElement )
         delete aNewElement;
         return false;
     }
-    else if( aNewElement->m_netCode != (int) m_netCodes.size() || aNewElement->m_netCode < 0 )
+    else if( aNewElement->m_netCode != (int) m_netCodes.size() || aNewElement->m_netCode < 0
+             || m_netCodes.count( aNewElement->m_netCode ) )
     {
         // be sure that net codes are consecutive
         // negative net code means that it has to be auto assigned
+        // a net that undo brings back can find its old code taken
         aNewElement->m_netCode = getFreeNetCode();
     }
 
