@@ -202,6 +202,7 @@ set( QA_EESCHEMA_SRCS
     test_issue24403_directive_label_i18n.cpp
     test_issue24606_derived_symbol_fields.cpp
     test_issue25606_derived_symbol_footprint.cpp
+    test_issue25705_paste_power_refs.cpp
     test_issue25900_delete_base_symbol.cpp
     test_issue23687_sim_value_field.cpp
     test_issue9673_bus_alias_highlighting.cpp

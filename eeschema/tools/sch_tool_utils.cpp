@@ -650,3 +650,22 @@ void PrunePastedSymbolInstances( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSchemati
     for( const KIID_PATH& path : pathsToRemove )
         aSymbol->RemoveInstance( path );
 }
+
+
+void SortPastedReferences( const SCH_REFERENCE_LIST& aPastedRefs, const std::set<wxString>& aSchematicRefs,
+                           std::set<std::pair<wxString, int>>& aSeenRefs, SCH_REFERENCE_LIST& aRefsToAnnotate,
+                           SCH_REFERENCE_LIST& aExistingRefs )
+{
+    for( size_t i = 0; i < aPastedRefs.GetCount(); i++ )
+    {
+        const SCH_REFERENCE& ref = aPastedRefs[i];
+        const wxString       refText = ref.GetRef();
+        const bool           taken = aSchematicRefs.contains( refText )
+                                     || !aSeenRefs.emplace( refText, ref.GetUnit() ).second;
+
+        if( ref.AlwaysAnnotate() && ( taken || !wxIsdigit( refText.Last() ) ) )
+            aRefsToAnnotate.AddItem( ref );
+        else
+            aExistingRefs.AddItem( ref );
+    }
+}
