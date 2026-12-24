@@ -163,3 +163,10 @@ wxString UniqueGroupName( SCH_SCREEN* aScreen, const wxString& aBaseName );
  * @param aSchematic is the schematic the paste target belongs to.
  */
 void PrunePastedSymbolInstances( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSchematic );
+
+/**
+ * Return true if a pasted power symbol has no number or its reference is in \a aUsedRefs.
+ * Otherwise add the reference there, with the unit, as the other units of the symbol keep it too.
+ * Always false for other symbols.
+ */
+bool NeedsNewPowerReference( const SCH_REFERENCE& aRef, std::set<wxString>& aUsedRefs );
