@@ -788,7 +788,7 @@ void TARGET3001_PCB_BUILDER::buildAreaSpokes( const std::vector<const ELEMENT*>&
         // layer.  Thermal spoke properties are not alterable per layer through the GUI.
         pad->Padstack().ZoneConnection( PADSTACK::ALL_LAYERS ) = ZONE_CONNECTION::THERMAL;
         pad->Padstack().ThermalSpokeWidth( PADSTACK::ALL_LAYERS ) = spoke->line.width;
-        pad->Padstack().ThermalSpokeAngle( PADSTACK::ALL_LAYERS ) = EDA_ANGLE( degrees, DEGREES_T );
+        pad->Padstack().SetThermalSpokeAngle( EDA_ANGLE( degrees, DEGREES_T ), PADSTACK::ALL_LAYERS );
 
         if( std::optional<int> aura = pad->GetLocalClearance(); aura && *aura > 0 )
             pad->Padstack().ThermalGap( PADSTACK::ALL_LAYERS ) = aura;
