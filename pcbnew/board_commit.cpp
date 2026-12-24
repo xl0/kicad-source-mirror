@@ -45,7 +45,7 @@
 #include <teardrop/teardrop.h>
 #include <pcb_board_outline.h>
 #include <pcb_drill_map.h>
-#include <pcb_base_frame.h>
+#include <pcb_base_edit_frame.h>
 
 #include <functional>
 #include <unordered_set>
@@ -128,6 +128,11 @@ BOARD_COMMIT::BOARD_COMMIT( TOOL_MANAGER* aMgr, bool aIsBoardEditor, bool aIsFoo
 }
 
 
+BOARD_COMMIT::~BOARD_COMMIT()
+{
+}
+
+
 BOARD* BOARD_COMMIT::GetBoard() const
 {
     return static_cast<BOARD*>( m_toolMgr->GetModel() );
@@ -197,7 +202,8 @@ bool BOARD_COMMIT::RemoveOrDiscard( BOARD_ITEM* aItem )
 }
 
 
-void BOARD_COMMIT::swapWithImage( BOARD_ITEM* aItem, BOARD_ITEM* aImage )
+void BOARD_COMMIT::swapWithImage( BOARD_ITEM* aItem, BOARD_ITEM* aImage,
+                                  std::unordered_map<const EDA_ITEM*, EDA_ITEM*>& aReplaced )
 {
     KIGFX::VIEW*                       view = m_toolMgr->GetView();   // null in headless sessions
     std::shared_ptr<CONNECTIVITY_DATA> connectivity = GetBoard()->GetConnectivity();
@@ -215,6 +221,36 @@ void BOARD_COMMIT::swapWithImage( BOARD_ITEM* aItem, BOARD_ITEM* aImage )
         view->Add( aItem );
 
     connectivity->Add( aItem );
+
+    if( aItem->Type() == PCB_FOOTPRINT_T )
+        NoteReplacedChildren( aItem, aImage, m_removedChildren, aReplaced );
+}
+
+
+void BOARD_COMMIT::NoteReplacedChildren( const BOARD_ITEM* aFootprint, const BOARD_ITEM* aImage,
+                                         const std::vector<std::unique_ptr<BOARD_ITEM>>& aRemoved,
+                                         std::unordered_map<const EDA_ITEM*, EDA_ITEM*>& aReplaced )
+{
+    std::unordered_map<KIID, BOARD_ITEM*> children;
+
+    aFootprint->RunOnChildren(
+            [&]( BOARD_ITEM* aChild )
+            {
+                children[aChild->m_Uuid] = aChild;
+            },
+            RECURSE_MODE::NO_RECURSE );
+
+    auto noteReplaced =
+            [&]( BOARD_ITEM* aChild )
+            {
+                if( auto it = children.find( aChild->m_Uuid ); it != children.end() )
+                    aReplaced[aChild] = it->second;
+            };
+
+    aImage->RunOnChildren( noteReplaced, RECURSE_MODE::NO_RECURSE );
+
+    for( const std::unique_ptr<BOARD_ITEM>& child : aRemoved )
+        noteReplaced( child.get() );
 }
 
 
@@ -254,7 +290,12 @@ void BOARD_COMMIT::RestoreItem( BOARD_ITEM* aItem )
         }
     }
 
-    swapWithImage( aItem, image );
+    std::unordered_map<const EDA_ITEM*, EDA_ITEM*> replaced;
+
+    swapWithImage( aItem, image, replaced );
+
+    if( PCB_BASE_EDIT_FRAME* frame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_toolMgr->GetToolHolder() ) )
+        frame->ReplaceInUndoRedoLists( replaced );
 
     if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( image ) )
         group->RemoveAll();
@@ -305,7 +346,7 @@ void BOARD_COMMIT::RemoveFromFootprint( BOARD_ITEM* aItem )
 
     GetBoard()->GetConnectivity()->Remove( aItem );
     footprint->Remove( aItem );
-    delete aItem;
+    m_removedChildren.emplace_back( aItem );
 }
 
 
@@ -1274,6 +1315,18 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
     std::vector<PCB_GROUP*>  groups;
     bool                     containsDrillMap = false;
 
+    std::unordered_map<const EDA_ITEM*, EDA_ITEM*> replaced;
+
+    // Restored one at a time, two groups could contain each other for a moment
+    for( int ii = aCheckpoint; ii < (int) m_entries.size(); ++ii )
+    {
+        if( ( m_entries[ii].m_type & CHT_TYPE ) != CHT_MODIFY )
+            continue;
+
+        if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( m_entries[ii].m_item ) )
+            group->RemoveAll();
+    }
+
     for( int ii = aCheckpoint; ii < (int) m_entries.size(); ++ii )
     {
         COMMIT_LINE& entry = m_entries[ii];
@@ -1378,7 +1431,7 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
             if( entry.m_copyIsPreEdit )
                 takeDisplayState( image, boardItem );
 
-            swapWithImage( boardItem, image );
+            swapWithImage( boardItem, image, replaced );
 
             // Members the commit had added
             if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( image ) )
@@ -1407,6 +1460,16 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
         for( EDA_ITEM* member : group->GetItems() )
             member->SetParentGroup( group );
     }
+
+    // A group in it may have had no members yet when it was put back
+    for( PCB_GROUP* group : groups )
+    {
+        if( view )
+            view->Update( group );
+    }
+
+    if( PCB_BASE_EDIT_FRAME* frame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_toolMgr->GetToolHolder() ) )
+        frame->ReplaceInUndoRedoLists( replaced );
 
     // Invalidate component classes
     board->GetComponentClassManager().InvalidateComponentClasses();

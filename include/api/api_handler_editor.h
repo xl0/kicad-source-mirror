@@ -37,6 +37,7 @@ using kiapi::common::types::ItemRequestStatus;
 using kiapi::common::commands::ItemDeletionStatus;
 
 class EDA_BASE_FRAME;
+class EDA_GROUP;
 class TITLE_BLOCK;
 
 /**
@@ -238,6 +239,23 @@ protected:
      */
     virtual const EDA_IU_SCALE& getIuScale() const { return pcbIUScale; }
 
+    /// Runs handleCreateUpdateItemsInternal; aResults receives the status and state of each item, in the order of aItems
+    HANDLER_RESULT<ItemRequestStatus> createUpdateItems( bool aCreate,
+        const std::string& aClientName,
+        const types::ItemHeader& aHeader,
+        const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aItems,
+        std::vector<std::pair<commands::ItemStatus, google::protobuf::Any>>& aResults,
+        const API_CAPABILITY_SET& aActiveCapabilities );
+
+    /**
+     * Checks the members a request gives a group.
+     * @param aLeftOut ids of those that are not in the document; aStatus tells the client
+     * @return false, with an error in aStatus, if the group would contain itself
+     */
+    static bool checkGroupMembers( EDA_GROUP* aGroup, const std::vector<EDA_ITEM*>& aMembers,
+                                   const std::vector<std::string>& aLeftOut, commands::ItemStatus& aStatus );
+
+    /// aItemHandler is called once for each item, in their order. Groups come after what they contain.
     virtual HANDLER_RESULT<ItemRequestStatus> handleCreateUpdateItemsInternal( bool aCreate,
         const std::string& aClientName,
         const types::ItemHeader &aHeader,

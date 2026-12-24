@@ -160,6 +160,17 @@ public:
     void PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool aRehatchShapes = true );
 
     /**
+     * Let the undo and redo lists refer to the values of \a aItems instead of the keys.
+     *
+     * To be called when a footprint was swapped with an image, which has children of its own.
+     */
+    void ReplaceInUndoRedoLists( const std::unordered_map<const EDA_ITEM*, EDA_ITEM*>& aItems )
+    {
+        m_undoList.ReplaceItems( aItems );
+        m_redoList.ReplaceItems( aItems );
+    }
+
+    /**
      * Check if the undo and redo operations are currently blocked.
      */
     bool UndoRedoBlocked() const

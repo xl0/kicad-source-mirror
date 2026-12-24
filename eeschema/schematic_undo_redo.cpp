@@ -271,6 +271,40 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
     SCH_SHEET_LIST         sheets= m_schematic->Hierarchy();
     bool                   clearedRepeatItems = false;
 
+    // Parent group and members of each changed item as they are now, for the reverse operation
+    std::vector<std::pair<KIID, std::vector<KIID>>> groupStates( aList->GetCount() );
+
+    for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
+    {
+        const ITEM_PICKER& wrapper = aList->GetItemWrapper( ii );
+        EDA_ITEM*          item = wrapper.GetItem();
+
+        if( wrapper.GetStatus() != UNDO_REDO::CHANGED )
+            continue;
+
+        groupStates[ii].first = item->GetParentGroupId();
+
+        if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item ) )
+            groupStates[ii].second = group->GetGroupMemberIds();
+    }
+
+    // The members are rebuilt from the list below.  Until then no group has any: swapped one at a time, two groups
+    // could contain each other for a moment.
+    for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
+    {
+        SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( aList->GetPickedItem( ii ) );
+        SCH_GROUP* image = dynamic_cast<SCH_GROUP*>( aList->GetPickedItemLink( ii ) );
+
+        // What an image or a deleted group lists may be gone, so don't use RemoveAll() on them
+        if( image )
+            image->GetItems().clear();
+
+        if( group && aList->GetPickedItemStatus( ii ) == UNDO_REDO::DELETED )
+            group->GetItems().clear();
+        else if( group )
+            group->RemoveAll();
+    }
+
     // Undo in the reverse order of list creation: (this can allow stacked changes like the
     // same item can be changed and deleted in the same complex command).
     // After hitting 0, subtracting 1 will roll the value over to its max representation
@@ -535,9 +569,22 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
             }
         }
 
-        // And prepare for a redo by updating group info based on current image
-        if( EDA_ITEM* item = wrapper.GetLink() )
-            wrapper.SetLink( item );
+        // And prepare for a redo
+        if( wrapper.GetStatus() == UNDO_REDO::CHANGED )
+            wrapper.SetGroupState( groupStates[ii].first, groupStates[ii].second );
+    }
+
+    // The groups had no members, and so no extent, when they were put on their screens
+    for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
+    {
+        SCH_GROUP*  group = dynamic_cast<SCH_GROUP*>( aList->GetPickedItem( ii ) );
+        SCH_SCREEN* screen = dynamic_cast<SCH_SCREEN*>( aList->GetScreenForItem( ii ) );
+
+        if( group && screen )
+        {
+            screen->UpdateDisplayBounds( group );
+            GetCanvas()->GetView()->Update( group );
+        }
     }
 
     GetCanvas()->GetView()->ClearHiddenFlags();
