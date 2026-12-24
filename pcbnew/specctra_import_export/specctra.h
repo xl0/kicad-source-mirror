@@ -3962,8 +3962,7 @@ private:
      * Instantiate a KiCad #VIA on the heap and initializes it with internal
      * values consistent with the given #PADSTACK, #POINT, and netcode.
      */
-    PCB_VIA* makeVIA( WIRE_VIA*aVia, PADSTACK* aPadstack, const POINT& aPoint, int aNetCode,
-                      int aViaDrillDefault );
+    PCB_VIA* makeVIA( WIRE_VIA*aVia, PADSTACK* aPadstack, const POINT& aPoint, int aNetCode );
 
     //-----</FromSESSION>----------------------------------------------------
 
