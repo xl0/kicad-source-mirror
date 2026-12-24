@@ -320,7 +320,7 @@ message PadStackLayer
   // If shape == PSS_CUSTOM, defines the shape of the anchor (only PSS_CIRCLE and PSS_RECTANGLE supported at present)
   PadStackShape custom_anchor_shape = 8;
 
-  // Reserved for future use -- at the moment, zone connection settings are not per-layer
+  // Zone connection of this layer.  Not used for the first layer of a padstack: that is PadStack.zone_settings
   ZoneConnectionSettings zone_settings = 9;
 
   // The difference in side length between the short and long pads in a trapezoid.  Only one of x or y may be nonzero.
@@ -329,6 +329,10 @@ message PadStackLayer
 
   // The offset of the center of this shape from the center of the pad (which is defined as the hole center)
   kiapi.common.types.Vector2 offset = 11;
+
+  // Clearance of this layer.  Not used for the first layer of a padstack: that is Pad.copper_clearance_override
+  // Since: 11.0
+  kiapi.common.types.Distance copper_clearance = 12;
 }
 
 enum SolderMaskMode
@@ -1602,7 +1606,7 @@ message Footprint
   Field datasheet_field = 9;
   Field description_field = 10;
 
-  // All footprint items except for mandatory fields
+  // All footprint items except for mandatory fields.  Groups and constraints only since 11.0
   repeated google.protobuf.Any items = 11;
 
   JumperSettings jumpers = 12;
@@ -1610,6 +1614,13 @@ message Footprint
   // Overall height of the footprint above the board surface (ignored if <= 0)
   // Since: 11.0
   kiapi.common.types.Distance height = 13;
+
+  // The copper layers of a footprint with a stackup of its own.  Empty if its inner layers follow the board's
+  // Since: 11.0
+  repeated BoardLayer stackup_layers = 14;
+
+  // Since: 11.0
+  bool embed_fonts = 15;
 }
 
 // An instance of a footprint on a board
@@ -1666,6 +1677,14 @@ message FootprintInstance
   // Unit metadata copied from the associated symbol
   // Since: 10.0.8
   repeated FootprintUnitInfo symbol_units = 21;
+
+  // Names of the component classes given to this footprint.  Those that rules assign are not among them
+  // Since: 11.0
+  repeated string component_classes = 22;
+
+  // Placed by the user, as opposed to an autoplacer
+  // Since: 11.0
+  bool placed = 23;
 }
 
 // Since: 10.0.7

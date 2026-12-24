@@ -103,15 +103,32 @@ bool PCB_GROUP::DeserializeGroup( const google::protobuf::Any& aContainer, COMMI
     m_items.clear();
     m_deserializedItems.clear();
 
-    BOARD* board = GetBoard();
+    BOARD*     board = GetBoard();
+    FOOTPRINT* footprint = GetParentFootprint();
 
-    if( !board )
+    if( !board && !footprint )
         return false;
 
     for( const kiapi::common::types::KIID& itemId : group.items() )
     {
         KIID id( itemId.value() );
-        EDA_ITEM* item = board->ResolveItem( id, true );
+        EDA_ITEM* item = nullptr;
+
+        // The board may still have the footprint that this one is to replace
+        if( footprint )
+        {
+            footprint->RunOnChildren(
+                    [&]( BOARD_ITEM* aChild )
+                    {
+                        if( aChild->m_Uuid == id && aChild != this )
+                            item = aChild;
+                    },
+                    RECURSE_MODE::NO_RECURSE );
+        }
+        else
+        {
+            item = board->ResolveItem( id, true );
+        }
 
         if( !item && aCommit )
             item = aCommit->ResolveItem( id );

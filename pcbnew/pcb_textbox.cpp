@@ -86,6 +86,17 @@ void PCB_TEXTBOX::Serialize( kiapi::board::types::BoardTextBox& boardText ) cons
 
     kiapi::common::PackVector2( *text.mutable_top_left(), GetPosition() );
     kiapi::common::PackVector2( *text.mutable_bottom_right(), GetEnd() );
+
+    if( GetShape() == SHAPE_T::POLY && GetPolyShape().OutlineCount() > 0 )
+    {
+        const SHAPE_LINE_CHAIN& outline = GetPolyShape().COutline( 0 );
+        kiapi::common::PackVector2( *text.mutable_top_left(), outline.CPoint( 0 ) );
+        kiapi::common::PackVector2( *text.mutable_bottom_right(), outline.CPoint( 2 ) );
+
+        for( const VECTOR2I& corner : outline.CPoints() )
+            kiapi::common::PackVector2( *text.add_corners(), corner - outline.CPoint( 0 ) );
+    }
+
     text.set_text( GetText().ToStdString() );
 
     kiapi::common::PackTextAttributes( *text.mutable_attributes(), GetAttributes() );
@@ -129,8 +140,27 @@ bool PCB_TEXTBOX::Deserialize( const kiapi::board::types::BoardTextBox& boardTex
 
     const kiapi::common::types::TextBox& text = boardText.textbox();
 
-    SetPosition( kiapi::common::UnpackVector2( text.top_left() ) );
-    SetEnd( kiapi::common::UnpackVector2( text.bottom_right() ) );
+    if( text.corners_size() > 2 )
+    {
+        SHAPE_LINE_CHAIN outline;
+
+        for( const kiapi::common::types::Vector2& corner : text.corners() )
+        {
+            outline.Append( kiapi::common::UnpackVector2( text.top_left() )
+                            + kiapi::common::UnpackVector2( corner ) );
+        }
+
+        outline.SetClosed( true );
+        SetShape( SHAPE_T::POLY );
+        SetPolyShape( SHAPE_POLY_SET( outline ) );
+    }
+    else
+    {
+        SetShape( SHAPE_T::RECTANGLE );
+        SetPosition( kiapi::common::UnpackVector2( text.top_left() ) );
+        SetEnd( kiapi::common::UnpackVector2( text.bottom_right() ) );
+    }
+
     SetText( wxString( text.text().c_str(), wxConvUTF8 ) );
 
     if( text.has_attributes() )
