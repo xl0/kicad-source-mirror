@@ -21,6 +21,9 @@
 #include "jobs/job_sch_downgrade.h"
 #include "cli/exit_codes.h"
 #include <downgrade_copy.h>
+#include <pgm_base.h>
+#include <settings/settings_manager.h>
+#include <wildcards_and_files_ext.h>
 #include <wx/crt.h>
 #include <wx/file.h>
 #include <wx/filename.h>
@@ -121,6 +124,15 @@ int CLI::SCH_DOWNGRADE_COMMAND::doPerform( KIWAY& aKiway )
     {
         wxFprintf( stderr, wxS( "%s\n" ), reportError );
         return EXIT_CODES::ERR_ARGS;
+    }
+
+    // A variant can use alternate symbols from the project's libraries, which only the active project provides
+    if( !job->m_variant.IsEmpty() )
+    {
+        wxFileName projectFn( job->m_filename );
+        projectFn.SetExt( FILEEXT::ProjectFileExtension );
+        projectFn.MakeAbsolute();
+        Pgm().GetSettingsManager().LoadProject( projectFn.GetFullPath() );
     }
 
     int exitCode = aKiway.ProcessJob( KIWAY::FACE_SCH, job.get() );
