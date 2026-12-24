@@ -2261,4 +2261,21 @@ BOOST_AUTO_TEST_CASE( RemoveVertexSharedByTwoArcs )
 }
 
 
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25816
+/// Differences between coordinates can be larger than an int.
+BOOST_AUTO_TEST_CASE( PointInsideLargeCoordinates )
+{
+    const int        r = 2000000000;
+    SHAPE_LINE_CHAIN triangle( { { -r, -r }, { r, -r }, { -r, r } }, true );
+
+    const VECTOR2I inside( -r / 2, 0 );
+    const VECTOR2I outside( r / 2, 0 );
+
+    BOOST_CHECK( triangle.PointInside( inside ) );
+    BOOST_CHECK( !triangle.PointInside( outside ) );
+    BOOST_CHECK( triangle.SHAPE_LINE_CHAIN_BASE::PointInside( inside ) );
+    BOOST_CHECK( !triangle.SHAPE_LINE_CHAIN_BASE::PointInside( outside ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
