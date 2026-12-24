@@ -662,30 +662,32 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
 
         ITEM_SET hits = m_world->HitTest( current.endpoint );
 
-        // HitTest ignores layers. A pad on another layer is connected only through a via at the endpoint.
-        auto isConnected = [&]( const ITEM* aPad )
+        // HitTest ignores layers. An item on another layer is connected only through vias and pads at the
+        // endpoint, possibly several stacked ones: collect the layers that can be reached from the line.
+        PNS_LAYER_RANGE reached( current.layer );
+
+        for( bool grown = true; grown; )
         {
-            if( aPad->Layers().Overlaps( current.layer ) )
-                return true;
+            const PNS_LAYER_RANGE before = reached;
 
             for( const ITEM* item : hits.CItems() )
             {
-                if( item->OfKind( ITEM::VIA_T ) && item->Net() == net && !item->IsVirtual()
-                    && item->Layers().Overlaps( current.layer ) && item->LayersOverlap( aPad ) )
+                if( item->OfKind( ITEM::VIA_T | ITEM::SOLID_T ) && item->Net() == net && !item->IsVirtual()
+                    && item->Layers().Overlaps( reached ) )
                 {
-                    return true;
+                    reached.Merge( item->Layers() );
                 }
             }
 
-            return false;
-        };
+            grown = reached != before;
+        }
 
         SOLID* pad = nullptr;
 
         for( ITEM* item : hits )
         {
             if( item->OfKind( ITEM::SOLID_T ) && item->Net() == net && !current.visited.contains( item )
-                && isConnected( item ) )
+                && item->Layers().Overlaps( reached ) )
             {
                 pad = static_cast<SOLID*>( item );
                 break;
@@ -709,7 +711,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
                 if( !item->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T ) )
                     continue;
 
-                if( item->Net() != net || current.visited.contains( item ) )
+                if( item->Net() != net || current.visited.contains( item ) || !item->Layers().Overlaps( reached ) )
                     continue;
 
                 LINE contLine = m_world->AssembleLine( static_cast<LINKED_ITEM*>( item ), nullptr, false, true );
@@ -740,7 +742,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
         for( ITEM* item : hits )
         {
             if( item->OfKind( ITEM::VIA_T ) && item->Net() == net && !item->IsVirtual()
-                && !current.visited.contains( item ) )
+                && !current.visited.contains( item ) && item->Layers().Overlaps( reached ) )
             {
                 via = static_cast<VIA*>( item );
                 break;
