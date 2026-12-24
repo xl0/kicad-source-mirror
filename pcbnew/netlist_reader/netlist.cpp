@@ -62,7 +62,8 @@ bool PCB_EDIT_FRAME::ReadNetlistFromFile( const wxString &aFilename, NETLIST& aN
             return false;
         }
 
-        SetLastPath( LAST_PATH_NETLIST, aFilename );
+        // The import dialog remembers its path itself; recording it here would mark an API import
+        // (a dry run included) as a change to the board
         netlistReader->LoadNetlist();
         LoadNetlistFootprints( GetBoard(), aNetlist, aReporter );
     }
@@ -72,8 +73,6 @@ bool PCB_EDIT_FRAME::ReadNetlistFromFile( const wxString &aFilename, NETLIST& aN
         DisplayErrorMessage( this, msg );
         return false;
     }
-
-    SetLastPath( LAST_PATH_NETLIST, aFilename );
 
     return true;
 }
