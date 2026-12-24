@@ -162,6 +162,9 @@ public:
     static bool IsDecimalSeparator( char ch, char localeSeparator, bool allowInfixNotation );
     static bool IsDigit( char ch );
 
+    /// Length of the exponent ("e-3") at the start of \a aText, or 0 if there is none.
+    static size_t ExponentLength( const char* aText );
+
 protected:
     /* Token type used by the tokenizer */
     struct Token

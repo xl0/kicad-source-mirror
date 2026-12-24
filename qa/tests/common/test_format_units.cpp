@@ -80,4 +80,20 @@ BOOST_AUTO_TEST_CASE( VECTOR2IUnitFormat )
 }
 
 
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22335
+ */
+BOOST_AUTO_TEST_CASE( ValueFromStringExponent )
+{
+    using namespace EDA_UNIT_UTILS::UI;
+
+    double iu = 0.0;
+
+    BOOST_CHECK_CLOSE( DoubleValueFromString( wxT( "25E-2" ) ), 0.25, 1e-9 );
+    BOOST_CHECK_EQUAL( ValueFromString( pcbIUScale, EDA_UNITS::MM, wxT( "1e3mil" ) ), pcbIUScale.mmToIU( 25.4 ) );
+    BOOST_CHECK( DoubleValueFromString( pcbIUScale, wxT( "100e-3 mm" ), iu ) );
+    BOOST_CHECK_CLOSE( iu, pcbIUScale.mmToIU( 0.1 ), 1e-9 );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

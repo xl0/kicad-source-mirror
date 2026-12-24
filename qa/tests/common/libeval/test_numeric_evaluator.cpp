@@ -145,6 +145,11 @@ static const std::vector<EVAL_CASE> eval_cases_valid = {
     { "x = 1; 1 + x", "2" },
     // Multiple set vars
     { "x = 1; y = 2; 10 + x - y", "9" },
+    // Exponents (https://gitlab.com/kicad/code/kicad/-/issues/22335)
+    { "100e-3", "0.1" },
+    { "2,5E+1mm", "25" },
+    { "1e1-3", "7" },
+    { "e3 = 2; 5 * e3", "10" },
 
     // Unicode units - these currently fail
 //    { wxT( "1um" ), "0.001" },      // GREEK SMALL LETTER MU
@@ -235,6 +240,9 @@ static const std::vector<EVAL_INVALID_CASE> eval_cases_invalid = {
     { ";" },
     { ";1" },
     { ";1;" },
+    // Exponents without digits
+    { "1e" },
+    { "1e-" },
 };
 
 /**
