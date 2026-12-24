@@ -1712,7 +1712,7 @@ void APPEARANCE_CONTROLS::rebuildLayers()
                                                                 ROW_ICON_PROVIDER::STATE::OFF, layer );
 
                 COLOR_SWATCH* swatch = new COLOR_SWATCH( panel, COLOR4D::UNSPECIFIED, layer, bgColor,
-                                                         theme->GetColor( layer ), SWATCH_SMALL );
+                                                         theme->GetDefaultColor( layer ), SWATCH_SMALL );
                 swatch->SetToolTip( _( "Double click or middle click for color change, right click for menu" ) );
 
                 BITMAP_TOGGLE* btn_visible = new BITMAP_TOGGLE( panel, layer,
@@ -1777,6 +1777,7 @@ void APPEARANCE_CONTROLS::rebuildLayers()
                 aSetting->ctl_indicator->SetWindowID( layer );
                 aSetting->ctl_color->SetWindowID( layer );
                 aSetting->ctl_color->SetSwatchColor( theme->GetColor( layer ), false );
+                aSetting->ctl_color->SetDefaultColor( theme->GetDefaultColor( layer ) );
                 aSetting->ctl_visibility->SetWindowID( layer );
                 aSetting->ctl_text->SetLabelText( aSetting->label );
                 aSetting->ctl_text->SetId( layer );
@@ -2186,6 +2187,7 @@ void APPEARANCE_CONTROLS::syncColorsAndVisibility()
         {
             const COLOR4D& color = theme->GetColor( layer );
             setting->ctl_color->SetSwatchColor( color, false );
+            setting->ctl_color->SetDefaultColor( theme->GetDefaultColor( layer ) );
             setting->ctl_color->SetReadOnly( readOnly );
         }
     }
@@ -2201,6 +2203,7 @@ void APPEARANCE_CONTROLS::syncColorsAndVisibility()
         {
             const COLOR4D& color = theme->GetColor( layer );
             setting->ctl_color->SetSwatchColor( color, false );
+            setting->ctl_color->SetDefaultColor( theme->GetDefaultColor( layer ) );
             setting->ctl_color->SetReadOnly( readOnly );
         }
     }
