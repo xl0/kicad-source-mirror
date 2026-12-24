@@ -85,6 +85,14 @@ public:
      */
     void RestoreItem( BOARD_ITEM* aItem );
 
+    /**
+     * Remove a child of a footprint on a board as a modification of the footprint, and free it (a field is hidden).
+     *
+     * Remove() stages the child itself.  With a modification of the footprint in the same commit, whose image has
+     * the child too, undo would bring it back twice.
+     */
+    void RemoveFromFootprint( BOARD_ITEM* aItem );
+
     virtual EDA_ITEM* ResolveItem( KIID& aID ) override;
 
     /**

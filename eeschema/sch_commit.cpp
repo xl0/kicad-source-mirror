@@ -137,12 +137,27 @@ void SCH_COMMIT::RestoreItem( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
     if( !entry || ( entry->m_type & CHT_TYPE ) != CHT_MODIFY )
         return;
 
+    // A member that has gone to another group stays there
+    std::vector<std::pair<EDA_ITEM*, EDA_GROUP*>> elsewhere;
+
+    if( SCH_GROUP* image = dynamic_cast<SCH_GROUP*>( entry->m_copy ) )
+    {
+        for( EDA_ITEM* member : image->GetItems() )
+        {
+            if( member->GetParentGroup() && member->GetParentGroup() != static_cast<SCH_GROUP*>( aItem ) )
+                elsewhere.emplace_back( member, member->GetParentGroup() );
+        }
+    }
+
     SCH_COMMIT modification( m_toolMgr, m_isLibEditor );
     modification.Modified( aItem, entry->m_copy, aScreen );
     entry->m_copy = nullptr;   // now the other's
 
     Unmodify( aItem, aScreen );
     modification.Revert();
+
+    for( const auto& [member, group] : elsewhere )
+        member->SetParentGroup( group );
 }
 
 

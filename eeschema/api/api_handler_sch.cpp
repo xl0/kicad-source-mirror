@@ -1376,6 +1376,38 @@ HANDLER_RESULT<std::unique_ptr<EDA_ITEM>> API_HANDLER_SCH::createItemForType( KI
 }
 
 
+/// @return true if aWanted is aScreen or below it, counting aStagedSheets, which open commits have yet to add
+static bool containsScreen( SCH_SCREEN* aScreen, const SCH_SCREEN* aWanted,
+                            const std::vector<SCH_SHEET*>& aStagedSheets )
+{
+    std::set<SCH_SCREEN*>    seen;
+    std::vector<SCH_SCREEN*> pending = { aScreen };
+
+    while( !pending.empty() )
+    {
+        SCH_SCREEN* screen = pending.back();
+        pending.pop_back();
+
+        if( screen == aWanted )
+            return true;
+
+        if( !screen || !seen.insert( screen ).second )
+            continue;
+
+        for( SCH_ITEM* item : screen->Items().OfType( SCH_SHEET_T ) )
+            pending.push_back( static_cast<SCH_SHEET*>( item )->GetScreen() );
+
+        for( SCH_SHEET* sheet : aStagedSheets )
+        {
+            if( sheet->GetParent() == screen )
+                pending.push_back( sheet->GetScreen() );
+        }
+    }
+
+    return false;
+}
+
+
 HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsInternal( bool aCreate,
         const std::string& aClientName,
         const types::ItemHeader &aHeader,
@@ -1415,7 +1447,6 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
     }
 
     SCH_COMMIT* commit = static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) );
-    int         commitCheckpoint = commit->Checkpoint();
     bool        connectivityChanged = false;   // an in-place symbol update invalidated the net graph
     EDA_ITEM*   container = targetScreen;
 
@@ -1433,16 +1464,31 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
         container = containerItem;
     }
 
+    // All are unpacked before any is staged: what a request staged cannot be taken back out of an open commit
+    // for sure, as staging may discard what the commit had before
+    struct UNPACKED_ITEM
+    {
+        ItemStatus                status;       ///< Why there is no item
+        KICAD_T                   type = TYPE_NOT_INIT;
+        std::unique_ptr<EDA_ITEM> item;
+
+        // The placement data they carry is applied once the item is in the schematic
+        kiapi::schematic::types::SchematicSymbolInstance symbolProto;
+        kiapi::schematic::types::SheetSymbol             sheetProto;
+    };
+
+    std::vector<UNPACKED_ITEM> unpackedItems;
+
     for( const google::protobuf::Any& anyItem : aItems )
     {
-        ItemStatus status;
+        UNPACKED_ITEM& unpackedItem = unpackedItems.emplace_back();
+        ItemStatus&    status = unpackedItem.status;
         std::optional<KICAD_T> type = TypeNameFromAny( anyItem );
 
         if( !type )
         {
             status.set_code( ItemStatusCode::ISC_INVALID_TYPE );
             status.set_error_message( fmt::format( "Could not decode a valid type from {}", anyItem.type_url() ) );
-            aItemHandler( status, anyItem );
             continue;
         }
 
@@ -1452,34 +1498,29 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
         {
             status.set_code( ItemStatusCode::ISC_INVALID_TYPE );
             status.set_error_message( creationResult.error().error_message() );
-            aItemHandler( status, anyItem );
             continue;
         }
 
-        std::unique_ptr<EDA_ITEM> item( std::move( *creationResult ) );
+        std::unique_ptr<EDA_ITEM>& item = unpackedItem.item;
+        item = std::move( *creationResult );
+        unpackedItem.type = *type;
 
         bool unpacked = false;
 
-        // Retained past the unpack: the placement data they carry is applied once the item is
-        // in the schematic.
-        kiapi::schematic::types::SchematicSymbolInstance symbolProto;
-        kiapi::schematic::types::SheetSymbol             sheetProto;
-        bool                                             sharesScreen = false;
-
         if( *type == SCH_SYMBOL_T )
         {
-            unpacked = anyItem.UnpackTo( &symbolProto )
-                       && UnpackSymbol( static_cast<SCH_SYMBOL*>( item.get() ), symbolProto );
+            unpacked = anyItem.UnpackTo( &unpackedItem.symbolProto )
+                       && UnpackSymbol( static_cast<SCH_SYMBOL*>( item.get() ), unpackedItem.symbolProto );
         }
         else if( *type == SCH_SHEET_T )
         {
-            unpacked = anyItem.UnpackTo( &sheetProto );
+            unpacked = anyItem.UnpackTo( &unpackedItem.sheetProto );
 
             if( unpacked )
             {
                 SCH_SHEET* sheet = static_cast<SCH_SHEET*>( item.get() );
 
-                if( tl::expected<bool, ApiResponseStatus> result = UnpackSheet( sheet, sheetProto );
+                if( tl::expected<bool, ApiResponseStatus> result = UnpackSheet( sheet, unpackedItem.sheetProto );
                     result.has_value() )
                 {
                     unpacked = *result;
@@ -1501,11 +1542,27 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
 
         if( !unpacked )
         {
-            commit->RevertToCheckpoint( commitCheckpoint );
-
             e.set_status( ApiStatusCode::AS_BAD_REQUEST );
             e.set_error_message( fmt::format( "could not unpack {} from request", item->GetClass().ToStdString() ) );
             return tl::unexpected( e );
+        }
+    }
+
+    for( int ii = 0; ii < aItems.size(); ++ii )
+    {
+        const google::protobuf::Any& anyItem = aItems[ii];
+        std::unique_ptr<EDA_ITEM>    item = std::move( unpackedItems[ii].item );
+        const KICAD_T                type = unpackedItems[ii].type;
+        ItemStatus                   status;
+
+        kiapi::schematic::types::SchematicSymbolInstance& symbolProto = unpackedItems[ii].symbolProto;
+        kiapi::schematic::types::SheetSymbol&             sheetProto = unpackedItems[ii].sheetProto;
+        bool                                              sharesScreen = false;
+
+        if( !item )
+        {
+            aItemHandler( unpackedItems[ii].status, anyItem );
+            continue;
         }
 
         if( std::vector<wxString> removed = item->RemoveConflictingCustomProperties(); !removed.empty() )
@@ -1558,7 +1615,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
             continue;
         }
 
-        if( !aCreate && existingItem->Type() != *type )
+        if( !aCreate && existingItem->Type() != type )
         {
             status.set_code( ItemStatusCode::ISC_INVALID_DATA );
             status.set_error_message( fmt::format( "item {} is not of the requested type",
@@ -1581,7 +1638,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
             }
         }
 
-        if( *type == SCH_SYMBOL_T )
+        if( type == SCH_SYMBOL_T )
         {
             if( symbolProto.has_definition() )
             {
@@ -1664,7 +1721,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
             }
         }
 
-        if( *type == SCH_SHEET_T )
+        if( type == SCH_SHEET_T )
         {
             SCH_SHEET* sheet = static_cast<SCH_SHEET*>( item.get() );
 
@@ -1758,7 +1815,20 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 SCH_SHEET_LIST schematicSheets = schematic()->Hierarchy();
                 SCH_SHEET_LIST loadedSheets( sheet );
 
-                if( schematicSheets.TestForRecursion( loadedSheets, destFilePath ) )
+                std::vector<SCH_SHEET*> stagedSheets;
+
+                // Those of other clients too: any two commits may be pushed
+                for( const auto& [client, open] : m_commits )
+                {
+                    for( const auto& [stagedItem, changeType] : open.second->StagedItems() )
+                    {
+                        if( stagedItem->Type() == SCH_SHEET_T && ( changeType & CHT_TYPE ) == CHT_ADD )
+                            stagedSheets.push_back( static_cast<SCH_SHEET*>( stagedItem ) );
+                    }
+                }
+
+                if( schematicSheets.TestForRecursion( loadedSheets, destFilePath )
+                    || containsScreen( sheet->GetScreen(), parentPath.LastScreen(), stagedSheets ) )
                 {
                     status.set_code( ItemStatusCode::ISC_INVALID_DATA );
                     status.set_error_message( "sheet update would create recursive hierarchy" );
@@ -1770,15 +1840,6 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
 
         status.set_code( ItemStatusCode::ISC_OK );
         google::protobuf::Any newItem;
-
-        if( aCreate && !item )
-        {
-            commit->RevertToCheckpoint( commitCheckpoint );
-
-            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-            e.set_error_message( "could not add the requested item to its parent container" );
-            return tl::unexpected( e );
-        }
 
         if( item->Type() == SCH_GROUP_T )
         {
@@ -1794,7 +1855,13 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 EDA_ITEM* member = targetPath.ResolveItem( kiid );
 
                 if( !member )
+                {
                     member = commit->ResolveItem( kiid );
+
+                    // The commit may have it on another sheet
+                    if( member && !commit->GetStatus( member, targetScreen ) )
+                        member = nullptr;
+                }
 
                 if( member && ( commit->GetStatus( member, targetScreen ) & CHT_TYPE ) != CHT_REMOVE )
                     members.push_back( member );

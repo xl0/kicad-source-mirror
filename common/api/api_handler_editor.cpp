@@ -161,17 +161,18 @@ void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
     if( it == m_commits.end() || m_activeClients.count( aClientName ) )
         return;
 
+    std::unique_ptr<COMMIT> commit = std::move( it->second.second );
+    m_commits.erase( it );
+
     // Handle() doesn't catch what is thrown here: it would end KiCad
     try
     {
-        it->second.second->Revert();
+        commit->Revert();
         onCommitReverted();
     }
     catch( const std::exception& )
     {
     }
-
-    m_commits.erase( it );
 }
 
 
