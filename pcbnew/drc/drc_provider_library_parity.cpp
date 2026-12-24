@@ -1348,6 +1348,8 @@ bool DRC_PROVIDER_LIBRARY_PARITY::Run()
     int           ii = 0;
     const int     progressDelta = 250;
 
+    adapter->RefreshChangedLibraries();
+
     if( !reportPhase( _( "Checking board footprints against library..." ) ) )
         return false;
 

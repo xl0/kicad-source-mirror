@@ -40,11 +40,14 @@
 #include <libraries/library_manager.h>
 #include <libraries/library_table.h>
 #include <netinfo.h>
+#include <netlist_reader/pcb_netlist.h>
+#include <netlist_reader/pcb_netlist_utils.h>
 #include <pad.h>
 #include <pcb_io/pcb_io_mgr.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <project.h>
 #include <pgm_base.h>
+#include <reporter.h>
 #include <scoped_set_reset.h>
 #include <settings/kicad_settings.h>
 #include <settings/settings_manager.h>
@@ -905,5 +908,58 @@ BOOST_AUTO_TEST_CASE( GlobalProjectRelativeLibraryReloadsForNewProject )
 
     Pgm().GetSettingsManager().LoadProject( wxEmptyString );
 }
+
+/**
+ * A footprint that another program changed on disk must be read again before a netlist update uses it.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24528
+ */
+BOOST_AUTO_TEST_CASE( NetlistUsesFootprintsChangedOnDisk )
+{
+    KI_TEST::SCOPED_TEMP_DIR    tmp( "kicad_qa_changed_lib" );
+    const std::string           fpFile = "R_0402_1005Metric.kicad_mod";
+    const std::filesystem::path libPath = tmp.CreateChildDir( "lib.pretty" );
+    const std::filesystem::path original = getResistorLibPath().ToStdString();
+    const std::filesystem::path changed = getLifecycleLibPath().ToStdString();
+
+    std::filesystem::copy_file( original / fpFile, libPath / fpFile );
+
+    std::ofstream( tmp.Path() / "fp-lib-table" )
+            << "(fp_lib_table (version 7)\n  (lib (name \"ChangedLib\")(type \"KiCad\")(uri \""
+            << libPath.generic_string() << "\")))\n";
+
+    LIBRARY_MANAGER& manager = Pgm().GetLibraryManager();
+    manager.LoadProjectTables( tmp.PathStr(), { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+
+    BOARD board;
+
+    // Only the changed footprint has the Lifecycle field
+    auto hasLifecycleField =
+            [&]()
+            {
+                NETLIST netlist;
+                netlist.AddComponent( new COMPONENT( LIB_ID( wxS( "ChangedLib" ), wxS( "R_0402_1005Metric" ) ),
+                                                     wxS( "R1" ), wxS( "1k" ), KIID_PATH(), {} ) );
+                LoadNetlistFootprints( &board, netlist, NULL_REPORTER::GetInstance() );
+
+                FOOTPRINT* footprint = netlist.GetComponent( 0 )->GetFootprint();
+                BOOST_REQUIRE( footprint );
+                return footprint->HasField( wxS( "Lifecycle" ) );
+            };
+
+    BOOST_CHECK( !hasLifecycleField() );
+
+    std::filesystem::copy_file( changed / fpFile, libPath / fpFile,
+                                std::filesystem::copy_options::overwrite_existing );
+
+    // Library timestamps have a resolution of one second
+    std::filesystem::last_write_time( libPath / fpFile,
+                                      std::filesystem::last_write_time( libPath / fpFile ) + std::chrono::seconds( 10 ) );
+
+    BOOST_CHECK( hasLifecycleField() );
+
+    manager.LoadProjectTables( { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+}
+
 
 BOOST_AUTO_TEST_SUITE_END()
