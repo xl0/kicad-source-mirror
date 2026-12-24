@@ -168,7 +168,15 @@ private:
     void PostProcessBusLabels();
     void EnsureSheetSymbolNames();
     wxFileName ResolveSheetFileName( const wxString& aParentPath, const wxString& aSheetFileName ) const;
-    void NormalizeRepeatedSheetInstances();
+
+    /**
+     * Give the channels, which are sheets of one file, page numbers and reference suffixes.
+     *
+     * @param aDesignatorFormat is the project's channel designator format.
+     * @param aAnnotatedSuffixes are suffixes by channel name which take precedence over the format.
+     */
+    void NormalizeRepeatedSheetInstances( const wxString& aDesignatorFormat,
+                                          const std::map<wxString, wxString>& aAnnotatedSuffixes );
 
     /**
      * Name power nets after their net labels, as Altium does unless Power Port Names Take
