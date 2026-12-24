@@ -171,7 +171,7 @@ BOOST_FIXTURE_TEST_CASE( ViaElectricalSpan, DRC_REGRESSION_TEST_FIXTURE )
 
 
 // vme-wren's DDR4 copper loops at IC5 pad stubs and meander bends, so from-to paths must take the
-// shortest route whatever the address order of the connectivity items
+// same route, along the track centrelines, whatever the address order of the connectivity items
 BOOST_FIXTURE_TEST_CASE( FromToPathIgnoresConnectivityOrder, DRC_REGRESSION_TEST_FIXTURE )
 {
     KI_TEST::LoadBoard( m_settingsManager, "vme-wren", m_board );
@@ -183,11 +183,11 @@ BOOST_FIXTURE_TEST_CASE( FromToPathIgnoresConnectivityOrder, DRC_REGRESSION_TEST
                                       KIID( "8f7b701b-882b-4d7a-8bce-ee260d8cda20" ),
                                       KIID( "ae779f5e-ce97-494b-bcb4-6e638e9502e3" ) };
 
-    // Each alternative route is 7 to 37 um longer
-    const std::vector<std::pair<wxString, double>> expectedMm = { { wxT( "/DDR4-PS.A3" ), 17.6744 },
-                                                                  { wxT( "/DDR4-PS.BA1" ), 17.5062 },
-                                                                  { wxT( "/DDR4-PS.A13" ), 17.5885 },
-                                                                  { wxT( "/DDR4-PS.A7" ), 18.3494 } };
+    // Track centrelines plus via heights. Skipping bridged short tracks loses up to 0.8 mm.
+    const std::vector<std::pair<wxString, double>> expectedMm = { { wxT( "/DDR4-PS.A3" ), 17.9532 },
+                                                                  { wxT( "/DDR4-PS.BA1" ), 17.6903 },
+                                                                  { wxT( "/DDR4-PS.A13" ), 18.1286 },
+                                                                  { wxT( "/DDR4-PS.A7" ), 19.1495 } };
 
     constexpr PATH_OPTIMISATIONS opts = {
         .OptimiseVias = true, .MergeTracks = true, .OptimiseTracesInPads = true, .InferViaInPad = false
@@ -247,15 +247,94 @@ BOOST_FIXTURE_TEST_CASE( FromToPathIgnoresConnectivityOrder, DRC_REGRESSION_TEST
         }
     }
 
-    // The shortest path reaches the pad without the stub
-    for( size_t ii = 0; ii < fromTos.size(); ++ii )
-    {
-        BOOST_CHECK( !firstPaths[ii].empty() );
+    // The tracks end inside the IC5 pads, and the stubs lead on to the pad centres
+    for( const std::set<KIID>& path : firstPaths )
+        BOOST_CHECK( !path.empty() );
 
-        for( const KIID& stub : stubs )
-        {
-            BOOST_CHECK_MESSAGE( !firstPaths[ii].count( stub ),
-                                 "stub " << stub.AsStdString() << " is on a from-to path" );
-        }
+    for( const KIID& stub : stubs )
+        BOOST_CHECK_MESSAGE( firstPaths[0].count( stub ), "stub " << stub.AsStdString() << " is not on its path" );
+}
+
+
+// Short pieces of track are bridged by the width of their neighbours, but they are part of the routed length.
+// A track that leads on from a mid-line pad is not, even if it runs over the pad centre and the incoming one does not.
+// GitLab issue #24652
+BOOST_AUTO_TEST_CASE( FromToPathKeepsShortTracks )
+{
+    BOARD board;
+
+    NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "A" ), 1 );
+    board.Add( net );
+
+    auto mm = []( double aX, double aY )
+    {
+        return VECTOR2I( pcbIUScale.mmToIU( aX ), pcbIUScale.mmToIU( aY ) );
+    };
+
+    auto addPad = [&]( const wxString& aRef, const VECTOR2I& aPos )
+    {
+        FOOTPRINT* footprint = new FOOTPRINT( &board );
+        footprint->SetReference( aRef );
+        footprint->SetPosition( aPos );
+
+        PAD* pad = new PAD( footprint );
+        pad->SetNumber( wxT( "1" ) );
+        pad->SetAttribute( PAD_ATTRIB::SMD );
+        pad->SetLayerSet( LSET( { F_Cu } ) );
+        pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::RECTANGLE );
+        pad->SetSize( PADSTACK::ALL_LAYERS, mm( 0.6, 0.6 ) );
+        pad->SetPosition( aPos );
+        pad->SetNet( net );
+        footprint->Add( pad );
+        board.Add( footprint );
+    };
+
+    auto addTrack = [&]( PCB_TRACK* aTrack, const VECTOR2I& aStart, const VECTOR2I& aEnd )
+    {
+        aTrack->SetStart( aStart );
+        aTrack->SetEnd( aEnd );
+        aTrack->SetWidth( mm( 0.1, 0 ).x );
+        aTrack->SetLayer( F_Cu );
+        aTrack->SetNet( net );
+        board.Add( aTrack );
+    };
+
+    addPad( wxT( "R1" ), mm( 0, 0 ) );
+    addPad( wxT( "R2" ), mm( 5.05, 5 ) );
+    addPad( wxT( "R3" ), mm( 5.05, 10 ) );
+
+    // A stub in the first pad, a short segment and a short arc between long tracks
+    addTrack( new PCB_TRACK( &board ), mm( 0, 0 ), mm( 0.05, 0.05 ) );
+    addTrack( new PCB_TRACK( &board ), mm( 0.05, 0.05 ), mm( 3, 0.05 ) );
+    addTrack( new PCB_TRACK( &board ), mm( 3, 0.05 ), mm( 3.03, 0.08 ) );
+    addTrack( new PCB_TRACK( &board ), mm( 3.03, 0.08 ), mm( 5, 0.08 ) );
+
+    PCB_ARC* arc = new PCB_ARC( &board );
+    arc->SetMid( mm( 5.035355, 0.094645 ) );
+    addTrack( arc, mm( 5, 0.08 ), mm( 5.05, 0.13 ) );
+    addTrack( new PCB_TRACK( &board ), mm( 5.05, 0.13 ), mm( 5.05, 4.75 ) );
+
+    // The way on to the third pad starts where the last track ends, short of the centre of the second pad
+    std::set<PCB_TRACK*> downstream = { new PCB_TRACK( &board ), new PCB_TRACK( &board ) };
+    addTrack( *downstream.begin(), mm( 5.05, 4.75 ), mm( 5.05, 5.45 ) );
+    addTrack( *downstream.rbegin(), mm( 5.05, 5.45 ), mm( 5.05, 10 ) );
+
+    board.BuildListOfNets();
+    board.BuildConnectivity();
+
+    std::shared_ptr<FROM_TO_CACHE> ftCache = board.GetConnectivity()->GetFromToCache();
+    ftCache->Rebuild( &board );
+
+    for( PCB_TRACK* track : board.Tracks() )
+    {
+        const double length = pcbIUScale.IUTomm( track->GetLength() );
+        const bool   isDownstream = downstream.count( track );
+
+        BOOST_CHECK_MESSAGE( ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R2-1" ) ) == !isDownstream,
+                             "R1 to R2: wrong for the track of " << length << " mm" );
+        BOOST_CHECK_MESSAGE( ftCache->IsOnFromToPath( track, wxT( "R2-1" ), wxT( "R3-1" ) ) == isDownstream,
+                             "R2 to R3: wrong for the track of " << length << " mm" );
+        BOOST_CHECK_MESSAGE( ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R3-1" ) ),
+                             "R1 to R3: the track of " << length << " mm is missing" );
     }
 }
