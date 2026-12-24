@@ -84,4 +84,51 @@ BOOST_AUTO_TEST_CASE( SkipsBackupFolders )
 }
 
 
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/17683
+ *
+ * A new project inside the old one must not be copied into itself, also when the two paths reach the
+ * folder in different ways.
+ */
+BOOST_AUTO_TEST_CASE( SaveIntoSubfolder )
+{
+    for( bool viaSymlink : { false, true } )
+    {
+        BOOST_TEST_CONTEXT( "via symlink: " << viaSymlink )
+        {
+            KI_TEST::SCOPED_TEMP_DIR tempDir( wxS( "kicad-qa-tree-traverser" ) );
+            fs::path                 realDir = tempDir.Path() / "Proj01";
+            fs::path                 srcDir = realDir;
+            fs::path                 destDir = realDir / "Proj02";
+
+            fs::create_directories( realDir / "docs" );
+            std::ofstream( realDir / "docs" / "notes.txt" ) << "notes";
+            fs::create_directory( destDir );
+
+            if( viaSymlink )
+            {
+                std::error_code ec;
+                srcDir = tempDir.Path() / "link";
+                fs::create_directory_symlink( realDir, srcDir, ec );
+
+                // Windows needs a privilege for this
+                if( ec )
+                    continue;
+            }
+
+            PROJECT_TREE_TRAVERSER traverser( nullptr, FromFsPath( srcDir ), wxS( "Proj01" ), FromFsPath( destDir ),
+                                              wxS( "Proj02" ) );
+            wxDir( FromFsPath( srcDir ) ).Traverse( traverser );
+
+            BOOST_CHECK_EQUAL( traverser.GetErrors(), wxString() );
+            BOOST_CHECK( fs::exists( destDir / "docs" / "notes.txt" ) );
+            BOOST_CHECK( !fs::exists( destDir / "Proj02" ) );
+
+            // The old project has nothing new but the folder of the new one
+            BOOST_CHECK_EQUAL( std::distance( fs::directory_iterator( realDir ), fs::directory_iterator() ), 2 );
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
