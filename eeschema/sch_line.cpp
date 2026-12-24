@@ -47,6 +47,8 @@
 #include <origin_transforms.h>
 #include <math/util.h>
 
+#include <numeric>
+
 
 namespace
 {
@@ -508,7 +510,15 @@ void SCH_LINE::Rotate( const VECTOR2I& aCenter, bool aRotateCCW )
 }
 
 
-int SCH_LINE::GetAngleFrom( const VECTOR2I& aPoint ) const
+static std::pair<int, int> reducedDirection( const VECTOR2I& aVector )
+{
+    const int divisor = std::gcd( aVector.x, aVector.y );
+
+    return { aVector.x / divisor, aVector.y / divisor };
+}
+
+
+std::pair<int, int> SCH_LINE::GetDirectionFrom( const VECTOR2I& aPoint ) const
 {
     VECTOR2I vec;
 
@@ -517,11 +527,11 @@ int SCH_LINE::GetAngleFrom( const VECTOR2I& aPoint ) const
     else
         vec = m_start - aPoint;
 
-    return KiROUND( EDA_ANGLE( vec ).AsDegrees() );
+    return reducedDirection( vec );
 }
 
 
-int SCH_LINE::GetReverseAngleFrom( const VECTOR2I& aPoint ) const
+std::pair<int, int> SCH_LINE::GetReverseDirectionFrom( const VECTOR2I& aPoint ) const
 {
     VECTOR2I vec;
 
@@ -530,7 +540,7 @@ int SCH_LINE::GetReverseAngleFrom( const VECTOR2I& aPoint ) const
     else
         vec = m_end - aPoint;
 
-    return KiROUND( EDA_ANGLE( vec ).AsDegrees() );
+    return reducedDirection( vec );
 }
 
 
