@@ -126,7 +126,12 @@ wxDirTraverseResult PROJECT_TREE_TRAVERSER::OnFile( const wxString& aSrcFilePath
         {
             PROJECT_FILE projectFile( aSrcFilePath );
             projectFile.LoadFromFile();
-            projectFile.SaveAs( destFile.GetPath(), destFile.GetName() );
+
+            // A broken file has only defaults to save: copy it as it is
+            if( projectFile.GetParseError().IsEmpty() )
+                projectFile.SaveAs( destFile.GetPath(), destFile.GetName() );
+            else
+                copyFile( destFile.GetFullPath() );
         }
         else if( ext == FILEEXT::ProjectLocalSettingsFileExtension )
         {
