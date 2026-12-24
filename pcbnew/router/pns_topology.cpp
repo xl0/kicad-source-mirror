@@ -1074,7 +1074,8 @@ bool TOPOLOGY::AssembleDiffPair( ITEM* aStart, DIFF_PAIR& aPair )
     NET_HANDLE   coupledNet = m_world->GetRuleResolver()->DpCoupledNet( refNet );
     LINKED_ITEM* startItem = dynamic_cast<LINKED_ITEM*>( aStart );
 
-    if( !coupledNet || !startItem )
+    // A via is a LINKED_ITEM too, but there is no line to assemble from it
+    if( !coupledNet || !startItem || !startItem->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T ) )
         return false;
 
     LINE lp = m_world->AssembleLine( startItem, nullptr, false, false, false );
