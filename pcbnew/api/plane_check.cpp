@@ -981,26 +981,23 @@ std::vector<PLANE_CHECK::PIECE> PLANE_CHECK::estimate( NETINFO_ITEM* aNet, PNS::
 }
 
 
-PLANE_CHECK::VERDICT PLANE_CHECK::Suspects( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove ) const
+/// Not what stands for the board's edge, graphics and the like
+static bool isCopper( const PNS::ITEM* aItem )
+{
+    return !aItem->IsVirtual()
+           && ( aItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T )
+                || ( aItem->OfKind( PNS::ITEM::SOLID_T ) && dynamic_cast<const PAD*>( aItem->Parent() ) ) );
+}
+
+
+std::set<NETINFO_ITEM*> PLANE_CHECK::Touched( PNS::NODE* aNode, const MOVE& aMove ) const
 {
     const std::vector<ZONE*> zones = filledZones();
     PNS::NODE::ITEM_VECTOR   removed;
     PNS::NODE::ITEM_VECTOR   added;
-    std::vector<PNS::ITEM*>  old;       // in the world
-    std::vector<PNS::ITEM*>  kept;      // of these, in the branch
     std::set<NETINFO_ITEM*>  touched;
-    VERDICT                  verdict;
 
     aNode->GetUpdatedItems( removed, added );
-
-    auto isCopper =
-            []( const PNS::ITEM* aItem )
-            {
-                return !aItem->IsVirtual()
-                       && ( aItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T )
-                            || ( aItem->OfKind( PNS::ITEM::SOLID_T ) && dynamic_cast<const PAD*>( aItem->Parent() ) ) );
-            };
-
     std::erase_if( removed, std::not_fn( isCopper ) );
     std::erase_if( added, std::not_fn( isCopper ) );
 
@@ -1032,10 +1029,8 @@ PLANE_CHECK::VERDICT PLANE_CHECK::Suspects( PNS::NODE* aWorld, PNS::NODE* aNode,
         }
     }
 
-    const bool freed = !removed.empty() || !aMove.footprints.empty();
-
     // What went away may let a zone grow at its far end, too, and cut others there
-    for( bool more = freed; more; )
+    for( bool more = !removed.empty() || !aMove.footprints.empty(); more; )
     {
         more = false;
 
@@ -1054,9 +1049,28 @@ PLANE_CHECK::VERDICT PLANE_CHECK::Suspects( PNS::NODE* aWorld, PNS::NODE* aNode,
         }
     }
 
+    return touched;
+}
+
+
+PLANE_CHECK::VERDICT PLANE_CHECK::Suspects( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove ) const
+{
+    const std::vector<ZONE*>      zones = filledZones();
+    const std::set<NETINFO_ITEM*> touched = Touched( aNode, aMove );
+    PNS::NODE::ITEM_VECTOR        removed;
+    PNS::NODE::ITEM_VECTOR        added;
+    std::vector<PNS::ITEM*>       old;       // in the world
+    std::vector<PNS::ITEM*>       kept;      // of these, in the branch
+    VERDICT                       verdict;
+
     if( touched.empty() )
         return verdict;
 
+    aNode->GetUpdatedItems( removed, added );
+    std::erase_if( removed, std::not_fn( isCopper ) );
+    std::erase_if( added, std::not_fn( isCopper ) );
+
+    const bool                 freed = !removed.empty() || !aMove.footprints.empty();
     const std::set<PNS::ITEM*> gone( removed.begin(), removed.end() );
 
     for( PNS::ITEM* item : aWorld->AllItems() )
@@ -1164,6 +1178,7 @@ PLANE_CHECK::HARM PLANE_CHECK::Refill( PNS::NODE* aWorld, PNS::NODE* aNode, cons
     }
 
     harm.starved = after.starved;
+    harm.sure = true;
 
     // The fills may be old, and the zones cut apart before, or the pads starved
     if( !harm.IsNone() )

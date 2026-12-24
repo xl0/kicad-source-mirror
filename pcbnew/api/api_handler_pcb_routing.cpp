@@ -109,9 +109,9 @@ static PCB_LAYER_ID copperLayer( const BOARD& aBoard, BoardLayer aInput, std::st
 
 /// How long a request may take.  Sets aError if the client asks for nonsense.
 template <typename REQUEST>
-static double maxSeconds( const REQUEST& aRequest, std::string& aError )
+static double maxSeconds( const REQUEST& aRequest, std::string& aError, double aDefault = 20 )
 {
-    const double seconds = aRequest.has_max_seconds() ? aRequest.max_seconds() : 20;
+    const double seconds = aRequest.has_max_seconds() ? aRequest.max_seconds() : aDefault;
 
     if( !( seconds > 0 && seconds <= 3600 ) )
         aError = "max_seconds is from 0 to 3600";
@@ -491,7 +491,7 @@ HANDLER_RESULT<RouteDiffPairResponse> API_HANDLER_PCB::handleRouteDiffPair( cons
     }
 
     pair.vias = !request.no_vias();
-    pair.maxSeconds = maxSeconds( request, error );
+    pair.maxSeconds = maxSeconds( request, error, 5 );
 
     if( !error.empty() )
         return tl::unexpected( badRequest( error ) );

@@ -59,6 +59,7 @@ public:
     {
         std::set<NETINFO_ITEM*> parted;     ///< nets whose pads come apart
         std::set<THERMAL>       starved;    ///< those left with fewer spokes than the rules ask for
+        bool                    sure = false;   ///< found by filling the zones, not estimated
 
         bool IsNone() const { return parted.empty() && starved.empty(); }
     };
@@ -78,6 +79,9 @@ public:
 
     /// @param aCommit is the client's, to skip zones it removes.
     PLANE_CHECK( BOARD* aBoard, BOARD_COMMIT* aCommit, const API_ROUTER_IFACE* aIface );
+
+    /// The nets of the zones that a step may change
+    std::set<NETINFO_ITEM*> Touched( PNS::NODE* aNode, const MOVE& aMove ) const;
 
     /**
      * Take the clearances around the new items out of the fills as they are, and around older ones they don't know yet.

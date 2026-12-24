@@ -255,12 +255,13 @@ message DiffPairEnd
 // way round, the pair goes around them or changes layers.
 //
 // Returns RouteDiffPairResponse; that no way was found is no error but a status in it, and changes nothing.  Usually takes some
-// tenths of a second, up to some seconds where it is tight, and ten or more on a large board where ways would cut its zones
-// apart: see max_seconds.  KiCad does nothing else meanwhile.
+// tenths of a second, some seconds where it is tight or where the zones of a large board are filled on trial, to see whether
+// they stay whole: one such trial is brought to its end even if max_seconds is over.  KiCad does nothing else meanwhile.
 // Fails with AS_BAD_REQUEST if an item does not exist or is not of the pair, if the net is not of a differential pair (by its
 // name, as in the editor), if an end's partner can't be told, or if a layer is not an enabled copper layer.
 //
-// Zones are treated as by RouteConnection, and so is what other clients hold.
+// Zones are filled on trial whatever the size of the board: a way that would cut them apart is not laid, and that is no guess.
+// What other clients hold is treated as by RouteConnection.
 // One undo step, or part of the client's open commit; items created earlier in that commit can be named.
 message RouteDiffPair
 {
@@ -282,7 +283,7 @@ message RouteDiffPair
   // Stay on one layer (waypoints may still change it)
   bool no_vias = 7;
 
-  // Stop searching after this time.  20 if not given, at most 3600; keep it below the client's own timeout.
+  // Stop searching after this time.  5 if not given, at most 3600; keep it below the client's own timeout.
   optional double max_seconds = 8;
 }
 

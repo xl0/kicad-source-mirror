@@ -1538,7 +1538,7 @@ std::optional<API_ROUTER::CHANGES> API_ROUTER::follow( const std::vector<ROUTE_S
 
 wxString API_ROUTER::harmMessage( const PLANE_CHECK::HARM& aHarm ) const
 {
-    const bool sure = m_planes.CanRefill();
+    const bool sure = aHarm.sure;
     wxString   message;
 
     auto list =
@@ -1587,7 +1587,7 @@ wxString API_ROUTER::harmMessage( const PLANE_CHECK::HARM& aHarm ) const
 bool API_ROUTER::isForbidden( const PLANE_CHECK::HARM& aHarm ) const
 {
     return m_settings->Mode() != PNS::RM_MarkObstacles
-           && ( !aHarm.parted.empty() || ( !aHarm.starved.empty() && m_planes.CanRefill() ) );
+           && ( !aHarm.parted.empty() || ( !aHarm.starved.empty() && aHarm.sure ) );
 }
 
 
@@ -1598,7 +1598,7 @@ API_ROUTER::RESULT API_ROUTER::refusal( const PLANE_CHECK::HARM& aHarm ) const
     result.status = RTS_BLOCKED;
     result.message = harmMessage( aHarm );
 
-    if( !m_planes.CanRefill() )
+    if( !aHarm.sure && !m_planes.CanRefill() )
         addRemark( _( "A cautious refusal: the board is too large to try it by filling the zones." ), result );
 
     return result;

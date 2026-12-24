@@ -249,6 +249,44 @@ BOOST_AUTO_TEST_CASE( ChangesLayersInPairs )
 }
 
 
+BOOST_AUTO_TEST_CASE( LeavesPadsByVias )
+{
+    // Each pad in a room of its own: the tracks can't be coupled before they have changed layers
+    for( double y : { 8.0, 10.0, 12.0 } )
+        addWall( mm( 3, y ), mm( 8, y ) );
+
+    for( double x : { 3.0, 8.0 } )
+        addWall( mm( x, 8 ), mm( x, 12 ) );
+
+    RouteDiffPair command = routeAcross();
+    command.set_no_vias( true );
+    BOOST_CHECK_NE( send<RouteDiffPairResponse>( command ).status(), RTS_OK );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 5 );
+
+    // At the end of the way as at its start
+    for( bool turned : { false, true } )
+    {
+        command = routeAcross();
+
+        if( turned )
+            command.mutable_start()->Swap( command.mutable_end() );
+
+        auto begun = send<kiapi::common::commands::BeginCommitResponse>( kiapi::common::commands::BeginCommit() );
+        RouteDiffPairResponse response = send<RouteDiffPairResponse>( command );
+
+        BOOST_REQUIRE_MESSAGE( response.status() == RTS_OK, response.DebugString() );
+        BOOST_CHECK_EQUAL( response.via_count(), 4 );
+
+        kiapi::common::commands::EndCommit end;
+        *end.mutable_id() = begun.id();
+        end.set_action( turned ? kiapi::common::commands::CMA_COMMIT : kiapi::common::commands::CMA_DROP );
+        send<kiapi::common::commands::EndCommitResponse>( end );
+
+        BOOST_CHECK_EQUAL( missing(), turned ? 0 : 2 );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( GoesOnFromPoints )
 {
     RouteDiffPair command = routeAcross();
