@@ -57,7 +57,12 @@ API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
         // An exception must end the request with an error, not the program
         try
         {
-            return handler( aMsg );
+            API_RESULT result = handler( aMsg );
+
+            if( !result )
+                onRequestFailed( aMsg.header().client_name() );
+
+            return result;
         }
         catch( const std::exception& ex )
         {
