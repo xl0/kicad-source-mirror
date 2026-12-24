@@ -3361,7 +3361,9 @@ std::vector<std::unique_ptr<BOARD_ITEM>> BOARD_BUILDER::buildPadItems( const BLK
                 padLayer = aBackSide ? m_board.FlipLayer( boardLayer ) : boardLayer;
         }
 
-        if( padLayer == F_Cu )
+        if( copperLayers.size() > 1 && copperLayers.back() )
+            pad->SetLayerSet( PAD::SMDMask() | LSET( { B_Cu, B_Paste, B_Mask } ) );
+        else if( padLayer == F_Cu )
             pad->SetLayerSet( PAD::SMDMask() );
         else if( padLayer == B_Cu )
             pad->SetLayerSet( LSET( { B_Cu, B_Paste, B_Mask } ) );
@@ -3454,11 +3456,41 @@ std::vector<std::unique_ptr<BOARD_ITEM>> BOARD_BUILDER::buildPadItems( const BLK
         apertureDefs.push_back( { techLayer, std::move( *props ) } );
     }
 
-    // If any standalone apertures were made, add them to the pad items here
-    for( std::unique_ptr<PAD>& aperturePad : PAD_UTILS::CombineAperturesIntoPad( *pad, apertureDefs ) )
-        padItems.push_back( std::move( aperturePad ) );
+    std::vector<std::unique_ptr<PAD>> pads;
 
-    padItems.push_back( std::move( pad ) );
+    if( isSmd && copperLayers.size() > 1 && copperLayers.back() )
+    {
+        // A KiCad SMD pad has copper on one side only, so each side with copper gets a pad of its own
+        for( PCB_LAYER_ID side : { F_Cu, B_Cu } )
+        {
+            if( side == F_Cu && !copperLayers.front() )
+                continue;
+
+            PADSTACK sideStack( &aFp );
+            sideStack.SetLayerSet( pad->GetLayerSet() & ( side == F_Cu ? LSET::FrontMask() : LSET::BackMask() ) );
+            sideStack.CopperLayer( PADSTACK::ALL_LAYERS ) = pad->Padstack().CopperLayer( side );
+
+            std::unique_ptr<PAD> sidePad = std::make_unique<PAD>( &aFp );
+            sidePad->SetPadstack( sideStack );
+            sidePad->SetAttribute( PAD_ATTRIB::SMD );
+            sidePad->SetNumber( aPadName );
+            sidePad->SetNetCode( aNetcode );
+            pads.push_back( std::move( sidePad ) );
+        }
+    }
+    else
+    {
+        pads.push_back( std::move( pad ) );
+    }
+
+    for( std::unique_ptr<PAD>& copperPad : pads )
+    {
+        // If any standalone apertures were made, add them to the pad items here
+        for( std::unique_ptr<PAD>& aperturePad : PAD_UTILS::CombineAperturesIntoPad( *copperPad, apertureDefs ) )
+            padItems.push_back( std::move( aperturePad ) );
+
+        padItems.push_back( std::move( copperPad ) );
+    }
 
     return padItems;
 }
@@ -3768,6 +3800,10 @@ std::unique_ptr<FOOTPRINT> BOARD_BUILDER::buildFootprint( const BLK_0x2D_FOOTPRI
     // Pads are in non-flipped local footprint's coordinate system
     TYPED_LL_WALKER<BLK_0x32_PLACED_PAD> padWalker{ aFpInstance.m_FirstPadPtr, aFpInstance.m_Key, m_brdDb,
                                                     MISMATCH_POLICY::THROW, PadGetNextInFootprint };
+
+    // Pins that have a pad. One pin can give several PADs: one per side, or extra ones for apertures
+    int pinCount = 0;
+
     for( const BLK_0x32_PLACED_PAD& placedPadInfo : padWalker )
     {
         const BLK_0x04_NET_ASSIGNMENT* netAssignment =
@@ -3794,9 +3830,14 @@ std::unique_ptr<FOOTPRINT> BOARD_BUILDER::buildFootprint( const BLK_0x2D_FOOTPRI
 
         // 0x0D coordinates and rotation are in the footprint's local space, so they are set
         // as footprint-relative and KiCad applies the instance transform later
+        const size_t padsBefore = fp->Pads().size();
+
         addPadsFromPadstack( *fp, *padStack, m_brdDb.GetString( padInfo->m_NameStrId ), netCode, backSide,
                              scale( VECTOR2I{ padInfo->m_CoordsX, padInfo->m_CoordsY } ),
                              fromMillidegrees( padInfo->m_Rotation ), &padDedup );
+
+        if( fp->Pads().size() > padsBefore )
+            pinCount++;
     }
 
     {
@@ -3906,8 +3947,8 @@ std::unique_ptr<FOOTPRINT> BOARD_BUILDER::buildFootprint( const BLK_0x2D_FOOTPRI
     // like the Altium importer does
     fp->SetAttributes( fp->GetAttributes() | fp->GetLikelyAttribute() );
 
-    // A net tie part has exactly two pads. Anything larger that stacks nets is more likely a source error
-    if( fp->Pads().size() != 2 )
+    // A net tie part has exactly two pins. Anything larger that stacks nets is more likely a source error
+    if( pinCount != 2 )
         return fp;
 
     // Pads of different nets stacked on one point are a net tie, which KiCad only accepts when declared

@@ -1,0 +1,309 @@
+*PADS-LOGIC-V9.0* DESIGN EXPORT FILE FROM PADS LOGIC VVX.2.18
+*SCH*        GENERAL PARAMETERS OF THE SCHEMATIC DESIGN"
+
+CUR SHEET    10             Current Active Sheet
+USERGRID     10     10      Design and Label/Text grid settings
+LINEWIDTH    10             Width items will be created with
+CONNWIDTH    10             Width used to plot connections
+BUSWIDTH     25             Width used to plot buses
+BUSANGLE     50             Angle used when plotting buses
+NNVISPWRGND  4              Pwr/Gnd netname visibility default flag
+PCBFLAGS     1027           PCB Netlist and ECO options
+PINNAMESIZE  100    10      Height and LineWidth used by pin names
+TEXTSIZE     97     10      Height and LineWidth text will be created width
+JOBTIME      0              Amount of time spent on this LOGIC design
+DOTGRID      10             Space in thous/inch between graphic dots
+BACKUPTIME   5              Number of minutes between database backups
+TIEDOTSIZE   40             Diameter of tiedot point
+REFNAMESIZE  100    10      Height and LineWidth used by part ref. names
+PARTNAMESIZE 100    10      Height and LineWidth used by part type names
+PINNOSIZE    100    10      Height and LineWidth used by pin numbers
+NETNAMESIZE  100    10      Height and LineWidth used by net names
+REAL WIDTH   20             Widths greater then this are displayed real size
+SHEET SIZE   A3            
+UNITS        -1             Rules units type
+JOBNAME      issue26191.sch
+NTXCOL 11 15
+HIRCOL 14
+LINCOL 14
+TXTCOL 11 9
+CONCOL 14
+BUSCOL 14
+PTXCOL 11 9
+COMCOL 11
+NMCOL  11 9
+PNMCOL 11 9
+PINCOL 11 9
+NETCOL 11 9
+FBGCOL 15 0
+OFFREFVIEW   0              Offsheet references visibility default flag
+OFFREFNUM    0              Offsheet references per line
+SHEETNUMSEP  []             Sheet Number separators
+FONT MODE   System
+DEFAULT FONT "Regular Arial"
+BORDER NAME SIZEB
+FIELDCOL 10 0
+
+*SHT*   1 PIN_POWER_LABEL_TEST -1 $$$NONE
+*CAE*        GENERAL PARAMETERS FOR THE SHEET"
+
+SCALE        3.884          Scale of window expansion
+WINDOWCENTER 4129   2929    Point defining the center of the window
+BITCS0       0              system status bits
+BITCS1       0              system status bits
+BITCS2       0              system status bits
+
+*TEXT*       FREE TEXT
+
+2500   6200   0   0 111  10 0 "Default Font"
+Issue 26191
+
+*LINES*      LINES ITEMS
+
+
+*CAEDECAL*  ITEMS
+
+PIN50            32000 32000 100 10 100 10 2 1 0 0 0 1
+TIMESTAMP 1970.01.01.00.00.00
+"Regular Arial"
+"Regular Arial"
+50 50 90 8 93 10 "Regular Arial"
+REF-DES
+50 -50 90 2 93 10 "Regular Arial"
+PART-TYPE
+OPEN   2   1   255
+0     0    
+-100  0    
+
+CAP_NP_ISOB      32000 32000 100 10 100 10 3 4 0 2 2 0
+TIMESTAMP 1970.01.01.00.00.00
+"Regular Arial"
+"Regular Arial"
+290 30 0 0 92 10 "Regular Arial"
+REF-DES
+0 0 0 0 100 10 "Regular Arial"
+PART-TYPE
+290 -60 0 0 93 10 "Regular Arial"
+Value
+OPEN   2   1   255
+100   100  
+100   80   
+OPEN   2   1   255
+10    30   
+190   30   
+OPEN   2   1   255
+10    80   
+190   80   
+OPEN   2   1   255
+100   0    
+100   30   
+T100   200   90 0 -50 0 0 0 -150 0 0 9 PIN50
+P0 0 0 0 0 0 0 1 16
+T100   -100  90 2 -50 0 0 0 -150 0 0 9 PIN50
+P0 0 0 0 0 0 0 1 16
+
+R_ISO            32000 32000 100 10 100 10 3 1 0 2 2 0
+TIMESTAMP 1970.01.01.00.00.00
+"Regular Arial"
+"Regular Arial"
+200 230 0 0 92 10 "Regular Arial"
+REF-DES
+0 0 0 0 100 10 "Regular Arial"
+PART-TYPE
+200 130 0 0 93 10 "Regular Arial"
+Value
+CLOSED 5   1   255
+50    0    
+50    300  
+150   300  
+150   0    
+50    0    
+T100   400   90 0 -50 0 0 0 -150 0 0 9 PIN50
+P0 0 0 0 0 0 0 1 16
+T100   -100  90 2 -50 0 0 0 -150 0 0 9 PIN50
+P0 0 0 0 0 0 0 1 16
+
+VCC_CIRCLE       32000 32000 100 10 100 10 3 2 0 1 30 0
+TIMESTAMP 1970.01.01.00.00.00
+"Regular Arial"
+"Regular Arial"
+0 0 0 0 100 10 "Regular Arial"
+REF-DES
+0 0 0 0 100 10 "Regular Arial"
+PART-TYPE
+-100 130 0 0 93 10 "Regular Arial"
+Name
+OPEN   2   1   255
+0     40   
+0     0    
+CIRCLE 2   1   255
+-30   70   
+30    70   
+T0     0     0 0 0 0 0 0 0 0 0 0 
+P0 0 0 0 0 0 0 1 208
+
+VCC_BAR          32000 32000 100 10 100 10 3 2 0 1 30 0
+TIMESTAMP 1970.01.01.00.00.00
+"Regular Arial"
+"Regular Arial"
+0 0 0 0 100 10 "Regular Arial"
+REF-DES
+0 0 0 0 100 10 "Regular Arial"
+PART-TYPE
+-100 130 0 0 93 10 "Regular Arial"
+Name
+OPEN   2   1   255
+0     100  
+0     0    
+OPEN   2   1   255
+-50   100  
+50    100  
+T0     0     0 0 0 0 0 0 0 0 0 0 
+P0 0 0 0 0 0 0 1 208
+
+PORTLEFT-R       32000 32000 100 10 100 10 3 5 0 1 30 0
+TIMESTAMP 1970.01.01.00.00.00
+"Regular Arial"
+"Regular Arial"
+0 0 0 0 100 10 "Regular Arial"
+REF-DES
+0 0 0 0 100 10 "Regular Arial"
+PART-TYPE
+-1180 -20 0 0 93 10 "Regular Arial"
+Name
+OPEN   2   1   255
+-300  0    
+-200  50   
+OPEN   2   1   255
+-200  50   
+0     50   
+OPEN   2   1   255
+0     50   
+0     -50  
+OPEN   2   1   255
+0     -50  
+-200  -50  
+OPEN   2   1   255
+-200  -50  
+-300  0    
+T0     0     0 0 0 0 0 0 0 0 0 0 
+P0 0 0 0 0 0 0 1 208
+
+*PARTTYPE*   ITEMS
+
+CAP_NP_ISO CAP  1   0   0     0
+TIMESTAMP 1970.01.01.00.00.00
+GATE 1 2 0
+CAP_NP_ISOB
+1 0 L 1
+2 0 L 2
+
+R_ISO RES  1   0   0     0
+TIMESTAMP 1970.01.01.00.00.00
+GATE 1 2 0
+R_ISO
+1 0 L 1
+2 0 L 2
+
+$OSR_SYMS UND  0   0   2     0
+TIMESTAMP 1970.01.01.00.00.00
+OFF 1
+PORTLEFT-R S 
+
+$PWR_SYMS UND  0   0   2     0
+TIMESTAMP 1970.01.01.00.00.00
+PWR 2
+VCC_CIRCLE P +3V3
+VCC_BAR P PLANE
+
+*PART*       ITEMS
+
+
+C1           CAP_NP_ISO       3000   5000    0 0 83 10 83 10 6 2 2 0 0 26
+"Default Font"
+"Default Font"
+170 10 90 2 83 10 0 "Default Font"
+REF-DES
+0 0 0 0 83 10 0 "Default Font"
+PART-TYPE
+0 0 0 0 83 10 0 "Default Font"
+PCB DECAL
+0 0 0 0 83 10 0 "Default Font"
+*
+0 0 0 0 83 10 0 "Default Font"
+*
+170 -350 90 2 83 10 1 "Default Font"
+Value
+"PCB DECAL" SM/C_0402
+"Value" 10uF/10V/X5/0402
+0 -50 0 0 0
+1 -50 0 0 0
+
+R1           R_ISO            5000   5000    90 0 83 10 83 10 6 2 2 0 0 26
+"Default Font"
+"Default Font"
+130 600 90 3 83 10 0 "Default Font"
+REF-DES
+0 0 0 0 83 10 0 "Default Font"
+PART-TYPE
+0 0 0 0 83 10 0 "Default Font"
+*
+0 0 0 0 83 10 0 "Default Font"
+PCB DECAL
+0 0 0 0 83 10 0 "Default Font"
+*
+130 -50 90 3 83 10 1 "Default Font"
+Value
+"PCB DECAL" SM/R_0402
+"Value" 33R0/0402
+0 -50 0 0 0
+1 -50 0 0 0
+
+*BUSSES*
+
+
+*OFFPAGE REFS*
+
+
+@@@O0    +3V3 $PWR_SYMS 3100   5600   0 0 0
+@@@O1    PLANE $PWR_SYMS 3100   4500   0 3 1
+@@@O2    +3V3 $PWR_SYMS 4200   5100   90 0 0
+@@@O3    SIG_OUT $OSR_SYMS 5700   5100   0 1 0
+@@@O4    +3V3 $PWR_SYMS 3500   5200   0 0 0
+
+*TIEDOTS*
+
+
+*CONNECTION*
+
+
+*SIGNAL* +3V3 0 0
+C1.1         @@@O0        2 0
+3100   5200  
+3100   5600  
+R1.1         @@@O2        2 0
+4600   5100  
+4200   5100  
+C1.1         @@@O4        2 0
+3100   5200  
+3500   5200  
+
+*SIGNAL* PLANE 0 0
+C1.2         @@@O1        2 0
+3100   4900  
+3100   4500  
+
+*SIGNAL* SIG_OUT 0 0
+R1.2         @@@O3        2 0
+5100   5100  
+5700   5100  
+
+*NETNAMES*
+
+
++3V3         @@@O0        -150   130    0 0 256    0      0 0 -1 10 83 "Default Font"
+PLANE        @@@O1        -130   -160   0 0 234    0      0 0 -1 10 83 "Default Font"
++3V3         @@@O2        -380   -10    0 0 256    0      0 0 -1 10 83 "Default Font"
+SIG_OUT      @@@O3        340    -20    0 0 312    0      0 0 -1 10 83 "Default Font"
+
+*END*     OF ASCII OUTPUT FILE

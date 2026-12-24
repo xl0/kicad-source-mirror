@@ -2258,6 +2258,17 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
     if( aSelection.GetSize() == 1 && aSelection.Front()->IsNew() )
         m_frame->SaveCopyForRepeatItem( static_cast<SCH_ITEM*>( aSelection.Front() ) );
 
+    // Create a selection of original selection, drag selected/changed items, and new bend
+    // lines for later before we clear them in the aCommit. We'll need these to check for new
+    // junctions needed, etc.
+    SCH_SELECTION selectionCopy( aSelection );
+
+    for( SCH_LINE* line : m_newDragLines )
+        selectionCopy.Add( line );
+
+    for( SCH_LINE* line : m_changedDragLines )
+        selectionCopy.Add( line );
+
     m_selectionTool->RemoveItemsFromSel( &m_dragAdditions, QUIET_MODE );
 
     SCH_LINE_WIRE_BUS_TOOL* lwbTool = m_toolMgr->GetTool<SCH_LINE_WIRE_BUS_TOOL>();
@@ -2269,17 +2280,6 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
         if( m_frame->GetScreen()->IsExplicitJunctionNeeded( it.GetPosition() ) )
             lwbTool->AddJunction( aCommit, m_frame->GetScreen(), it.GetPosition() );
     }
-
-    // Create a selection of original selection, drag selected/changed items, and new bend
-    // lines for later before we clear them in the aCommit. We'll need these to check for new
-    // junctions needed, etc.
-    SCH_SELECTION selectionCopy( aSelection );
-
-    for( SCH_LINE* line : m_newDragLines )
-        selectionCopy.Add( line );
-
-    for( SCH_LINE* line : m_changedDragLines )
-        selectionCopy.Add( line );
 
     lwbTool->TrimOverLappingWires( aCommit, &selectionCopy );
 

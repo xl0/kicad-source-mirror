@@ -1,0 +1,33 @@
+{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_track_width": 0.2
+      }
+    }
+  },
+  "meta": {
+    "filename": "issue14660.kicad_pro",
+    "version": 3
+  },
+  "net_settings": {
+    "classes": [
+      {
+        "name": "Default",
+        "clearance": 0.2,
+        "track_width": 0.3,
+        "via_diameter": 0.8,
+        "via_drill": 0.4,
+        "diff_pair_gap": 0.25,
+        "diff_pair_width": 0.2,
+        "diff_pair_via_gap": 0.25,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "priority": 2147483647
+      }
+    ],
+    "meta": {
+      "version": 5
+    }
+  }
+}

@@ -349,6 +349,7 @@ void IMPORT_PROJ_HELPER::AltiumProjectHandler()
     std::set<wxString> pcb_libs;
 
     wxString pcb_file;
+    wxString old_pcb_file; // older .pcb board, used when the project has no newer one
     int      pcb_file_type = PCB_IO_MGR::ALTIUM_DESIGNER;
 
     auto matchPcbExt = []( const wxString& aExt ) -> int
@@ -398,6 +399,9 @@ void IMPORT_PROJ_HELPER::AltiumProjectHandler()
             pcb_file_type = pcbType;
         }
 
+        if( !fname.GetExt().CmpNoCase( "PCB" ) && old_pcb_file.empty() )
+            old_pcb_file = fname.GetFullPath();
+
         if( !fname.GetExt().CmpNoCase( "SCHDOC" ) )
             sch_file.insert( fname.GetFullPath() );
 
@@ -407,6 +411,9 @@ void IMPORT_PROJ_HELPER::AltiumProjectHandler()
         if( !fname.GetExt().CmpNoCase( "SCHLIB" ) )
             sch_libs.insert( fname.GetFullPath() );
     }
+
+    if( pcb_file.empty() )
+        pcb_file = old_pcb_file;
 
     addLocalLibraries( sch_libs, FRAME_SCH );
     addLocalLibraries( pcb_libs, FRAME_PCB_EDITOR );

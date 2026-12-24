@@ -585,6 +585,9 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     if( enteredGroup && GetStatus( enteredGroup ) == 0 )
         Modify( enteredGroup );
 
+    // Before the loop, which gives the copies away
+    updateBoardEmbeddedFiles( undoList, aCommitFlags );
+
     for( COMMIT_LINE& entry : m_entries )
     {
         if( !entry.m_item || !entry.m_item->IsBOARD_ITEM() )

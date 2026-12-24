@@ -146,6 +146,21 @@ namespace std
 }
 
 
+/// Another project's overrides only apply to variants this schematic has, and must not bring new ones
+template <typename INSTANCE>
+static void dropForeignVariants( INSTANCE& aInstance, const SCHEMATIC* aSchematic )
+{
+    if( !aSchematic || !aSchematic->IsForeignInstance( aInstance.m_Path, aInstance.m_ProjectName ) )
+        return;
+
+    std::erase_if( aInstance.m_Variants,
+                   [&]( const auto& aVariant )
+                   {
+                       return !aSchematic->GetVariantNames().contains( aVariant.first );
+                   } );
+}
+
+
 static bool stripRefSuffix( wxString& aRef, const wxString& aSuffix )
 {
     if( aSuffix.IsEmpty() || aRef.length() <= aSuffix.length() || !aRef.EndsWith( aSuffix )
@@ -895,6 +910,7 @@ void SCH_SHEET_PATH::AddNewSymbolInstances( const SCH_SHEET_PATH& aPrefixSheetPa
         if( symbol->GetInstance( newSymbolInstance, Path(), true )
                 || ( !below.empty() && symbol->GetInstance( newSymbolInstance, below, true ) ) )
         {
+            dropForeignVariants( newSymbolInstance, LastScreen()->Schematic() );
             newSymbolInstance.m_ProjectName = aProjectName;
 
             if( aSourceSheets )
@@ -911,6 +927,7 @@ void SCH_SHEET_PATH::AddNewSymbolInstances( const SCH_SHEET_PATH& aPrefixSheetPa
 
             // Use the first symbol instance if any symbol instance data exists.
             newSymbolInstance = symbol->GetInstances()[0];
+            dropForeignVariants( newSymbolInstance, LastScreen()->Schematic() );
 
             if( aSourceSheets )
                 stripRefSuffix( newSymbolInstance.m_Reference,
@@ -945,9 +962,13 @@ void SCH_SHEET_PATH::AddNewSymbolInstances( const SCH_SHEET_PATH& aPrefixSheetPa
             if( matches )
             {
                 SCH_RULE_AREA_INSTANCE newInstance = instance;
+                dropForeignVariants( newInstance, LastScreen()->Schematic() );
                 newInstance.m_Path = newSheetPath.Path();
                 newInstance.m_ProjectName = aProjectName;
-                ruleArea->AddInstance( newInstance );
+
+                if( !newInstance.m_Variants.empty() )
+                    ruleArea->AddInstance( newInstance );
+
                 break;
             }
         }
@@ -973,7 +994,7 @@ void SCH_SHEET_PATH::RemoveSymbolInstances( const SCH_SHEET_PATH& aPrefixSheetPa
 }
 
 
-void SCH_SHEET_PATH::CheckForMissingSymbolInstances( const wxString& aProjectName )
+void SCH_SHEET_PATH::CheckForMissingSymbolInstances( const wxString& aProjectName, bool aKeepForeignVariants )
 {
     // Skip sheet paths without screens (e.g., sheets that haven't been loaded yet or virtual root)
     if( aProjectName.IsEmpty() || !LastScreen() )
@@ -1027,6 +1048,9 @@ void SCH_SHEET_PATH::CheckForMissingSymbolInstances( const wxString& aProjectNam
                     sourceIt = instances.begin();
 
                 symbolInstance = *sourceIt;
+
+                if( !aKeepForeignVariants )
+                    dropForeignVariants( symbolInstance, LastScreen()->Schematic() );
 
                 wxLogTrace( traceSchSheetPaths,
                            "  Using available instance (project '%s'): ref=%s, unit=%d, variants=%zu",
@@ -2117,6 +2141,11 @@ void SCH_SHEET_LIST::CheckForMissingSymbolInstances( const wxString& aProjectNam
                "SCH_SHEET_LIST::CheckForMissingSymbolInstances: Processing %zu sheet paths",
                size() );
 
+    // Decided up front, as the first path done gives the project data of its own
+    const SCH_SCREEN* screen = empty() ? nullptr : front().LastScreen();
+    const SCHEMATIC*  schematic = screen ? screen->Schematic() : nullptr;
+    const bool        keepForeignVariants = !schematic || !schematic->HasOwnInstances();
+
     for( SCH_SHEET_PATH& sheetPath : *this )
     {
         wxLogTrace( traceSchSheetPaths,
@@ -2124,7 +2153,7 @@ void SCH_SHEET_LIST::CheckForMissingSymbolInstances( const wxString& aProjectNam
                    sheetPath.PathHumanReadable( false ),
                    sheetPath.size(),
                    sheetPath.Path().AsString() );
-        sheetPath.CheckForMissingSymbolInstances( aProjectName );
+        sheetPath.CheckForMissingSymbolInstances( aProjectName, keepForeignVariants );
     }
 }
 

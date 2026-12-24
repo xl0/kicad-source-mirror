@@ -693,9 +693,7 @@ PANEL_SETUP_TUNING_PROFILE_INFO::DIELECTRIC_INFO PANEL_SETUP_TUNING_PROFILE_INFO
         const std::vector<BOARD_STACKUP_ITEM*>& aStackupLayerList, const std::vector<int>& dielectricLayerStackupIds,
         const EDA_IU_SCALE& aIuScale )
 {
-    double totalHeight = 0.0;
-    double e_r = 0.0;
-    double lossTangent = 0.0;
+    std::vector<DIELECTRIC_INFO> layers;
 
     for( int i : dielectricLayerStackupIds )
     {
@@ -703,8 +701,6 @@ PANEL_SETUP_TUNING_PROFILE_INFO::DIELECTRIC_INFO PANEL_SETUP_TUNING_PROFILE_INFO
 
         for( int subLayerIdx = 0; subLayerIdx < layer->GetSublayersCount(); ++subLayerIdx )
         {
-            totalHeight += aIuScale.IUTomm( layer->GetThickness( subLayerIdx ) );
-
             // Correct for dielectric frequency-dependent model if required
             double       e_r_layer = layer->GetEpsilonR( subLayerIdx );
             double       l_t_layer = layer->GetLossTangent( subLayerIdx );
@@ -727,20 +723,12 @@ PANEL_SETUP_TUNING_PROFILE_INFO::DIELECTRIC_INFO PANEL_SETUP_TUNING_PROFILE_INFO
                 }
             }
 
-            e_r += e_r_layer * aIuScale.IUTomm( layer->GetThickness( subLayerIdx ) );
-            lossTangent += l_t_layer * aIuScale.IUTomm( layer->GetThickness( subLayerIdx ) );
+            const double thickness = aIuScale.IUTomm( layer->GetThickness( subLayerIdx ) ) / 1000.0; // in m
+            layers.push_back( { thickness, e_r_layer, l_t_layer } );
         }
     }
 
-    // No matching dielectric layers or zero total thickness leaves nothing to average
-    if( totalHeight <= 0.0 )
-        return { 0.0, 0.0, 0.0 };
-
-    e_r = e_r / totalHeight;
-    lossTangent = lossTangent / totalHeight;
-    totalHeight /= 1000.0; // Convert from mm to m
-
-    return { totalHeight, e_r, lossTangent };
+    return TRANSLINE_CALCULATIONS::SeriesDielectric( layers );
 }
 
 
@@ -1015,12 +1003,15 @@ PANEL_SETUP_TUNING_PROFILE_INFO::getMicrostripBoardParameters( const int aRow, c
     std::vector<int> dielectricLayerStackupIds;
     getDielectricLayers( stackupLayerList, signalLayerStackupId, referenceLayerStackupId, dielectricLayerStackupIds );
 
-    // Calculate geometric average of the dielectric materials
+    // Calculate the average of the dielectric materials
     const DIELECTRIC_INFO dielectricInfo =
             calculateAverageDielectricConstants( stackupLayerList, dielectricLayerStackupIds, aScale );
 
     if( dielectricInfo.Height <= 0.0 )
         return { {}, CALCULATION_RESULT{ _( "Dielectric height must be greater than 0" ) } };
+
+    if( dielectricInfo.E_r <= 0.0 )
+        return { {}, CALCULATION_RESULT{ _( "Dielectric constants must be greater than 0" ) } };
 
     // Get solder mask parameters
     const DIELECTRIC_INFO solderMaskInfo = getSolderMaskParameters( stackupLayerList, aScale, signalLayer );
@@ -1098,20 +1089,22 @@ PANEL_SETUP_TUNING_PROFILE_INFO::getStriplineBoardParameters( const int aRow, co
     getDielectricLayers( stackupLayerList, signalLayerStackupId, bottomReferenceLayerStackupId,
                          bottomDielectricLayerStackupIds );
 
-    // Calculate geometric average of the dielectric materials
-    std::vector<int> allDielectricLayerStackupIds( topDielectricLayerStackupIds );
-    allDielectricLayerStackupIds.insert( allDielectricLayerStackupIds.end(), bottomDielectricLayerStackupIds.begin(),
-                                         bottomDielectricLayerStackupIds.end() );
-
+    // Calculate the average of the dielectric materials
     const DIELECTRIC_INFO topDielectricInfo =
             calculateAverageDielectricConstants( stackupLayerList, topDielectricLayerStackupIds, aScale );
     const DIELECTRIC_INFO bottomDielectricInfo =
             calculateAverageDielectricConstants( stackupLayerList, bottomDielectricLayerStackupIds, aScale );
     const DIELECTRIC_INFO allDielectricInfo =
-            calculateAverageDielectricConstants( stackupLayerList, allDielectricLayerStackupIds, aScale );
+            TRANSLINE_CALCULATIONS::ParallelDielectric( { topDielectricInfo, bottomDielectricInfo } );
 
     if( topDielectricInfo.Height <= 0.0 && bottomDielectricInfo.Height <= 0.0 )
         return { {}, CALCULATION_RESULT{ _( "Dielectric heights must be greater than 0" ) } };
+
+    if( ( topDielectricInfo.Height > 0.0 && topDielectricInfo.E_r <= 0.0 )
+        || ( bottomDielectricInfo.Height > 0.0 && bottomDielectricInfo.E_r <= 0.0 ) )
+    {
+        return { {}, CALCULATION_RESULT{ _( "Dielectric constants must be greater than 0" ) } };
+    }
 
     CALCULATION_BOARD_PARAMETERS boardParameters{
         signalLayer,          allDielectricInfo.E_r,         topDielectricInfo.Height, bottomDielectricInfo.Height,

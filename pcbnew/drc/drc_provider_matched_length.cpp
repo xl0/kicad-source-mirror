@@ -266,7 +266,7 @@ void DRC_PROVIDER_MATCHED_LENGTH::checkSkews( const DRC_CONSTRAINT& aConstraint,
                 std::vector<BOARD_CONNECTED_ITEM*> items = itemsByUuid( ent.items );
 
                 for( BOARD_CONNECTED_ITEM* offendingTrack : items )
-                    drcItem->SetItems( offendingTrack );
+                    drcItem->AddItem( offendingTrack );
 
                 drcItem->SetViolatingRule( aConstraint.GetParentRule() );
 
@@ -346,8 +346,8 @@ void DRC_PROVIDER_MATCHED_LENGTH::checkViaCounts( const DRC_CONSTRAINT& aConstra
         {
             std::vector<BOARD_CONNECTED_ITEM*> items = itemsByUuid( ent.items );
 
-            for( const BOARD_CONNECTED_ITEM* offendingTrack : items )
-                drcItem->SetItems( offendingTrack );
+            for( BOARD_CONNECTED_ITEM* offendingTrack : items )
+                drcItem->AddItem( offendingTrack );
 
             drcItem->SetViolatingRule( aConstraint.GetParentRule() );
 

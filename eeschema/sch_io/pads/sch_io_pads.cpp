@@ -42,6 +42,7 @@
 #include <wildcards_and_files_ext.h>
 
 #include <math/util.h>
+#include <trigo.h>
 #include <stroke_params.h>
 
 #include <advanced_config.h>
@@ -52,6 +53,7 @@
 #include <reporter.h>
 #include <trace_helpers.h>
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <set>
@@ -156,88 +158,50 @@ static SCH_TEXT* createSchText( const PADS_SCH::TEXT_ITEM& aText, const VECTOR2I
 
 
 /**
- * Determine the orientation for a power symbol at an OPC position based on
- * the wire direction at that point. All power symbols are drawn with their
- * pin at (0,0). Ground-style symbols have their body below the pin (pin_up=false),
- * while VCC-style symbols have their body above the pin (pin_up=true).
- * We orient the symbol so its body faces away from the wire.
+ * Determine the orientation which makes a KiCad power symbol point where PADS draws its off-page decal.
+ *
+ * @param aDecal is the PADS decal, or nullptr if the file does not define it; it is then taken to be
+ *               drawn like the KiCad symbol.
+ * @param aBodyUp tells whether the unrotated KiCad symbol has its body above the pin or below it.
  */
-static int computePowerOrientation( const std::string& aOpcId, const std::vector<PADS_SCH::SCH_SIGNAL>& aSignals,
-                                    const VECTOR2I& aOpcPos, bool aPinUp, int aPageHeightIU )
+static int computePowerOrientation( const PADS_SCH::OFF_PAGE_CONNECTOR& aOpc, const PADS_SCH::SYMBOL_DEF* aDecal,
+                                    bool aBodyUp )
 {
-    // Find the wire endpoint matching this OPC and get the adjacent vertex
-    std::string opcRef = "@@@O" + aOpcId;
-    VECTOR2I    adjPos = aOpcPos;
-    bool        found = false;
+    // Direction from the pin, at the origin, to the body. PADS coordinates, Y points up.
+    VECTOR2D body( 0.0, aBodyUp ? 1.0 : -1.0 );
 
-    for( const PADS_SCH::SCH_SIGNAL& signal : aSignals )
+    if( aDecal )
     {
-        for( const auto& wire : signal.wires )
+        BOX2D bbox;
+
+        for( const PADS_SCH::SYMBOL_GRAPHIC& graphic : aDecal->graphics )
         {
-            if( wire.vertices.size() < 2 )
-                continue;
+            if( graphic.type == PADS_SCH::GRAPHIC_TYPE::CIRCLE )
+                bbox.Merge( VECTOR2D( graphic.center.x, graphic.center.y ) );
 
-            if( wire.endpoint_a == opcRef )
-            {
-                adjPos = VECTOR2I( schIUScale.MilsToIU( KiROUND( wire.vertices[1].x ) ),
-                                   aPageHeightIU - schIUScale.MilsToIU( KiROUND( wire.vertices[1].y ) ) );
-                found = true;
-                break;
-            }
-
-            if( wire.endpoint_b == opcRef )
-            {
-                size_t last = wire.vertices.size() - 1;
-                adjPos = VECTOR2I( schIUScale.MilsToIU( KiROUND( wire.vertices[last - 1].x ) ),
-                                   aPageHeightIU - schIUScale.MilsToIU( KiROUND( wire.vertices[last - 1].y ) ) );
-                found = true;
-                break;
-            }
+            for( const PADS_SCH::GRAPHIC_POINT& point : graphic.points )
+                bbox.Merge( VECTOR2D( point.coord.x, point.coord.y ) );
         }
 
-        if( found )
-            break;
+        if( bbox.GetCenter() != VECTOR2D( 0.0, 0.0 ) )
+            body = bbox.GetCenter();
     }
 
-    if( !found )
-        return SYMBOL_ORIENTATION_T::SYM_ORIENT_0;
+    RotatePoint( body, EDA_ANGLE( -aOpc.rotation, DEGREES_T ) );
 
-    // Wire goes from aOpcPos toward adjPos
-    int dx = adjPos.x - aOpcPos.x;
-    int dy = adjPos.y - aOpcPos.y;
+    if( aOpc.flags1 & 1 )
+        body.x = -body.x;
 
-    // Determine which direction the wire approaches from (relative to OPC position).
-    // The symbol body should face AWAY from the wire.
-    // In KiCad Y-down coordinates: dy > 0 means wire goes down from OPC.
+    if( aOpc.flags1 & 2 )
+        body.y = -body.y;
 
-    if( std::abs( dx ) >= std::abs( dy ) )
+    if( std::abs( body.x ) > std::abs( body.y ) )
     {
-        // Horizontal wire
-        if( dx > 0 )
-        {
-            // Wire goes right → body should face left
-            return aPinUp ? SYMBOL_ORIENTATION_T::SYM_ORIENT_90 : SYMBOL_ORIENTATION_T::SYM_ORIENT_270;
-        }
-        else
-        {
-            // Wire goes left → body should face right
-            return aPinUp ? SYMBOL_ORIENTATION_T::SYM_ORIENT_270 : SYMBOL_ORIENTATION_T::SYM_ORIENT_90;
-        }
+        return ( body.x < 0 ) == aBodyUp ? SYMBOL_ORIENTATION_T::SYM_ORIENT_90
+                                         : SYMBOL_ORIENTATION_T::SYM_ORIENT_270;
     }
-    else
-    {
-        // Vertical wire
-        if( dy > 0 )
-        {
-            // Wire goes down → body should face up
-            return aPinUp ? SYMBOL_ORIENTATION_T::SYM_ORIENT_0 : SYMBOL_ORIENTATION_T::SYM_ORIENT_180;
-        }
-        else
-        {
-            // Wire goes up → body should face down
-            return aPinUp ? SYMBOL_ORIENTATION_T::SYM_ORIENT_180 : SYMBOL_ORIENTATION_T::SYM_ORIENT_0;
-        }
-    }
+
+    return ( body.y > 0 ) == aBodyUp ? SYMBOL_ORIENTATION_T::SYM_ORIENT_0 : SYMBOL_ORIENTATION_T::SYM_ORIENT_180;
 }
 
 
@@ -429,7 +393,6 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
         m_progressReporter->BeginPhase( 1 );
 
     const PADS_SCH::PARAMETERS&          params = parser.GetParameters();
-    PADS_SCH::PADS_SCH_SYMBOL_BUILDER    symbolBuilder( params );
     PADS_SCH::PADS_SCH_SCHEMATIC_BUILDER schBuilder( params, aSchematic );
 
     // Detect gate suffix separator from multi-gate part references (e.g. U17-A → '-')
@@ -464,10 +427,6 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
 
     // PADS Y-up to KiCad Y-down: Y_kicad = pageHeight - Y_pads
     const int pageHeightIU = pageInfo.GetHeightIU( schIUScale.IU_PER_MILS );
-
-    // Build LIB_SYMBOL objects from all CAEDECAL definitions
-    for( const PADS_SCH::SYMBOL_DEF& symDef : parser.GetSymbolDefs() )
-        symbolBuilder.GetOrCreateSymbol( symDef );
 
     std::set<int> sheetNumbers = parser.GetSheetNumbers();
 
@@ -592,9 +551,31 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
             group.pinToUnit[group.pinNumbers[i]] = static_cast<int>( i + 1 );
     }
 
+    // Symbols are named after decals, part types or connectors
+    PADS_SCH::LIBRARY_SYMBOL_NAMER symbolNamer;
+
+    for( const PADS_SCH::SYMBOL_DEF& symDef : parser.GetSymbolDefs() )
+        symbolNamer.Reserve( PADS_COMMON::ConvertText( symDef.name ) );
+
+    for( const auto& [name, ptDef] : parser.GetPartTypes() )
+        symbolNamer.Reserve( PADS_COMMON::ConvertText( name ) );
+
+    for( const auto& [baseRef, group] : connectorGroups )
+        symbolNamer.Reserve( PADS_COMMON::ConvertText( group.partType + "_" + baseRef ) );
+
     // Place symbols on each sheet
     for( auto& [sheetNum, ctx] : sheetContexts )
     {
+        // The builder caches by decal name, which is only unique within one sheet
+        PADS_SCH::PADS_SCH_SYMBOL_BUILDER       symbolBuilder( params );
+        const std::vector<PADS_SCH::SYMBOL_DEF> symbolDefs = parser.GetSymbolDefsForSheet( sheetNum );
+
+        auto findSymbolDef = [&symbolDefs]( const std::string& aName ) -> const PADS_SCH::SYMBOL_DEF*
+        {
+            auto it = std::ranges::find( symbolDefs, aName, &PADS_SCH::SYMBOL_DEF::name );
+            return it == symbolDefs.end() ? nullptr : &*it;
+        };
+
         std::vector<PADS_SCH::PART_PLACEMENT> parts = parser.GetPartsOnSheet( sheetNum );
 
         for( const PADS_SCH::PART_PLACEMENT& part : parts )
@@ -615,7 +596,7 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                 if( ptDef.gates.size() > 1 )
                 {
                     // Multi-gate PARTTYPE: composite multi-unit symbol
-                    libSymbol = symbolBuilder.GetOrCreateMultiUnitSymbol( ptDef, parser.GetSymbolDefs() );
+                    libSymbol = symbolBuilder.GetOrCreateMultiUnitSymbol( ptDef, symbolDefs );
                     libItemName = ptDef.name;
                     isMultiGate = true;
                 }
@@ -630,7 +611,7 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                     else if( !gate.decal_names.empty() )
                         decalName = gate.decal_names[0];
 
-                    const PADS_SCH::SYMBOL_DEF* symDef = parser.GetSymbolDef( decalName );
+                    const PADS_SCH::SYMBOL_DEF* symDef = findSymbolDef( decalName );
 
                     connectorPinNumber = ptDef.is_connector ? extractConnectorPinNumber( part.reference )
                                                             : std::string();
@@ -669,7 +650,7 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                     idx = std::min( idx, static_cast<int>( ptDef.special_variants.size() ) - 1 );
                     std::string decalName = ptDef.special_variants[idx].decal_name;
 
-                    const PADS_SCH::SYMBOL_DEF* symDef = parser.GetSymbolDef( decalName );
+                    const PADS_SCH::SYMBOL_DEF* symDef = findSymbolDef( decalName );
 
                     if( symDef )
                     {
@@ -685,7 +666,7 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
             // Fallback: resolve directly by CAEDECAL name
             if( !libSymbol )
             {
-                const PADS_SCH::SYMBOL_DEF* symDef = parser.GetSymbolDef( part.symbol_name );
+                const PADS_SCH::SYMBOL_DEF* symDef = findSymbolDef( part.symbol_name );
 
                 if( !symDef )
                 {
@@ -755,15 +736,20 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
             }
             else
             {
-                LIB_ID libId;
-                libId.SetLibNickname( LIB_ID::FixIllegalLibNicknameChars( wxT( "pads_import" ) ) );
-                libId.SetLibItemName( LIB_ID::FixIllegalLibItemChars( libItemName ) );
-                symbol->SetLibId( libId );
-
                 instanceSymbol = new LIB_SYMBOL( *libSymbol );
+                instanceSymbol->SetName( PADS_COMMON::ConvertText( libItemName ) );
 
                 if( isPower )
                     instanceSymbol->SetGlobalPower();
+
+                const wxString libraryName = symbolNamer.Resolve( *instanceSymbol );
+
+                instanceSymbol->SetName( libraryName );
+
+                LIB_ID libId;
+                libId.SetLibNickname( LIB_ID::FixIllegalLibNicknameChars( wxT( "pads_import" ) ) );
+                libId.SetLibItemName( libraryName );
+                symbol->SetLibId( libId );
             }
 
             symbol->SetLibSymbol( instanceSymbol );
@@ -1013,10 +999,13 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
     // A per-sheet counter restarts at #PWR0001 on sheet two and collides
     int pwrIndex = aAppendToMe ? PADS_SCH::PADS_SCH_SYMBOL_BUILDER::NextFreePowerOrdinal( aAppendToMe ) : 1;
 
+    PADS_SCH::PADS_SCH_SYMBOL_BUILDER powerSymbolBuilder( params );
+
     // Create wires and connectivity on each sheet
     for( auto& [sheetNum, ctx] : sheetContexts )
     {
-        std::vector<PADS_SCH::SCH_SIGNAL> sheetSignals = parser.GetSignalsOnSheet( sheetNum );
+        std::vector<PADS_SCH::SCH_SIGNAL>       sheetSignals = parser.GetSignalsOnSheet( sheetNum );
+        const std::vector<PADS_SCH::SYMBOL_DEF> symbolDefs = parser.GetSymbolDefsForSheet( sheetNum );
 
         // Create wire segments from vertex data
         for( const PADS_SCH::SCH_SIGNAL& signal : sheetSignals )
@@ -1148,8 +1137,9 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                           pageHeightIU - schIUScale.MilsToIU( KiROUND( opc.position.y ) ) );
 
             // Resolve power style from the PARTTYPE variant definition
-            std::string powerStyle;
-            auto        opcPtIt = parser.GetPartTypes().find( opc.symbol_lib );
+            std::string                 powerStyle;
+            const PADS_SCH::SYMBOL_DEF* powerDecal = nullptr;
+            auto                        opcPtIt = parser.GetPartTypes().find( opc.symbol_lib );
 
             if( opcPtIt != parser.GetPartTypes().end() && !opcPtIt->second.special_keyword.empty()
                 && opcPtIt->second.special_keyword != "OFF" && !opcPtIt->second.special_variants.empty() )
@@ -1158,13 +1148,18 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                 idx = std::min( idx, static_cast<int>( opcPtIt->second.special_variants.size() ) - 1 );
                 const PADS_SCH::PARTTYPE_DEF::SPECIAL_VARIANT& variant = opcPtIt->second.special_variants[idx];
 
+                auto decalIt = std::ranges::find( symbolDefs, variant.decal_name, &PADS_SCH::SYMBOL_DEF::name );
+
+                if( decalIt != symbolDefs.end() )
+                    powerDecal = &*decalIt;
+
                 powerStyle = PADS_SCH::PADS_SCH_SYMBOL_BUILDER::GetPowerStyleFromVariant( variant.decal_name,
                                                                                           variant.pin_type );
             }
 
             if( !powerStyle.empty() )
             {
-                LIB_SYMBOL* pwrSym = symbolBuilder.BuildKiCadPowerSymbol( powerStyle );
+                LIB_SYMBOL* pwrSym = powerSymbolBuilder.BuildKiCadPowerSymbol( powerStyle );
 
                 if( pwrSym )
                 {
@@ -1181,13 +1176,11 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                     symbol->SetPosition( pos );
                     symbol->SetUnit( 1 );
 
-                    // VCC and PWR_TRIANGLE have pin pointing up (body above pin).
-                    // All others (GND, GNDD, PWR_BAR, VEE, Earth) have pin pointing down.
-                    bool pinUp = ( powerStyle == "VCC" || powerStyle == "PWR_TRIANGLE" );
-                    int  orient =
-                            computePowerOrientation( std::to_string( opc.id ), sheetSignals, pos, pinUp, pageHeightIU );
+                    // VCC and PWR_TRIANGLE have their body above the pin.
+                    // All others (GND, GNDD, PWR_BAR, VEE, Chassis) have it below.
+                    bool bodyUp = ( powerStyle == "VCC" || powerStyle == "PWR_TRIANGLE" );
 
-                    symbol->SetOrientation( orient );
+                    symbol->SetOrientation( computePowerOrientation( opc, powerDecal, bodyUp ) );
 
                     wxString netName = wxString::FromUTF8( opc.signal_name );
 

@@ -97,6 +97,7 @@ set( QA_PCBNEW_SRCS
     test_issue24901.cpp
     test_issue24967.cpp
     test_issue25010.cpp
+    test_issue25220.cpp
     test_issue25880.cpp
     test_issue26111.cpp
     test_issue25110_bezier_line_style.cpp
@@ -146,6 +147,7 @@ set( QA_PCBNEW_SRCS
     test_plot_job_color_theme.cpp
     test_plot_pad_mask.cpp
     test_plot_footprint_scaled_text.cpp
+    test_pcb_text.cpp
     test_pcb_textbox.cpp
     test_pcb_table.cpp
     test_prettifier.cpp
@@ -185,9 +187,11 @@ set( QA_PCBNEW_SRCS
     test_pns_tuning_path_through_pad.cpp
     test_pns_diff_pair_tuning_width.cpp
     test_pns_meander_spacing.cpp
+    test_pns_start_item_width.cpp
     test_pns_via_layer_span.cpp
     test_pns_end_on_other_layer.cpp
     test_pns_via_on_via.cpp
+    test_pns_diff_pair_gap.cpp
     test_pns_rule_sizes.cpp
     test_variant.cpp
     test_text_variable_resolution.cpp
@@ -253,6 +257,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_stub_length.cpp
     drc/test_drc_tuner_agreement.cpp
     drc/test_drc_length_item_order.cpp
+    drc/test_drc_length_marker_items.cpp
     drc/test_drc_skew_arc.cpp
     drc/test_drc_linewidth.cpp
     drc/test_drc_text_dims.cpp
@@ -337,6 +342,7 @@ set( QA_PCBNEW_SRCS
     pcb_io/odbpp/test_odbpp_rout.cpp
     test_fab_pin.cpp
     test_fab_stackup.cpp
+    test_tuning_profiles_stackup_change.cpp
     test_fab_pad_geometry.cpp
     pcb_io/odbpp/odb_test_utils.cpp
 

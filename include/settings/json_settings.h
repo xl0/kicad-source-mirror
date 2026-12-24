@@ -169,9 +169,20 @@ public:
      * SaveToFile() also returns false when it had nothing to write, so its result cannot tell a
      * skipped save from a lost one.
      *
-     * @return true if the most recent SaveToFile() had changes to write and could not write them
+     * @return true if the most recent SaveToFile() had changes to write and could not write them, or
+     *         was refused because of GetParseError()
      */
     bool LastSaveFailed() const { return m_lastSaveFailed; }
+
+    /**
+     * While this is set, the settings are defaults and SaveToFile() refuses to write them over the file.
+     * The next successful load clears it.
+     *
+     * @return why the last load could not read the file, or found it not to be valid JSON, with line and
+     *         column; empty if the load succeeded, or the file is blank or missing.
+     *         Not for logs: the text can quote a piece of the file, which may be a password.
+     */
+    const wxString& GetParseError() const { return m_parseError; }
 
     /// @return true if the loaded file has a newer schema version than this build understands
     bool IsFutureFormat() const { return m_isFutureFormat; }
@@ -403,7 +414,7 @@ protected:
     /// True once the store has been synchronized with an on-disk file (loaded or saved)
     bool m_fileSynced;
 
-    /// True if the most recent SaveToFile() had changes to write and could not write them
+    /// @see LastSaveFailed()
     bool m_lastSaveFailed;
 
     /// Whether or not to delete legacy file after migration
@@ -435,13 +446,16 @@ protected:
 private:
     /**
      * Parses a document into the store through \a aParse, then checks the schema version and migrates.
-     * @param aParse fills the store, and returns false if there was nothing to parse
+     * Sets m_parseError when the document is not valid JSON.
+     * @param aParse fills the store, and returns false if there was nothing to parse, or when it has set
+     *               m_parseError because the document could not be read
      * @param aMigrated is set when a migration ran and succeeded
-     * @param aParseError is set when the document is not valid JSON
-     * @return false if the document did not parse or its version could not be read
+     * @return false if the document could not be read, did not parse or its version could not be read
      */
-    bool parseAndMigrate( const std::function<bool( nlohmann::json& )>& aParse, bool& aMigrated,
-                          bool& aParseError );
+    bool parseAndMigrate( const std::function<bool( nlohmann::json& )>& aParse, bool& aMigrated );
+
+    /// @see GetParseError()
+    wxString m_parseError;
 };
 
 // Specializations to allow conversion between wxString and std::string via JSON_SETTINGS API
