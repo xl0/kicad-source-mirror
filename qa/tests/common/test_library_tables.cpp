@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <limits>
 #include <optional>
 #include <shared_mutex>
@@ -543,6 +544,147 @@ BOOST_AUTO_TEST_CASE( AbortReachesAdapterQueuedBehindAnother )
 
         BOOST_TEST_MESSAGE( busy.Loaded() << " of " << busyLibraries << " libraries loaded before the abort" );
         BOOST_CHECK_LT( busy.Loaded(), busyLibraries );
+    }
+
+    settings.UnloadProject( &settings.Prj(), false );
+}
+
+
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25229
+/// A reload of the project's footprint table must neither unload its symbol libraries nor end their load early
+BOOST_AUTO_TEST_CASE( ProjectTableReloadKeepsOtherTypes )
+{
+    KI_TEST::SCOPED_TEMP_DIR dir( "kicad_qa_reload_other_types" );
+
+    {
+        std::ofstream proFile( dir.Path() / "reload.kicad_pro" );
+        proFile << R"({ "meta": { "filename": "reload.kicad_pro", "version": 3 } })";
+    }
+
+    SETTINGS_MANAGER& settings = Pgm().GetSettingsManager();
+    BOOST_REQUIRE( settings.LoadProject( dir.ChildPathStr( wxS( "reload.kicad_pro" ) ) ) );
+
+    // 200 ms of libraries for each worker, so the load is still running when the other table is reloaded
+    const int count = static_cast<int>( GetKiCadThreadPool().get_thread_count() ) * 20;
+
+    {
+        LIBRARY_MANAGER manager;
+        LIBRARY_TABLE*  table = manager.Table( LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_SCOPE::PROJECT ).value();
+
+        for( int ii = 0; ii < count; ++ii )
+        {
+            LIBRARY_TABLE_ROW& row = table->InsertRow();
+            row.SetNickname( wxString::Format( wxS( "lib%d" ), ii ) );
+            row.SetType( wxS( "KiCad" ) );
+            row.SetURI( wxString::Format( wxS( "/nowhere/lib%d" ), ii ) );
+        }
+
+        for( LIBRARY_TABLE_TYPE type : { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } )
+            manager.RegisterAdapter( type, std::make_unique<SLOW_LIBRARY_ADAPTER>( manager, type ) );
+
+        LIBRARY_MANAGER_ADAPTER& symbols = *manager.Adapter( LIBRARY_TABLE_TYPE::SYMBOL ).value();
+
+        symbols.AsyncLoad();
+        manager.ReloadTables( LIBRARY_TABLE_SCOPE::PROJECT, { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+        symbols.BlockUntilLoaded();
+        BOOST_CHECK_EQUAL( symbols.GetLibraryNames().size(), count );
+
+        manager.ReloadTables( LIBRARY_TABLE_SCOPE::PROJECT, { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+        BOOST_CHECK_EQUAL( symbols.GetLibraryNames().size(), count );
+    }
+
+    settings.UnloadProject( &settings.Prj(), false );
+}
+
+
+namespace
+{
+
+/// Its library stays in flight until a reload aborts it, then starts another adapter's load from another thread
+class LOAD_DURING_RELOAD_ADAPTER : public SLOW_LIBRARY_ADAPTER
+{
+public:
+    LOAD_DURING_RELOAD_ADAPTER( LIBRARY_MANAGER& aManager, LIBRARY_TABLE_TYPE aType,
+                                LIBRARY_MANAGER_ADAPTER& aOther ) :
+            SLOW_LIBRARY_ADAPTER( aManager, aType ),
+            m_other( aOther )
+    {
+    }
+
+    std::atomic<bool> m_started = false;
+    std::future<void> m_otherLoad;
+
+protected:
+    void enumerateLibrary( LIB_DATA* aLib, const wxString& aUri ) override
+    {
+        m_started.store( true );
+
+        while( !m_abort.load() )
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+
+        m_otherLoad = std::async( std::launch::async,
+                                  [this]()
+                                  {
+                                      m_other.AsyncLoad();
+                                  } );
+
+        // Time to load the old rows, unless the other load waits for the reload, which waits for this library
+        std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+    }
+
+private:
+    LIBRARY_MANAGER_ADAPTER& m_other;
+};
+
+} // namespace
+
+
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25229
+/// A load started on another thread while the project tables are reloaded must not queue the rows about to be freed
+BOOST_AUTO_TEST_CASE( ProjectTableReloadHoldsOffNewLoads )
+{
+    KI_TEST::SCOPED_TEMP_DIR dir( "kicad_qa_load_during_reload" );
+
+    {
+        std::ofstream proFile( dir.Path() / "reload.kicad_pro" );
+        proFile << R"({ "meta": { "filename": "reload.kicad_pro", "version": 3 } })";
+    }
+
+    SETTINGS_MANAGER& settings = Pgm().GetSettingsManager();
+    BOOST_REQUIRE( settings.LoadProject( dir.ChildPathStr( wxS( "reload.kicad_pro" ) ) ) );
+
+    {
+        LIBRARY_MANAGER manager;
+
+        for( LIBRARY_TABLE_TYPE type : { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } )
+        {
+            LIBRARY_TABLE_ROW& row = manager.Table( type, LIBRARY_TABLE_SCOPE::PROJECT ).value()->InsertRow();
+            row.SetNickname( wxS( "lib" ) );
+            row.SetType( wxS( "KiCad" ) );
+            row.SetURI( wxS( "/nowhere/lib" ) );
+        }
+
+        // A reload aborts the symbol adapter first, so its new load comes between the abort and the new tables
+        auto  symbolAdapter = std::make_unique<SLOW_LIBRARY_ADAPTER>( manager, LIBRARY_TABLE_TYPE::SYMBOL );
+        auto& symbols = *symbolAdapter;
+        auto  footprintAdapter =
+                std::make_unique<LOAD_DURING_RELOAD_ADAPTER>( manager, LIBRARY_TABLE_TYPE::FOOTPRINT, symbols );
+        auto& footprints = *footprintAdapter;
+
+        manager.RegisterAdapter( LIBRARY_TABLE_TYPE::SYMBOL, std::move( symbolAdapter ) );
+        manager.RegisterAdapter( LIBRARY_TABLE_TYPE::FOOTPRINT, std::move( footprintAdapter ) );
+
+        footprints.AsyncLoad();
+
+        while( !footprints.m_started.load() )
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+
+        // The project has no table files, so no library is left to load afterwards
+        manager.LoadProjectTables( { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } );
+
+        footprints.m_otherLoad.get();
+        symbols.BlockUntilLoaded();
+        BOOST_CHECK_EQUAL( symbols.Loaded(), 0 );
     }
 
     settings.UnloadProject( &settings.Prj(), false );
