@@ -27,8 +27,6 @@
 #include <settings/settings_manager.h>
 #include <lib_symbol.h>
 #include <api/schematic/schematic_types.pb.h>
-#include <wx/app.h>
-#include <wx/evtloop.h>
 
 using namespace kiapi::common::commands;
 using kiapi::common::types::LibraryCommandStatus;
@@ -49,21 +47,6 @@ static LibraryCommandStatus libStatus( LibraryCommandStatus::Code aCode, const w
     status.set_code( aCode );
     status.set_error_message( aMessage.ToUTF8() );
     return status;
-}
-
-
-// A write frees the library's old symbol, which a dialog (the symbol chooser) may point to
-static std::optional<ApiResponseStatus> checkForDialog()
-{
-    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
-
-    if( !Pgm().IsGUI() || !loop || loop == wxTheApp->GetMainLoop() )
-        return std::nullopt;
-
-    ApiResponseStatus e;
-    e.set_status( ApiStatusCode::AS_BUSY );
-    e.set_error_message( "KiCad has a dialog open and cannot write to a library right now" );
-    return e;
 }
 
 
@@ -108,7 +91,7 @@ API_HANDLER_SCH_LIBRARIES::handleSaveLibraryItem( const HANDLER_CONTEXT<SaveLibr
         return tl::unexpected( e );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForDialog() )
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
         return tl::unexpected( *busy );
 
     kiapi::schematic::types::SchematicSymbol def;
@@ -162,7 +145,7 @@ API_HANDLER_SCH_LIBRARIES::handleDeleteLibraryItem( const HANDLER_CONTEXT<Delete
         return tl::unexpected( e );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForDialog() )
+    if( std::optional<ApiResponseStatus> busy = CheckForDialog() )
         return tl::unexpected( *busy );
 
     LIB_ID                  libId = kiapi::common::UnpackLibId( aCtx.Request.id() );

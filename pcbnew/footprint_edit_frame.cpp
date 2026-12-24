@@ -55,7 +55,6 @@
 #include <footprint.h>
 #include <confirm.h>
 #include <drc/drc_item.h>
-#include <kidialog.h>
 #include <footprint_edit_frame.h>
 #include <fp_tree_synchronizing_adapter.h>
 #include <footprint_editor_settings.h>
@@ -1852,10 +1851,7 @@ bool FOOTPRINT_EDIT_FRAME::promptAndCloseFootprintTab( int aIdx )
         // Prompt while the closing tab is still fully live so a save reads its real board.
         wxString msg = wxString::Format( _( "Save changes to '%s' before closing?" ), ctx->GetDisplayName( true ) );
 
-        KIDIALOG dlg( this, msg, _( "Confirmation" ), wxYES_NO | wxCANCEL | wxICON_WARNING );
-        dlg.SetYesNoCancelLabels( _( "Save" ), _( "Discard Changes" ), _( "Cancel" ) );
-
-        switch( dlg.ShowModal() )
+        switch( UnsavedChangesDialog( this, msg ) )
         {
         case wxID_YES:
         {

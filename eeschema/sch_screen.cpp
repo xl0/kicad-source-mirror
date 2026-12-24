@@ -25,6 +25,7 @@
 #include <stack>
 #include <vector>
 #include <wx/filefn.h>
+#include <wx/filename.h>
 #include <wx/log.h>
 
 #include <eda_item.h>
@@ -2290,6 +2291,29 @@ SCH_SCREEN* SCH_SCREENS::GetNext()
         m_index++;
 
     return GetScreen( m_index );
+}
+
+
+wxString SCH_SCREENS::FindFileWrittenTwice() const
+{
+    for( size_t i = 0; i < m_screens.size(); i++ )
+    {
+        const wxString& fileName = m_screens[i]->GetFileName();
+
+        if( fileName.IsEmpty() )
+            continue;
+
+        for( size_t j = i + 1; j < m_screens.size(); j++ )
+        {
+            if( !m_screens[i]->IsContentModified() && !m_screens[j]->IsContentModified() )
+                continue;
+
+            if( !m_screens[j]->GetFileName().IsEmpty() && wxFileName( fileName ).SameAs( m_screens[j]->GetFileName() ) )
+                return fileName;
+        }
+    }
+
+    return wxEmptyString;
 }
 
 

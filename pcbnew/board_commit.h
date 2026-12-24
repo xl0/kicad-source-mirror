@@ -80,6 +80,14 @@ public:
      */
     bool RemoveOrDiscard( BOARD_ITEM* aItem );
 
+    /**
+     * Put back what \a aItem was before this commit modified it, if it did.
+     *
+     * To be called before the item is removed: staging the removal discards the modification's image, and
+     * undo or Revert() would bring the item back as edited.  Frees the children \a aItem has until then.
+     */
+    void RestoreItem( BOARD_ITEM* aItem );
+
     virtual EDA_ITEM* ResolveItem( KIID& aID ) override;
 
     /**
@@ -96,6 +104,9 @@ protected:
     EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override;
 
 private:
+    /// Swaps an item on the board with its image from before the commit, in the view and connectivity too
+    void swapWithImage( BOARD_ITEM* aItem, BOARD_ITEM* aImage );
+
     void propagateDamage( BOARD_ITEM* aItem, std::vector<ZONE*>* aStaleZones,
                           std::vector<BOX2I>& aStaleRuleAreas );
 

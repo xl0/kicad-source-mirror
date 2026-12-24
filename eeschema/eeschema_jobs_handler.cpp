@@ -82,6 +82,7 @@
 #include <drawing_sheet/ds_data_model.h>
 #include <paths.h>
 #include <reporter.h>
+#include <richio.h>
 #include <widgets/wx_progress_reporters.h>
 #include <scoped_set_reset.h>
 #include <string_utils.h>
@@ -1645,15 +1646,15 @@ int EESCHEMA_JOBS_HANDLER::JobUpgrade( JOB* aJob )
     try
     {
         // Read again: the loaded schematic had its connections cleaned up, which an upgrade must not do
-        IO_RELEASER<SCH_IO>        pi( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
-        std::unique_ptr<SCH_SHEET> loadedSheet( pi->LoadSchematicFile( path, sch ) );
+        SCH_IO_KICAD_SEXPR         pi;
+        std::unique_ptr<SCH_SHEET> loadedSheet( pi.LoadSchematicFile( path, sch ) );
 
         // A sheet below the root that fails to load does not throw: it is left half read, and saving it
         // would cut the file off where the error was
-        if( !pi->GetError().IsEmpty() )
+        if( !pi.GetError().IsEmpty() )
         {
             m_reporter->Report( wxString::Format( _( "Error loading schematic '%s'; nothing was saved.\n%s\n" ),
-                                                  path, pi->GetError() ),
+                                                  path, pi.GetError() ),
                                 RPT_SEVERITY_ERROR );
             return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
         }
@@ -1694,7 +1695,10 @@ int EESCHEMA_JOBS_HANDLER::JobUpgrade( JOB* aJob )
         }
 
         // Every sheet's file, as the editor saves them: the root's may hold instance data of the others. A
-        // sheet used twice appears once.
+        // sheet used twice appears once. All are written before any replaces the old one: upgraded in part, a
+        // schematic loses the instance data that older versions keep in the root.
+        std::vector<std::pair<wxString, std::unique_ptr<PRETTIFIED_FILE_OUTPUTFORMATTER>>> files;
+
         for( size_t i = 0; i < screens.GetCount(); i++ )
         {
             path = screens.GetScreen( i )->GetFileName();
@@ -1702,7 +1706,30 @@ int EESCHEMA_JOBS_HANDLER::JobUpgrade( JOB* aJob )
             if( path.IsEmpty() )
                 continue;
 
-            pi->SaveSchematicFile( path, screens.GetSheet( i ), sch );
+            files.emplace_back( path, std::make_unique<PRETTIFIED_FILE_OUTPUTFORMATTER>( path ) );
+            pi.FormatSchematicToFormatter( files.back().second.get(), screens.GetSheet( i ), sch );
+            files.back().second->Write();
+        }
+
+        // Older versions keep the bus aliases in the sheets, this one in the project
+        if( !sch->HasProjectBusAliases() && !sch->GetAllBusAliases().empty() )
+        {
+            path = sch->Project().GetProjectFullName();
+
+            if( !wxFileExists( path ) || !Pgm().GetSettingsManager().SaveProject( path, &sch->Project() ) )
+            {
+                m_reporter->Report( wxString::Format( _( "The schematic has bus aliases, which must be saved to the "
+                                                         "project file '%s', and that failed; nothing was saved.\n" ),
+                                                      path ),
+                                    RPT_SEVERITY_ERROR );
+                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+            }
+        }
+
+        for( const auto& [fileName, formatter] : files )
+        {
+            path = fileName;
+            formatter->Finish();
             saved++;
         }
     }

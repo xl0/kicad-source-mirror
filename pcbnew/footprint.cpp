@@ -620,6 +620,14 @@ void FOOTPRINT::Serialize( google::protobuf::Any &aContainer, bool aLocalCoordin
             unitMsg->add_pin_numbers( pinNumber.ToUTF8() );
     }
 
+    if( const COMPONENT_CLASS* componentClass = GetStaticComponentClass(); componentClass && !componentClass->IsEmpty() )
+    {
+        for( const COMPONENT_CLASS* constituent : componentClass->GetConstituentClasses() )
+            footprint.add_component_classes( constituent->GetName().ToUTF8() );
+    }
+
+    footprint.set_placed( IsPlaced() );
+
     if( !aContainer.PackFrom( footprint ) )
         wxFAIL_MSG( wxT( "Failed to pack FOOTPRINT" ) );
 }
@@ -660,6 +668,14 @@ void FOOTPRINT::SerializeDefinition( kiapi::board::types::Footprint* aOutput ) c
 
     if( GetHeight() > 0 )
         kiapi::common::PackDistance( *aOutput->mutable_height(), GetHeight() );
+
+    if( GetStackupMode() == FOOTPRINT_STACKUP::CUSTOM_LAYERS )
+    {
+        for( PCB_LAYER_ID layer : GetStackupLayers().Seq() )
+            aOutput->add_stackup_layers( ToProtoEnum<PCB_LAYER_ID, types::BoardLayer>( layer ) );
+    }
+
+    aOutput->set_embed_fonts( GetAreFontsEmbedded() );
 
     for( const PCB_FIELD* item : m_fields )
     {
@@ -702,6 +718,12 @@ void FOOTPRINT::SerializeDefinition( kiapi::board::types::Footprint* aOutput ) c
             body->Serialize( *itemMsg );
         }
     }
+
+    for( const PCB_GROUP* group : Groups() )
+        group->Serialize( *aOutput->add_items() );
+
+    for( const PCB_CONSTRAINT* constraint : Constraints() )
+        constraint->Serialize( *aOutput->add_items() );
 
     for( const FP_3DMODEL& model : Models() )
     {
@@ -783,6 +805,23 @@ bool FOOTPRINT::DeserializeDefinition( const kiapi::board::types::Footprint& aIn
     if( int height = kiapi::common::UnpackDistance( aInput.height() ); height > 0 )
         SetHeight( height  );
 
+    LSET stackupLayers;
+
+    for( int layerMsg : aInput.stackup_layers() )
+    {
+        auto layer = FromProtoEnum<PCB_LAYER_ID, types::BoardLayer>( static_cast<types::BoardLayer>( layerMsg ) );
+
+        if( layer > UNDEFINED_LAYER )
+            stackupLayers.set( layer );
+    }
+
+    SetStackupMode( stackupLayers.any() ? FOOTPRINT_STACKUP::CUSTOM_LAYERS : FOOTPRINT_STACKUP::EXPAND_INNER_LAYERS );
+
+    if( stackupLayers.any() )
+        SetStackupLayers( stackupLayers );
+
+    SetAreFontsEmbedded( aInput.embed_fonts() );
+
     // Footprint items
     for( PCB_FIELD* field : m_fields )
     {
@@ -804,6 +843,8 @@ bool FOOTPRINT::DeserializeDefinition( const kiapi::board::types::Footprint& aIn
 
     while( !m_bodies.empty() )
         Remove( m_bodies.back() );
+
+    std::vector<std::pair<PCB_GROUP*, const google::protobuf::Any*>> groups;
 
     for( const google::protobuf::Any& itemMsg : aInput.items() )
     {
@@ -851,8 +892,25 @@ bool FOOTPRINT::DeserializeDefinition( const kiapi::board::types::Footprint& aIn
 
         std::unique_ptr<BOARD_ITEM> item = CreateItemForType( *type, this );
 
-        if( item && item->Deserialize( itemMsg ) )
+        if( *type == PCB_GROUP_T )
+        {
+            types::Group group;
+            itemMsg.UnpackTo( &group );
+            item->SetUuidDirect( KIID( group.id().value() ) );
+            groups.emplace_back( static_cast<PCB_GROUP*>( item.get() ), &itemMsg );
             Add( item.release(), ADD_MODE::APPEND );
+        }
+        else if( item && item->Deserialize( itemMsg ) )
+        {
+            Add( item.release(), ADD_MODE::APPEND );
+        }
+    }
+
+    // Now that all members are there, groups too
+    for( const auto& [group, itemMsg] : groups )
+    {
+        group->DeserializeGroup( *itemMsg, nullptr );
+        group->FinalizeGroupDeserialization();
     }
 
     return true;
@@ -1033,6 +1091,16 @@ bool FOOTPRINT::Deserialize( const google::protobuf::Any &aContainer, bool aLoca
 
         m_unitInfo.push_back( std::move( unit ) );
     }
+
+    std::unordered_set<wxString> componentClassNames;
+
+    for( const std::string& className : footprint.component_classes() )
+        componentClassNames.insert( wxString::FromUTF8( className ) );
+
+    if( BOARD* board = GetBoard() )
+        ResolveComponentClassNames( board, componentClassNames );
+
+    SetIsPlaced( footprint.placed() );
 
     if( aLocalCoordinates )
     {
