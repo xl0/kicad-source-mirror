@@ -409,8 +409,12 @@ void LIB_SYMBOL::Serialize( kiapi::schematic::types::SchematicSymbol& aOutput, b
 
     def.set_unit_count( GetUnitCount() );
 
-    for( int bodyStyle = BODY_STYLE::BASE; bodyStyle <= GetBodyStyleCount(); ++bodyStyle )
-        def.add_body_style()->set_name( GetBodyStyleDescription( bodyStyle, false ).ToUTF8() );
+    // A symbol with a single body style sends none: it has no name, and one sent would come back as a name
+    if( IsMultiBodyStyle() )
+    {
+        for( int bodyStyle = BODY_STYLE::BASE; bodyStyle <= GetBodyStyleCount(); ++bodyStyle )
+            def.add_body_style()->set_name( GetBodyStyleDescription( bodyStyle, false ).ToUTF8() );
+    }
 
     def.set_keywords( GetKeyWords().ToUTF8() );
 
@@ -545,7 +549,10 @@ bool LIB_SYMBOL::Deserialize( const kiapi::schematic::types::SchematicSymbol& aI
     if( def.unit_count() > 0 )
         SetUnitCount( def.unit_count(), false );
 
-    if( def.body_style_size() > 0 )
+    // One body style is no body style (older clients send it named "?"); De Morgan's pair is sent
+    // under the names GetBodyStyleDescription gives it. Either way the symbol must come back as the
+    // library has it, or ERC finds it different from its library.
+    if( def.body_style_size() > 1 )
     {
         std::vector<wxString> bodyStyleNames;
 
