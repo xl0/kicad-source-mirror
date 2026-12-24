@@ -768,6 +768,30 @@ BOOST_AUTO_TEST_CASE( FootprintSave_OmitsNetsOnAllBoardConnectedItems )
 
 
 /**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24513
+ */
+BOOST_AUTO_TEST_CASE( ClearAllNets_CustomPadPrimitives )
+{
+    BOARD         board;
+    NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "TestNet" ), 1 );
+    board.Add( net );
+
+    FOOTPRINT  fp( &board );
+    PAD*       pad = new PAD( &fp );
+    PCB_SHAPE* primitive = new PCB_SHAPE( nullptr, SHAPE_T::SEGMENT );
+
+    fp.Add( pad );
+    primitive->SetLayer( F_Cu );
+    primitive->SetNet( net );
+    pad->AddPrimitive( PADSTACK::ALL_LAYERS, primitive );
+
+    fp.ClearAllNets();
+
+    BOOST_CHECK_EQUAL( primitive->GetNet(), NETINFO_LIST::OrphanedItem() );
+}
+
+
+/**
  * Verify that a copper-thieving zone round-trips through the kicad_sexpr writer
  * and parser, preserving every THIEVING_SETTINGS field plus the netless invariant.
  *
