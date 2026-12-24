@@ -2754,19 +2754,12 @@ int PCB_EDIT_FRAME::TestStandalone()
     if( !frame->IsShownOnScreen() )
     {
         wxEventBlocker blocker( this );
-        wxFileName fn( Prj().GetProjectPath(), Prj().GetProjectName(), FILEEXT::KiCadSchematicFileExtension );
+        wxFileName fn( Prj().GetSchematicFullName() );
 
-        // Maybe the file hasn't been converted to the new s-expression file format so
-        // see if the legacy schematic file is still in play.
         if( !fn.FileExists() )
         {
-            fn.SetExt( FILEEXT::LegacySchematicFileExtension );
-
-            if( !fn.FileExists() )
-            {
-                DisplayErrorMessage( this, _( "The schematic for this board cannot be found." ) );
-                return -2;
-            }
+            DisplayErrorMessage( this, _( "The schematic for this board cannot be found." ) );
+            return -2;
         }
 
         frame->OpenProjectFiles( std::vector<wxString>( 1, fn.GetFullPath() ) );
