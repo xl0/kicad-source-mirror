@@ -27,6 +27,7 @@
 
 #include <base_units.h>
 #include <board.h>
+#include <commit.h>
 #include <core/kicad_algo.h>
 #include <footprint.h>
 #include <geometry/eda_angle.h>
@@ -1268,6 +1269,63 @@ void RemapPolygonVertexMembers( BOARD* aBoard, const KIID& aPoly, int aChangedIn
 
     for( FOOTPRINT* footprint : aBoard->Footprints() )
         remapIn( footprint->Constraints() );
+}
+
+
+void RemoveOrphanedConstraints( BOARD* aBoard, COMMIT& aCommit )
+{
+    std::unordered_set<KIID> removedIds;
+
+    for( const auto& [item, changeType] : aCommit.StagedItems() )
+    {
+        if( ( changeType & CHT_TYPE ) != CHT_REMOVE )
+            continue;
+
+        removedIds.insert( item->m_Uuid );
+
+        // Other containers can be removed without their children
+        if( item->Type() == PCB_FOOTPRINT_T )
+        {
+            static_cast<FOOTPRINT*>( item )->RunOnChildren(
+                    [&]( BOARD_ITEM* aChild )
+                    {
+                        removedIds.insert( aChild->m_Uuid );
+                    },
+                    RECURSE_MODE::RECURSE );
+        }
+    }
+
+    auto isRemoved = [&]( const CONSTRAINT_MEMBER& aMember )
+    {
+        return removedIds.contains( aMember.m_item );
+    };
+
+    // An earlier deletion may already have taken some of the members
+    auto isGone = [&]( const CONSTRAINT_MEMBER& aMember )
+    {
+        return isRemoved( aMember ) || !aBoard->ResolveItem( aMember.m_item, true );
+    };
+
+    auto removeIn = [&]( const CONSTRAINTS& aConstraints )
+    {
+        for( PCB_CONSTRAINT* constraint : aConstraints )
+        {
+            if( std::ranges::any_of( constraint->GetMembers(), isRemoved )
+                && std::ranges::all_of( constraint->GetMembers(), isGone ) )
+            {
+                aCommit.Remove( constraint );
+            }
+        }
+    };
+
+    removeIn( aBoard->Constraints() );
+
+    for( FOOTPRINT* footprint : aBoard->Footprints() )
+    {
+        // A removed footprint takes its own constraints along
+        if( !removedIds.contains( footprint->m_Uuid ) )
+            removeIn( footprint->Constraints() );
+    }
 }
 
 

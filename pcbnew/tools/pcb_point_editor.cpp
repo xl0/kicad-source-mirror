@@ -6480,6 +6480,7 @@ int PCB_POINT_EDITOR::removeCorner( const TOOL_EVENT& aEvent )
             {
                 m_toolMgr->RunAction( ACTIONS::selectionClear );
                 commit.Remove( item );
+                RemoveOrphanedConstraints( frame->GetBoard(), commit );
             }
         }
 

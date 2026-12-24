@@ -33,6 +33,7 @@
 #include <increment.h>
 #include <pcb_shape.h>
 #include <pcb_group.h>
+#include <constraints/constraint_builder.h>
 #include <constraints/constraint_copy.h>
 #include <constraints/pcb_constraint.h>
 #include <pcb_point.h>
@@ -3542,6 +3543,8 @@ void EDIT_TOOL::DeleteItems( const PCB_SELECTION& aItems, bool aIsCut )
 
     if( enteredGroup && enteredGroup->GetItems().empty() )
         m_selectionTool->ExitGroup();
+
+    RemoveOrphanedConstraints( board(), commit );
 
     if( aIsCut )
     {
