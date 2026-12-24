@@ -166,7 +166,12 @@ private:
     FOOTPRINT* replaceFootprint( NETLIST& aNetlist, FOOTPRINT* aFootprint,
                                  COMPONENT* aNewComponent );
 
-    bool updateFootprintParameters( FOOTPRINT* aFootprint, COMPONENT* aNetlistComponent );
+    /**
+     * @param aIsVariantFootprint is true for a footprint which is on the board next to the symbol's own one,
+     *                            only for the variants that select it.  Its 'Do not place' attribute is left
+     *                            to applyComponentVariants().
+     */
+    bool updateFootprintParameters( FOOTPRINT* aFootprint, COMPONENT* aNetlistComponent, bool aIsVariantFootprint );
 
     bool updateFootprintGroup( FOOTPRINT* aPcbFootprint, COMPONENT* aNetlistComponent );
 

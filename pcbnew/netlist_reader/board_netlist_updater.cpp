@@ -451,7 +451,8 @@ FOOTPRINT* BOARD_NETLIST_UPDATER::replaceFootprint( NETLIST& aNetlist, FOOTPRINT
  }
 
 
-bool BOARD_NETLIST_UPDATER::updateFootprintParameters( FOOTPRINT* aFootprint, COMPONENT* aNetlistComponent )
+bool BOARD_NETLIST_UPDATER::updateFootprintParameters( FOOTPRINT* aFootprint, COMPONENT* aNetlistComponent,
+                                                       bool aIsVariantFootprint )
 {
     wxString msg;
 
@@ -870,7 +871,8 @@ bool BOARD_NETLIST_UPDATER::updateFootprintParameters( FOOTPRINT* aFootprint, CO
     if( firstAssociatedVariant != nullptr && firstAssociatedVariant->m_hasDnp )
         netlistDNP = firstAssociatedVariant->m_dnp;
 
-    if( m_updateFields && netlistDNP != ( ( aFootprint->GetAttributes() & FP_DNP ) > 0 ) )
+    if( m_updateFields && !aIsVariantFootprint
+        && netlistDNP != ( ( aFootprint->GetAttributes() & FP_DNP ) > 0 ) )
     {
         if( m_isDryRun )
         {
@@ -1527,18 +1529,21 @@ void BOARD_NETLIST_UPDATER::applyComponentVariants( COMPONENT* aComponent, const
         bool isBaseFootprint =
                 aBaseFootprint ? footprint == aBaseFootprint : fpidsEquivalent( footprint->GetFPID(), aBaseFpid );
 
-        // The footprint's own DNP flag before this pass forces the default-variant hiding below.
-        // The per-variant target for a footprint that IS the active choice must fall back to this
-        // original flag, not the forced one, so the active footprint stays populated.
-        const bool baseFootprintDnp = footprint->IsDNP();
-        bool       effectiveFootprintDnp = baseFootprintDnp;
+        const bool isVariantFootprint = !isBaseFootprint && aFootprints.size() > 1;
+
+        // The per-variant target for a footprint that IS the active choice falls back to this.  The
+        // DNP flag of a variant footprint only hides it in the default variant (see below), so the
+        // symbol's flag must be used for it, or the active footprint would not stay populated.
+        const bool baseFootprintDnp = isVariantFootprint ? aComponent->GetProperties().count( wxT( "dnp" ) ) > 0
+                                                         : footprint->IsDNP();
+        bool       effectiveFootprintDnp = footprint->IsDNP();
 
         // A footprint that is not the component's base footprint is DNP by default (it stands in
         // only for the variants that select it).  This runs before the per-variant loop so the loop
         // sees the correct effective DNP when deciding whether an explicit per-variant override is
         // needed; otherwise a footprint kept populated for its own variant would not converge until
         // a second netlist update.
-        if( !isBaseFootprint && !effectiveFootprintDnp && aFootprints.size() > 1 )
+        if( isVariantFootprint && !effectiveFootprintDnp )
         {
             msg.Printf( m_isDryRun ? _( "Add %s 'Do not place' fabrication attribute." )
                                    : _( "Added %s 'Do not place' fabrication attribute." ),
@@ -2582,7 +2587,10 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
             if( !footprint )
                 continue;
 
-            updateFootprintParameters( footprint, component );
+            // applyComponentVariants() does nothing for a symbol without a footprint of its own
+            bool isVariantFootprint = hasBaseFpid && footprint != baseFootprint && componentFootprints.size() > 1;
+
+            updateFootprintParameters( footprint, component, isVariantFootprint );
             updateFootprintGroup( footprint, component );
             updateComponentPadConnections( footprint, component );
             updateComponentClass( footprint, component );

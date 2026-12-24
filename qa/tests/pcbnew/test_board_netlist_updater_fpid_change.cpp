@@ -27,6 +27,7 @@
 #include <netlist_reader/board_netlist_updater.h>
 #include <netlist_reader/pcb_netlist.h>
 #include <project.h>
+#include <reporter.h>
 #include <settings/settings_manager.h>
 #include <tool/tool_manager.h>
 #include <pcbnew_utils/board_test_utils.h>
@@ -197,6 +198,81 @@ BOOST_FIXTURE_TEST_CASE( FpidChangeKeepsVariantBaseFootprintPlaced, UPDATER_FIXT
 
     // the variant stand-in is still hidden unless its variant is active
     BOOST_CHECK( alt->IsDNP() );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23255
+// C3 has a footprint of its own and one for each of two variants. An update of a board which already
+// matches the schematic must neither report nor change any 'Do not place' state.
+BOOST_FIXTURE_TEST_CASE( VariantFootprintsDnpUpdateConverges, UPDATER_FIXTURE )
+{
+    FOOTPRINT* base = addBoardFootprint( wxS( "C3" ), wxS( "TestLib:C_1206" ) );
+    FOOTPRINT* alt1 = addBoardFootprint( wxS( "C3" ), wxS( "TestLib:CP_Radial" ) );
+    FOOTPRINT* alt2 = addBoardFootprint( wxS( "C3" ), wxS( "TestLib:C_Rect" ) );
+
+    COMPONENT* component = new COMPONENT( makeFpid( wxS( "TestLib:C_1206" ) ), wxS( "C3" ), wxS( "C3" ), KIID_PATH(),
+                                          std::vector<KIID>{ KIID() } );
+
+    COMPONENT_VARIANT var1( wxS( "var1" ) );
+    var1.m_fields[wxS( "Footprint" )] = wxS( "TestLib:CP_Radial" );
+    component->AddVariant( var1 );
+
+    COMPONENT_VARIANT var2( wxS( "var2" ) );
+    var2.m_fields[wxS( "Footprint" )] = wxS( "TestLib:C_Rect" );
+    component->AddVariant( var2 );
+
+    NETLIST netlist;
+    netlist.AddComponent( component );
+
+    auto update =
+            [&]( bool aDryRun, bool aUpdateFields ) -> wxString
+            {
+                WX_STRING_REPORTER    reporter;
+                BOARD_NETLIST_UPDATER updater( &m_toolMgr, m_board.get() );
+                updater.SetReporter( &reporter );
+                updater.SetIsDryRun( aDryRun );
+                updater.SetWillDrag( false );
+                updater.SetLookupByTimestamp( false );
+                updater.SetReplaceFootprints( true );
+                updater.SetDeleteUnusedFootprints( true );
+                updater.SetUpdateFields( aUpdateFields );
+
+                BOOST_REQUIRE( updater.UpdateNetlist( netlist ) );
+                return reporter.GetMessages();
+            };
+
+    auto checkDnp =
+            [&]()
+            {
+                BOOST_CHECK( !base->GetDNPForVariant( wxEmptyString ) );
+                BOOST_CHECK( base->GetDNPForVariant( wxS( "var1" ) ) );
+                BOOST_CHECK( base->GetDNPForVariant( wxS( "var2" ) ) );
+
+                BOOST_CHECK( alt1->GetDNPForVariant( wxEmptyString ) );
+                BOOST_CHECK( !alt1->GetDNPForVariant( wxS( "var1" ) ) );
+                BOOST_CHECK( alt1->GetDNPForVariant( wxS( "var2" ) ) );
+
+                BOOST_CHECK( alt2->GetDNPForVariant( wxEmptyString ) );
+                BOOST_CHECK( alt2->GetDNPForVariant( wxS( "var1" ) ) );
+                BOOST_CHECK( !alt2->GetDNPForVariant( wxS( "var2" ) ) );
+            };
+
+    BOOST_CHECK( update( false, true ).Contains( wxS( "Do not place" ) ) );
+    checkDnp();
+
+    for( bool updateFields : { true, false } )
+    {
+        for( bool dryRun : { true, false } )
+        {
+            BOOST_TEST_CONTEXT( "update fields " << updateFields << ", dry run " << dryRun )
+            {
+                wxString messages = update( dryRun, updateFields );
+
+                BOOST_CHECK_MESSAGE( !messages.Contains( wxS( "Do not place" ) ), messages );
+                checkDnp();
+            }
+        }
+    }
 }
 
 
