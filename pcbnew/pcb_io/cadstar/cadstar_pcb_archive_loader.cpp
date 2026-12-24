@@ -41,6 +41,7 @@
 #include <progress_reporter.h>
 #include <zone.h>
 #include <convert_basic_shapes_to_polygon.h>
+#include <core/kicad_algo.h>
 #include <trigo.h>
 #include <macros.h>
 #include <string_utils.h>
@@ -2264,6 +2265,62 @@ void CADSTAR_PCB_ARCHIVE_LOADER::loadCoppers()
             pouredZone->SetFilledPolysList( getKiCadLayer( csCopper.m_LayerID ), fill );
             pouredZone->SetIsFilled( true );
             pouredZone->SetNeedRefill( false );
+            continue;
+        }
+
+        if( alg::contains( m_powerPlaneLayers, csCopper.m_LayerID ) )
+        {
+            // Power planes are plotted negative: copper drawn on them is a gap in the plane. The gaps
+            // of a hatch would only leave islands, so a hatched shape is one gap like a solid one.
+            int            maxError = m_board->GetDesignSettings().m_MaxError;
+            SHAPE_POLY_SET gap;
+
+            auto addLines =
+                    [&]( const std::vector<VERTEX>& aVertices )
+                    {
+                        for( PCB_SHAPE* shape : getShapesFromVertices( aVertices ) )
+                        {
+                            shape->SetWidth( copperWidth );
+                            shape->TransformShapeToPolygon( gap, UNDEFINED_LAYER, 0, maxError, ERROR_INSIDE );
+                            delete shape;
+                        }
+                    };
+
+            if( csCopper.m_Shape.m_Type == SHAPE_TYPE::OPENSHAPE || csCopper.m_Shape.m_Type == SHAPE_TYPE::OUTLINE )
+            {
+                addLines( csCopper.m_Shape.m_Vertices );
+
+                for( const CUTOUT& cutout : csCopper.m_Shape.m_Cutouts )
+                    addLines( cutout.m_Vertices );
+            }
+            else
+            {
+                gap = getPolySetFromCadstarShape( csCopper.m_Shape, copperWidth );
+            }
+
+            gap.Simplify();
+
+            // A zone has only one outline
+            for( const SHAPE_POLY_SET::POLYGON& polygon : gap.CPolygons() )
+            {
+                ZONE* zone = new ZONE( m_board );
+
+                for( const SHAPE_LINE_CHAIN& contour : polygon )
+                    zone->AddPolygon( contour );
+
+                m_board->Add( zone, ADD_MODE::APPEND );
+
+                zone->SetZoneName( csCopper.m_ID );
+                zone->SetLayer( getKiCadLayer( csCopper.m_LayerID ) );
+                zone->SetHatchStyle( ZONE_BORDER_DISPLAY_STYLE::NO_HATCH );
+                zone->SetIsRuleArea( true );
+                zone->SetDoNotAllowZoneFills( true );
+                zone->SetDoNotAllowTracks( false );
+                zone->SetDoNotAllowVias( false );
+                zone->SetDoNotAllowPads( false );
+                zone->SetDoNotAllowFootprints( false );
+            }
+
             continue;
         }
 
