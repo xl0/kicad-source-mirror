@@ -261,9 +261,7 @@ wxImage renderSelectionToBitmap( SCH_EDIT_FRAME* aFrame, const SCH_SELECTION& aS
 
         KIGFX::PRINT_CONTEXT*               printCtx = gal->GetPrintCtx();
         std::unique_ptr<KIGFX::SCH_PAINTER> painter = std::make_unique<KIGFX::SCH_PAINTER>( gal.get() );
-        std::unique_ptr<KIGFX::VIEW>        view = std::make_unique<KIGFX::VIEW>();
-
-        ApplySchLayerOrder( *view );
+        std::unique_ptr<KIGFX::SCH_VIEW>    view = std::make_unique<KIGFX::SCH_VIEW>( nullptr );
 
         painter->SetSchematic( &aFrame->Schematic() );
         view->SetGAL( gal.get() );
@@ -2687,6 +2685,10 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
             loadedItems.push_back( item );
     }
 
+    // Items on a sheet are stacked by UUID, so number the copies in the order of their originals
+    std::ranges::sort( loadedItems, {}, KIGFX::SCH_VIEW::DrawPriority );
+    KIID newKiid;
+
     sort( sortedLoadedItems.begin(), sortedLoadedItems.end(),
           []( SCH_ITEM* firstItem, SCH_ITEM* secondItem )
           {
@@ -2965,7 +2967,8 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
             SCH_ITEM* destItem = dynamic_cast<SCH_ITEM*>( item );
 
             // Everything gets a new KIID
-            const_cast<KIID&>( item->m_Uuid ) = KIID();
+            const_cast<KIID&>( item->m_Uuid ) = newKiid;
+            newKiid.Increment();
 
             if( srcItem && destItem )
             {

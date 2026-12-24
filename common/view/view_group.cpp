@@ -117,7 +117,10 @@ void VIEW_GROUP::ViewDraw( int aLayer, VIEW* aView ) const
     PAINTER*    painter = aView->GetPainter();
     bool        isSelection = m_layer == LAYER_SELECT_OVERLAY;
 
-    const std::vector<VIEW_ITEM*> drawList = updateDrawList();
+    std::vector<VIEW_ITEM*> drawList = updateDrawList();
+
+    if( aView->IsDrawOrderReversed() )
+        std::reverse( drawList.begin(), drawList.end() );
 
     std::map<int, std::vector<VIEW_ITEM*>> layer_item_map;
 
