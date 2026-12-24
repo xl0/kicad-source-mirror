@@ -391,6 +391,7 @@ set( KICOMMON_SRCS
     io/io_utils.cpp
 
     api/api_capabilities.cpp
+    api/api_change_scope.cpp
     api/api_client.cpp
     api/api_enums.cpp
     api/api_handler.cpp
@@ -1216,6 +1217,8 @@ endif()
 list( APPEND COMMON_SRCS
     api/api_handler_common.cpp
     api/api_handler_editor.cpp
+    api/api_handler_editor_undo.cpp
+    api/api_handler_editor_view.cpp
     api/api_handler_libraries.cpp
     api/ide_snapshot.cpp
     api/ide_text.cpp

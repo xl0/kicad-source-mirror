@@ -65,7 +65,10 @@ protected:
     std::optional<EDA_ITEM*> getItemFromDocument( const DocumentSpecifier& aDocument,
                                                    const KIID& aId ) override;
 
-    void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage ) override;
+    void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                            int aCommitFlags = 0 ) override;
+
+    std::string describeView( commands::EditorViewResponse& aView ) override;
 
     HANDLER_RESULT<types::ItemRequestStatus> handleCreateUpdateItemsInternal( bool aCreate,
             const std::string& aClientName,

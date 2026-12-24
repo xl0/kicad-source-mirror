@@ -34,8 +34,9 @@
 #define PR_CAN_ABORT wxPD_CAN_ABORT
 
 
-#if defined( _WIN32 ) && wxCHECK_VERSION( 3, 3, 0 )
+#if ( defined( _WIN32 ) && wxCHECK_VERSION( 3, 3, 0 ) ) || defined( __WXGTK__ )
 // In order to get a dark mode compatible progress dialog on Windows with wx 3.3
+// On GTK wxProgressDialog is the same dialog, but only this one can be shown after its construction
 #define WX_PROGRESS_REPORTER_BASE wxGenericProgressDialog
 #else
 #define WX_PROGRESS_REPORTER_BASE wxProgressDialog
@@ -94,6 +95,10 @@ public:
     void UnpinMessage();
 
     void Report( const wxString& aMessage ) override;
+
+#ifdef __WXGTK__
+    bool Show( bool aShow = true ) override;
+#endif
 
     ///< Gate expensive dialog work while always allowing the final tick.
     static bool shouldRefresh( int aProgress, int aMaxProgress, int aPhase, int aNumPhases, int aShownPhase,

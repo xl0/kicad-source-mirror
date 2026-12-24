@@ -171,6 +171,19 @@ message CloseAllDocuments
 }
 
 
+// Ends a server without a window (only supported in CLI api-server mode).  It closes the open
+// documents and exits right after the response.
+// Fails with AS_BAD_REQUEST if there are unsaved changes, or a footprint is open, whose changes are
+// not kept track of, unless force is set.
+// Returns Empty
+// Since: 11.0
+message QuitServer
+{
+  // If set, unsaved changes are discarded
+  bool force = 1;
+}
+
+
 // Saves the given document to its existing file path.
 // Returns an error if the document is untitled (it has never been saved to disk); use
 // SaveDocumentAs to save an untitled document to an explicit path.

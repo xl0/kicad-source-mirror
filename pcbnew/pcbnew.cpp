@@ -1019,17 +1019,7 @@ void IFACE::SaveFileAs( const wxString& aProjectBasePath, const wxString& aSrcPr
 
 int IFACE::HandleJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter )
 {
-    const bool headlessOpen = static_cast<bool>( m_openContext );
-
-    if( headlessOpen )
-        m_jobHandler->SetOpenBoard( m_openContext->GetBoard(), m_openContext->GetToolManager() );
-
-    int exitCode = m_jobHandler->RunJob( aJob, aReporter, aProgressReporter );
-
-    if( headlessOpen )
-        m_jobHandler->SetOpenBoard( nullptr, nullptr );
-
-    return exitCode;
+    return m_jobHandler->RunJob( aJob, aReporter, aProgressReporter );
 }
 
 
@@ -1320,6 +1310,7 @@ bool IFACE::handleOpenPcb( const wxString& aPath, bool aConvertFormat, KICAD_API
     }
 
     m_openContext = std::move( newContext );
+    m_jobHandler->SetOpenBoard( m_openContext );
 
     m_openHandler = std::make_unique<API_HANDLER_PCB>( m_openContext, nullptr );
     aServer->RegisterHandler( m_openHandler.get() );
@@ -1487,6 +1478,7 @@ bool IFACE::handleCreatePcb( const wxString& aPath, KICAD_API_SERVER* aServer, w
     }
 
     m_openContext = std::move( newContext );
+    m_jobHandler->SetOpenBoard( m_openContext );
 
     if( !m_apiHandlerFpLibs )
     {

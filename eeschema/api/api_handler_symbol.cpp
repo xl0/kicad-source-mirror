@@ -774,9 +774,16 @@ void API_HANDLER_SYMBOL::onModified()
 }
 
 
-void API_HANDLER_SYMBOL::pushCurrentCommit( const std::string& aClientName, const wxString& aMessage )
+bool API_HANDLER_SYMBOL::mayHaveUnsavedChanges()
 {
-    API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage );
+    return !m_commits.empty() || context()->IsContentModified();
+}
+
+
+void API_HANDLER_SYMBOL::pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                                            int aCommitFlags )
+{
+    API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
     onModified();
 }
 

@@ -578,10 +578,10 @@ BOOST_AUTO_TEST_CASE( FocusItemsResolution )
 
     BOOST_REQUIRE_GT( subPath.size(), 1u );
 
-    std::vector<SCH_ITEM*> subSymbols;
+    std::vector<SCH_SYMBOL*> subSymbols;
 
     for( SCH_ITEM* item : subPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
-        subSymbols.push_back( item );
+        subSymbols.push_back( static_cast<SCH_SYMBOL*>( item ) );
 
     BOOST_REQUIRE_GE( subSymbols.size(), 2u );
 
@@ -601,9 +601,14 @@ BOOST_AUTO_TEST_CASE( FocusItemsResolution )
         BOOST_REQUIRE_MESSAGE( target.has_value(), ( target ? std::string() : target.error().error_message() ) );
         BOOST_CHECK( target->Sheet == subPath );
 
-        BOX2I expected = subSymbols[0]->GetBoundingBox();
-        expected.Merge( subSymbols[1]->GetBoundingBox() );
-        BOOST_CHECK( target->BBox == expected );
+        // All of the symbols is visible, with their bodies rather than their fields in the middle
+        BOX2I all = subSymbols[0]->GetBoundingBox();
+        all.Merge( subSymbols[1]->GetBoundingBox() );
+        BOOST_CHECK( target->BBox.Contains( all ) );
+
+        BOX2I bodies = subSymbols[0]->GetBodyAndPinsBoundingBox();
+        bodies.Merge( subSymbols[1]->GetBodyAndPinsBoundingBox() );
+        BOOST_CHECK( target->BBox.Centre() == bodies.Centre() );
     }
 
     // Items spread over sheets need a sheet path to pick one

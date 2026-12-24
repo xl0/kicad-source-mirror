@@ -118,6 +118,10 @@ public:
 
     void HandleRemoteNetHighlight( const std::vector<wxString>& aNetNames );
 
+    std::vector<wxString> FindNetsToHighlight( const std::vector<wxString>& aNetNames ) override;
+
+    void HighlightNets( const std::vector<wxString>& aNetNames ) override { HandleRemoteNetHighlight( aNetNames ); }
+
     void KiwayMailIn( KIWAY_MAIL_EVENT& aEvent ) override;
 
     void      SetLastSchematicSheetPath( const KIID_PATH& aPath );

@@ -145,6 +145,19 @@ void KINNG_REQUEST_SERVER::listenThread()
         return;
     }
 
+    if( m_connectionClosedCallback )
+    {
+        // Closing the socket waits for these calls, so the server outlives them
+        nng_pipe_notify(
+                socket, NNG_PIPE_EV_REM_POST,
+                []( nng_pipe aPipe, nng_pipe_ev, void* aServer )
+                {
+                    static_cast<KINNG_REQUEST_SERVER*>( aServer )
+                            ->m_connectionClosedCallback( static_cast<std::uint32_t>( nng_pipe_id( aPipe ) ) );
+                },
+                this );
+    }
+
     // Only this thread touches the socket, since nng can free it under a thread still expiring a receive
     // Stop therefore waits out this timeout rather than aborting the receive
     nng_socket_set_ms( socket, NNG_OPT_RECVTIMEO, 100 );
@@ -178,7 +191,7 @@ void KINNG_REQUEST_SERVER::listenThread()
         }
 
         m_sharedMessage.assign( static_cast<const char*>( nng_msg_body( message ) ), nng_msg_len( message ) );
-
+        m_currentConnection = static_cast<std::uint32_t>( nng_pipe_id( nng_msg_get_pipe( message ) ) );
         nng_msg_free( message );
 
         if( m_callback )

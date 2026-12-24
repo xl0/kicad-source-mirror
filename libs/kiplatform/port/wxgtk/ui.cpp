@@ -554,9 +554,48 @@ void KIPLATFORM::UI::SetWMClass( wxWindow* aWindow, const wxString& aClass )
 }
 
 
-void KIPLATFORM::UI::MakeProgressDialogModal( wxDialog* aDialog )
+void KIPLATFORM::UI::MakeProgressDialogModal( wxDialog* aDialog, bool aTakeFocus )
 {
+    gtk_window_set_accept_focus( GTK_WINDOW( aDialog->GetHandle() ), aTakeFocus );
     gtk_window_set_modal( GTK_WINDOW( aDialog->GetHandle() ), TRUE );
+}
+
+
+static const char* const FOCUS_WIDGET_KEY = "kicad-focus-widget";
+
+
+void KIPLATFORM::UI::RememberFocusWidget( wxWindow* aTopLevel )
+{
+    if( !aTopLevel->GetHandle() )
+        return;
+
+    GtkWidget* focus = gtk_window_get_focus( GTK_WINDOW( aTopLevel->GetHandle() ) );
+
+    // The reference keeps the memory of a widget that is destroyed meanwhile, not the widget
+    g_object_set_data_full( G_OBJECT( aTopLevel->GetHandle() ), FOCUS_WIDGET_KEY,
+                            focus ? g_object_ref( focus ) : nullptr, focus ? g_object_unref : nullptr );
+}
+
+
+void KIPLATFORM::UI::RestoreFocusWidget( wxWindow* aTopLevel )
+{
+    if( !aTopLevel->GetHandle() )
+        return;
+
+    GtkWidget* window = aTopLevel->GetHandle();
+    GtkWidget* focus = static_cast<GtkWidget*>( g_object_steal_data( G_OBJECT( window ), FOCUS_WIDGET_KEY ) );
+
+    if( !focus )
+        return;
+
+    // A destroyed widget has no top-level window any more
+    if( !gtk_window_get_focus( GTK_WINDOW( window ) ) && gtk_widget_get_toplevel( focus ) == window
+        && gtk_widget_get_mapped( focus ) && gtk_widget_is_sensitive( focus ) )
+    {
+        gtk_window_set_focus( GTK_WINDOW( window ), focus );
+    }
+
+    g_object_unref( focus );
 }
 
 

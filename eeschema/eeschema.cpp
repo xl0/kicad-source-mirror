@@ -124,15 +124,26 @@ eeschemaAttachDiffCanvasesExport( int aKind, const wxString& aFileA, const wxStr
                                   KICAD_DIFF::DOCUMENT_DIFF* aDiff, REPORTER* aReporter );
 
 
+/// The schematic open without a window if that is its file, else nullptr; defined after the kiface
+static SCHEMATIC* openSchematic( const wxString& aFilename );
+
+
 bool generateSchematicNetlist( const wxString& aFilename, std::string& aNetlist, KIWAY* aKiway )
 {
-    // Same loader as kicad-cli sch export netlist so both name nets identically
-    std::unique_ptr<SCHEMATIC> schematic( EESCHEMA_HELPERS::LoadSchematic( aFilename, false, false ) );
+    std::unique_ptr<SCHEMATIC> loaded;
+    SCHEMATIC*                 schematic = openSchematic( aFilename );
+
+    if( !schematic )
+    {
+        // Same loader as kicad-cli sch export netlist so both name nets identically
+        loaded.reset( EESCHEMA_HELPERS::LoadSchematic( aFilename, false, false ) );
+        schematic = loaded.get();
+    }
 
     if( !schematic )
         return false;
 
-    NETLIST_EXPORTER_KICAD exporter( schematic.get(), aKiway );
+    NETLIST_EXPORTER_KICAD exporter( schematic, aKiway );
     STRING_FORMATTER       formatter;
 
     exporter.Format( &formatter, GNL_ALL | GNL_OPT_KICAD );
@@ -782,6 +793,12 @@ private:
 } kiface( "eeschema", KIWAY::FACE_SCH );
 
 
+SCHEMATIC* openSchematic( const wxString& aFilename )
+{
+    return kiface.JobHandler()->OpenSchematic( aFilename );
+}
+
+
 int eeschemaMergeExport( int aKind, const wxString& aAncestor, const wxString& aOurs,
                          const wxString& aTheirs, const wxString& aOutput, bool aInteractive,
                          bool aSingleFile, REPORTER* aReporter )
@@ -1130,17 +1147,7 @@ void IFACE::SaveFileAs( const wxString& aProjectBasePath, const wxString& aProje
 
 int IFACE::HandleJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter )
 {
-    const bool headlessOpen = static_cast<bool>( m_openContext );
-
-    if( headlessOpen )
-        m_jobHandler->SetOpenSchematic( m_openContext->GetSchematic() );
-
-    int exitCode = m_jobHandler->RunJob( aJob, aReporter, aProgressReporter );
-
-    if( headlessOpen )
-        m_jobHandler->SetOpenSchematic( nullptr );
-
-    return exitCode;
+    return m_jobHandler->RunJob( aJob, aReporter, aProgressReporter );
 }
 
 
@@ -1311,6 +1318,8 @@ bool IFACE::HandleApiOpenDocument( const DOCUMENT_SPEC& aSpec,
         return false;
     }
 
+    m_jobHandler->SetOpenSchematic( m_openContext );
+
     if( !m_apiHandlerSchLibs )
     {
         m_apiHandlerSchLibs = std::make_unique<API_HANDLER_SCH_LIBRARIES>();
@@ -1468,6 +1477,7 @@ bool IFACE::handleCreateSchematic( const wxString& aPath, KICAD_API_SERVER* aSer
     m_openSchematic = schematic.release();
 
     m_openContext = std::make_shared<HEADLESS_SCH_CONTEXT>( &m_openSchematic, project, m_kiway );
+    m_jobHandler->SetOpenSchematic( m_openContext );
 
     if( !m_apiHandlerSchLibs )
     {

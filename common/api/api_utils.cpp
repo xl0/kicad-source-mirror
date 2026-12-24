@@ -203,6 +203,15 @@ KICOMMON_API BOX2I UnpackBox2( const types::Box2& aInput, const EDA_IU_SCALE& aS
 }
 
 
+KICOMMON_API BOX2I CenterBoxOn( const BOX2I& aBox, const VECTOR2I& aCenter )
+{
+    const VECTOR2I half( std::max( aBox.GetRight() - aCenter.x, aCenter.x - aBox.GetLeft() ),
+                         std::max( aBox.GetBottom() - aCenter.y, aCenter.y - aBox.GetTop() ) );
+
+    return BOX2I( aCenter - half, half * 2 );
+}
+
+
 KICOMMON_API void PackDistance( types::Distance& aOutput, int aInput, const EDA_IU_SCALE& aScale )
 {
     aOutput.set_value_nm( aScale.IUToNm( aInput ) );

@@ -102,8 +102,26 @@ namespace KIPLATFORM
         /**
          * Grab input while a modeless progress dialog is shown, without starting a nested event loop.
          * GTK releases the grab on hide and restores it when the dialog is shown again.
+         *
+         * @param aTakeFocus false for work that the user has not started: they may be typing in
+         *                   another window, and the window manager would give the keyboard to the
+         *                   dialog and after that to its parent.
          */
-        void MakeProgressDialogModal( wxDialog* aDialog );
+        void MakeProgressDialogModal( wxDialog* aDialog, bool aTakeFocus );
+
+        /**
+         * Remember which widget of a top-level window has the keyboard focus, for RestoreFocusWidget().
+         *
+         * GTK takes the focus from the widgets of a window that is disabled and does not give it back
+         * when the window is enabled again: until the next click its keys then go nowhere.
+         */
+        void RememberFocusWidget( wxWindow* aTopLevel );
+
+        /**
+         * Give the focus back to the remembered widget, unless another one of the window has it by now.
+         * Neither raises nor activates the window.
+         */
+        void RestoreFocusWidget( wxWindow* aTopLevel );
 #endif
 
         /**

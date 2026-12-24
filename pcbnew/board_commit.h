@@ -40,6 +40,9 @@ class TOOL_BASE;
 #define ZONE_FILL_OP       0x0010
 #define SKIP_TEARDROPS     0x0020
 #define SKIP_ENTERED_GROUP 0x0040
+/// Note the zones that need a refill, whatever the user's preference is.  The caller has them filled:
+/// with a frame by PCB_ACTIONS::zoneFillDirty, else those with ZONE::NeedRefill().
+#define CALLER_FILLS_ZONES 0x0080
 
 class BOARD_COMMIT : public COMMIT
 {
