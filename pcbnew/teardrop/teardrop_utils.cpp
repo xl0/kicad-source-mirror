@@ -1401,6 +1401,11 @@ bool TEARDROP_MANAGER::computeTeardropPolygon( const TEARDROP_PARAMETERS& aParam
     if( twoSegments && start != intersection )
         vecVia = NormalizeVector( start - intersection );
 
+    // Flaring only up to the junction leaves next to nothing when the first segment barely leaves
+    // the pad/via. When most of the teardrop is on the second segment, flare up to its end.
+    if( twoSegments && ( start - intersection ).EuclideanNorm() < track_stub_len )
+        twoSegments = false;
+
     // find the 2 points on the track, sharp end of the teardrop
     int track_halfwidth = aTrack->GetWidth() / 2;
 

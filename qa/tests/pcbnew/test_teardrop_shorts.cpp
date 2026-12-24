@@ -337,3 +337,83 @@ BOOST_AUTO_TEST_CASE( TeardropsIgnoreReferenceImageOnCopperLayer )
 
     BOOST_CHECK_GT( teardrops, 0 );
 }
+
+
+/**
+ * https://gitlab.com/kicad/code/kicad/-/issues/25481
+ *
+ * A track that bends just outside the pad edge got a teardrop flaring only between the edge and
+ * the bend, too short to be seen.
+ */
+BOOST_AUTO_TEST_CASE( TeardropOnTrackBendingAtPadEdge )
+{
+    const int maxError = pcbIUScale.mmToIU( 0.005 );
+
+    for( PAD_SHAPE shape : { PAD_SHAPE::CIRCLE, PAD_SHAPE::RECTANGLE } )
+    {
+        for( bool curved : { false, true } )
+        {
+            for( double bendDistance : { 0.001, 0.02, 0.1 } )
+            {
+                BOARD         board;
+                NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "N1" ), 1 );
+                board.Add( net );
+
+                FOOTPRINT* footprint = new FOOTPRINT( &board );
+                board.Add( footprint );
+
+                PAD* pad = new PAD( footprint );
+                footprint->Add( pad );
+                pad->SetAttribute( PAD_ATTRIB::SMD );
+                pad->SetLayerSet( LSET( { F_Cu } ) );
+                pad->SetShape( F_Cu, shape );
+                pad->SetSize( F_Cu, VECTOR2I( pcbIUScale.mmToIU( 1.35 ), pcbIUScale.mmToIU( 1.35 ) ) );
+                pad->SetNet( net );
+                pad->GetTeardropParams().m_Enabled = true;
+                pad->GetTeardropParams().m_AllowUseTwoTracks = true;
+                pad->GetTeardropParams().m_CurvedEdges = curved;
+
+                VECTOR2I bend( pcbIUScale.mmToIU( 1.35 / 2 + bendDistance ), 0 );
+                VECTOR2I end = bend + VECTOR2I( pcbIUScale.mmToIU( 3 ), pcbIUScale.mmToIU( 3 ) );
+
+                SHAPE_POLY_SET padAndTracks;
+                pad->TransformShapeToPolygon( padAndTracks, F_Cu, 0, maxError, ERROR_OUTSIDE );
+
+                for( const SEG& seg : { SEG( VECTOR2I( 0, 0 ), bend ), SEG( bend, end ) } )
+                {
+                    PCB_TRACK* track = new PCB_TRACK( &board );
+                    track->SetStart( seg.A );
+                    track->SetEnd( seg.B );
+                    track->SetWidth( pcbIUScale.mmToIU( 0.128 ) );
+                    track->SetLayer( F_Cu );
+                    track->SetNet( net );
+                    board.Add( track );
+                    track->TransformShapeToPolygon( padAndTracks, F_Cu, 0, maxError, ERROR_OUTSIDE );
+                }
+
+                board.BuildConnectivity();
+
+                TOOL_MANAGER toolMgr;
+                toolMgr.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+                BOARD_COMMIT     commit( &toolMgr, false, false );
+                TEARDROP_MANAGER teardropMgr( &board, &toolMgr );
+
+                teardropMgr.UpdateTeardrops( commit, nullptr, nullptr, true );
+                commit.Push( wxT( "Add teardrops" ), SKIP_UNDO | SKIP_SET_DIRTY );
+
+                BOOST_TEST_CONTEXT( "pad shape " << static_cast<int>( shape ) << ", curved " << curved
+                                                 << ", bend " << bendDistance << " mm from the pad" )
+                {
+                    BOOST_REQUIRE_EQUAL( board.Zones().size(), 1 );
+
+                    SHAPE_POLY_SET added = *board.Zones().front()->Outline();
+                    added.BooleanSubtract( padAndTracks );
+
+                    // Area of the copper the teardrop adds, in square mm
+                    BOOST_CHECK_GT( added.Area() / ( pcbIUScale.IU_PER_MM * pcbIUScale.IU_PER_MM ), 0.05 );
+                }
+            }
+        }
+    }
+}
