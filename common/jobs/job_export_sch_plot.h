@@ -63,7 +63,9 @@ public:
     // KIID path of the sheet to plot in single-sheet mode; empty means the current sheet
     wxString              m_sheetPath;
 
+    /// Draw hop-overs in the size set in the project (which can be none); false never draws them
     bool                  m_show_hop_over;
+
     bool                  m_blackAndWhite;
     JOB_PAGE_SIZE         m_pageSizeSelect;
     bool                  m_useBackgroundColor;
