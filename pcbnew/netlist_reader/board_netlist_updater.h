@@ -224,6 +224,8 @@ private:
     std::map<ZONE*, std::vector<PAD*>> m_zoneConnectionsCache;
     /// The net of each pad before the update
     std::map<const PAD*, wxString>     m_oldPadNets;
+    /// For the pads of footprints that were exchanged, the pad of the same number in the new footprint
+    std::map<const PAD*, PAD*>         m_exchangedPads;
     /// Nets that a pad with a symbol is on after the update
     std::set<wxString>                 m_connectedNets;
     /// For each net that pads left, how many of them went to which net

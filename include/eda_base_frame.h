@@ -695,6 +695,7 @@ public:
         bool                                  undone = false;       ///< See commands
         bool                                  otherByApi = false;   ///< Changes that cannot be undone
         bool                                  otherByUser = false;  ///< Changes that cannot be undone
+        bool                                  otherOnOpening = false;   ///< Such as KiCad made on opening the file
     };
 
     /// For frames with one document.  The pointers are valid until the undo list changes.
@@ -703,6 +704,10 @@ public:
     /// To be called before the API changes the document in place, so that what an earlier change did
     /// without telling is not taken for the API's
     void NoteChangesSoFar();
+
+    /// To be called when a file has been opened: what KiCad changed meanwhile, to repair or migrate it,
+    /// is neither the user's work nor the API's, whoever asked for the file
+    void NoteFileOpened();
 
     int GetMaxUndoItems() const { return m_undoRedoCountMax; }
 
@@ -973,6 +978,7 @@ private:
     KIID                    m_savedCommand = niluuid;       ///< Last undo command when the document was saved
     bool                    m_otherChangeByApi = false;     ///< Since then, a change without an undo command
     bool                    m_otherChangeByUser = false;
+    bool                    m_otherChangeOnOpening = false;
     KIID                    m_seenUndoCommand = niluuid;    ///< Last undo command in the last OnModify()
     KIID                    m_seenRedoCommand = niluuid;    ///< Last redo command in the last OnModify()
     KIID                    m_newApiCommand = niluuid;      ///< OnModify() is yet to be called for it

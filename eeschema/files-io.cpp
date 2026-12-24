@@ -1012,6 +1012,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
             GetLiveFiles()->AskToConvert();
     }
 
+    NoteFileOpened();
     return true;
 }
 

@@ -1352,9 +1352,9 @@ unsigned API_HANDLER_SCH::timesUnmodified()
 }
 
 
-void API_HANDLER_SCH::onSavedEditDropped()
+void API_HANDLER_SCH::onEditSavedEarly()
 {
-    API_HANDLER_EDITOR::onSavedEditDropped();
+    API_HANDLER_EDITOR::onEditSavedEarly();
 
     // The edit may have been on any sheet, and a save writes all that were modified
     SCH_SCREENS screens( schematic()->Root() );

@@ -107,6 +107,9 @@ message ForwardAnnotationResponse
 
   // Number of those that are left without a net, because no pad of their old net is on a net any more
   uint32 copper_net_lost_count = 6;
+
+  // The update as an undo step, for UndoCommit.  Empty if it changed nothing, and in headless mode.
+  kiapi.common.types.KIID commit_id = 7;
 }
 
 // Since: 11.0
