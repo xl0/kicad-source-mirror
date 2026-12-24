@@ -342,6 +342,91 @@ BOOST_FIXTURE_TEST_CASE( CreepageRoutesAroundEllipticalSlot, DRC_CREEPAGE_TEST_F
 
 
 /**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26294
+ *
+ * A shape on Edge.Cuts which is not closed used to make the whole outline unusable, and paths then
+ * ran straight through all slots of the board. Only the open shape itself may be ignored, unless it
+ * can be the edge of the board.
+ */
+BOOST_FIXTURE_TEST_CASE( CreepageOpenEdgeShapeKeepsSlots, DRC_CREEPAGE_TEST_FIXTURE )
+{
+    auto mm =
+            []( double aX, double aY )
+            {
+                return VECTOR2I( pcbIUScale.mmToIU( aX ), pcbIUScale.mmToIU( aY ) );
+            };
+
+    // Distance in mm between two tracks 3 mm apart, with a slot of 10 x 1 mm between them
+    auto solve =
+            [&]( bool aClosedOutline, const std::vector<std::pair<VECTOR2I, VECTOR2I>>& aLines ) -> double
+            {
+                m_board = std::make_unique<BOARD>();
+
+                auto addShape =
+                        [&]( SHAPE_T aType, const VECTOR2I& aStart, const VECTOR2I& aEnd )
+                        {
+                            PCB_SHAPE* shape = new PCB_SHAPE( m_board.get(), aType );
+                            shape->SetLayer( Edge_Cuts );
+                            shape->SetStart( aStart );
+                            shape->SetEnd( aEnd );
+                            m_board->Add( shape );
+                        };
+
+                if( aClosedOutline )
+                    addShape( SHAPE_T::RECTANGLE, mm( 100, 100 ), mm( 140, 130 ) );
+
+                addShape( SHAPE_T::RECTANGLE, mm( 115, 114.5 ), mm( 125, 115.5 ) );
+
+                for( const auto& [start, end] : aLines )
+                    addShape( SHAPE_T::SEGMENT, start, end );
+
+                int netCode = 0;
+
+                for( double y : { 113.4, 116.6 } )
+                {
+                    wxString      name = wxString::Format( wxT( "N%d" ), ++netCode );
+                    NETINFO_ITEM* net = new NETINFO_ITEM( m_board.get(), name, netCode );
+                    m_board->Add( net );
+
+                    PCB_TRACK* track = new PCB_TRACK( m_board.get() );
+                    track->SetLayer( F_Cu );
+                    track->SetWidth( pcbIUScale.mmToIU( 0.2 ) );
+                    track->SetStart( mm( 119, y ) );
+                    track->SetEnd( mm( 121, y ) );
+                    track->SetNet( net );
+                    m_board->Add( track );
+                }
+
+                m_board->BuildConnectivity();
+
+                CREEPAGE_ENGINE                engine( *m_board );
+                std::optional<CREEPAGE_RESULT> result =
+                        engine.SolveNetPairWholeBoard( 1, 2, F_Cu, pcbIUScale.mmToIU( 30 ) );
+
+                BOOST_REQUIRE( result );
+                return result->m_distance / pcbIUScale.IU_PER_MM;
+            };
+
+    const double aroundSlot = solve( true, {} );
+    BOOST_CHECK_GT( aroundSlot, 9.0 );
+
+    // Beside the slot, across its end, and outside of the board
+    BOOST_CHECK_CLOSE( solve( true, { { mm( 105, 112 ), mm( 105, 118 ) } } ), aroundSlot, 0.01 );
+    BOOST_CHECK_CLOSE( solve( true, { { mm( 114, 110 ), mm( 114, 120 ) }, { mm( 126, 110 ), mm( 126, 120 ) } } ),
+                       aroundSlot, 0.01 );
+    BOOST_CHECK_CLOSE( solve( true, { { mm( 90, 100 ), mm( 90, 120 ) } } ), aroundSlot, 0.01 );
+
+    // The edge of the board itself is open: the slot is the only closed shape, but not the board.
+    // A path must still be found, too short rather than none.
+    BOOST_CHECK_CLOSE( solve( false, { { mm( 100, 100 ), mm( 140, 100 ) },
+                                       { mm( 140, 100 ), mm( 140, 130 ) },
+                                       { mm( 140, 130 ), mm( 100, 130 ) },
+                                       { mm( 100, 130 ), mm( 100, 101 ) } } ),
+                       3.0, 0.01 );
+}
+
+
+/**
  * Regression test for creepage DRC around slots. The creepage algorithm must
  * be able to route around slot edges even when all slot segments belong to
  * the same parent footprint.

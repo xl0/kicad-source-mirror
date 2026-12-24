@@ -28,6 +28,63 @@
 #include <thread_pool.h>
 
 
+/// True if every piece of copper on the board at least touches aOutline.
+static bool allCopperOnOutline( BOARD& aBoard, const SHAPE_POLY_SET& aOutline )
+{
+    const LSET copperLayers = LSET::AllCuMask( aBoard.GetCopperLayerCount() );
+
+    for( BOARD_CONNECTED_ITEM* item : aBoard.AllConnectedItems() )
+    {
+        for( PCB_LAYER_ID layer : LSET( item->GetLayerSet() & copperLayers ) )
+        {
+            if( item->Type() != PCB_ZONE_T )
+            {
+                if( !aOutline.Collide( item->GetEffectiveShape( layer ).get(), 0 ) )
+                    return false;
+
+                continue;
+            }
+
+            ZONE* zone = static_cast<ZONE*>( item );
+
+            if( zone->GetIsRuleArea() || !zone->HasFilledPolysForLayer( layer ) )
+                continue;
+
+            std::shared_ptr<SHAPE_POLY_SET> fill = zone->GetFilledPolysList( layer );
+
+            for( int ii = 0; ii < fill->OutlineCount(); ++ii )
+            {
+                SHAPE_POLY_SET island( fill->CPolygon( ii ) );
+                island.BooleanIntersection( aOutline );
+
+                if( island.IsEmpty() )
+                    return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+
+bool BuildCreepageBoardOutline( BOARD& aBoard, SHAPE_POLY_SET& aOutline,
+                                std::set<const BOARD_ITEM*>& aOpenEdges )
+{
+    // Subtract NPTH holes from the outline polygon so candidate-path midpoint tests
+    // reject creepage segments routed through slot interiors. Without subtraction,
+    // a midpoint inside an NPTH oval still counts as "inside the board" and the
+    // creepage validator accepts straight-through-slot paths (issue #24286).
+    if( aBoard.GetBoardPolygonOutlines( aOutline, false, nullptr, false, true, &aOpenEdges )
+        && ( aOpenEdges.empty() || allCopperOnOutline( aBoard, aOutline ) ) )
+    {
+        return true;
+    }
+
+    aOpenEdges.clear();
+    return false;
+}
+
+
 void BuildCreepageBoardEdges( BOARD& aBoard, std::vector<BOARD_ITEM*>& aVector,
                               std::vector<std::unique_ptr<PCB_SHAPE>>&  aOwned,
                               const std::set<const BOARD_ITEM*>*        aExclude )
