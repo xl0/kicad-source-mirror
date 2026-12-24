@@ -512,7 +512,9 @@ void SwitchProjectToBranch( EDA_BASE_FRAME* aFrame, wxWindow* aParent, const wxS
                 KIGIT_ERROR_MESSAGE resultError;
 
                 {
-                    KIGIT::ACTION_LOCK lock = KIGIT::TryLockAction( *common, parent );
+                    // On Windows closing the confirmation has just activated the project manager, which
+                    // starts reading the status and holds the lock for a moment.
+                    KIGIT::ACTION_LOCK lock = KIGIT::WaitForActionLock( *common, parent );
 
                     if( !lock.owns_lock() )
                         return;

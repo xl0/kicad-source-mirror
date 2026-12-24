@@ -47,7 +47,7 @@ void ShowBusyMessage( wxWindow* aParent );
 [[nodiscard]] KIGIT::ACTION_LOCK TryLockAction( KIGIT_COMMON& aCommon, wxWindow* aParent );
 
 /// TryLockAction that first waits a moment for a status read or fetch to let go. For applying
-/// what the user has already typed, which the busy message would throw away.
+/// what the user has already typed or confirmed, which the busy message would throw away.
 [[nodiscard]] KIGIT::ACTION_LOCK WaitForActionLock( KIGIT_COMMON& aCommon, wxWindow* aParent );
 
 /// Put the current branch first, then local and remote branches with the newest tips first.
