@@ -501,10 +501,15 @@ std::vector<int> SCH_TEXT::ViewGetLayers() const
 
 VECTOR2I SCH_TEXT::GetOffsetToMatchSCH_FIELD( SCH_RENDER_SETTINGS* aRenderSettings ) const
 {
-    if( GetDrawFont( aRenderSettings )->IsOutline() )
+    KIFONT::FONT* font = GetDrawFont( aRenderSettings );
+
+    if( font->IsOutline() )
     {
-        BOX2I    firstLineBBox = GetTextBox( aRenderSettings, 0 );
-        int      sizeDiff = firstLineBBox.GetHeight() - GetTextSize().y;
+        // Don't use GetTextBox() here: it makes room for an overbar, which must not move the text
+        wxString firstLine = GetShownText( FOR_CANVAS ).BeforeFirst( '\n' );
+        VECTOR2I extents = font->StringBoundaryLimits( firstLine, GetTextSize(), GetEffectiveTextPenWidth(), IsBold(),
+                                                       IsItalic(), GetFontMetrics() );
+        int      sizeDiff = extents.y - GetTextSize().y;
         int      adjust = KiROUND( sizeDiff * 0.4 );
         VECTOR2I adjust_offset( 0, -adjust );
 

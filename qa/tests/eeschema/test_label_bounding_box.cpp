@@ -385,6 +385,35 @@ BOOST_AUTO_TEST_CASE( TextOffsetOutlineFontIsNonZero )
 
 
 /**
+ * An overbar in the first line must not move a text in an outline font.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22681
+ */
+BOOST_AUTO_TEST_CASE( TextOffsetOutlineFontIgnoresOverbar )
+{
+    KIFONT::FONT* font = GetFirstExistingOutlineFont();
+
+    if( !font )
+    {
+        BOOST_TEST_MESSAGE( "Outline font not available, skipping test" );
+        return;
+    }
+
+    auto offsetOf =
+            [&]( const wxString& aText )
+            {
+                SCH_TEXT text( VECTOR2I( 0, 0 ), aText );
+                text.SetTextSize( VECTOR2I( 12700, 12700 ) );
+                text.SetFont( font );
+
+                return text.GetOffsetToMatchSCH_FIELD( nullptr );
+            };
+
+    BOOST_CHECK_EQUAL( offsetOf( wxS( "~{Clock} Clock\nClock" ) ), offsetOf( wxS( "Clock Clock\nClock" ) ) );
+}
+
+
+/**
  * Regression test for issue #23310.
  *
  * The bbox cache is keyed on draw position, not on the font, so resolving a lazily-loaded font
