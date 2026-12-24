@@ -206,4 +206,36 @@ BOOST_AUTO_TEST_CASE( DragCenterHandleMovesBox )
 }
 
 
+/**
+ * Verify that only the margin on the side the text is aligned to counts towards the minimum height.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25568
+ */
+BOOST_AUTO_TEST_CASE( GetMinSizeIgnoresMarginOppositeAlignment )
+{
+    m_textbox.SetMarginLeft( 100 );
+    m_textbox.SetMarginTop( 200 );
+    m_textbox.SetMarginRight( 300 );
+    m_textbox.SetMarginBottom( 400 );
+
+    auto checkMargin =
+            [&]( const EDA_ANGLE& aAngle, GR_TEXT_V_ALIGN_T aAlign, int aMargin )
+            {
+                m_textbox.SetTextAngle( aAngle );
+                m_textbox.SetVertJustify( aAlign );
+                m_textbox.ClearBoundingBoxCache();
+
+                VECTOR2I minSize = m_textbox.GetMinSize();
+                int      minHeight = aAngle.IsVertical() ? minSize.x : minSize.y;
+
+                BOOST_CHECK_EQUAL( minHeight, m_textbox.GetTextBox( nullptr ).GetHeight() + aMargin );
+            };
+
+    checkMargin( ANGLE_HORIZONTAL, GR_TEXT_V_ALIGN_TOP, 200 );
+    checkMargin( ANGLE_HORIZONTAL, GR_TEXT_V_ALIGN_CENTER, 0 );
+    checkMargin( ANGLE_HORIZONTAL, GR_TEXT_V_ALIGN_BOTTOM, 400 );
+    checkMargin( ANGLE_VERTICAL, GR_TEXT_V_ALIGN_TOP, 100 );
+    checkMargin( ANGLE_VERTICAL, GR_TEXT_V_ALIGN_BOTTOM, 300 );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
