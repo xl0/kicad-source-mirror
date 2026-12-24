@@ -1710,7 +1710,8 @@ void DIALOG_TRACK_VIA_PROPERTIES::onViaNotFreeClicked( wxCommandEvent& aEvent )
 
 void DIALOG_TRACK_VIA_PROPERTIES::onWidthSelect( wxCommandEvent& aEvent )
 {
-    m_TrackWidthCtrl->ChangeValue( m_predefinedTrackWidthsCtrl->GetStringSelection() );
+    // Go through the UNIT_BINDER: it restores its remembered text when the control regains focus.
+    m_trackWidth.ChangeValue( m_predefinedTrackWidthsCtrl->GetStringSelection() );
     m_TrackWidthCtrl->SelectAll();
 }
 
