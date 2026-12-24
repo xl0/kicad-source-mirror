@@ -20,6 +20,8 @@
 #ifndef EDIT_TABLE_TOOL_BASE_H
 #define EDIT_TABLE_TOOL_BASE_H
 
+#include <set>
+
 #include <tool/tool_base.h>
 #include <tool/selection.h>
 #include <tool/actions.h>
@@ -117,6 +119,178 @@ protected:
         selToolMenu.AddSeparator( 100 );
     }
 
+    /// The row after the last one \a aCell covers. Damaged tables have cells reaching past the end.
+    static int rowEnd( const T_TABLECELL* aCell )
+    {
+        const T_TABLE* table = static_cast<const T_TABLE*>( aCell->GetParent() );
+
+        return std::min( aCell->GetRow() + std::max( aCell->GetRowSpan(), 1 ), table->GetRowCount() );
+    }
+
+    /// The column after the last one \a aCell covers.
+    static int colEnd( const T_TABLECELL* aCell )
+    {
+        const T_TABLE* table = static_cast<const T_TABLE*>( aCell->GetParent() );
+
+        return std::min( aCell->GetColumn() + std::max( aCell->GetColSpan(), 1 ), table->GetColCount() );
+    }
+
+    /**
+     * Insert a row before \a aRow, formatted like \a aSourceRow. Merged cells reaching across that
+     * place grow, all other cells of the new row are not merged.
+     */
+    void insertRow( T_TABLE* aTable, int aRow, int aSourceRow )
+    {
+        int                       height = aTable->GetRowHeight( aSourceRow );
+        std::vector<T_TABLECELL*> cells;
+
+        for( int col = 0; col < aTable->GetColCount(); ++col )
+        {
+            T_TABLECELL* cell = copyCell( aTable->GetCell( aSourceRow, col ) );
+            cell->SetColSpan( 1 );
+            cell->SetRowSpan( 1 );
+            cell->ClearFlags( SELECTED | BRIGHTENED );
+            cells.push_back( cell );
+        }
+
+        for( T_TABLECELL* merged : aTable->GetCells() )
+        {
+            if( merged->GetRowSpan() < 2 || merged->GetRow() >= aRow || rowEnd( merged ) <= aRow )
+                continue;
+
+            for( int col = merged->GetColumn(); col < colEnd( merged ); ++col )
+            {
+                cells[col]->SetColSpan( 0 );
+                cells[col]->SetRowSpan( 0 );
+            }
+
+            merged->SetRowSpan( merged->GetRowSpan() + 1 );
+        }
+
+        for( int col = 0; col < aTable->GetColCount(); ++col )
+            aTable->InsertCell( aRow * aTable->GetColCount() + col, cells[col] );
+
+        for( int afterRow = aTable->GetRowCount() - 1; afterRow > aRow; afterRow-- )
+            aTable->SetRowHeight( afterRow, aTable->GetRowHeight( afterRow - 1 ) );
+
+        aTable->SetRowHeight( aRow, height );
+    }
+
+    /**
+     * Insert a column before \a aCol, formatted like \a aSourceCol. Merged cells reaching across that
+     * place grow, all other cells of the new column are not merged.
+     */
+    void insertColumn( T_TABLE* aTable, int aCol, int aSourceCol )
+    {
+        int                       width = aTable->GetColWidth( aSourceCol );
+        std::vector<T_TABLECELL*> cells;
+
+        for( int row = 0; row < aTable->GetRowCount(); ++row )
+        {
+            T_TABLECELL* cell = copyCell( aTable->GetCell( row, aSourceCol ) );
+            cell->SetColSpan( 1 );
+            cell->SetRowSpan( 1 );
+            cell->ClearFlags( SELECTED | BRIGHTENED );
+            cells.push_back( cell );
+        }
+
+        for( T_TABLECELL* merged : aTable->GetCells() )
+        {
+            if( merged->GetColSpan() < 2 || merged->GetColumn() >= aCol || colEnd( merged ) <= aCol )
+                continue;
+
+            for( int row = merged->GetRow(); row < rowEnd( merged ); ++row )
+            {
+                cells[row]->SetColSpan( 0 );
+                cells[row]->SetRowSpan( 0 );
+            }
+
+            merged->SetColSpan( merged->GetColSpan() + 1 );
+        }
+
+        aTable->SetColCount( aTable->GetColCount() + 1 );
+
+        for( int row = 0; row < (int) cells.size(); ++row )
+            aTable->InsertCell( row * aTable->GetColCount() + aCol, cells[row] );
+
+        for( int afterCol = aTable->GetColCount() - 1; afterCol > aCol; afterCol-- )
+            aTable->SetColWidth( afterCol, aTable->GetColWidth( afterCol - 1 ) );
+
+        aTable->SetColWidth( aCol, width );
+    }
+
+    /**
+     * Take the rows about to be deleted out of the merged cells. If the first row of a merged
+     * cell goes, the first one that stays takes over its content.
+     */
+    void shrinkMergedRows( T_TABLE* aTable, const std::set<int>& aDeleted )
+    {
+        std::vector<T_TABLECELL*> cells = aTable->GetCells();
+
+        // From the end, so that a cell which took over a merged one is not shrunk again
+        for( auto it = cells.rbegin(); it != cells.rend(); ++it )
+        {
+            T_TABLECELL* merged = *it;
+
+            if( merged->GetRowSpan() < 2 )
+                continue;
+
+            std::vector<int> kept;
+
+            for( int row = merged->GetRow(); row < rowEnd( merged ); ++row )
+            {
+                if( !aDeleted.contains( row ) )
+                    kept.push_back( row );
+            }
+
+            if( kept.empty() )
+                continue;
+
+            T_TABLECELL* first = aTable->GetCell( kept.front(), merged->GetColumn() );
+
+            merged->SetRowSpan( kept.size() );
+
+            if( first != merged )
+                first->SwapItemData( merged );
+        }
+    }
+
+    /**
+     * Take the columns about to be deleted out of the merged cells. If the first column of a merged
+     * cell goes, the first one that stays takes over its content.
+     */
+    void shrinkMergedColumns( T_TABLE* aTable, const std::set<int>& aDeleted )
+    {
+        std::vector<T_TABLECELL*> cells = aTable->GetCells();
+
+        // From the end, so that a cell which took over a merged one is not shrunk again
+        for( auto it = cells.rbegin(); it != cells.rend(); ++it )
+        {
+            T_TABLECELL* merged = *it;
+
+            if( merged->GetColSpan() < 2 )
+                continue;
+
+            std::vector<int> kept;
+
+            for( int col = merged->GetColumn(); col < colEnd( merged ); ++col )
+            {
+                if( !aDeleted.contains( col ) )
+                    kept.push_back( col );
+            }
+
+            if( kept.empty() )
+                continue;
+
+            T_TABLECELL* first = aTable->GetCell( merged->GetRow(), kept.front() );
+
+            merged->SetColSpan( kept.size() );
+
+            if( first != merged )
+                first->SwapItemData( merged );
+        }
+    }
+
     int doAddRowAbove( const TOOL_EVENT& aEvent )
     {
         if( !selectionAllowsStructureEdits( getTableCellSelection() ) )
@@ -141,26 +315,11 @@ protected:
         T_COMMIT commit( getToolMgr() );
         VECTOR2I pos = table->GetPosition();
 
-        // Make a copy of the source row before things start moving around
-        std::vector<T_TABLECELL*> sources;
-        sources.reserve( table->GetColCount() );
-
-        for( int col = 0; col < table->GetColCount(); ++col )
-            sources.push_back( table->GetCell( row, col ) );
-
         commit.Modify( table, getScreen() );
 
-        for( int col = 0; col < table->GetColCount(); ++col )
-        {
-            T_TABLECELL* cell = copyCell( sources[col] );
-            table->InsertCell( row * table->GetColCount(), cell );
-        }
-
-        for( int afterRow = table->GetRowCount() - 1; afterRow > row; afterRow-- )
-            table->SetRowHeight( afterRow, table->GetRowHeight( afterRow - 1 ) );
-
-        table->SetPosition( pos );
+        insertRow( table, row, row );
         table->Normalize();
+        table->SetPosition( pos );
 
         getToolMgr()->PostEvent( EVENTS::SelectedEvent );
 
@@ -175,7 +334,8 @@ protected:
             return 0;
 
         const SELECTION& selection = getTableCellSelection();
-        T_TABLECELL*     bottommost = nullptr;
+        T_TABLE*         table = nullptr;
+        int              row = -1;
 
         if( selection.Empty() )
             return 0;
@@ -184,38 +344,21 @@ protected:
         {
             T_TABLECELL* cell = static_cast<T_TABLECELL*>( item );
 
-            if( !bottommost || cell->GetRow() > bottommost->GetRow() )
-                bottommost = cell;
+            table = static_cast<T_TABLE*>( cell->GetParent() );
+            row = std::max( row, rowEnd( cell ) - 1 );
         }
 
-        if( !bottommost )
+        if( !table )
             return 0;
 
-        int      row = bottommost->GetRow();
-        T_TABLE* table = static_cast<T_TABLE*>( bottommost->GetParent() );
         T_COMMIT commit( getToolMgr() );
         VECTOR2I pos = table->GetPosition();
 
-        // Make a copy of the source row before things start moving around
-        std::vector<T_TABLECELL*> sources;
-        sources.reserve( table->GetColCount() );
-
-        for( int col = 0; col < table->GetColCount(); ++col )
-            sources.push_back( table->GetCell( row, col ) );
-
         commit.Modify( table, getScreen() );
 
-        for( int col = 0; col < table->GetColCount(); ++col )
-        {
-            T_TABLECELL* cell = copyCell( sources[col] );
-            table->InsertCell( ( row + 1 ) * table->GetColCount(), cell );
-        }
-
-        for( int afterRow = table->GetRowCount() - 1; afterRow > row; afterRow-- )
-            table->SetRowHeight( afterRow, table->GetRowHeight( afterRow - 1 ) );
-
-        table->SetPosition( pos );
+        insertRow( table, row + 1, row );
         table->Normalize();
+        table->SetPosition( pos );
 
         getToolMgr()->PostEvent( EVENTS::SelectedEvent );
 
@@ -245,31 +388,13 @@ protected:
 
         int      col = leftmost->GetColumn();
         T_TABLE* table = static_cast<T_TABLE*>( leftmost->GetParent() );
-        int      rowCount = table->GetRowCount();
         T_COMMIT commit( getToolMgr() );
         VECTOR2I pos = table->GetPosition();
 
-        // Make a copy of the source column before things start moving around
-        std::vector<T_TABLECELL*> sources;
-        sources.reserve( rowCount );
-
-        for( int row = 0; row < rowCount; ++row )
-            sources.push_back( table->GetCell( row, col ) );
-
         commit.Modify( table, getScreen() );
-        table->SetColCount( table->GetColCount() + 1 );
-
-        for( int row = 0; row < rowCount; ++row )
-        {
-            T_TABLECELL* cell = copyCell( sources[row] );
-            table->InsertCell( row * table->GetColCount() + col, cell );
-        }
-
-        for( int afterCol = table->GetColCount() - 1; afterCol > col; afterCol-- )
-            table->SetColWidth( afterCol, table->GetColWidth( afterCol - 1 ) );
-
-        table->SetPosition( pos );
+        insertColumn( table, col, col );
         table->Normalize();
+        table->SetPosition( pos );
 
         getToolMgr()->PostEvent( EVENTS::SelectedEvent );
 
@@ -284,46 +409,27 @@ protected:
             return 0;
 
         const SELECTION& selection = getTableCellSelection();
-        T_TABLECELL*     rightmost = nullptr;
+        T_TABLE*         table = nullptr;
+        int              col = -1;
 
         for( EDA_ITEM* item : selection )
         {
             T_TABLECELL* cell = static_cast<T_TABLECELL*>( item );
 
-            if( !rightmost || cell->GetColumn() > rightmost->GetColumn() )
-                rightmost = cell;
+            table = static_cast<T_TABLE*>( cell->GetParent() );
+            col = std::max( col, colEnd( cell ) - 1 );
         }
 
-        if( !rightmost )
+        if( !table )
             return 0;
 
-        int      col = rightmost->GetColumn();
-        T_TABLE* table = static_cast<T_TABLE*>( rightmost->GetParent() );
-        int      rowCount = table->GetRowCount();
         T_COMMIT commit( getToolMgr() );
         VECTOR2I pos = table->GetPosition();
 
-        // Make a copy of the source column before things start moving around
-        std::vector<T_TABLECELL*> sources;
-        sources.reserve( rowCount );
-
-        for( int row = 0; row < rowCount; ++row )
-            sources.push_back( table->GetCell( row, col ) );
-
         commit.Modify( table, getScreen() );
-        table->SetColCount( table->GetColCount() + 1 );
-
-        for( int row = 0; row < rowCount; ++row )
-        {
-            T_TABLECELL* cell = copyCell( sources[row] );
-            table->InsertCell( row * table->GetColCount() + col + 1, cell );
-        }
-
-        for( int afterCol = table->GetColCount() - 1; afterCol > col; afterCol-- )
-            table->SetColWidth( afterCol, table->GetColWidth( afterCol - 1 ) );
-
-        table->SetPosition( pos );
+        insertColumn( table, col + 1, col );
         table->Normalize();
+        table->SetPosition( pos );
 
         getToolMgr()->PostEvent( EVENTS::SelectedEvent );
 
@@ -342,31 +448,17 @@ protected:
         if( selection.Empty() )
             return 0;
 
-        T_TABLE*         table = static_cast<T_TABLE*>( selection[0]->GetParent() );
-        std::vector<int> deleted;
+        T_TABLE*      table = static_cast<T_TABLE*>( selection[0]->GetParent() );
+        std::set<int> deleted;
 
         for( T_TABLECELL* cell : table->GetCells() )
+        {
             cell->ClearFlags( STRUCT_DELETED );
 
-        for( int row = 0; row < table->GetRowCount(); ++row )
-        {
-            bool deleteRow = false;
-
-            for( int col = 0; col < table->GetColCount(); ++col )
+            if( cell->IsSelected() )
             {
-                if( table->GetCell( row, col )->IsSelected() )
-                {
-                    deleteRow = true;
-                    break;
-                }
-            }
-
-            if( deleteRow )
-            {
-                for( int col = 0; col < table->GetColCount(); ++col )
-                    table->GetCell( row, col )->SetFlags( STRUCT_DELETED );
-
-                deleted.push_back( row );
+                for( int row = cell->GetRow(); row < rowEnd( cell ); ++row )
+                    deleted.insert( row );
             }
         }
 
@@ -388,6 +480,14 @@ protected:
                 oldRowHeights[row] = table->GetRowHeight( row );
 
             clearSelection();
+            shrinkMergedRows( table, deleted );
+
+            for( int row : deleted )
+            {
+                for( int col = 0; col < table->GetColCount(); ++col )
+                    table->GetCell( row, col )->SetFlags( STRUCT_DELETED );
+            }
+
             table->DeleteMarkedCells();
 
             for( int row = 0; row < table->GetRowCount(); ++row )
@@ -405,8 +505,8 @@ protected:
                 table->SetRowHeight( row, height );
             }
 
-            table->SetPosition( pos );
             table->Normalize();
+            table->SetPosition( pos );
 
             getToolMgr()->PostEvent( EVENTS::SelectedEvent );
         }
@@ -429,31 +529,17 @@ protected:
         if( selection.Empty() )
             return 0;
 
-        T_TABLE*         table = static_cast<T_TABLE*>( selection[0]->GetParent() );
-        std::vector<int> deleted;
+        T_TABLE*      table = static_cast<T_TABLE*>( selection[0]->GetParent() );
+        std::set<int> deleted;
 
         for( T_TABLECELL* cell : table->GetCells() )
+        {
             cell->ClearFlags( STRUCT_DELETED );
 
-        for( int col = 0; col < table->GetColCount(); ++col )
-        {
-            bool deleteColumn = false;
-
-            for( int row = 0; row < table->GetRowCount(); ++row )
+            if( cell->IsSelected() )
             {
-                if( table->GetCell( row, col )->IsSelected() )
-                {
-                    deleteColumn = true;
-                    break;
-                }
-            }
-
-            if( deleteColumn )
-            {
-                for( int row = 0; row < table->GetRowCount(); ++row )
-                    table->GetCell( row, col )->SetFlags( STRUCT_DELETED );
-
-                deleted.push_back( col );
+                for( int col = cell->GetColumn(); col < colEnd( cell ); ++col )
+                    deleted.insert( col );
             }
         }
 
@@ -470,6 +556,14 @@ protected:
             VECTOR2I pos = table->GetPosition();
 
             clearSelection();
+            shrinkMergedColumns( table, deleted );
+
+            for( int col : deleted )
+            {
+                for( int row = 0; row < table->GetRowCount(); ++row )
+                    table->GetCell( row, col )->SetFlags( STRUCT_DELETED );
+            }
+
             table->DeleteMarkedCells();
             table->SetColCount( table->GetColCount() - deleted.size() );
 
@@ -486,8 +580,8 @@ protected:
                 table->SetColWidth( col, table->GetColWidth( old_col ) );
             }
 
-            table->SetPosition( pos );
             table->Normalize();
+            table->SetPosition( pos );
 
             getToolMgr()->PostEvent( EVENTS::SelectedEvent );
         }
@@ -770,6 +864,8 @@ public:
                 {
                     T_TABLECELL* sourceCell = ( col < aSourceTable->GetColCount() ) ? sources[col] : sources[0];
                     T_TABLECELL* cell = copyCell( sourceCell );
+                    cell->SetColSpan( 1 );
+                    cell->SetRowSpan( 1 );
                     targetTable->InsertCell( insertRow * targetTable->GetColCount(), cell );
                 }
 
@@ -797,6 +893,8 @@ public:
                 {
                     T_TABLECELL* sourceCell = ( row < aSourceTable->GetRowCount() ) ? sources[row] : sources[0];
                     T_TABLECELL* cell = copyCell( sourceCell );
+                    cell->SetColSpan( 1 );
+                    cell->SetRowSpan( 1 );
                     targetTable->InsertCell( row * targetTable->GetColCount() + insertCol, cell );
                 }
 
