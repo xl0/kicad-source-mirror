@@ -88,6 +88,32 @@ bool LineEndStaysInDrag( const SCH_SCREEN* aScreen, const SCH_LINE* aLine, const
 
 
 /**
+ * The three parts of a wire that a drag has bent by moving one end of it sideways.
+ */
+struct SCH_DRAG_BEND
+{
+    /**
+     * Let the wire go straight out of the dragged pin to where it was before, if that way is free.
+     */
+    void StraightenAtPin( SCH_SCREEN* aScreen );
+
+    /**
+     * Undo StraightenAtPin(), so that the drag goes on from the bend it made itself.
+     */
+    void Restore() { setCorners( m_joint, m_corner ); }
+
+    SCH_LINE* m_line;      ///< What is left of the wire at the dragged pin, may have no length
+    SCH_LINE* m_bend;      ///< At a right angle to it, from m_line to m_rest
+    SCH_LINE* m_rest;      ///< Where the wire was, from m_bend to the end that stays in place
+    VECTOR2I  m_joint{};   ///< Where m_line and m_bend meet after Restore()
+    VECTOR2I  m_corner{};  ///< Where m_bend and m_rest meet after Restore()
+
+private:
+    void setCorners( const VECTOR2I& aJoint, const VECTOR2I& aCorner );
+};
+
+
+/**
  * Align a set of schematic items to the grid.
  *
  * This function implements the core alignment logic used by the "Align Items to Grid"
