@@ -236,3 +236,127 @@ BOOST_FIXTURE_TEST_CASE( ForeignAndPathlessInstancesPruned, ISSUE21821_FIXTURE )
     for( const SCH_SYMBOL_INSTANCE& instance : m_diode->GetInstances() )
         BOOST_CHECK( instance.m_Path == m_led0Path.Path() || instance.m_Path == m_led8Path.Path() );
 }
+
+
+/**
+ * A paste prunes the instances of deleted sheets from all screens, also from those a deleted
+ * sheet shares with other sheets.  Undo brings the sheet back and must find its references and
+ * page numbers again, and until then no screen may hold them.
+ *
+ * Seen while checking https://gitlab.com/kicad/code/kicad/-/issues/21821
+ */
+BOOST_FIXTURE_TEST_CASE( DeletedSheetInstancesReturnOnUndo, ISSUE21821_FIXTURE )
+{
+    const wxString  project = m_schematic->Project().GetProjectName();
+    const KIID_PATH led0 = m_led0Path.Path();
+    const KIID_PATH led8 = m_led8Path.Path();
+    SCH_SHEET*      led8Sheet = m_led8Path.Last();
+    SCH_SCREEN*     parentScreen = m_led8Path.GetSheet( m_led8Path.size() - 2 )->GetScreen();
+
+    // A sheet on the shared screen, to have page numbers there
+    SCH_SHEET* nested = new SCH_SHEET( m_schematic.get() );
+    nested->SetScreen( new SCH_SCREEN( m_schematic.get() ) );
+    nested->SetFileName( wxS( "nested.kicad_sch" ) );
+    m_led0Path.LastScreen()->Append( nested );
+
+    for( const auto& [path, page] : { std::pair( led0, wxS( "P100" ) ), std::pair( led8, wxS( "P108" ) ) } )
+    {
+        SCH_SHEET_INSTANCE instance;
+        instance.m_Path = path;
+        instance.m_PageNumber = page;
+        instance.m_ProjectName = project;
+        nested->AddInstance( instance );
+    }
+
+    m_schematic->RefreshHierarchy();
+
+    auto prune =
+            [&]()
+            {
+                // As in SCH_EDITOR_CONTROL::Paste()
+                m_schematic->PutAsideDeletedSheetInstances();
+                PrunePastedSymbolInstances( m_diode, *m_schematic );
+
+                SCH_SCREENS screens( m_schematic->Root() );
+                screens.PruneOrphanedSymbolInstances( project, m_schematic->Hierarchy() );
+                screens.PruneOrphanedSheetInstances( project, m_schematic->Hierarchy() );
+            };
+
+    // As in SCH_EDIT_FRAME::PutDataInPreviousState()
+    auto undoOrRedo =
+            [&]( bool aSheetReturns )
+            {
+                const SCH_SHEET_LIST oldHierarchy = m_schematic->Hierarchy();
+
+                if( aSheetReturns )
+                    parentScreen->Append( led8Sheet );
+                else
+                    parentScreen->Remove( led8Sheet );
+
+                m_schematic->RefreshHierarchy();
+                m_schematic->SwapDeletedSheetInstances( oldHierarchy );
+            };
+
+    // An empty string if there is no instance
+    auto ref =
+            [&]( const KIID_PATH& aPath )
+            {
+                SCH_SYMBOL_INSTANCE instance;
+                return m_diode->GetInstance( instance, aPath ) ? instance.m_Reference : wxString();
+            };
+
+    auto page =
+            [&]( const KIID_PATH& aPath )
+            {
+                const SCH_SHEET_INSTANCE* instance = nested->GetInstance( aPath );
+                return instance ? instance->m_PageNumber : wxString();
+            };
+
+    // Delete one of the two sheets, then paste something
+    parentScreen->Remove( led8Sheet );
+    m_schematic->RefreshHierarchy();
+    prune();
+
+    BOOST_CHECK_EQUAL( ref( led8 ), wxString() );
+    BOOST_CHECK_EQUAL( page( led8 ), wxString() );
+
+    // Undoing the paste, which does not bring the sheet back, changes nothing
+    m_schematic->SwapDeletedSheetInstances( m_schematic->Hierarchy() );
+    BOOST_CHECK_EQUAL( ref( led8 ), wxString() );
+
+    // Undo, redo and undo the deletion
+    for( bool returns : { true, false, true } )
+    {
+        undoOrRedo( returns );
+
+        BOOST_CHECK_EQUAL( ref( led0 ), wxS( "D3" ) );
+        BOOST_CHECK_EQUAL( page( led0 ), wxS( "P100" ) );
+        BOOST_CHECK_EQUAL( ref( led8 ), returns ? wxS( "D33" ) : wxS( "" ) );
+        BOOST_CHECK_EQUAL( page( led8 ), returns ? wxS( "P108" ) : wxS( "" ) );
+    }
+
+    // The same with another reference: the older one must not come back
+    m_diode->SetRef( &m_led8Path, wxS( "D44" ) );
+    parentScreen->Remove( led8Sheet );
+    m_schematic->RefreshHierarchy();
+    prune();
+    undoOrRedo( true );
+    BOOST_CHECK_EQUAL( ref( led8 ), wxS( "D44" ) );
+
+    // An instance the symbol has already is kept
+    parentScreen->Remove( led8Sheet );
+    m_schematic->RefreshHierarchy();
+    prune();
+    m_diode->AddHierarchicalReference( led8, wxS( "D55" ), 1 );
+    undoOrRedo( true );
+    BOOST_CHECK_EQUAL( ref( led8 ), wxS( "D55" ) );
+    BOOST_CHECK_EQUAL( page( led8 ), wxS( "P108" ) );
+
+    // Nothing comes back once the undo list is cleared
+    parentScreen->Remove( led8Sheet );
+    m_schematic->RefreshHierarchy();
+    prune();
+    m_schematic->ClearDeletedSheetInstances();
+    undoOrRedo( true );
+    BOOST_CHECK_EQUAL( ref( led8 ), wxString() );
+}
