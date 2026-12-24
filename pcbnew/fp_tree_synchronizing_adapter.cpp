@@ -128,7 +128,7 @@ void FP_TREE_SYNCHRONIZING_ADAPTER::Sync( FOOTPRINT_LIBRARY_ADAPTER* aLibs )
 
     for( const auto& [libName, status] : m_libs->GetLibraryStatuses() )
     {
-        if( status.load_status != LOAD_STATUS::LOADED || status.error )
+        if( status.load_status != LOAD_STATUS::LOADED )
             continue;
 
         if( m_libMap.count( libName ) != 0 )
