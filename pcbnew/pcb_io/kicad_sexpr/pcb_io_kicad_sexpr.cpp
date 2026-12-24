@@ -220,8 +220,10 @@ void FP_CACHE::Load()
 
         m_cache_timestamp = GetTimestamp( m_lib_raw_path );
 
-        if( !cacheError.IsEmpty() )
-            THROW_IO_ERROR( cacheError );
+        m_load_error = cacheError;
+
+        if( !m_load_error.IsEmpty() )
+            THROW_IO_ERROR( m_load_error );
     }
 }
 
@@ -4041,6 +4043,10 @@ void PCB_IO_KICAD_SEXPR::FootprintEnumerate( wxArrayString& aFootprintNames,
 
         if( !dir.IsOpened() )
             THROW_IO_ERRORF( _( "Footprint library '%s' not found." ), aLibPath );
+
+        // Only the call that fills the cache throws by itself
+        if( !m_cache->GetLoadError().IsEmpty() )
+            THROW_IO_ERROR( m_cache->GetLoadError() );
     }
     catch( const IO_CANCELLED& )
     {

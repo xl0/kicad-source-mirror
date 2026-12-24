@@ -187,6 +187,7 @@ public:
     /// would be permanently masked by stale sentinels installed during the reset.
     void ProjectTablesReloaded( std::initializer_list<LIBRARY_TABLE_TYPE> aChangedTables = {} );
 
+    /// Tests aRow's library and stores in aRow whether it is usable and the error to show, if any
     void CheckTableRow( LIBRARY_TABLE_ROW& aRow );
 
     /// Loads all available libraries for this adapter type in the background

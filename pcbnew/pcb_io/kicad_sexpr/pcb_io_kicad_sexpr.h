@@ -299,6 +299,7 @@ class FP_CACHE
                                    // m_cache_timestamp against all the files.
     long long m_cache_timestamp;   // A hash of the timestamps for all the footprint
                                    // files.
+    wxString  m_load_error;        // Why some files could not be read; empty if all could.
 
 public:
     FP_CACHE( PCB_IO_KICAD_SEXPR* aOwner, const wxString& aLibraryPath );
@@ -310,6 +311,9 @@ public:
     bool Exists() const { return m_lib_path.IsOk() && m_lib_path.DirExists(); }
 
     boost::ptr_map<wxString, FP_CACHE_ENTRY>& GetFootprints() { return m_footprints; }
+
+    /// The files that Load() left out and why, for callers that find the cache already loaded
+    const wxString& GetLoadError() const { return m_load_error; }
 
     // Most all functions in this class throw IO_ERROR exceptions.  There are no
     // error codes nor user interface calls from here, nor in any PLUGIN.

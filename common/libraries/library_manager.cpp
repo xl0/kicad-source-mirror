@@ -1723,7 +1723,10 @@ void LIBRARY_MANAGER_ADAPTER::CheckTableRow( LIBRARY_TABLE_ROW& aRow )
 
         if( loadedRow->URI() == aRow.URI() && loadedRow->Type() == aRow.Type() )
         {
+            std::optional<LIBRARY_ERROR> error = LibraryError( aRow.Nickname() );
+
             aRow.SetOk( loadedRow->IsOk() );
+            aRow.SetErrorDescription( error ? error->message : wxString() );
             return;
         }
     }
@@ -1742,10 +1745,8 @@ void LIBRARY_MANAGER_ADAPTER::CheckTableRow( LIBRARY_TABLE_ROW& aRow )
 
         if( status.has_value() )
         {
-            aRow.SetOk( status.value().load_status == LOAD_STATUS::LOADED );
-
-            if( status.value().error.has_value() )
-                aRow.SetErrorDescription( status.value().error.value().message );
+            aRow.SetOk( status->load_status == LOAD_STATUS::LOADED );
+            aRow.SetErrorDescription( status->error ? status->error->message : wxString() );
         }
     }
     else if( plugin.error().message == LIBRARY_TABLE_OK().message )

@@ -117,7 +117,7 @@ wxString LIB_TABLE_GRID_DATA_MODEL::GetValue( int aRow, int aCol )
     case COL_VISIBLE:  return r.Hidden() ? wxT( "0" ) : wxT( "1" );
 
     case COL_STATUS:
-        if( !r.IsOk() )
+        if( r.HasError() )
             return r.ErrorDescription();
 
         if( m_adapter && m_adapter->SupportsConfigurationDialog( r ) )
@@ -169,7 +169,7 @@ wxGridCellAttr* LIB_TABLE_GRID_DATA_MODEL::GetAttr( int aRow, int aCol, wxGridCe
         return enhanceAttr( m_boolAttr, aRow, aCol, aKind );
 
     case COL_STATUS:
-        if( !tableRow.IsOk() )
+        if( tableRow.HasError() )
         {
             m_warningAttr->IncRef();
             return enhanceAttr( m_warningAttr, aRow, aCol, aKind );
