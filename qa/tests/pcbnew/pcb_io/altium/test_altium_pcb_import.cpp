@@ -41,6 +41,8 @@
 #include <board_design_settings_defaults.h>
 #include <footprint.h>
 #include <board_stackup_manager/board_stackup.h>
+#include <drc/drc_engine.h>
+#include <drc/drc_rule.h>
 #include <common.h>
 #include <core/utf8.h>
 #include <eda_text.h>
@@ -66,6 +68,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <set>
 #include <string>
@@ -1251,6 +1255,149 @@ BOOST_AUTO_TEST_CASE( NetclassRulePriority )
 
     ApplyAltiumNetclassRules( rules, netSettings );
     BOOST_CHECK( !sig->HasTrackWidth() );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24086
+ *
+ * The limits of Altium's width, hole size and routing via rules that have no place in the board
+ * settings come as custom rules.  Check what the DRC makes of them.
+ */
+BOOST_AUTO_TEST_CASE( RuleLimitsBecomeCustomRules )
+{
+    std::unique_ptr<BOARD> board;
+
+    auto load =
+            [&]( const std::string& aRelativePath )
+            {
+                board = m_altiumPlugin.LoadBoard( KI_TEST::GetPcbnewTestDataDir() + aRelativePath, nullptr );
+
+                std::string fileName = "altium_rules-qa-" + std::to_string( wxGetProcessId() ) + ".kicad_dru";
+                std::string path = ( std::filesystem::temp_directory_path() / fileName ).string();
+
+                {
+                    std::ofstream file( path );
+                    file << m_altiumPlugin.GetImportedDesignRules().utf8_string();
+                }
+
+                BOARD_DESIGN_SETTINGS& bds = board->GetDesignSettings();
+                bds.m_DRCEngine = std::make_shared<DRC_ENGINE>( board.get(), &bds );
+                BOOST_CHECK_NO_THROW( bds.m_DRCEngine->InitEngine( wxFileName( path ) ) );
+                std::filesystem::remove( path );
+            };
+
+    auto checkLimits =
+            [&]( DRC_CONSTRAINT_T aType, const BOARD_ITEM& aItem, PCB_LAYER_ID aLayer, double aMinMils, double aMaxMils )
+            {
+                BOOST_TEST_CONTEXT( aItem.GetClass() << " on " << LSET::Name( aLayer ) << ", constraint " << aType )
+                {
+                    MINOPTMAX<int> value = board->GetDesignSettings()
+                                                   .m_DRCEngine->EvalRules( aType, &aItem, nullptr, aLayer )
+                                                   .Value();
+
+                    // The importer rounds to 10 nm
+                    BOOST_CHECK_LE( std::abs( value.Min() - aMinMils * pcbIUScale.IU_PER_MILS ), 10 );
+                    BOOST_REQUIRE( value.HasMax() );
+                    BOOST_CHECK_LE( std::abs( value.Max() - aMaxMils * pcbIUScale.IU_PER_MILS ), 10 );
+                }
+            };
+
+    // Width 6 to 40 mil, routing vias 20 to 50 mil with holes of 10 to 28 mil, holes 1 to 150 mil
+    load( "plugins/altium/HiFive/HiFive1.B01.PcbDoc" );
+
+    PCB_TRACK track( board.get() );
+    PCB_VIA   via( board.get() );
+    PAD       pad( board->Footprints().front() );
+
+    checkLimits( TRACK_WIDTH_CONSTRAINT, track, F_Cu, 6, 40 );
+    checkLimits( VIA_DIAMETER_CONSTRAINT, via, F_Cu, 20, 50 );
+    checkLimits( HOLE_SIZE_CONSTRAINT, via, UNDEFINED_LAYER, 10, 28 );
+    checkLimits( HOLE_SIZE_CONSTRAINT, pad, UNDEFINED_LAYER, 1, 150 );
+
+    // A differential pair has a kind of rule of its own for its width
+    PCB_TRACK pairTrack( board.get() );
+    pairTrack.SetNet( board->FindNet( wxS( "USB_D_P" ) ) );
+    BOOST_REQUIRE( pairTrack.GetNet() );
+    BOOST_CHECK( !board->GetDesignSettings()
+                          .m_DRCEngine->EvalRules( TRACK_WIDTH_CONSTRAINT, &pairTrack, nullptr, F_Cu )
+                          .Value()
+                          .HasMax() );
+
+    // Width 5.9055 to 59.0551 mil, in netclass 50R 13.7795 mil on the outer layers and 5.7087 to
+    // 13.7795 mil on the inner ones
+    load( "plugins/altium/issue24456/Fastino_Ground_Isolator.PcbDoc" );
+
+    NETINFO_ITEM* net50R = nullptr;
+
+    for( NETINFO_ITEM* net : board->GetNetInfo() )
+    {
+        if( net->GetNetClass()->ContainsNetclassWithName( wxS( "50R" ) ) )
+            net50R = net;
+    }
+
+    BOOST_REQUIRE( net50R );
+    BOOST_REQUIRE( board->IsLayerEnabled( In1_Cu ) );
+
+    PCB_TRACK defaultTrack( board.get() );
+    PCB_TRACK track50R( board.get() );
+    track50R.SetNet( net50R );
+
+    checkLimits( TRACK_WIDTH_CONSTRAINT, defaultTrack, F_Cu, 5.9055, 59.0551 );
+    checkLimits( TRACK_WIDTH_CONSTRAINT, track50R, F_Cu, 13.7795, 13.7795 );
+    checkLimits( TRACK_WIDTH_CONSTRAINT, track50R, B_Cu, 13.7795, 13.7795 );
+    checkLimits( TRACK_WIDTH_CONSTRAINT, track50R, In1_Cu, 5.7087, 13.7795 );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24086
+ *
+ * Rules that cannot be converted must be named, and the ones that are converted must not be.
+ */
+BOOST_AUTO_TEST_CASE( SkippedRulesAreReported )
+{
+    KI_TEST::CAPTURING_REPORTER reporter;
+
+    auto load =
+            [&]( const std::string& aRelativePath )
+            {
+                reporter.Clear();
+                m_altiumPlugin.SetReporter( &reporter );
+                m_altiumPlugin.LoadBoard( KI_TEST::GetPcbnewTestDataDir() + aRelativePath, nullptr );
+                m_altiumPlugin.SetReporter( nullptr );
+            };
+
+    auto reported =
+            [&]( const wxString& aText )
+            {
+                return std::ranges::count_if( reporter.GetMessages(),
+                                              [&]( const KI_TEST::CAPTURING_REPORTER::MESSAGE& aMessage )
+                                              {
+                                                  return aMessage.text.Contains( aText );
+                                              } );
+            };
+
+    load( "plugins/altium/HiFive/HiFive1.B01.PcbDoc" );
+
+    // A scope other than everything or one netclass
+    BOOST_CHECK_EQUAL( reported( wxS( "Altium Width rule 'AntennaImpedanceMatch'" ) ), 1 );
+
+    // A kind the importer does not know
+    BOOST_CHECK_EQUAL( reported( wxS( "DiffPairsRouting 'DIFF90DiffPairsRouting'" ) ), 1 );
+
+    // A constraint the converted rule has no place for
+    BOOST_CHECK_EQUAL( reported( wxS( "Altium Clearance rule 'Clearance' has clearances of its own" ) ), 1 );
+
+    BOOST_CHECK_EQUAL( reported( wxS( "rule 'Width'" ) ), 0 );
+    BOOST_CHECK_EQUAL( reported( wxS( "rule 'HoleSize'" ) ), 0 );
+    BOOST_CHECK_EQUAL( reported( wxS( "rule 'RoutingVias'" ) ), 0 );
+    BOOST_CHECK_EQUAL( reported( wxS( "used for all zones" ) ), 0 );
+
+    // Between polygons and differential pairs only
+    load( "plugins/altium/eDP_adapter_dvt1_source/eDP_adapter_dvt1.PcbDoc" );
+    BOOST_CHECK_EQUAL( reported( wxS( "Altium Clearance rule 'Clearance_diff_to_plane'" ) ), 1 );
+    BOOST_CHECK_EQUAL( reported( wxS( "used for all zones" ) ), 1 );
 }
 
 

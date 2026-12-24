@@ -54,6 +54,7 @@
 #include <zone.h>
 
 #include <board_stackup_manager/stackup_predefined_prms.h>
+#include <libeval_compiler/libeval_compiler.h>
 
 #include <cmath>
 #include <set>
@@ -4294,7 +4295,6 @@ void ALTIUM_PCB::ParseRules6Data( const ALTIUM_PCB_COMPOUND_FILE&     aAltiumPcb
     if( trackWidthRule )
     {
         m_board->GetDesignSettings().m_TrackMinWidth = trackWidthRule->minLimit;
-        // TODO: construct a custom rule for preferredWidth and maxLimit values
     }
 
     if( routingViasRule )
@@ -4303,10 +4303,9 @@ void ALTIUM_PCB::ParseRules6Data( const ALTIUM_PCB_COMPOUND_FILE&     aAltiumPcb
         m_board->GetDesignSettings().m_MinThroughDrill = routingViasRule->minHoleWidth;
     }
 
-    if( holeSizeRule )
-    {
-        // TODO: construct a custom rule for minLimit / maxLimit values
-    }
+    // The board minimum is for the holes of pads too, so the limit of the vias is only a stand-in for it
+    if( holeSizeRule && !holeSizeRule->limitsArePercent )
+        m_board->GetDesignSettings().m_MinThroughDrill = holeSizeRule->minLimit;
 
     if( holeToHoleRule )
         m_board->GetDesignSettings().m_HoleToHoleMin = holeToHoleRule->clearanceGap;
@@ -4359,9 +4358,265 @@ void ALTIUM_PCB::ParseRules6Data( const ALTIUM_PCB_COMPOUND_FILE&     aAltiumPcb
     // Composite netclasses cached the values we just changed
     HelperAssignNetclassesToNets();
 
+    std::set<const ARULE6*> imported = buildCustomRules();
+
+    // Reported above
+    imported.insert( unresolvedNetclassRules.begin(), unresolvedNetclassRules.end() );
+
+    imported.insert( { clearanceRule, holeToHoleRule, boardOutlineRule, soldermaskRule, pastemaskRule,
+                       GetRuleForPolygon( ALTIUM_RULE_KIND::CLEARANCE ),
+                       GetRuleForPolygon( ALTIUM_RULE_KIND::PLANE_CLEARANCE ),
+                       GetRuleForPolygon( ALTIUM_RULE_KIND::POLYGON_CONNECT ) } );
+
+    for( const ARULE6& rule : m_rules[ALTIUM_RULE_KIND::CLEARANCE] )
+    {
+        wxString netclassName;
+
+        if( GetAltiumNetclassScopeName( rule, &netclassName ) )
+            imported.insert( &rule );
+    }
+
+    reportSkippedRules( imported );
+
     if( reader.GetRemainingBytes() != 0 )
         THROW_IO_ERROR( wxT( "Rules6 stream is not fully parsed" ) );
 }
+
+
+std::set<const ARULE6*> ALTIUM_PCB::buildCustomRules()
+{
+    std::set<const ARULE6*>       converted;
+    std::shared_ptr<NET_SETTINGS> netSettings = m_board->GetDesignSettings().m_NetSettings;
+    const ARULE6*                 defaultHoleRule = GetRuleDefault( ALTIUM_RULE_KIND::HOLE_SIZE );
+
+    auto quote =
+            []( wxString aText )
+            {
+                aText.Replace( wxS( "\\" ), wxS( "\\\\" ) );
+                aText.Replace( wxS( "\"" ), wxS( "\\\"" ) );
+                return wxS( "\"" ) + aText + wxS( "\"" );
+            };
+
+    auto mm =
+            []( int aValue )
+            {
+                return wxString( EDA_UNIT_UTILS::FormatInternalUnits( pcbIUScale, aValue ) ) + wxS( "mm" );
+            };
+
+    auto limits =
+            [&]( const wxString& aConstraint, std::optional<int> aMin, int aMax )
+            {
+                wxString text = wxS( "\n    (constraint " ) + aConstraint;
+
+                if( aMin )
+                    text += wxS( " (min " ) + mm( *aMin ) + wxS( ")" );
+
+                return text + wxS( " (max " ) + mm( aMax ) + wxS( "))" );
+            };
+
+    bool pairsHaveWidths = std::ranges::any_of( m_rules[ALTIUM_RULE_KIND::DIFF_PAIR_ROUTINGS],
+                                                []( const ARULE6& aRule )
+                                                {
+                                                    return aRule.enabled && aRule.hasPairWidths;
+                                                } );
+
+    for( ALTIUM_RULE_KIND kind :
+         { ALTIUM_RULE_KIND::WIDTH, ALTIUM_RULE_KIND::HOLE_SIZE, ALTIUM_RULE_KIND::ROUTING_VIAS } )
+    {
+        wxString kindRules;
+
+        for( const ARULE6& rule : m_rules[kind] )
+        {
+            if( !rule.enabled )
+                continue;
+
+            bool     isDefault = IsAltiumScopeAll( rule.scope1expr ) && IsAltiumScopeAll( rule.scope2expr );
+            wxString netclassName;
+            wxString condition;
+            wxString text;
+
+            if( !isDefault )
+            {
+                if( !GetAltiumNetclassScopeName( rule, &netclassName ) || !netSettings->HasNetclass( netclassName ) )
+                    continue;
+
+                std::optional<wxString> literal = LIBEVAL::EscapeStringLiteral( netclassName );
+
+                if( !literal )
+                    continue;
+
+                condition = wxS( "A.hasNetclass('" ) + *literal + wxS( "')" );
+            }
+
+            auto addRule =
+                    [&]( const wxString& aName, const wxString& aClauses )
+                    {
+                        text += wxS( "\n(rule " ) + quote( aName ) + aClauses;
+
+                        if( !condition.IsEmpty() )
+                            text += wxS( "\n    (condition " ) + quote( condition ) + wxS( ")" );
+
+                        text += wxS( ")\n" );
+                    };
+
+            // The board settings hold the minimums of the default rules
+            auto minimum =
+                    [&]( int aMin )
+                    {
+                        return isDefault ? std::nullopt : std::optional<int>( aMin );
+                    };
+
+            auto addCondition =
+                    [&]( const wxString& aCondition )
+                    {
+                        if( !condition.IsEmpty() )
+                            condition += wxS( " && " );
+
+                        condition += aCondition;
+                    };
+
+            if( kind == ALTIUM_RULE_KIND::WIDTH )
+            {
+                // Altium takes the width of a differential pair from its own kind of rule
+                if( pairsHaveWidths )
+                    addCondition( wxS( "!A.inDiffPair('*')" ) );
+
+                addRule( rule.name, limits( wxS( "track_width" ), minimum( rule.minLimit ), rule.maxLimit ) );
+
+                for( const auto& [altiumLayer, layerLimits] : rule.layerLimits )
+                {
+                    PCB_LAYER_ID layer = GetKicadLayer( altiumLayer );
+
+                    if( !IsCopperLayer( layer ) || !m_board->IsLayerEnabled( layer ) )
+                        continue;
+
+                    addRule( rule.name + wxS( " " ) + LSET::Name( layer ),
+                             wxS( "\n    (layer " ) + quote( LSET::Name( layer ) ) + wxS( ")" )
+                                     + limits( wxS( "track_width" ), layerLimits.first, layerLimits.second ) );
+                }
+
+                converted.insert( &rule );
+            }
+            else if( kind == ALTIUM_RULE_KIND::HOLE_SIZE )
+            {
+                if( !rule.limitsArePercent )
+                {
+                    addRule( rule.name, limits( wxS( "hole_size" ), minimum( rule.minLimit ), rule.maxLimit ) );
+                    converted.insert( &rule );
+                }
+            }
+            else
+            {
+                int minHole = rule.minHoleWidth;
+                int maxHole = rule.maxHoleWidth;
+
+                // Altium checks a via against both kinds of rule, in KiCad the last one wins
+                if( defaultHoleRule && !defaultHoleRule->limitsArePercent )
+                {
+                    minHole = std::max( minHole, defaultHoleRule->minLimit );
+                    maxHole = std::min( maxHole, defaultHoleRule->maxLimit );
+                }
+
+                addCondition( wxS( "A.Type == 'Via'" ) );
+
+                addRule( rule.name, limits( wxS( "via_diameter" ), minimum( rule.minWidth ), rule.maxWidth )
+                                            + limits( wxS( "hole_size" ), minHole, maxHole ) );
+                converted.insert( &rule );
+            }
+
+            // Altium takes the first rule that matches, KiCad the last one
+            kindRules = text + kindRules;
+
+            if( isDefault )
+                break;
+        }
+
+        m_customRules += kindRules;
+    }
+
+    if( !m_customRules.IsEmpty() )
+        m_customRules = wxS( "(version 1)\n" ) + m_customRules;
+
+    return converted;
+}
+
+
+void ALTIUM_PCB::reportSkippedRules( const std::set<const ARULE6*>& aImported )
+{
+    if( !m_reporter )
+        return;
+
+    auto isWholePolygonScope =
+            []( const wxString& aExpr )
+            {
+                return aExpr.IsSameAs( wxS( "InPolygon" ), false ) || aExpr.IsSameAs( wxS( "InPoly" ), false )
+                       || aExpr.IsSameAs( wxS( "IsPolygon" ), false ) || aExpr.IsSameAs( wxS( "IsPoly" ), false );
+            };
+
+    wxString unknownKinds;
+
+    for( const auto& [kind, rules] : m_rules )
+    {
+        for( const ARULE6& rule : rules )
+        {
+            if( !rule.enabled )
+                continue;
+
+            bool isDefault = IsAltiumScopeAll( rule.scope1expr ) && IsAltiumScopeAll( rule.scope2expr );
+
+            if( kind == ALTIUM_RULE_KIND::UNKNOWN || kind == ALTIUM_RULE_KIND::HEIGHT
+                || kind == ALTIUM_RULE_KIND::DIFF_PAIR_ROUTINGS )
+            {
+                if( !unknownKinds.IsEmpty() )
+                    unknownKinds += wxS( ", " );
+
+                unknownKinds += rule.kindName;
+
+                if( rule.name != rule.kindName )
+                    unknownKinds += wxS( " '" ) + rule.name + wxS( "'" );
+
+                continue;
+            }
+
+            if( !aImported.contains( &rule ) )
+            {
+                m_reporter->Report( wxString::Format( _( "Altium %s rule '%s' (first object: %s, second object: %s) "
+                                                         "cannot be converted. Its constraint is not imported." ),
+                                                      rule.kindName, rule.name, rule.scope1expr, rule.scope2expr ),
+                                    RPT_SEVERITY_WARNING );
+            }
+            else if( !isDefault && &rule == GetRuleForPolygon( kind )
+                     && !( isWholePolygonScope( rule.scope1expr ) && IsAltiumScopeAll( rule.scope2expr ) )
+                     && !( isWholePolygonScope( rule.scope2expr ) && IsAltiumScopeAll( rule.scope1expr ) ) )
+            {
+                m_reporter->Report( wxString::Format( _( "Altium %s rule '%s' (first object: %s, second object: %s) "
+                                                         "cannot be converted exactly. Its value is used for all "
+                                                         "zones." ),
+                                                      rule.kindName, rule.name, rule.scope1expr, rule.scope2expr ),
+                                    RPT_SEVERITY_WARNING );
+            }
+            else if( rule.hasObjectClearances )
+            {
+                m_reporter->Report( wxString::Format( _( "Altium Clearance rule '%s' has clearances of its own for "
+                                                         "some types of objects. Only its general clearance is "
+                                                         "imported." ),
+                                                      rule.name ),
+                                    RPT_SEVERITY_WARNING );
+            }
+
+            // The rules after this one never apply
+            if( isDefault )
+                break;
+        }
+    }
+
+    if( !unknownKinds.IsEmpty() )
+    {
+        m_reporter->Report( wxString::Format( _( "Altium rules of these kinds are not imported: %s." ), unknownKinds ),
+                            RPT_SEVERITY_WARNING );
+    }
+}
+
 
 void ALTIUM_PCB::ParseBoardRegionsData( const ALTIUM_PCB_COMPOUND_FILE&     aAltiumPcbFile,
                                         const CFB::COMPOUND_FILE_ENTRY* aEntry )
