@@ -47,7 +47,11 @@ void NETLIST_EXPORTER_SPICE_MODEL::WriteHead( OUTPUTFORMATTER& aFormatter,
             default:            wxFAIL_MSG( "Invalid port direction" ); break;
         }
 
-        aFormatter.Print( 0, "+       %s ; %s\n", TO_UTF8( port.m_name ), TO_UTF8( portDir ) );
+        // The port has to match the net name in the body
+        wxString portName = port.m_name;
+        ConvertToSpiceMarkup( &portName );
+
+        aFormatter.Print( 0, "+       %s ; %s\n", TO_UTF8( portName ), TO_UTF8( portDir ) );
     }
 
     aFormatter.Print( 0, "\n\n" );
