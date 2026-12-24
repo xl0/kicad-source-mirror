@@ -33,6 +33,7 @@
 #include <tools/ee_grid_helper.h>
 #include <tools/sch_drag_net_collision.h>
 #include <tools/sch_selection_tool.h>
+#include <tools/sch_tool_utils.h>
 #include <tools/sch_line_wire_bus_tool.h>
 #include <tools/sch_move_tool.h>
 
@@ -2385,6 +2386,8 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET* 
             offset += VECTOR2I( step, step );
     } while( overlap );
 
+    const SCH_SHEET_LIST hierarchy = m_frame->Schematic().Hierarchy();
+
     for( EDA_ITEM* item : aSelection )
     {
         SCH_ITEM* schItem = static_cast<SCH_ITEM*>( item );
@@ -2435,6 +2438,7 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET* 
 
         for( SCH_ITEM* copy : copies )
         {
+            MoveInstancesIntoSheet( copy, aTargetSheet, m_frame->GetCurrentSheet(), hierarchy, *aCommit );
             destScreen->Append( copy );
             aCommit->Stage( copy, CHT_ADD | CHT_DONE, destScreen );
         }
