@@ -1743,6 +1743,14 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
     if( !aSaveAs && GetLiveFiles() && !GetLiveFiles()->MaySave( SchDocumentFiles( Schematic(), Prj() ) ) )
         return false;
 
+    if( wxString file = screens.FindFileWrittenTwice(); !aSaveAs && !file.IsEmpty()
+        && !IsOK( this, wxString::Format( _( "Two sheets with different contents are both saved to '%s'.\n\n"
+                                             "Save, and lose what one of them has?" ),
+                                          file ) ) )
+    {
+        return false;
+    }
+
     if( filenameMap.empty() || !saveCopy )
     {
         for( size_t i = 0; i < screens.GetCount(); i++ )

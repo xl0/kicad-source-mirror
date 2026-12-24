@@ -125,6 +125,9 @@ bool saveScreens( SCHEMATIC& aSchematic )
     SCH_SCREENS screens( aSchematic.Root() );
     screens.BuildClientSheetPathList();
 
+    if( !screens.FindFileWrittenTwice().IsEmpty() )
+        return false;
+
     bool success = true;
 
     for( size_t i = 0; i < screens.GetCount(); i++ )
