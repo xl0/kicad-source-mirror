@@ -1281,6 +1281,66 @@ BOOST_AUTO_TEST_CASE( NetclassRulePriority )
 
 
 /**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24086
+ *
+ * The limits of width, hole size and via rules which the board settings cannot hold come as custom rules.
+ * Rules which cannot be converted are named.
+ */
+BOOST_AUTO_TEST_CASE( RuleLimitsBecomeCustomRules )
+{
+    KI_TEST::CAPTURING_REPORTER reporter;
+    m_altiumPlugin.SetReporter( &reporter );
+
+    std::string dataDir = KI_TEST::GetPcbnewTestDataDir() + "plugins/altium/";
+    m_altiumPlugin.LoadBoard( dataDir + "issue24456/Fastino_Ground_Isolator.PcbDoc", nullptr );
+
+    // The rule of a netclass comes after the default one, as KiCad takes the last that matches
+    BOOST_CHECK_EQUAL( m_altiumPlugin.GetImportedDesignRules(), R"dru((version 1)
+
+(rule "HoleSize"
+    (constraint hole_size (max 5mm)))
+
+(rule "Width"
+    (constraint track_width (max 1.5mm))
+    (condition "!A.inDiffPair('*')"))
+
+(rule "Width_LS_1"
+    (constraint track_width (min 0.145mm) (max 0.35mm))
+    (condition "!A.inDiffPair('*') && A.hasNetclass('50R')"))
+
+(rule "RoutingVias"
+    (constraint via_diameter (max 0.6mm))
+    (constraint hole_size (min 0.3mm) (max 0.3mm))
+    (condition "A.Type == 'Via'"))
+)dru" );
+
+    // The board minimum is that of HoleSize, 1 mil, not the 10 mil of the vias
+    std::unique_ptr<BOARD> board = m_altiumPlugin.LoadBoard( dataDir + "HiFive/HiFive1.B01.PcbDoc", nullptr );
+    BOOST_CHECK_EQUAL( board->GetDesignSettings().m_MinThroughDrill, pcbIUScale.MilsToIU( 1 ) );
+
+    m_altiumPlugin.SetReporter( nullptr );
+
+    wxString warnings;
+
+    for( const KI_TEST::CAPTURING_REPORTER::MESSAGE& message : reporter.GetMessages() )
+    {
+        if( message.text.StartsWith( wxS( "These Altium design rules are" ) ) )
+            warnings += message.text;
+    }
+
+    // A kind the importer does not read, a scope it cannot convert, and one that is imported
+    BOOST_CHECK( warnings.Contains( wxS( "DiffPairsRouting" ) ) );
+    BOOST_CHECK( warnings.Contains( wxS( "Width_LS," ) ) );
+    BOOST_CHECK( !warnings.Contains( wxS( "HoleSize" ) ) );
+
+    // Other limits on the outer layers, and other clearances for some types of objects. Not the rule PWR, which
+    // has other limits only on layers the board does not have.
+    BOOST_CHECK( warnings.Contains( wxS( "only partly imported: Width_LS_1." ) ) );
+    BOOST_CHECK( warnings.Contains( wxS( "only partly imported: PolygonClearance, Clearance." ) ) );
+}
+
+
+/**
  * Verify that copper zones in imported Altium boards have non-zero local clearance values
  * derived from rules whose scope expressions match polygons.
  * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/18408
