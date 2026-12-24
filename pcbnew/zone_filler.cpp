@@ -522,12 +522,7 @@ bool isZoneFillKeepout( const ZONE* aZone, PCB_LAYER_ID aLayer, const BOX2I& aBB
 
 void appendZoneOutlineWithoutArcs( const ZONE* aZone, SHAPE_POLY_SET& aPolys )
 {
-    SHAPE_POLY_SET outline = aZone->GetBoardOutline();
-
-    if( outline.ArcCount() != 0 )
-        outline.ClearArcs();
-
-    aPolys.Append( outline );
+    aPolys.Append( aZone->GetMergedBoardOutline() );
 }
 
 } // anonymous namespace
