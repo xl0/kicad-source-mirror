@@ -602,6 +602,7 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
     if( refreshHierarchy )
     {
         Schematic().RefreshHierarchy();
+        Schematic().SwapDeletedSheetInstances( sheets );
 
         // The title block shows the page number and sheet count stored in the screen
         SetSheetNumberAndCount();
@@ -706,6 +707,9 @@ void SCH_EDIT_FRAME::ClearUndoORRedoList( UNDO_REDO_LIST whichList, int aItemCou
     if( aItemCount < 0 )
     {
         list.ClearCommandList();
+
+        if( whichList == UNDO_LIST && m_schematic )
+            m_schematic->ClearDeletedSheetInstances();
     }
     else
     {

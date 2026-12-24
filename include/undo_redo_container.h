@@ -191,9 +191,6 @@ public:
      */
     void ReversePickersListOrder();
 
-    /// Sort the pickers by the rank they are given.  Those of the same rank keep their order.
-    void SortPickers( const std::function<int( const ITEM_PICKER& )>& aRank );
-
     /**
      * @return The picker of a picked item.
      * @param aIdx Index of the picker in the picked list if this picker does not exist,

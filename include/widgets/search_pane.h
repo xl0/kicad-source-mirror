@@ -51,7 +51,19 @@ public:
 
     virtual int Search( const wxString& string ) = 0;
     virtual wxString GetResultCell( int row, int col ) = 0;
+
+    /**
+     * Sort the results of the last Search().
+     *
+     * @param aSelection [in/out] the highlighted rows, updated to where their items are after sorting.
+     */
     virtual void Sort( int aCol, bool aAscending, std::vector<long>* aSelection ) = 0;
+
+    /**
+     * @return true if the first Sort() after a Search() takes the highlighted rows of the previous results, and
+     *         returns the rows of the same items in the new ones.
+     */
+    virtual bool SortFollowsItems() const { return false; }
 
     virtual void SelectItems( std::vector<long>& aItemRows ) {}
     virtual void ActivateItem( long aItemRow ) {}

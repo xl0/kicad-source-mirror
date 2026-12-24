@@ -62,6 +62,22 @@ wxString FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::getItemIdentifier( const FOOTP
 }
 
 
+std::vector<EMBEDDED_FILES*> FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::GetEmbeddedFilesStack( int aRow ) const
+{
+    std::vector<EMBEDDED_FILES*> filesStack;
+
+    for( const FOOTPRINT_REF& ref : GetRowReferences( aRow ) )
+    {
+        if( filesStack.empty() )
+            filesStack.push_back( ref.GetFootprint().GetBoard()->GetEmbeddedFiles() );
+
+        filesStack.push_back( ref.GetFootprint().GetEmbeddedFiles() );
+    }
+
+    return filesStack;
+}
+
+
 wxGridCellAttr* FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::GetAttr( int aRow, int aCol, wxGridCellAttr::wxAttrKind aKind )
 {
     wxGridCellAttr* attr = nullptr;

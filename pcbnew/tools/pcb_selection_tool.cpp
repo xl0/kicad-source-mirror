@@ -1759,6 +1759,27 @@ std::vector<BOARD_ITEM*> PCB_SELECTION_TOOL::CollectPoint( const VECTOR2I&      
 }
 
 
+std::vector<BOARD_ITEM*>
+PCB_SELECTION_TOOL::UniqueBoardItems( const std::vector<KIGFX::VIEW::LAYER_ITEM_PAIR>& aCandidates )
+{
+    std::vector<BOARD_ITEM*>        items;
+    std::unordered_set<BOARD_ITEM*> seen;
+
+    for( const auto& [item, layer] : aCandidates )
+    {
+        if( !item->IsBOARD_ITEM() )
+            continue;
+
+        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
+
+        if( seen.insert( boardItem ).second )
+            items.push_back( boardItem );
+    }
+
+    return items;
+}
+
+
 std::vector<BOARD_ITEM*> PCB_SELECTION_TOOL::CollectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea )
 {
     KIGFX::VIEW* view = getView();
@@ -1817,13 +1838,8 @@ std::vector<BOARD_ITEM*> PCB_SELECTION_TOOL::CollectMultiple( KIGFX::PREVIEW::SE
                                : aItem->HitTest( aArea.GetPoly(), containedMode );
             };
 
-    for( const auto& [item, layer] : candidates )
+    for( BOARD_ITEM* boardItem : UniqueBoardItems( candidates ) )
     {
-        if( !item->IsBOARD_ITEM() )
-            continue;
-
-        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
-
         if( Selectable( boardItem ) && hitTest( boardItem )
                 && ( !containedMode || !group_items.count( boardItem ) ) )
         {

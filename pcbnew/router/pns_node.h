@@ -633,12 +633,13 @@ private:
         return m_parent == nullptr;
     }
 
+    /// Tracks of another width are not redundant, the user may want the new width
     SEGMENT* findRedundantSegment( const VECTOR2I& A, const VECTOR2I& B, const PNS_LAYER_RANGE& lr,
-                                   NET_HANDLE aNet );
+                                   NET_HANDLE aNet, int aWidth );
     SEGMENT* findRedundantSegment( SEGMENT* aSeg );
 
     ARC* findRedundantArc( const VECTOR2I& A, const VECTOR2I& B, const PNS_LAYER_RANGE& lr,
-                           NET_HANDLE aNet );
+                           NET_HANDLE aNet, int aWidth );
     ARC* findRedundantArc( ARC* aSeg );
 
     VIA* findRedundantVia( const VIA* aVia );

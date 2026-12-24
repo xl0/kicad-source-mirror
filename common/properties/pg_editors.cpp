@@ -609,7 +609,9 @@ bool PG_FPID_EDITOR::OnEvent( wxPropertyGrid* aGrid, wxPGProperty* aProperty, wx
 }
 
 
-PG_URL_EDITOR::PG_URL_EDITOR( EDA_DRAW_FRAME* aFrame ) : m_frame( aFrame )
+PG_URL_EDITOR::PG_URL_EDITOR( EDA_DRAW_FRAME* aFrame, const FILES_STACK_CALLBACK& aFilesStackCallback ) :
+        m_frame( aFrame ),
+        m_filesStackCallback( aFilesStackCallback )
 {
     m_editorName = BuildEditorName( aFrame );
 }
@@ -619,6 +621,12 @@ void PG_URL_EDITOR::UpdateFrame( EDA_DRAW_FRAME* aFrame )
 {
     m_frame = aFrame;
     m_editorName = BuildEditorName( aFrame );
+}
+
+
+void PG_URL_EDITOR::UpdateCallback( const FILES_STACK_CALLBACK& aFilesStackCallback )
+{
+    m_filesStackCallback = aFilesStackCallback;
 }
 
 
@@ -677,7 +685,12 @@ bool PG_URL_EDITOR::OnEvent( wxPropertyGrid* aGrid, wxPGProperty* aProperty, wxW
         }
         else
         {
-            GetAssociatedDocument( m_frame, filename, &m_frame->Prj() );
+            std::vector<EMBEDDED_FILES*> filesStack;
+
+            if( m_filesStackCallback )
+                filesStack = m_filesStackCallback();
+
+            GetAssociatedDocument( m_frame, filename, &m_frame->Prj(), nullptr, filesStack );
         }
 
         // Update the button icon to reflect presence/absence of URL

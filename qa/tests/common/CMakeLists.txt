@@ -50,6 +50,7 @@ set( QA_COMMON_SRCS
     test_design_block_io.cpp
     test_design_block_library_adapter.cpp
     test_desktop_app_id.cpp
+    test_dialog_kicad_diff.cpp
     test_dialog_kicad_merge_3way.cpp
     test_dialog_shim.cpp
     test_eda_item.cpp
@@ -105,6 +106,7 @@ set( QA_COMMON_SRCS
     test_lib_id.cpp
     test_lib_tree_model_adapter.cpp
     test_layer_range.cpp
+    test_issue24840_search_pane_highlight.cpp
     test_lset.cpp
     test_markup_parser.cpp
     test_notifications_manager.cpp
@@ -143,6 +145,7 @@ set( QA_COMMON_SRCS
     git/test_libgit_backend.cpp
     git/test_git_clone_handler.cpp
     git/test_git_compare_handler.cpp
+    git/test_git_switch_project.cpp
     git/test_kigit_ignore.cpp
     git/test_text_diff.cpp
     git/test_kigit_failure.cpp
