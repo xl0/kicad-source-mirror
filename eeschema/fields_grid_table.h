@@ -33,7 +33,8 @@ class SCH_LABEL_BASE;
 class SCH_SHEET;
 
 
-wxString BuildFootprintChooserSymbolNetlist( const LIB_SYMBOL* aSymbol );
+/// @param aFpFilters replaces the footprint filters stored in the symbol, if given.
+wxString BuildFootprintChooserSymbolNetlist( const LIB_SYMBOL* aSymbol, const wxArrayString* aFpFilters = nullptr );
 wxString BuildFootprintChooserSymbolNetlist( const std::vector<LIB_SYMBOL*>& aSymbols );
 
 
@@ -170,6 +171,14 @@ public:
     void SwapRows( size_t a, size_t b );
 
     void DetachFields();
+
+    /**
+     * Pass these footprint filters to the footprint chooser instead of those stored in the symbol.
+     */
+    void SetFootprintFilters( const wxArrayString& aFilters )
+    {
+        m_symbolNetlist = BuildFootprintChooserSymbolNetlist( m_part, &aFilters );
+    }
 
 protected:
     void initGrid( WX_GRID* aGrid );

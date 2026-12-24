@@ -58,7 +58,7 @@ enum
 #define DEFAULT_FONT_NAME _( "Default Font" )
 
 
-wxString BuildFootprintChooserSymbolNetlist( const LIB_SYMBOL* aSymbol )
+wxString BuildFootprintChooserSymbolNetlist( const LIB_SYMBOL* aSymbol, const wxArrayString* aFpFilters )
 {
     /*
      * Symbol netlist format:
@@ -98,7 +98,7 @@ wxString BuildFootprintChooserSymbolNetlist( const LIB_SYMBOL* aSymbol )
 
     if( aSymbol )
     {
-        wxArrayString fpFilters = aSymbol->GetFPFilters();
+        wxArrayString fpFilters = aFpFilters ? *aFpFilters : aSymbol->GetFPFilters();
 
         if( !fpFilters.IsEmpty() )
             netlist << EscapeString( wxJoin( fpFilters, ' ' ), CTX_LINE );
