@@ -23,6 +23,7 @@
 #include <eda_item.h>
 #include <embedded_files.h>
 
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -42,7 +43,7 @@ public:
     /// @param aRemoved are the files already removed from the board.
     explicit EMBEDDED_FILES_UNDO_ITEM( std::vector<std::shared_ptr<EMBEDDED_FILES::EMBEDDED_FILE>> aRemoved );
 
-    void Toggle( BOARD* aBoard );
+    virtual void Toggle( BOARD* aBoard );
 
     wxString GetClass() const override { return wxT( "EMBEDDED_FILES_UNDO_ITEM" ); }
 
@@ -54,6 +55,26 @@ private:
     std::vector<std::shared_ptr<EMBEDDED_FILES::EMBEDDED_FILE>> m_files;
     std::vector<bool>                                           m_restored; ///< Put back by the last undo
     bool                                                        m_removed;
+};
+
+
+/**
+ * Undo record for files replaced in, or added to, the board's own embedded files.
+ *
+ * Each call of Toggle() exchanges the files held here with those the board has under the same names.
+ */
+class EMBEDDED_FILES_SWAP_ITEM : public EMBEDDED_FILES_UNDO_ITEM
+{
+public:
+    /// @param aFiles are the files to put on the board with the first Toggle(), by name.
+    explicit EMBEDDED_FILES_SWAP_ITEM( std::map<wxString, std::shared_ptr<EMBEDDED_FILES::EMBEDDED_FILE>> aFiles );
+
+    void Toggle( BOARD* aBoard ) override;
+
+    wxString GetClass() const override { return wxT( "EMBEDDED_FILES_SWAP_ITEM" ); }
+
+private:
+    std::map<wxString, std::shared_ptr<EMBEDDED_FILES::EMBEDDED_FILE>> m_swapFiles; ///< Null: not on the board
 };
 
 #endif // EMBEDDED_FILES_UNDO_ITEM_H
