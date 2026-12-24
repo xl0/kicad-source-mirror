@@ -5240,6 +5240,12 @@ bool PCB_SELECTION_TOOL::HasLockedDescendant( const BOARD_ITEM& aItem )
 }
 
 
+bool PCB_SELECTION_TOOL::IsLockedForEdit( const BOARD_ITEM& aItem )
+{
+    return !aItem.HasFlag( IS_PASTED ) && ( aItem.IsLocked() || HasLockedDescendant( aItem ) );
+}
+
+
 bool PCB_SELECTION_TOOL::itemIsSelectableAsConnected( const BOARD_ITEM& aItem, const PCB_GROUP* aEnteredGroup,
                                                       bool aIsFootprintEditor )
 {
@@ -5281,7 +5287,7 @@ void PCB_SELECTION_TOOL::FilterCollectorForLockedItems( GENERAL_COLLECTOR& aColl
         {
             BOARD_ITEM& item = *aCollector[i];
 
-            if( item.IsLocked() || HasLockedDescendant( item ) )
+            if( IsLockedForEdit( item ) )
             {
                 aCollector.Remove( &item );
                 m_lockedItemsFiltered = true;
