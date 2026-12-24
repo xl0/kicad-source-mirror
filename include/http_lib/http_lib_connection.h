@@ -94,14 +94,11 @@ public:
 
     std::vector<HTTP_LIB_CATEGORY> getCategories() const
     {
-        std::lock_guard lock( m_queryMutex );
         return m_categories;
     }
 
     std::string getCategoryDescription( const std::string& aCategoryName ) const
     {
-        std::lock_guard lock( m_queryMutex );
-
         if( m_categoryDescriptions.contains( aCategoryName ) )
             return m_categoryDescriptions.at( aCategoryName );
 
@@ -181,6 +178,7 @@ private:
     bool            m_endpointValid = false;
     std::string     m_lastError;
 
+    /// Only written by the constructor, so read without m_queryMutex, which is held while waiting for the server
     std::vector<HTTP_LIB_CATEGORY>     m_categories;
     std::map<std::string, std::string> m_categoryDescriptions;
     std::map<std::string, std::string> m_parts;
