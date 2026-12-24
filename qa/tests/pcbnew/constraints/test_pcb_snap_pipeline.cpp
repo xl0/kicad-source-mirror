@@ -31,6 +31,7 @@
 #include <gal/graphics_abstraction_layer.h>
 #include <pad.h>
 #include <pcb_painter.h>
+#include <pcb_reference_image.h>
 #include <pcb_shape.h>
 #include <pcb_track.h>
 #include <pcb_view.h>
@@ -637,6 +638,125 @@ BOOST_FIXTURE_TEST_CASE( PadMagnetismTogglesIndependently, PCB_SNAP_FIXTURE )
     magnetic.allLayers = true;
     BOOST_CHECK_EQUAL( helper->ResolveSnap( { 1400000, 1600000 }, LSET( { F_Cu } ) ).position, anchor );
     BOOST_CHECK_EQUAL( helper->GetSnapped(), pad );
+}
+
+
+/**
+ * With snapping to tracks or graphics off, moving along their outlines must not pull the cursor onto them.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( NeverSnapIgnoresOutlines, PCB_SNAP_FIXTURE )
+{
+    AddTrack( { 0, 1500000 }, { 10 * MM, 1500000 } );
+    AddSegment( { 0, 3500000 }, { 10 * MM, 3500000 } );
+    helper->SetUseGrid( false );
+
+    const VECTOR2I onTrack( 2400000, 1510000 );
+    const VECTOR2I onGraphic( 2400000, 3510000 );
+
+    const auto position = [&]( const VECTOR2I& aCursor )
+    {
+        return helper->ResolveSnap( aCursor, LSET( { F_Cu, F_SilkS } ) ).position;
+    };
+
+    magnetic.tracks = MAGNETIC_OPTIONS::NO_EFFECT;
+    BOOST_CHECK_EQUAL( position( onTrack ), onTrack );
+    BOOST_CHECK_EQUAL( position( onGraphic ), VECTOR2I( onGraphic.x, 3500000 ) );
+
+    magnetic.tracks = MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
+    magnetic.graphics = false;
+    BOOST_CHECK_EQUAL( position( onTrack ), VECTOR2I( onTrack.x, 1500000 ) );
+    BOOST_CHECK_EQUAL( position( onGraphic ), onGraphic );
+}
+
+
+/**
+ * Resting on a graphic must not offer its extensions to snap to when snapping to graphics is off.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( NeverSnapProposesNoExtensions, PCB_SNAP_FIXTURE )
+{
+    AddSegment( { 0, 1500000 }, { 4 * MM, 1500000 } );
+    helper->SetUseGrid( false );
+
+    const auto pendingCount = [&]()
+    {
+        helper->ResolveSnap( { 1200000, 1500000 }, LSET( { F_SilkS } ) );
+
+        std::vector<CONSTRUCTION_MANAGER::CONSTRUCTION_ITEM_BATCH> batches;
+        helper->SnapManager().GetConstructionManager().GetPendingConstructionItems( batches );
+        return batches.size();
+    };
+
+    magnetic.graphics = false;
+    BOOST_CHECK_EQUAL( pendingCount(), 0 );
+
+    magnetic.graphics = true;
+    BOOST_CHECK_EQUAL( pendingCount(), 1 );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( NeverSnapIgnoresReferenceImage, PCB_SNAP_FIXTURE )
+{
+    PCB_REFERENCE_IMAGE* image = new PCB_REFERENCE_IMAGE( &board, { 2 * MM, 2 * MM }, F_SilkS );
+    BOOST_REQUIRE( image->GetReferenceImage().SetImage( wxImage( 20, 20 ) ) );
+    board.Add( image );
+    view.SetLayerVisible( LAYER_DRAW_BITMAPS, true );
+    view.Add( image );
+    helper->SetUseGrid( false );
+
+    const VECTOR2I corner = image->GetBoundingBox().GetOrigin();
+    const VECTOR2I cursor = corner - VECTOR2I( 10000, 10000 );
+
+    magnetic.graphics = false;
+    BOOST_CHECK_EQUAL( helper->ResolveSnap( cursor, LSET( { F_SilkS } ) ).position, cursor );
+
+    magnetic.graphics = true;
+    BOOST_CHECK_EQUAL( helper->ResolveSnap( cursor, LSET( { F_SilkS } ) ).position, corner );
+}
+
+
+/**
+ * Vias follow the "tracks and vias" setting when aligning, not the graphics one.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( AlignmentToViaFollowsTrackMagnetism, PCB_SNAP_FIXTURE )
+{
+    PCB_SHAPE* moving = AddSegment( { 2 * MM, 2 * MM }, { 3 * MM, 2 * MM } );
+    PCB_VIA*   via = new PCB_VIA( &board );
+    via->SetPosition( { 2500000, 40 * MM } );
+    via->SetWidth( PADSTACK::ALL_LAYERS, MM );
+    via->SetDrill( MM / 2 );
+    board.Add( via );
+    view.SetLayerVisible( LAYER_VIAS, true );
+    view.Add( via );
+    view.SetViewport( BOX2D( { 0, 0 }, { 50 * MM, 50 * MM } ) );
+    settings.m_SnapInference.alignmentDistribution = true;
+
+    const auto aligned = [&]()
+    {
+        SNAP_RESULT result = helper->ResolveSnap( moving->GetStart(), LSET( { F_Cu } ), GRID_CURRENT, { moving },
+                                                  moving->GetStart() );
+
+        return std::any_of( result.accepted.begin(), result.accepted.end(),
+                            []( const SNAP_STABLE_ID& aId )
+                            {
+                                return aId.kind == SNAP_ID_KIND::BOUNDS_X;
+                            } );
+    };
+
+    magnetic.tracks = MAGNETIC_OPTIONS::NO_EFFECT;
+    BOOST_CHECK( !aligned() );
+
+    magnetic.tracks = MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
+    magnetic.graphics = false;
+    BOOST_CHECK( aligned() );
 }
 
 
