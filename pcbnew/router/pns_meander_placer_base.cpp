@@ -123,7 +123,9 @@ int MEANDER_PLACER_BASE::Clearance()
 
     wxCHECK_MSG( constraint.m_Value.HasMin(), m_currentWidth, wxT( "No minimum clearance?" ) );
 
-    return constraint.m_Value.Min();
+    // The meander's legs are on the same net, so clearance does not apply between them. Only keep them
+    // apart far enough (at most a track width) not to merge.
+    return std::min( constraint.m_Value.Min(), m_currentWidth );
 }
 
 
