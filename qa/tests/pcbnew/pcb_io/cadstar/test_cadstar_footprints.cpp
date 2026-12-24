@@ -262,6 +262,8 @@ BOOST_AUTO_TEST_CASE( CadstarPartPinsExceedPads )
 
 /**
  * Power planes are plotted negative: copper drawn on them is a gap in the plane.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26083
  */
 BOOST_AUTO_TEST_CASE( CopperOnPowerPlaneIsGap )
 {
