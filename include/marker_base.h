@@ -96,6 +96,9 @@ public:
 
     virtual SEVERITY GetSeverity() const { return RPT_SEVERITY_UNDEFINED; }
 
+    /// @return the severity without the exclusion, never RPT_SEVERITY_EXCLUSION
+    virtual SEVERITY GetUnexcludedSeverity() const { return RPT_SEVERITY_UNDEFINED; }
+
     /**
      * A marker is treated as excluded when the user has dismissed it through the DRC UI
      * (m_excluded) or when a custom rule has pinned its severity to "exclusion".
