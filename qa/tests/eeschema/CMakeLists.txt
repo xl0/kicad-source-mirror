@@ -200,6 +200,7 @@ set( QA_EESCHEMA_SRCS
     test_issue24220_hierarchical_bus_netclass.cpp
     test_issue17494_lib_symbol_mismatch.cpp
     test_issue24297_http_migrate.cpp
+    test_issue25334_database_alternate_units.cpp
     test_issue24477_http_network_loss.cpp
     test_issue23023_http_fields.cpp
     test_http_lib_connection.cpp
