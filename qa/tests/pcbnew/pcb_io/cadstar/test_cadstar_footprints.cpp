@@ -248,4 +248,49 @@ BOOST_AUTO_TEST_CASE( CadstarPartPinsExceedPads )
 }
 
 
+/**
+ * Power planes are plotted negative: copper drawn on them is a gap in the plane.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26083
+ */
+BOOST_AUTO_TEST_CASE( CopperOnPowerPlaneIsGap )
+{
+    wxString filePath = KI_TEST::GetPcbnewTestDataDir() + "plugins/cadstar/issue26083/plane_gaps.cpa";
+
+    std::unique_ptr<BOARD> board = cstarPlugin.LoadBoard( filePath );
+    BOOST_REQUIRE( board != nullptr );
+
+    // Copper on a signal layer is still copper
+    BOOST_REQUIRE_EQUAL( board->Tracks().size(), 1 );
+    BOOST_CHECK_EQUAL( board->Tracks().front()->GetLayer(), F_Cu );
+
+    // The board is 40 x 30 mm. Positions are in mm from its lower left corner.
+    const VECTOR2I centre = board->GetBoardEdgesBoundingBox().GetCenter();
+
+    auto isGap =
+            [&]( PCB_LAYER_ID aLayer, double aX, double aY )
+            {
+                VECTOR2I pos = centre + VECTOR2I( pcbIUScale.mmToIU( aX - 20 ), pcbIUScale.mmToIU( 15 - aY ) );
+
+                return std::ranges::any_of( board->Zones(),
+                                            [&]( ZONE* aZone )
+                                            {
+                                                return aZone->GetIsRuleArea() && aZone->GetDoNotAllowZoneFills()
+                                                       && !aZone->GetDoNotAllowVias() && aZone->IsOnLayer( aLayer )
+                                                       && aZone->Outline()->Contains( pos );
+                                            } );
+            };
+
+    // The copper is 0.381 mm wide
+    BOOST_CHECK( isGap( In1_Cu, 0.65, 15 ) );  // open shape around the board
+    BOOST_CHECK( !isGap( In1_Cu, 0.75, 15 ) );
+
+    BOOST_CHECK( isGap( In2_Cu, 7.5, 14.5 ) ); // solid
+    BOOST_CHECK( isGap( In2_Cu, 25, 15 ) );    // outline
+    BOOST_CHECK( !isGap( In2_Cu, 26.5, 15 ) ); // between outline and cutout
+    BOOST_CHECK( isGap( In2_Cu, 28, 15 ) );    // cutout
+    BOOST_CHECK( !isGap( In2_Cu, 30, 15 ) );   // inside the cutout
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
