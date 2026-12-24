@@ -29,7 +29,6 @@
 #include <board_design_settings.h>
 #include <pcb_painter.h>
 #include <tools/pcb_actions.h>
-#include <tools/pcb_selection_tool.h>
 #include <view/view_controls.h>
 #include <generators/pcb_via_stitch.h>
 #include <dialogs/dialog_via_stitch_properties.h>
@@ -116,15 +115,8 @@ std::unique_ptr<ZONE> ZONE_CREATE_HELPER::createNewZone( bool aKeepout )
     }
 
     // If we don't have a net from highlighting, maybe we can get one from the selection
-    PCB_SELECTION_TOOL* selectionTool = m_tool.GetManager()->GetTool<PCB_SELECTION_TOOL>();
-
-    if( selectionTool && !selectionTool->GetSelection().Empty() && zoneInfo.m_Netcode == -1 )
-    {
-        EDA_ITEM* item = *selectionTool->GetSelection().GetItems().begin();
-
-        if( BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
-            zoneInfo.m_Netcode = bci->GetNetCode();
-    }
+    if( zoneInfo.m_Netcode == -1 )
+        zoneInfo.m_Netcode = m_params.m_selectedNet;
 
     if( m_params.m_mode != ZONE_MODE::GRAPHIC_POLYGON && m_params.m_mode != ZONE_MODE::STITCH && !m_params.m_thieving )
     {
