@@ -205,6 +205,7 @@ set( QA_EESCHEMA_SRCS
     test_issue25606_derived_symbol_footprint.cpp
     test_issue25900_delete_base_symbol.cpp
     test_issue25915_borrowed_project.cpp
+    test_foreign_variants.cpp
     test_issue23687_sim_value_field.cpp
     test_issue9673_bus_alias_highlighting.cpp
     test_nc_pin_connectivity.cpp

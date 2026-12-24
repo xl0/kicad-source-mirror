@@ -390,7 +390,7 @@ void SCHEMATIC::rebuildHierarchyState( bool aResetConnectionGraph )
     if( m_rootSheet && m_rootSheet->GetScreen() )
     {
         SCH_SCREENS        screens( m_rootSheet );
-        std::set<wxString> variantNames = screens.GetVariantNames();
+        std::set<wxString> variantNames = screens.GetVariantNames( HasOwnInstances() ? this : nullptr );
         m_variantNames.insert( variantNames.begin(), variantNames.end() );
     }
 
@@ -3558,6 +3558,32 @@ bool SCHEMATIC::IsInstancePathInProject( const KIID_PATH& aPath ) const
 }
 
 
+bool SCHEMATIC::IsForeignInstance( const KIID_PATH& aPath, const wxString& aProjectName ) const
+{
+    return !IsInstancePathInProject( aPath ) && !( m_project && m_project->GetProjectName() == aProjectName );
+}
+
+
+bool SCHEMATIC::HasOwnInstances() const
+{
+    SCH_SCREENS screens( m_rootSheet );
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+    {
+        for( const SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            for( const SCH_SYMBOL_INSTANCE& instance : static_cast<const SCH_SYMBOL*>( item )->GetInstances() )
+            {
+                if( !IsForeignInstance( instance.m_Path, instance.m_ProjectName ) )
+                    return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+
 void SCHEMATIC::AddTopLevelSheet( SCH_SHEET* aSheet )
 {
     wxCHECK_RET( aSheet, wxS( "Cannot add null sheet!" ) );
@@ -3860,7 +3886,7 @@ void SCHEMATIC::LoadVariants()
     if( m_rootSheet && m_rootSheet->GetScreen() )
     {
         SCH_SCREENS        screens( m_rootSheet );
-        std::set<wxString> variantNames = screens.GetVariantNames();
+        std::set<wxString> variantNames = screens.GetVariantNames( HasOwnInstances() ? this : nullptr );
         m_variantNames.insert( variantNames.begin(), variantNames.end() );
 
         // Register any unknown variants to the project file with empty descriptions
