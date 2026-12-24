@@ -18,6 +18,7 @@
  */
 
 #include <boost/test/unit_test.hpp>
+#include <qa_utils/wx_utils/unit_test_utils.h>
 
 #include <database/database_lib_settings.h>
 #include <lib_symbol.h>
@@ -26,6 +27,7 @@
 #include <reporter.h>
 #include <qa_utils/env_var_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
+#include <settings/settings_manager.h>
 
 // We need access to private members of SCH_IO_DATABASE to drive the cycle-detection
 // state directly. The plugin declares SCH_IO_DATABASE_CYCLE_DETECTION_FIXTURE as a friend.
@@ -235,6 +237,37 @@ BOOST_AUTO_TEST_CASE( PartMatchesItsSavedCopy )
     row["Symbols"] = std::string( "DeviceDisabled:R" );
     fixture.Invoke( plugin, wxS( "R-001" ), table, row );
     BOOST_CHECK( !adapter.IsLibraryLoaded( "DeviceDisabled" ) );
+}
+
+
+// A part with several alternative symbols must have as many units as the largest of them, not as many as the
+// first one.
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25334
+BOOST_AUTO_TEST_CASE( AlternativeSymbolsKeepAllUnits )
+{
+    SETTINGS_MANAGER settingsManager;
+    BOOST_REQUIRE( settingsManager.LoadProject( KI_TEST::GetEeschemaTestDataDir() + "variants/variants.kicad_pro" ) );
+
+    LIBRARY_MANAGER        manager( &settingsManager.Prj() );
+    SYMBOL_LIBRARY_ADAPTER adapter( manager );
+    manager.LoadProjectTables( settingsManager.Prj().GetProjectDirectory(), { LIBRARY_TABLE_TYPE::SYMBOL } );
+    adapter.LoadOne( wxS( "pic_programmer" ) );
+
+    DATABASE_LIB_TABLE table;
+    table.key_col = "Id";
+    table.symbols_col = "Symbols";
+
+    // One and four units
+    DATABASE_CONNECTION::ROW row;
+    row["Id"] = std::string( "U1" );
+    row["Symbols"] = std::string( "pic_programmer:24C16;pic_programmer:74LS125" );
+
+    std::vector<std::unique_ptr<LIB_SYMBOL>> symbols =
+            SCH_IO_DATABASE::BuildPreviewSymbols( &adapter, table, false, { row }, nullptr );
+
+    BOOST_REQUIRE_EQUAL( symbols.size(), 1 );
+    BOOST_CHECK_EQUAL( symbols[0]->GetBodyStyleCount(), 2 );
+    BOOST_CHECK_EQUAL( symbols[0]->GetUnitCount(), 4 );
 }
 
 
