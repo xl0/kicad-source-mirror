@@ -8289,6 +8289,7 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
             // Reset layer properties to default that are omitted when default in the formatter
             aPad->SetLibOffset( curLayer, VECTOR2I( 0, 0 ) );
             aPad->SetDelta( curLayer, VECTOR2I( 0, 0 ) );
+            padstack.CopperLayer( curLayer ).thermal_spoke_angle.reset();
 
             for( token = NextTok(); token != T_RIGHT; token = NextTok() )
             {
@@ -8439,8 +8440,8 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
                     break;
 
                 case T_thermal_bridge_angle:
-                    padstack.ThermalSpokeAngle( curLayer ) =
-                            EDA_ANGLE( parseDouble( "thermal spoke angle" ), DEGREES_T );
+                    padstack.SetThermalSpokeAngle( EDA_ANGLE( parseDouble( "thermal spoke angle" ), DEGREES_T ),
+                                                   curLayer );
                     NeedRIGHT();
                     break;
 
@@ -8478,6 +8479,10 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
                     continue;
                 }
             }
+
+            // The default depends on the shape and the anchor, which are known only now
+            if( !padstack.CopperLayer( curLayer ).thermal_spoke_angle )
+                padstack.SetThermalSpokeAngle( padstack.DefaultThermalSpokeAngleForShape( curLayer ), curLayer );
 
             break;
         }
