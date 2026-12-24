@@ -19,7 +19,9 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <atomic>
 #include <chrono>
+#include <future>
 #include <thread>
 
 #include <http_lib/http_lib_connection.h>
@@ -312,6 +314,104 @@ BOOST_AUTO_TEST_CASE( DescriptionFieldNotClobberedByEmptySummary )
 
     BOOST_REQUIRE( r10k );
     BOOST_CHECK_EQUAL( r10k->GetDescription(), wxString( wxS( "Field description" ) ) );
+}
+
+
+/// Reading the already loaded library must not wait for a background refresh that is stuck in a
+/// request: the symbol chooser calls these from the UI thread.
+/// https://gitlab.com/kicad/code/kicad/-/issues/26071
+BOOST_AUTO_TEST_CASE( StalledRefreshDoesNotBlockReaders )
+{
+    // Declared before the harness: the refresh thread uses these until the plugin joins it.
+    std::atomic<int>         listingRequests = 0;
+    std::promise<void>       stalled;
+    std::promise<void>       release;
+    std::shared_future<void> released = release.get_future().share();
+
+    HTTP_PLUGIN_HARNESS harness;
+    const wxString      settingsPath = httpLibSettingsPath();
+
+    // The first listing request is the initial load, the second one is the background refresh.
+    harness.plugin.SetConnectionBuilder(
+            [&]( const HTTP_LIB_SOURCE& aSource )
+            {
+                auto retriever =
+                        [&, inner = harness.server.MakeRetriever()]( const std::string& aUrl, int& aStatusCode,
+                                                                     std::string& aBody, std::string& aError )
+                        {
+                            if( aUrl == RootUrl + "parts/category/1.json" && ++listingRequests == 2 )
+                            {
+                                stalled.set_value();
+                                released.wait();
+                            }
+
+                            return inner( aUrl, aStatusCode, aBody, aError );
+                        };
+
+                return std::make_unique<HTTP_LIB_CONNECTION>( aSource, true, retriever );
+            } );
+
+    wxArrayString names;
+    harness.plugin.EnumerateSymbolLib( names, settingsPath );
+
+    bool refreshStalled = stalled.get_future().wait_for( std::chrono::seconds( 10 ) ) == std::future_status::ready;
+
+    wxArrayString               namesAgain;
+    std::vector<wxString>       subLibraries;
+    wxString                    description;
+    std::unique_ptr<LIB_SYMBOL> symbol;
+
+    std::map<std::string, std::future<void>> readers;
+
+    readers["EnumerateSymbolLib"] = std::async( std::launch::async,
+            [&]()
+            {
+                harness.plugin.EnumerateSymbolLib( namesAgain, settingsPath );
+            } );
+
+    readers["LoadSymbol"] = std::async( std::launch::async,
+            [&]()
+            {
+                symbol.reset( harness.plugin.LoadSymbol( settingsPath, wxS( "R_10K" ) ) );
+            } );
+
+    readers["GetSubLibraryNames"] = std::async( std::launch::async,
+            [&]()
+            {
+                harness.plugin.GetSubLibraryNames( subLibraries );
+            } );
+
+    readers["GetSubLibraryDescription"] = std::async( std::launch::async,
+            [&]()
+            {
+                description = harness.plugin.GetSubLibraryDescription( wxS( "Resistors" ) );
+            } );
+
+    std::vector<std::string> blocked;
+    const auto               deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 5 );
+
+    for( const auto& [name, reader] : readers )
+    {
+        if( reader.wait_until( deadline ) != std::future_status::ready )
+            blocked.push_back( name );
+    }
+
+    // Let the refresh go before any check can leave the test, or joining its thread would hang.
+    release.set_value();
+
+    for( auto& [name, reader] : readers )
+        BOOST_CHECK_NO_THROW( reader.get() );
+
+    BOOST_CHECK( refreshStalled );
+
+    for( const std::string& name : blocked )
+        BOOST_ERROR( name + " was blocked by the background refresh" );
+
+    BOOST_CHECK_EQUAL( names.size(), 3u );
+    BOOST_CHECK_EQUAL( namesAgain.size(), 3u );
+    BOOST_CHECK_EQUAL( subLibraries.size(), 2u );
+    BOOST_CHECK_EQUAL( description, wxString( wxS( "Resistors" ) ) );
+    BOOST_CHECK( symbol );
 }
 
 
