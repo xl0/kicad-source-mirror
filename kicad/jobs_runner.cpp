@@ -26,6 +26,7 @@
 #include <jobs/job_special_archive.h>
 #include <jobs/job_special_copyfiles.h>
 #include <jobs/job_special_execute.h>
+#include <kiface_services.h>
 #include <kiway.h>
 #include <kiway_mail.h>
 #include <paths.h>
@@ -39,6 +40,10 @@
 #include <wx/mstream.h>
 #include <wx/tokenzr.h>
 #include <gestfich.h>
+#include <title_block.h>
+#include <wildcards_and_files_ext.h>
+#include <algorithm>
+#include <functional>
 
 JOBS_RUNNER::JOBS_RUNNER( KIWAY* aKiway, JOBSET* aJobsFile, PROJECT* aProject,
                           REPORTER& aReporter, JOBS_PROGRESS_REPORTER* aProgressReporter ) :
@@ -62,10 +67,56 @@ bool JOBS_RUNNER::RunJobsAllDestinations( bool aBail )
 }
 
 
-int JOBS_RUNNER::runSpecialExecute( const JOBSET_JOB* aJob, REPORTER* aReporter, PROJECT* aProject )
+std::optional<KIWAY::FACE_T> JOBS_RUNNER::GetTitleBlockFace( const JOB& aJob, const PROJECT* aProject )
+{
+    if( !aProject || JOB_REGISTRY::GetKifaceType( aJob.GetType() ) < KIWAY::KIWAY_FACE_COUNT )
+        return std::nullopt;
+
+    // A title block wins over a project variable of the same name in an output path, but not in the other
+    // texts, so only the output path is searched before expansion, too
+    wxString texts = aJob.GetConfiguredOutputPath() + wxS( "\n" )
+                     + ExpandEnvVarSubstitutions( aJob.GetConfiguredOutputPath(), aProject );
+
+    if( const JOB_SPECIAL_EXECUTE* execute = dynamic_cast<const JOB_SPECIAL_EXECUTE*>( &aJob ) )
+    {
+        texts += wxS( "\n" ) + ExpandEnvVarSubstitutions( execute->m_command, aProject );
+    }
+    else if( const JOB_SPECIAL_COPYFILES* copy = dynamic_cast<const JOB_SPECIAL_COPYFILES*>( &aJob ) )
+    {
+        texts += wxS( "\n" ) + ExpandEnvVarSubstitutions( copy->m_source, aProject );
+        texts += wxS( "\n" ) + ExpandEnvVarSubstitutions( copy->m_dest, aProject );
+    }
+
+    bool used = std::ranges::any_of( GetTitleBlockVariableNames(),
+            [&]( const wxString& aName )
+            {
+                return texts.Contains( wxS( "${" ) + aName + wxS( "}" ) )
+                       || texts.Contains( wxS( "$(" ) + aName + wxS( ")" ) );
+            } );
+
+    if( !used )
+        return std::nullopt;
+
+    wxFileName document( aProject->GetProjectFullName() );
+    document.SetExt( FILEEXT::KiCadSchematicFileExtension );
+
+    if( document.FileExists() )
+        return KIWAY::FACE_SCH;
+
+    document.SetExt( FILEEXT::KiCadPcbFileExtension );
+
+    if( document.FileExists() )
+        return KIWAY::FACE_PCB;
+
+    return std::nullopt;
+}
+
+
+int JOBS_RUNNER::runSpecialExecute( const JOBSET_JOB* aJob, REPORTER* aReporter, PROJECT* aProject,
+                                    const TITLE_BLOCK* aTitleBlock )
 {
     JOB_SPECIAL_EXECUTE* specialJob = static_cast<JOB_SPECIAL_EXECUTE*>( aJob->m_job.get() );
-    wxString             cmd = ExpandExecuteCommand( specialJob->m_command, m_project );
+    wxString             cmd = ExpandExecuteCommand( specialJob->m_command, m_project, aTitleBlock );
 
     aReporter->Report( cmd, RPT_SEVERITY_INFO );
     aReporter->Report( wxEmptyString, RPT_SEVERITY_INFO );
@@ -162,9 +213,18 @@ int JOBS_RUNNER::runSpecialExecute( const JOBSET_JOB* aJob, REPORTER* aReporter,
 
 
 int JOBS_RUNNER::runSpecialCopyFiles( const JOB_SPECIAL_COPYFILES* aJob, PROJECT* aProject,
-                                      std::vector<wxString>& aPathsWritten )
+                                      const TITLE_BLOCK* aTitleBlock, std::vector<wxString>& aPathsWritten )
 {
-    wxString source = ResolveProjectPath( aJob->m_source, aProject );
+    std::function<bool( wxString* )> textResolver =
+            [&]( wxString* aToken ) -> bool
+            {
+                if( aProject && aProject->TextVarResolver( aToken ) )
+                    return true;
+
+                return aTitleBlock && aTitleBlock->TextVarResolver( aToken, aProject, INTERNAL );
+            };
+
+    wxString source = ResolveProjectPath( aJob->m_source, aProject, &textResolver );
 
     if( source.IsEmpty() )
         return CLI::EXIT_CODES::ERR_ARGS;
@@ -174,7 +234,7 @@ int JOBS_RUNNER::runSpecialCopyFiles( const JOB_SPECIAL_COPYFILES* aJob, PROJECT
     wxFileName destFn( aJob->GetFullOutputPath( aProject ) );
 
     if( !aJob->m_dest.IsEmpty() )
-        destFn.AppendDir( ExpandPathVariables( aJob->m_dest, aProject ) );
+        destFn.AppendDir( ExpandPathVariables( aJob->m_dest, aProject, &textResolver ) );
 
     wxString errors;
     bool     success = CopyFilesOrDirectory( sourceFn.GetFullPath(), destFn.GetFullPath(), aJob->m_overwriteDest,
@@ -330,16 +390,38 @@ bool JOBS_RUNNER::RunJobsForDestination( JOBSET_DESTINATION* aDestination, bool 
         else
         {
             // special jobs
-            if( job.m_job->GetType() == "special_execute" )
+            std::optional<KIWAY::FACE_T> titleBlockFace = GetTitleBlockFace( *job.m_job, m_project );
+            std::optional<TITLE_BLOCK>   titleBlock;
+
+            if( titleBlockFace )
             {
-                result = runSpecialExecute( &job, &isolatedReporter, m_project );
+                KIFACE_PROJECT_TITLE_BLOCK_SERVICE::Type getTitleBlock =
+                        GetKifaceService<KIFACE_PROJECT_TITLE_BLOCK_SERVICE>( m_kiway->KiFACE( *titleBlockFace ) );
+
+                if( getTitleBlock )
+                    titleBlock = getTitleBlock( &isolatedReporter );
+            }
+
+            const TITLE_BLOCK* titleBlockPtr = titleBlock ? &*titleBlock : nullptr;
+
+            job.m_job->SetTitleBlock( titleBlock.value_or( TITLE_BLOCK() ) );
+
+            if( titleBlockFace && !titleBlock )
+            {
+                isolatedReporter.Report( _( "Could not read the title block for the text variables of the job" ),
+                                         RPT_SEVERITY_ERROR );
+                result = CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+            }
+            else if( job.m_job->GetType() == "special_execute" )
+            {
+                result = runSpecialExecute( &job, &isolatedReporter, m_project, titleBlockPtr );
             }
             else if( job.m_job->GetType() == "special_copyfiles" )
             {
                 JOB_SPECIAL_COPYFILES* copyJob = static_cast<JOB_SPECIAL_COPYFILES*>( job.m_job.get() );
                 std::vector<wxString>  pathsWritten;
 
-                result = runSpecialCopyFiles( copyJob, m_project, pathsWritten );
+                result = runSpecialCopyFiles( copyJob, m_project, titleBlockPtr, pathsWritten );
 
                 if( !copyJob->m_overwriteDest )
                 {

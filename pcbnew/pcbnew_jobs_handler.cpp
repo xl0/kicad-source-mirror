@@ -4607,6 +4607,19 @@ int PCBNEW_JOBS_HANDLER::RunMerge( KICAD_DIFF::DOC_KIND aKind, const wxString& a
 }
 
 
+std::optional<TITLE_BLOCK> PCBNEW_JOBS_HANDLER::GetProjectTitleBlock( REPORTER* aReporter )
+{
+    SCOPED_SET_RESET<REPORTER*> reporterGuard( m_reporter, aReporter ? aReporter : m_reporter );
+
+    BOARD* board = getBoard();
+
+    if( !board )
+        return std::nullopt;
+
+    return board->GetTitleBlock();
+}
+
+
 int PCBNEW_JOBS_HANDLER::runPcbMerge( const wxString& aAncestor, const wxString& aOurs,
                                       const wxString& aTheirs, const wxString& aOutput,
                                       bool aInteractive )

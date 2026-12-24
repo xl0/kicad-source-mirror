@@ -113,7 +113,12 @@ enum KIFACE_ADDR_ID : int
     ///           KICAD_DIFF::DOCUMENT_DIFF* aDiff )
     /// KIFACE_DIFF_SYMBOL_LIBRARY_TEXT for a library held in several files, each read in its own format, with
     /// parents found in any of them. False when either side does not parse.
-    KIFACE_DIFF_SYMBOL_LIBRARY_FILES
+    KIFACE_DIFF_SYMBOL_LIBRARY_FILES,
+
+    /// std::optional<TITLE_BLOCK> (*)( REPORTER* aReporter )
+    /// The title block of the project's schematic or board, taken from where the kiface's jobs take it: the
+    /// open editor, or the file when there is no GUI. Nothing when the document is not available.
+    KIFACE_PROJECT_TITLE_BLOCK
 };
 
 #endif // KIFACE_IDS

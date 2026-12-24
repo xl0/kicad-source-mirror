@@ -25,6 +25,7 @@
 #include <paths.h>
 #include <project.h>
 #include <project/project_file.h>
+#include <title_block.h>
 #include <wildcards_and_files_ext.h>
 #include <wx/dir.h>
 #include <wx/filename.h>
@@ -165,13 +166,37 @@ std::map<wxString, wxString> GetExecuteBuiltinVariableHelp()
 }
 
 
-wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject )
+const std::vector<wxString>& GetTitleBlockVariableNames()
 {
+    static const std::vector<wxString> names = {
+        wxS( "ISSUE_DATE" ), wxS( "REVISION" ), wxS( "TITLE" ),    wxS( "COMPANY" ),  wxS( "COMMENT1" ),
+        wxS( "COMMENT2" ),   wxS( "COMMENT3" ), wxS( "COMMENT4" ), wxS( "COMMENT5" ), wxS( "COMMENT6" ),
+        wxS( "COMMENT7" ),   wxS( "COMMENT8" ), wxS( "COMMENT9" )
+    };
+
+    return names;
+}
+
+
+wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject, const TITLE_BLOCK* aTitleBlock )
+{
+    std::map<wxString, wxString> builtins = GetExecuteBuiltinVariables( aProject );
+
+    if( aTitleBlock )
+    {
+        for( const wxString& name : GetTitleBlockVariableNames() )
+        {
+            wxString value = name;
+            aTitleBlock->TextVarResolver( &value, aProject, INTERNAL );
+            builtins[name] = value;
+        }
+    }
+
     wxString command = ExpandEnvVarSubstitutions( aCommand, aProject );
 
     // Text substitution because other threads expand variables, so the environment stays untouched
     // Done last so a user variable can refer to a built-in
-    for( const auto& [name, value] : GetExecuteBuiltinVariables( aProject ) )
+    for( const auto& [name, value] : builtins )
     {
         wxString existing = name;
 

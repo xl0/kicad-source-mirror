@@ -57,12 +57,20 @@ KICOMMON_API std::map<wxString, wxString> GetExecuteBuiltinVariables( const PROJ
 KICOMMON_API std::map<wxString, wxString> GetExecuteBuiltinVariableHelp();
 
 /**
+ * Return the text variables whose values are in the title block of a schematic or board.
+ */
+KICOMMON_API const std::vector<wxString>& GetTitleBlockVariableNames();
+
+/**
  * Expand an Execute Command string, including the built-in variables.
+ *
+ * The title block variables are built-in too when aTitleBlock is given, and stay as they are otherwise.
  *
  * A variable the user already defined, as an environment variable or a project text variable, wins
  * over the built-in of the same name so a portable jobset can still be overridden on one machine.
  */
-KICOMMON_API wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject );
+KICOMMON_API wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject,
+                                            const TITLE_BLOCK* aTitleBlock = nullptr );
 
 class KICOMMON_API JOB_SPECIAL_EXECUTE : public JOB
 {

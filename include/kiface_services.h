@@ -35,6 +35,7 @@ class FOOTPRINT_LIBRARY_ADAPTER;
 class PROGRESS_REPORTER;
 class PROJECT;
 class REPORTER;
+class TITLE_BLOCK;
 class WIDGET_DIFF_CANVAS;
 class wxWindow;
 
@@ -118,6 +119,9 @@ using KIFACE_DIFF_SYMBOL_LIBRARY_FILES_SERVICE =
         KIFACE_SERVICE<KIFACE_DIFF_SYMBOL_LIBRARY_FILES,
                        bool (*)( const std::vector<std::string>&, const std::vector<std::string>&,
                                  KICAD_DIFF::DOCUMENT_DIFF* )>;
+
+using KIFACE_PROJECT_TITLE_BLOCK_SERVICE =
+        KIFACE_SERVICE<KIFACE_PROJECT_TITLE_BLOCK, std::optional<TITLE_BLOCK> (*)( REPORTER* )>;
 
 /**
  * Return a service address for IfaceOrAddress().
