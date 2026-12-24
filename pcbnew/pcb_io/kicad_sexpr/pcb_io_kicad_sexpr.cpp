@@ -2682,7 +2682,8 @@ void PCB_IO_KICAD_SEXPR::format( const PCB_TEXT* aText ) const
         prefix = "fp";
         type = "user";
 
-        pos = parentFP->GetTransform().InverseApply( pos );
+        // The position as held, not taken back from the board's frame: that would round it a second time
+        pos = aText->GetLibTextPos();
     }
     else
     {
