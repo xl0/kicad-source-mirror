@@ -337,3 +337,94 @@ BOOST_AUTO_TEST_CASE( TeardropsIgnoreReferenceImageOnCopperLayer )
 
     BOOST_CHECK_GT( teardrops, 0 );
 }
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24064
+ *
+ * On a pad with rounded corners the curved teardrop starts where a corner's arc ends when the track
+ * is nearly as wide as the pad.  Its curves then ran through the pad, and nothing showed outside.
+ */
+BOOST_AUTO_TEST_CASE( CurvedTeardropOnRoundedPadLeavesPad )
+{
+    struct CASE
+    {
+        PAD_SHAPE shape;
+        VECTOR2I  padSize;
+        int       padOffsetY;
+        int       trackWidth;
+    };
+
+    const std::vector<CASE> cases = {
+        { PAD_SHAPE::ROUNDRECT, { 540000, 1700000 }, 0, 400000 },
+        { PAD_SHAPE::OVAL, { 540000, 1700000 }, 200000, 450000 },
+        // Here the teardrop starts at an arc's end too, but on the side which the track crosses
+        { PAD_SHAPE::OVAL, { 1000000, 500000 }, 0, 150000 },
+    };
+
+    for( const CASE& c : cases )
+    {
+        for( const EDA_ANGLE& angle : { ANGLE_0, EDA_ANGLE( 30, DEGREES_T ) } )
+        {
+            // The part outside of pad and track, turned back by the pad's angle; for straight and curved edges
+            SHAPE_POLY_SET added[2];
+
+            for( bool curved : { false, true } )
+            {
+                BOARD      board;
+                FOOTPRINT* footprint = new FOOTPRINT( &board );
+                board.Add( footprint );
+
+                PAD* pad = new PAD( footprint );
+                footprint->Add( pad );
+                pad->SetAttribute( PAD_ATTRIB::SMD );
+                pad->SetLayerSet( LSET( { F_Cu } ) );
+                pad->SetShape( F_Cu, c.shape );
+                pad->SetRoundRectRadiusRatio( F_Cu, 0.3 );
+                pad->SetSize( F_Cu, c.padSize );
+                pad->SetOffset( F_Cu, VECTOR2I( 0, c.padOffsetY ) );
+                pad->SetOrientation( angle );
+                pad->GetTeardropParams().m_Enabled = true;
+                pad->GetTeardropParams().m_CurvedEdges = curved;
+
+                VECTOR2I end( 0, 4000000 );
+                RotatePoint( end, angle );
+
+                PCB_TRACK* track = new PCB_TRACK( &board );
+                track->SetEnd( end );
+                track->SetWidth( c.trackWidth );
+                track->SetLayer( F_Cu );
+                board.Add( track );
+                board.BuildConnectivity();
+
+                TOOL_MANAGER toolMgr;
+                toolMgr.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+                BOARD_COMMIT     commit( &toolMgr, false, false );
+                TEARDROP_MANAGER teardropMgr( &board, &toolMgr );
+
+                teardropMgr.UpdateTeardrops( commit, nullptr, nullptr, true );
+                commit.Push( wxT( "Add teardrops" ), SKIP_UNDO | SKIP_SET_DIRTY );
+
+                BOOST_REQUIRE_EQUAL( board.Zones().size(), 1 );
+
+                SHAPE_POLY_SET padAndTrack;
+                pad->TransformShapeToPolygon( padAndTrack, F_Cu, 0, 1000, ERROR_OUTSIDE );
+                track->TransformShapeToPolygon( padAndTrack, F_Cu, 0, 1000, ERROR_OUTSIDE );
+
+                added[curved] = *board.Zones().front()->Outline();
+                added[curved].Simplify();
+                added[curved].BooleanSubtract( padAndTrack );
+                added[curved].Rotate( -angle );
+            }
+
+            BOOST_TEST_CONTEXT( "case " << &c - cases.data() << ", angle " << angle.AsDegrees() )
+            {
+                BOOST_CHECK_GT( added[true].Area(), 0.3 * added[false].Area() );
+
+                // The curves must not bulge out sideways
+                BOOST_CHECK_LE( added[true].BBox().GetWidth(), std::min( c.padSize.x, c.padSize.y ) + 1000 );
+            }
+        }
+    }
+}
