@@ -495,6 +495,13 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SHEET* aSheet )
 
     std::optional<SCH_SHEET_PATH> ordinalPath = sheets.GetOrdinalPath( screen );
 
+    // Schematic-wide data (net chains, embedded fonts and files) goes in the first top-level sheet's
+    // file. Compared by file too: sch upgrade saves a freshly read copy of the hierarchy
+    SCH_SHEET* firstSheet = m_schematic->GetTopLevelSheet( 0 );
+    const bool ownsSchematicData = firstSheet == aSheet
+                                   || ( firstSheet && firstSheet->GetScreen()
+                                        && firstSheet->GetScreen()->GetFileName() == screen->GetFileName() );
+
     // If we've requested to embed the fonts in the schematic, do so.
     // Otherwise, clear the embedded fonts from the schematic.  Embedded
     // fonts will be used if available
@@ -611,7 +618,7 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SHEET* aSheet )
     // Net chains are schematic-wide state, so they must be written
     // by exactly one sheet file.  Anchor the write to the schematic's first top-level sheet to
     // match the embedded files convention below.
-    if( m_schematic->GetTopLevelSheet( 0 ) == aSheet )
+    if( ownsSchematicData )
     {
         m_schematic->NetChains().RefreshTerminalReferences();
 
@@ -681,7 +688,7 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SHEET* aSheet )
     // must round-trip independently of per-sheet root-instance bookkeeping (which can legitimately
     // be missing for some top-level sheets in flat hierarchies).  Anchor the write to the
     // schematic's first top-level sheet so a single, predictable file owns the data.
-    if( m_schematic->GetTopLevelSheet( 0 ) == aSheet )
+    if( ownsSchematicData )
     {
         KICAD_FORMAT::FormatBool( m_out, "embedded_fonts", m_schematic->GetAreFontsEmbedded() );
 
@@ -1097,7 +1104,8 @@ void SCH_IO_KICAD_SEXPR::saveSymbol( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSche
                            return aLhs.m_Path < aRhs.m_Path;
                        } );
 
-            if( aSchematic.IsTopLevelSheetUuid( uuid ) )
+            // Without a project file (kicad-cli on bare sheets) the name is the one read
+            if( aSchematic.IsTopLevelSheetUuid( uuid ) && !m_schematic->Project().GetProjectName().IsEmpty() )
                 projectName = m_schematic->Project().GetProjectName();
             else
                 projectName = instances[0].m_ProjectName;
@@ -1392,7 +1400,7 @@ void SCH_IO_KICAD_SEXPR::saveSheet( SCH_SHEET* aSheet, const SCH_SHEET_LIST& aSh
             {
                 wxString projectName;
 
-                if( belongsToThisProject )
+                if( belongsToThisProject && !m_schematic->Project().GetProjectName().IsEmpty() )
                     projectName = m_schematic->Project().GetProjectName();
                 else
                     projectName = sheetInstances[i].m_ProjectName;
@@ -1631,7 +1639,7 @@ void SCH_IO_KICAD_SEXPR::saveRuleArea( SCH_RULE_AREA* aRuleArea, const SCHEMATIC
         if( written.m_Variants.empty() )
             continue;
 
-        if( belongsToThisProject )
+        if( belongsToThisProject && !aSchematic.Project().GetProjectName().IsEmpty() )
             written.m_ProjectName = aSchematic.Project().GetProjectName();
 
         if( aForClipboard && aRelativePath )
