@@ -370,7 +370,9 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
     {
         SCH_COMMIT dummyCommit( &toolManager );
         schematic->CleanUpConnections( &dummyCommit, GLOBAL_CLEANUP );
-        dummyCommit.Push( _( "Schematic Cleanup" ), SKIP_UNDO | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
+        // As the editor does on loading (files-io.cpp): the clean-up is no edit of the user's
+        dummyCommit.Push( _( "Schematic Cleanup" ),
+                          SKIP_UNDO | SKIP_SET_DIRTY | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
     }
 
     schematic->SetSheetNumberAndCount();
