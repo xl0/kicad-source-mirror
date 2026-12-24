@@ -1311,6 +1311,14 @@ API_HANDLER_SCH::handleAddToSelection( const HANDLER_CONTEXT<AddToSelection>& aC
     }
 
     tool->AddItemsToSel( &toAdd );
+
+    // Without its ends a line stays where it is when the selection is dragged
+    for( EDA_ITEM* item : toAdd )
+    {
+        if( item->Type() == SCH_LINE_T )
+            item->SetFlags( STARTPOINT | ENDPOINT );
+    }
+
     frame()->Refresh();
 
     SelectionResponse response;

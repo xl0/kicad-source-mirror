@@ -2818,7 +2818,7 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
 
             // Drag labels off corners, and bus entries off buses, the same way as off the middle of a line.
             // Align to grid is no drag: there the corner goes to the grid together with the label.
-            if( m_inMoveTool && LineEndStaysInDrag( m_frame->GetScreen(), line, aPoint, aSelectedItem ) )
+            if( ( m_inMoveTool || m_screen ) && LineEndStaysInDrag( screen(), line, aPoint, aSelectedItem ) )
             {
                 if( !newWire )
                 {
