@@ -667,9 +667,13 @@ void NODE::addHole( HOLE* aHole )
 }
 
 
-void NODE::Add( std::unique_ptr< VIA > aVia )
+bool NODE::Add( std::unique_ptr< VIA > aVia, bool aAllowRedundant )
 {
+    if( !aAllowRedundant && findRedundantVia( aVia.get() ) )
+        return false;
+
     addVia( aVia.release() );
+    return true;
 }
 
 
@@ -1790,6 +1794,32 @@ ARC* NODE::findRedundantArc( const VECTOR2I& A, const VECTOR2I& B, const PNS_LAY
 ARC* NODE::findRedundantArc( ARC* aArc )
 {
     return findRedundantArc( aArc->Anchor( 0 ), aArc->Anchor( 1 ), aArc->Layers(), aArc->Net() );
+}
+
+
+VIA* NODE::findRedundantVia( const VIA* aVia )
+{
+    const JOINT* joint = FindJoint( aVia->Pos(), aVia->Layers().Start(), aVia->Net() );
+
+    if( !joint )
+        return nullptr;
+
+    for( ITEM* item : joint->LinkList() )
+    {
+        if( !item->OfKind( ITEM::VIA_T ) || item->IsVirtual() )
+            continue;
+
+        VIA* via = static_cast<VIA*>( item );
+        bool connectsAll = true;
+
+        for( int layer = aVia->Layers().Start(); layer <= aVia->Layers().End() && connectsAll; layer++ )
+            connectsAll = via->ConnectsLayer( layer );
+
+        if( connectsAll )
+            return via;
+    }
+
+    return nullptr;
 }
 
 

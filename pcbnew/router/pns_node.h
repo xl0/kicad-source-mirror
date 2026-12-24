@@ -413,8 +413,18 @@ public:
      */
     bool Add( std::unique_ptr<SEGMENT> aSegment, bool aAllowRedundant = false );
     void Add( std::unique_ptr<SOLID>   aSolid );
-    void Add( std::unique_ptr<VIA>     aVia );
     bool Add( std::unique_ptr<ARC>     aArc, bool aAllowRedundant = false );
+
+    /**
+     * Add a via to the current node.
+     *
+     * Redundant vias are allowed by default, as existing and dragged vias must not get lost.
+     *
+     * @param aAllowRedundant if false, the via is not added where an existing via of the same net
+     *                        already connects all of its layers.
+     * @return true if added
+     */
+    bool Add( std::unique_ptr<VIA> aVia, bool aAllowRedundant = true );
 
     void Add( LINE& aLine, bool aAllowRedundant = false );
 
@@ -610,6 +620,8 @@ private:
     ARC* findRedundantArc( const VECTOR2I& A, const VECTOR2I& B, const PNS_LAYER_RANGE& lr,
                            NET_HANDLE aNet );
     ARC* findRedundantArc( ARC* aSeg );
+
+    VIA* findRedundantVia( const VIA* aVia );
 
     /// Scan the joint map, forming a line starting from segment (current).
     void followLine( LINKED_ITEM* aCurrent, bool aScanDirection, int& aPos, int aLimit,
