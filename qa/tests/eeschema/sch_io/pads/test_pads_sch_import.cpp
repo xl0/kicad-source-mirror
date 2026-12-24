@@ -4200,4 +4200,89 @@ BOOST_AUTO_TEST_CASE( Issue25511_PulsonixUnquotedDecalFonts )
 }
 
 
+
+// Sheet 2 draws the decal CAP with another origin and pin length than sheets 1 and 3. Its parts are
+// moved to make up for that, so the pins are at the same place on every sheet.
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25259
+BOOST_AUTO_TEST_CASE( Issue25259_DecalsDifferBetweenSheets )
+{
+    const std::string fonts = "\"Default Font\"\n\"Default Font\"\n";
+    wxString          path = wxFileName::CreateTempFileName( wxS( "pads_sheet_decals_" ) );
+
+    {
+        std::ofstream out( path.fn_str() );
+        out << "*PADS-LOGIC-V9.0* DESIGN EXPORT FILE FROM PADS LOGIC VVX.1.2\n\n";
+
+        for( int sheet = 1; sheet <= 3; ++sheet )
+        {
+            const int origin = sheet == 2 ? 200 : 0;
+            const int pinLength = sheet == 2 ? 50 : 100;
+            const int partY = 4000 - origin;
+
+            out << "*SHT*   " << sheet << " SHEET" << sheet << " -1 $$$NONE\n\n"
+                << "*CAEDECAL*  ITEMS\n\n"
+                << "PIN 34000 34000 100 10 100 10 0 1 0 0 3 1\n" << fonts
+                << "OPEN 2 10 255\n0 " << -pinLength << "\n0 0\n\n"
+                << "CAP 32000 32000 100 10 100 10 0 1 0 2 26 0\n" << fonts
+                << "OPEN 2 10 255\n-100 " << origin - 200 << "\n100 " << origin - 200 << "\n"
+                << "T0 " << origin << " 0 0 20 -80 0 0 -20 -40 0 9 PIN\nP-500 10 0 1 -30 14 0 1 0\n"
+                << "T0 " << origin - 400 << " 0 2 20 -80 0 0 -20 -40 0 9 PIN\nP-500 10 0 1 -30 14 0 1 0\n\n"
+                << "*PARTTYPE*   ITEMS\n\n"
+                << "SINGLE CAP 1 0 0 0\nGATE 1 2 0\nCAP\n1 0 U\n2 0 U\n\n"
+                << "DUAL ANA 2 0 0 0\nGATE 1 2 0\nCAP\n1 0 U\n2 0 U\nGATE 1 2 0\nCAP\n3 0 U\n4 0 U\n\n"
+                << "*PART*       ITEMS\n\n"
+                << "C" << sheet << " SINGLE 2000 " << partY << " 0 0 100 10 100 10 0 0 2 0 0 0\n" << fonts << "\n"
+                << "U" << sheet << "-A DUAL 4000 " << partY << " 0 0 100 10 100 10 0 0 2 0 0 0\n" << fonts << "\n"
+                << "U" << sheet << "-B DUAL 6000 " << partY << " 0 0 100 10 100 10 0 0 2 0 0 0\n" << fonts << "\n";
+        }
+
+        out << "*END*\n";
+    }
+
+    SCH_IO_PADS plugin;
+    SCH_SHEET*  root = plugin.LoadSchematicFile( path, &m_schematic );
+    wxRemoveFile( path );
+    BOOST_REQUIRE( root );
+
+    std::map<wxString, std::map<wxString, VECTOR2I>> pinPositions;
+    std::map<wxString, LIB_ID>                       libIds;
+
+    for( SCH_ITEM* sheetItem : root->GetScreen()->Items().OfType( SCH_SHEET_T ) )
+    {
+        SCH_SHEET*     sheet = static_cast<SCH_SHEET*>( sheetItem );
+        const wxString sheetName = sheet->GetField( FIELD_T::SHEET_NAME )->GetText();
+        const int      pinLength = schIUScale.MilsToIU( sheetName == wxS( "SHEET2" ) ? 50 : 100 );
+        SCH_SHEET_PATH sheetPath;
+
+        sheetPath.push_back( root );
+        sheetPath.push_back( sheet );
+
+        for( SCH_ITEM* item : sheet->GetScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            SCH_SYMBOL*    symbol = static_cast<SCH_SYMBOL*>( item );
+            const wxString ref = symbol->GetRef( &sheetPath );
+
+            libIds[ref] = symbol->GetLibId();
+
+            for( const SCH_PIN* pin : symbol->GetPins( &sheetPath ) )
+            {
+                pinPositions[sheetName][ref.Left( 1 ) + pin->GetNumber()] = pin->GetPosition();
+                BOOST_CHECK_EQUAL( pin->GetLength(), pinLength );
+            }
+        }
+    }
+
+    BOOST_CHECK_EQUAL( pinPositions[wxS( "SHEET1" )].size(), 6 );
+    BOOST_CHECK( pinPositions[wxS( "SHEET2" )] == pinPositions[wxS( "SHEET1" )] );
+    BOOST_CHECK( pinPositions[wxS( "SHEET3" )] == pinPositions[wxS( "SHEET1" )] );
+
+    // Symbols that differ need different library links, or updating them from the library moves pins
+    BOOST_CHECK( libIds[wxS( "C2" )] != libIds[wxS( "C1" )] );
+    BOOST_CHECK( libIds[wxS( "C3" )] == libIds[wxS( "C1" )] );
+    BOOST_CHECK( libIds[wxS( "U2" )] != libIds[wxS( "U1" )] );
+    BOOST_CHECK( libIds[wxS( "U3" )] == libIds[wxS( "U1" )] );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

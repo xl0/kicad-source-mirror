@@ -121,7 +121,7 @@ LIB_SYMBOL* PADS_SCH_SYMBOL_BUILDER::BuildMultiUnitSymbol( const PARTTYPE_DEF&  
     std::map<std::string, const SYMBOL_DEF*> symDefByName;
 
     for( const SYMBOL_DEF& sd : aSymbolDefs )
-        symDefByName[sd.name] = &sd;
+        symDefByName.emplace( sd.name, &sd );
 
     int         gateCount = static_cast<int>( aPartType.gates.size() );
     LIB_SYMBOL* libSymbol = new LIB_SYMBOL( wxString::FromUTF8( aPartType.name ) );
