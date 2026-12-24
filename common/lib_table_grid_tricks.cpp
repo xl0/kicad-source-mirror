@@ -172,12 +172,17 @@ void LIB_TABLE_GRID_TRICKS::showPopupMenu( wxMenu& menu, wxGridEvent& aEvent )
                      _( "Edit options for this library entry" ) );
     }
 
+    // For read-only tables, only show activate/deactivate and visible options (no cut/paste/delete)
+    if( readOnly )
+    {
+        m_grid->PopupMenu( &menu );
+        return;
+    }
+
     if( showActivate || showDeactivate || showSetVisible || showUnsetVisible || showOptions )
         menu.AppendSeparator();
 
-    // For read-only tables, only show activate/deactivate and visible options (no cut/paste/delete)
-    if( !readOnly )
-        GRID_TRICKS::showPopupMenu( menu, aEvent );
+    GRID_TRICKS::showPopupMenu( menu, aEvent );
 }
 
 
