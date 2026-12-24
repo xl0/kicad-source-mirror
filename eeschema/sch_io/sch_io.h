@@ -357,21 +357,15 @@ public:
     virtual void GetAvailableSymbolFields( std::vector<wxString>& aNames ) {}
 
     /**
-     * Retrieves a list of (custom) field names that should be shown by default for this library
-     * in the symbol chooser.  This list should be a subset of the result returned by
-     * GetAvailableSymbolFields().
+     * Retrieves a list of field names that should be shown by default for this library in the
+     * symbol chooser.  Unlike the result of GetAvailableSymbolFields(), the list may include
+     * required KiCad fields.
      *
-     * The preference for which fields to hide and show for a given library is stored on a
-     * per-library basis in a user's preferences (or in the project local settings for a project-
-     * local library).  The set of fields returned by GetDefaultSymbolFields() will be used if this
-     * preference is missing.
+     * The chooser offers each of these columns once; after that the user's own choice counts.
      *
-     * @param aNames will be filled with the custom field names that should be shown by default
+     * @param aNames will be filled with the field names that should be shown by default
      */
-    virtual void GetDefaultSymbolFields( std::vector<wxString>& aNames )
-    {
-        return GetAvailableSymbolFields( aNames );
-    }
+    virtual void GetDefaultSymbolFields( std::vector<wxString>& aNames ) {}
 
     /**
      * Return an error string to the caller.
