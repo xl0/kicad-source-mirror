@@ -72,6 +72,9 @@ public:
     /// Loads or reloads the given library, if it exists
     std::optional<LIB_STATUS> LoadOne( const wxString& aNickname );
 
+    /// Load the symbol a database or HTTP part refers to, and first its library if the preload has not done so yet
+    LIB_SYMBOL* LoadSourceSymbol( const LIB_ID& aLibId );
+
     /// Returns a list of additional (non-mandatory) symbol fields present in the given library
     std::vector<wxString> GetAvailableExtraFields( const wxString& aNickname );
 
