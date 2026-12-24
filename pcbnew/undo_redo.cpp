@@ -21,6 +21,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <functional>
 using namespace std::placeholders;
 #include <component_classes/component_class_manager.h>
@@ -330,6 +331,32 @@ void PCB_BASE_EDIT_FRAME::RestoreCopyFromRedoList( wxCommandEvent& aEvent )
 }
 
 
+void UNDO_CONNECTIVITY::SortNets( PICKED_ITEMS_LIST& aList )
+{
+    std::vector<ITEM_PICKER> pickers;
+
+    for( unsigned ii = 0; ii < aList.GetCount(); ++ii )
+        pickers.push_back( aList.GetItemWrapper( ii ) );
+
+    auto position =
+            []( const ITEM_PICKER& aPicker )
+            {
+                if( aPicker.GetItem()->Type() != PCB_NETINFO_T )
+                    return 1;
+
+                // Applying a list removes its new items and adds its deleted ones
+                return aPicker.GetStatus() == UNDO_REDO::NEWITEM ? 0 : 2;
+            };
+
+    std::ranges::stable_sort( pickers, {}, position );
+
+    aList.ClearItemsList();
+
+    for( const ITEM_PICKER& picker : pickers )
+        aList.PushItem( picker );
+}
+
+
 void UNDO_CONNECTIVITY::NoteItem( const EDA_ITEM* aItem )
 {
     switch( aItem->Type() )
@@ -476,6 +503,8 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
                     break;
                 }
             };
+
+    UNDO_CONNECTIVITY::SortNets( *aList );
 
     UNDO_GROUP_STATE  groupState( *GetBoard(), *aList );
     UNDO_CONNECTIVITY connectivityUpdate;
