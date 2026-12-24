@@ -2755,9 +2755,12 @@ int EESCHEMA_JOBS_HANDLER::JobImport( JOB* aJob )
 
         {
             SCH_COMMIT dummyCommit( toolManager.get() );
-            schematic->RecalculateConnections( &dummyCommit, GLOBAL_CLEANUP, toolManager.get() );
+            schematic->CleanUpConnections( &dummyCommit, GLOBAL_CLEANUP );
             dummyCommit.Push( _( "Schematic Cleanup" ), SKIP_UNDO | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
         }
+
+        // Not before the clean-up, which deletes the wires that it merges
+        schematic->RebuildConnectivity();
 
         schematic->SetSheetNumberAndCount();
 

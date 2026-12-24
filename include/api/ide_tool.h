@@ -27,6 +27,7 @@
 #include <api/ide_snapshot.h>
 #include <kiid.h>
 #include <tool/tool_interactive.h>
+#include <widgets/report_severity.h>
 
 namespace kiapi::common::types
 {
@@ -35,6 +36,8 @@ class DocumentSpecifier;
 
 class EDA_DRAW_FRAME;
 class IDE_API_HANDLER;
+class RC_ITEM;
+class RC_ITEM_RESOLVER;
 class TOOL_ACTION;
 
 
@@ -107,6 +110,10 @@ protected:
     /// True while the user moves the selected items
     virtual bool isMoving() = 0;
 
+    /// @param aPlace says where it is, in our words
+    IDE_DIAGNOSTICS::ENTRY describeViolation( const RC_ITEM& aItem, SEVERITY aSeverity, const wxString& aPlace,
+                                              const RC_ITEM_RESOLVER& aResolver ) const;
+
     EDA_DRAW_FRAME* drawFrame() const;
 
     void setTransitions() override;
@@ -119,6 +126,7 @@ private:
     std::unique_ptr<IDE_API_HANDLER> m_apiHandler;
     wxTimer                          m_timer;
     size_t                           m_fingerprint = 0;
+    bool                             m_changed = false; ///< What the timer runs for: a change or a mere refresh
 };
 
 #endif // KICAD_IDE_TOOL_H

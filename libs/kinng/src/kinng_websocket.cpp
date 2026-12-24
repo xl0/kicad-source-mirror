@@ -21,6 +21,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -36,43 +37,59 @@ static constexpr std::size_t MAX_UNSENT_MESSAGES = 1000;
 
 
 /**
- * Remove the first complete JSON object or array from aBuffer. nng delivers a WebSocket connection as a stream
- * of bytes in which the boundaries between messages are lost, so they are found again from the brackets.
+ * Cuts a stream of bytes into JSON objects and arrays. nng delivers a WebSocket connection as such a stream, in
+ * which the boundaries between messages are lost, so they are found again from the brackets.
  */
-static bool takeJson( std::string& aBuffer, std::string& aJson )
+class JSON_SPLITTER
 {
-    std::size_t depth = 0;
-    bool        inString = false;
-
-    for( std::size_t i = 0; i < aBuffer.size(); ++i )
+public:
+    /// Look at every byte once, however many pieces a message comes in
+    void Add( const char* aData, std::size_t aSize, const std::function<void( const std::string& )>& aOnJson )
     {
-        const char c = aBuffer[i];
+        std::size_t start = 0;
 
-        if( inString )
+        for( std::size_t i = 0; i < aSize; ++i )
         {
-            if( c == '\\' )
-                ++i;
+            const char c = aData[i];
+
+            if( m_escaped )
+            {
+                m_escaped = false;
+            }
+            else if( m_inString )
+            {
+                m_escaped = c == '\\';
+                m_inString = c != '"';
+            }
             else if( c == '"' )
-                inString = false;
+            {
+                m_inString = true;
+            }
+            else if( c == '{' || c == '[' )
+            {
+                ++m_depth;
+            }
+            else if( ( c == '}' || c == ']' ) && m_depth > 0 && --m_depth == 0 )
+            {
+                m_partial.append( aData + start, i + 1 - start );
+                start = i + 1;
+                aOnJson( m_partial );
+                m_partial.clear();
+            }
         }
-        else if( c == '"' )
-        {
-            inString = true;
-        }
-        else if( c == '{' || c == '[' )
-        {
-            ++depth;
-        }
-        else if( ( c == '}' || c == ']' ) && depth > 0 && --depth == 0 )
-        {
-            aJson = aBuffer.substr( 0, i + 1 );
-            aBuffer.erase( 0, i + 1 );
-            return true;
-        }
+
+        m_partial.append( aData + start, aSize - start );
     }
 
-    return false;
-}
+    /// Bytes not yet forming a complete message
+    std::size_t Pending() const { return m_partial.size(); }
+
+private:
+    std::string m_partial;
+    std::size_t m_depth = 0;
+    bool        m_inString = false;
+    bool        m_escaped = false; ///< The next byte follows a backslash in a string
+};
 
 
 struct KINNG_WEBSOCKET_SERVER::IMPL
@@ -109,7 +126,7 @@ struct KINNG_WEBSOCKET_SERVER::IMPL
         COMPLETION              rxDone;
         COMPLETION              txDone;
         std::vector<char>       rxBuffer = std::vector<char>( 65536 );
-        std::string             received;     ///< Bytes not yet forming a complete message
+        JSON_SPLITTER           received;
         std::deque<std::string> unsent;       ///< The front one is being sent
     };
 
@@ -292,12 +309,13 @@ struct KINNG_WEBSOCKET_SERVER::IMPL
                 return;
             }
 
-            client.received.append( client.rxBuffer.data(), nng_aio_count( client.rxAio ) );
+            client.received.Add( client.rxBuffer.data(), nng_aio_count( client.rxAio ),
+                                 [&]( const std::string& aMessage )
+                                 {
+                                     onMessage( aEvent.client, aMessage );
+                                 } );
 
-            for( std::string message; takeJson( client.received, message ); )
-                onMessage( aEvent.client, message );
-
-            if( client.received.size() > MAX_MESSAGE_BYTES )
+            if( client.received.Pending() > MAX_MESSAGE_BYTES )
                 drop( aEvent.client );
             else
                 receive( client );

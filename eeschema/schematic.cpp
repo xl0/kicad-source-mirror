@@ -184,6 +184,7 @@ void SCHEMATIC::Reset()
 {
     m_importNetMap.reset();
     m_unresolvedErcExclusions.clear();
+    m_ercState = RC_RUN_STATE::NOT_RUN;
     m_connectivity->Clear();
 
     delete m_rootSheet;

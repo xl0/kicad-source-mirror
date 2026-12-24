@@ -2519,6 +2519,9 @@ void SCH_SCREENS::DeleteAllMarkers( enum MARKER_BASE::MARKER_T aMarkerType,
                                     bool aIncludeExclusions )
 {
     DeleteMarkers( aMarkerType, ERCE_UNSPECIFIED, aIncludeExclusions );
+
+    if( aMarkerType == MARKER_BASE::MARKER_ERC && GetFirst() && GetFirst()->Schematic() )
+        GetFirst()->Schematic()->SetErcState( RC_RUN_STATE::NOT_RUN );
 }
 
 
