@@ -90,8 +90,8 @@ public:
         return aPoint == m_start || aPoint == m_end;
     }
 
-    int GetAngleFrom( const VECTOR2I& aPoint ) const;
-    int GetReverseAngleFrom( const VECTOR2I& aPoint ) const;
+    double GetAngleFrom( const VECTOR2I& aPoint ) const;
+    double GetReverseAngleFrom( const VECTOR2I& aPoint ) const;
 
     /**
      * Get the angle between the start and end lines.

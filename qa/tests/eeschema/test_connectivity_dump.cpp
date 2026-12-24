@@ -359,8 +359,8 @@ BOOST_AUTO_TEST_CASE( HeadlessCommitPublishesCompletedCleanup )
             BOOST_REQUIRE( wire->IsEndPoint( position ) && upper->IsEndPoint( position )
                            && lower->IsEndPoint( position ) );
             BOOST_REQUIRE_EQUAL( screen->GetBusesAndWires( position, false ).size(), 3u );
-            const std::set<int> directions{ wire->GetAngleFrom( position ), upper->GetAngleFrom( position ),
-                                            lower->GetAngleFrom( position ) };
+            const std::set<double> directions{ wire->GetAngleFrom( position ), upper->GetAngleFrom( position ),
+                                               lower->GetAngleFrom( position ) };
             BOOST_REQUIRE_EQUAL( directions.size(), 3u );
             const VECTOR2I start = upper->GetStartPoint();
             const VECTOR2I end = lower->GetEndPoint();

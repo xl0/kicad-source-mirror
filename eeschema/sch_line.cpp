@@ -508,7 +508,7 @@ void SCH_LINE::Rotate( const VECTOR2I& aCenter, bool aRotateCCW )
 }
 
 
-int SCH_LINE::GetAngleFrom( const VECTOR2I& aPoint ) const
+double SCH_LINE::GetAngleFrom( const VECTOR2I& aPoint ) const
 {
     VECTOR2I vec;
 
@@ -517,11 +517,11 @@ int SCH_LINE::GetAngleFrom( const VECTOR2I& aPoint ) const
     else
         vec = m_start - aPoint;
 
-    return KiROUND( EDA_ANGLE( vec ).AsDegrees() );
+    return EDA_ANGLE( vec ).AsDegrees();
 }
 
 
-int SCH_LINE::GetReverseAngleFrom( const VECTOR2I& aPoint ) const
+double SCH_LINE::GetReverseAngleFrom( const VECTOR2I& aPoint ) const
 {
     VECTOR2I vec;
 
@@ -530,7 +530,7 @@ int SCH_LINE::GetReverseAngleFrom( const VECTOR2I& aPoint ) const
     else
         vec = m_end - aPoint;
 
-    return KiROUND( EDA_ANGLE( vec ).AsDegrees() );
+    return EDA_ANGLE( vec ).AsDegrees();
 }
 
 
