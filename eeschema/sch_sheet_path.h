@@ -562,7 +562,14 @@ public:
 
     void RemoveSymbolInstances( const SCH_SHEET_PATH& aPrefixSheetPath );
 
-    void CheckForMissingSymbolInstances( const wxString& aProjectName );
+    /**
+     * Give every symbol on this sheet that has no instance data for this path some.
+     *
+     * @param aProjectName is the name of the project for the new symbol instance data.
+     * @param aKeepForeignVariants copies all overrides of another project, not only those of variants
+     *        the schematic has.
+     */
+    void CheckForMissingSymbolInstances( const wxString& aProjectName, bool aKeepForeignVariants = true );
 
     /**
      * Determine if this sheet path is shared in a complex hierarchy.
