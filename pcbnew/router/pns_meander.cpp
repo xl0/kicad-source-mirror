@@ -40,6 +40,7 @@ const int MEANDER_SETTINGS::SKEW_UNCONSTRAINED( std::numeric_limits<int>::max() 
 MEANDER_SETTINGS::MEANDER_SETTINGS()
 {
     m_minAmplitude = 200000;
+    m_fitMinAmplitude = false;
     m_maxAmplitude = 1000000;
     m_step = 50000;
     m_lenPadToDie = 0;
