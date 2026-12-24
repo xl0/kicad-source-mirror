@@ -163,6 +163,7 @@ set( QA_PCBNEW_SRCS
     test_step_export_degenerate_bspline.cpp
     test_board_netlist_updater_fpid_change.cpp
     test_board_netlist_updater_nested_groups.cpp
+    test_no_connect_pad_netclass.cpp
     test_netlist_group_instances.cpp
     test_step_export_modified_board.cpp
     test_pdf_output_path.cpp
