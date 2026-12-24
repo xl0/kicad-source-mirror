@@ -45,6 +45,7 @@
 #include <wx/evtloop.h>
 #include <wx/frame.h>
 #include <wx/image.h>
+#include <wx/utils.h>
 
 #include <macros.h>
 #include <optional>
@@ -53,6 +54,7 @@
 
 #include <core/profile.h>
 
+#include <chrono>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -551,11 +553,20 @@ wxString OPENGL_GAL::CheckFeatures( GAL_DISPLAY_OPTIONS& aOptions )
 
 #ifdef __WXGTK__
         // On GTK, Show() only queues realization. The GDK drawing window
-        // needed by SetCurrent() may not exist yet. Yield to let the event
-        // loop process the realize signal before we try to lock the context.
+        // needed by SetCurrent() may not exist yet: on X11 wx first asks the window
+        // manager for the frame's borders, and shows it without them after a second.
+        // Yield until the window is there before we try to lock the context.
         // Input waits, so a click is not handled in the middle of the caller's work
         wxEventLoopGuarantor ensureLoop;
+        const auto           deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 2 );
+
         wxEventLoopBase::GetActive()->YieldFor( wxEVT_CATEGORY_UI );
+
+        while( !opengl_gal->GTKGetDrawingWindow() && std::chrono::steady_clock::now() < deadline )
+        {
+            wxMilliSleep( 1 );
+            wxEventLoopBase::GetActive()->YieldFor( wxEVT_CATEGORY_UI );
+        }
 #endif
 
         GAL_CONTEXT_LOCKER lock( opengl_gal );
