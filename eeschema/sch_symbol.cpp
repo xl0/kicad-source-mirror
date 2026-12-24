@@ -3225,7 +3225,7 @@ bool SCH_SYMBOL::ResolveTextVar( const SCH_SHEET_PATH* aPath, wxString* token, c
         wxString tokenString = "${" + fieldName + "}";
 
         // If the field data is just a reference to the field, don't resolve
-        if( textToken.IsSameAs( tokenString, false ) )
+        if( token->IsSameAs( fieldName, false ) && textToken.IsSameAs( tokenString, false ) )
             return true;
 
         if( token->IsSameAs( fieldName, false ) )

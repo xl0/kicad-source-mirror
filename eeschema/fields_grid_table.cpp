@@ -17,6 +17,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <advanced_config.h>
+#include <common.h>
 #include <font/font.h>
 #include <embedded_files.h>
 #include <kiway.h>
@@ -161,6 +163,42 @@ std::vector<SCH_FIELD> GetSheetFieldsForEditing( const SCH_SHEET& aSheet )
                       } );
 
     return fields;
+}
+
+
+wxString ResolveFieldUrl( const std::vector<SCH_FIELD>& aFields, const wxString& aUrl, const PROJECT& aProject )
+{
+    std::function<bool( wxString* )> resolver =
+            [&]( wxString* token ) -> bool
+            {
+                for( const SCH_FIELD& field : aFields )
+                {
+                    // The shown reference also depends on the unit and sheet; leave it to the parent
+                    if( field.GetId() != FIELD_T::REFERENCE && token->IsSameAs( field.GetName(), false ) )
+                    {
+                        *token = UnescapeString( field.GetText() );
+                        return true;
+                    }
+                }
+
+                return aProject.TextVarResolver( token );
+            };
+
+    wxString url = aUrl;
+
+    // Values can have variables, too.  A backslash before one is a path separator, not an escape.
+    for( int depth = 0; depth < ADVANCED_CFG::GetCfg().m_ResolveTextRecursionDepth; ++depth )
+        url = ExpandTextVars( url, &resolver, FOR_URI );
+
+    // The parent knows all other variables, such as ${SYMBOL_NAME}
+    SCHEMATIC* schematic = aFields.front().Schematic();
+
+    url = aFields.front().ResolveText( NormalizeFilePathForTextVars( url ),
+                                       schematic ? &schematic->CurrentSheet() : nullptr, 0,
+                                       schematic ? schematic->GetCurrentVariant() : wxString() );
+    FinalizeTextVarExpansion( url, INTERNAL );
+
+    return url;
 }
 
 
@@ -312,7 +350,12 @@ void FIELDS_GRID_TABLE::initGrid( WX_GRID* aGrid )
 
     m_urlAttr = new wxGridCellAttr;
     SEARCH_STACK* prjSearchStack = PROJECT_SCH::SchSearchS( &m_frame->Prj() );
-    GRID_CELL_URL_EDITOR* urlEditor = new GRID_CELL_URL_EDITOR( m_dialog, prjSearchStack, m_filesStack );
+    GRID_CELL_URL_EDITOR* urlEditor = new GRID_CELL_URL_EDITOR(
+            m_dialog, prjSearchStack, m_filesStack,
+            [this]( const wxString& aUrl )
+            {
+                return ResolveFieldUrl( *this, aUrl, m_frame->Prj() );
+            } );
     urlEditor->SetValidator( m_urlValidator );
     m_urlAttr->SetEditor( urlEditor );
 
@@ -1303,6 +1346,8 @@ void FIELDS_GRID_TRICKS::doPopupSelection( wxCommandEvent& event )
     else if (event.GetId() == MYID_SHOW_DATASHEET )
     {
         wxString datasheet_uri = m_grid->GetCellValue( getFieldRow( FIELD_T::DATASHEET ), FDC_VALUE );
+        datasheet_uri = ResolveFieldUrl( *static_cast<FIELDS_GRID_TABLE*>( m_grid->GetTable() ), datasheet_uri,
+                                         m_dlg->Prj() );
 
         GetAssociatedDocument( m_dlg, datasheet_uri, &m_dlg->Prj(), PROJECT_SCH::SchSearchS( &m_dlg->Prj() ),
                                m_filesStack );

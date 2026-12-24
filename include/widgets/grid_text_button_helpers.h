@@ -51,6 +51,9 @@ struct GRID_CELL_URL_EDITOR_CONTEXT
     // you have a lib symbol table row with a collapsed bunch of symbols and you select a datasheet for
     // one of them, it should be embedded in all of them.
     std::vector<EMBEDDED_FILES*> m_embedTargets;
+
+    // Optional.  Expands the text variables of the edited item (e.g. ${FIELD_NAME}) before the URL is opened.
+    std::function<wxString( const wxString& )> m_urlResolver;
 };
 
 
@@ -108,18 +111,21 @@ class KICOMMON_API GRID_CELL_URL_EDITOR : public GRID_CELL_TEXT_BUTTON
 {
 public:
     GRID_CELL_URL_EDITOR( DIALOG_SHIM* aParent, SEARCH_STACK* aSearchStack = nullptr,
-                          std::vector<EMBEDDED_FILES*> aFilesStack = {} ) :
+                          std::vector<EMBEDDED_FILES*> aFilesStack = {},
+                          std::function<wxString( const wxString& )> aUrlResolver = nullptr ) :
             m_dlg( aParent ),
             m_searchStack( aSearchStack ),
             m_contextProvider(
-                    [aFilesStack]( int )
+                    [aFilesStack, aUrlResolver]( int )
                     {
                         std::vector<EMBEDDED_FILES*> embedTargets;
 
                         if( !aFilesStack.empty() )
                             embedTargets.push_back( aFilesStack.back() );
 
-                        return MakeGridCellUrlEditorContext( embedTargets, aFilesStack );
+                        GRID_CELL_URL_EDITOR_CONTEXT context = MakeGridCellUrlEditorContext( embedTargets, aFilesStack );
+                        context.m_urlResolver = aUrlResolver;
+                        return context;
                     } )
     { }
 
