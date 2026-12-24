@@ -210,4 +210,19 @@ BOOST_AUTO_TEST_CASE( CorrectnessPolygonWithHoles )
 }
 
 
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25816
+/// Differences between coordinates can be larger than an int.
+BOOST_AUTO_TEST_CASE( LargeCoordinates )
+{
+    const int        r = 2000000000;
+    SHAPE_LINE_CHAIN triangle( { { -r, -r }, { r, -r }, { -r, r } }, true );
+
+    POLY_YSTRIPES_INDEX ystripes;
+    ystripes.Build( SHAPE_POLY_SET( triangle ) );
+
+    BOOST_CHECK( ystripes.Contains( VECTOR2I( -r / 2, 0 ) ) );
+    BOOST_CHECK( !ystripes.Contains( VECTOR2I( r / 2, 0 ) ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
