@@ -54,6 +54,7 @@
 #include <zone.h>
 
 #include <board_stackup_manager/stackup_predefined_prms.h>
+#include <libeval_compiler/libeval_compiler.h>
 
 #include <cmath>
 #include <set>
@@ -64,6 +65,7 @@
 #include <font/outline_font.h>
 #include <project.h>
 #include <reporter.h>
+#include <richio.h>
 #include <trigo.h>
 #include <utf.h>
 #include <wx/docview.h>
@@ -4294,7 +4296,6 @@ void ALTIUM_PCB::ParseRules6Data( const ALTIUM_PCB_COMPOUND_FILE&     aAltiumPcb
     if( trackWidthRule )
     {
         m_board->GetDesignSettings().m_TrackMinWidth = trackWidthRule->minLimit;
-        // TODO: construct a custom rule for preferredWidth and maxLimit values
     }
 
     if( routingViasRule )
@@ -4303,10 +4304,9 @@ void ALTIUM_PCB::ParseRules6Data( const ALTIUM_PCB_COMPOUND_FILE&     aAltiumPcb
         m_board->GetDesignSettings().m_MinThroughDrill = routingViasRule->minHoleWidth;
     }
 
+    // The board minimum is for the holes of pads too, so this one goes before that of the vias
     if( holeSizeRule )
-    {
-        // TODO: construct a custom rule for minLimit / maxLimit values
-    }
+        m_board->GetDesignSettings().m_MinThroughDrill = holeSizeRule->minLimit;
 
     if( holeToHoleRule )
         m_board->GetDesignSettings().m_HoleToHoleMin = holeToHoleRule->clearanceGap;
@@ -4359,8 +4359,177 @@ void ALTIUM_PCB::ParseRules6Data( const ALTIUM_PCB_COMPOUND_FILE&     aAltiumPcb
     // Composite netclasses cached the values we just changed
     HelperAssignNetclassesToNets();
 
+    buildCustomRules();
+
     if( reader.GetRemainingBytes() != 0 )
         THROW_IO_ERROR( wxT( "Rules6 stream is not fully parsed" ) );
+}
+
+
+void ALTIUM_PCB::buildCustomRules()
+{
+    const NET_SETTINGS& netSettings = *m_board->GetDesignSettings().m_NetSettings;
+    std::string         customRules;
+    wxString            skippedRules;
+    wxString            partialRules;
+    bool                pairsHaveWidths = false;
+
+    for( const ARULE6& rule : m_rules[ALTIUM_RULE_KIND::DIFF_PAIR_ROUTINGS] )
+        pairsHaveWidths |= rule.enabled && rule.hasPairWidths;
+
+    // KiCad takes the last rule that matches. The map has HOLE_SIZE before ROUTING_VIAS, so vias get their own limit.
+    for( const auto& [kind, rules] : m_rules )
+    {
+        std::string kindRules;
+
+        for( const ARULE6& rule : rules )
+        {
+            if( !rule.enabled )
+                continue;
+
+            bool isDefault = IsAltiumScopeAll( rule.scope1expr ) && IsAltiumScopeAll( rule.scope2expr );
+            bool isImported = false;
+            bool isPartial = rule.hasObjectClearances;
+
+            wxString                netclassName;
+            std::optional<wxString> netclass;
+
+            if( GetAltiumNetclassScopeName( rule, &netclassName ) && netSettings.HasNetclass( netclassName ) )
+                netclass = LIBEVAL::EscapeStringLiteral( netclassName );
+
+            switch( kind )
+            {
+            case ALTIUM_RULE_KIND::WIDTH:
+                for( ALTIUM_LAYER layer : rule.layersWithLimits )
+                    isPartial |= m_layermap.contains( layer );
+
+                KI_FALLTHROUGH;
+
+            case ALTIUM_RULE_KIND::HOLE_SIZE:
+            case ALTIUM_RULE_KIND::ROUTING_VIAS:
+                isImported = isDefault || netclass;
+                break;
+
+            case ALTIUM_RULE_KIND::CLEARANCE:
+                isImported = isDefault || netclass || &rule == GetRuleForPolygon( kind );
+                break;
+
+            case ALTIUM_RULE_KIND::PLANE_CLEARANCE:
+            case ALTIUM_RULE_KIND::POLYGON_CONNECT:
+                isImported = &rule == GetRuleForPolygon( kind );
+                break;
+
+            case ALTIUM_RULE_KIND::HOLE_TO_HOLE_CLEARANCE:
+            case ALTIUM_RULE_KIND::BOARD_OUTLINE_CLEARANCE:
+            case ALTIUM_RULE_KIND::SOLDER_MASK_EXPANSION:
+            case ALTIUM_RULE_KIND::PASTE_MASK_EXPANSION:
+                isImported = isDefault;
+                break;
+
+            default:
+                break;
+            }
+
+            if( !isImported )
+            {
+                AccumulateDescription( skippedRules, rule.name );
+                continue;
+            }
+
+            // A rule for polygons is used for all zones, also if its scopes are narrower than "InPolygon" and "All"
+            if( !isDefault && !netclass )
+            {
+                isPartial |= !( IsAltiumScopeAll( rule.scope1expr ) || IsAltiumScopeAll( rule.scope2expr ) )
+                             || ( rule.scope1expr + rule.scope2expr ).find_first_of( wxS( " (&|" ) ) != wxString::npos;
+            }
+
+            if( isPartial )
+                AccumulateDescription( partialRules, rule.name );
+
+            STRING_FORMATTER text;
+            wxString         condition;
+
+            auto mm =
+                    []( int aValue )
+                    {
+                        return EDA_UNIT_UTILS::FormatInternalUnits( pcbIUScale, aValue ) + "mm";
+                    };
+
+            auto addLimits =
+                    [&]( const char* aConstraint, int aMin, int aMax )
+                    {
+                        text.Print( "\n    (constraint %s", aConstraint );
+
+                        if( aMin > 0 )
+                            text.Print( " (min %s)", mm( aMin ).c_str() );
+
+                        text.Print( " (max %s))", mm( aMax ).c_str() );
+                    };
+
+            text.Print( "\n(rule %s", text.Quotew( rule.name ).c_str() );
+
+            // The board settings hold the minimums of the default rules
+            if( kind == ALTIUM_RULE_KIND::WIDTH )
+            {
+                addLimits( "track_width", isDefault ? 0 : rule.minLimit, rule.maxLimit );
+
+                // Altium takes the width of differential pairs from its DiffPairsRouting rules, if they have one
+                if( pairsHaveWidths )
+                    condition = wxS( "!A.inDiffPair('*')" );
+            }
+            else if( kind == ALTIUM_RULE_KIND::HOLE_SIZE )
+            {
+                addLimits( "hole_size", isDefault ? 0 : rule.minLimit, rule.maxLimit );
+            }
+            else if( kind == ALTIUM_RULE_KIND::ROUTING_VIAS )
+            {
+                addLimits( "via_diameter", isDefault ? 0 : rule.minWidth, rule.maxWidth );
+                addLimits( "hole_size", rule.minHoleWidth, rule.maxHoleWidth );
+                condition = wxS( "A.Type == 'Via'" );
+            }
+            else
+            {
+                continue;
+            }
+
+            if( netclass )
+            {
+                if( !condition.IsEmpty() )
+                    condition += wxS( " && " );
+
+                condition += wxS( "A.hasNetclass('" ) + *netclass + wxS( "')" );
+            }
+
+            if( !condition.IsEmpty() )
+                text.Print( "\n    (condition %s)", text.Quotew( condition ).c_str() );
+
+            text.Print( ")\n" );
+
+            // Altium takes the first rule that matches
+            kindRules = text.GetString() + kindRules;
+
+            if( isDefault )
+                break;
+        }
+
+        customRules += kindRules;
+    }
+
+    if( !customRules.empty() )
+        m_customRules = wxS( "(version 1)\n" ) + From_UTF8( customRules );
+
+    if( m_reporter && !skippedRules.IsEmpty() )
+    {
+        m_reporter->Report( wxString::Format( _( "These Altium design rules are not imported: %s." ), skippedRules ),
+                            RPT_SEVERITY_WARNING );
+    }
+
+    if( m_reporter && !partialRules.IsEmpty() )
+    {
+        m_reporter->Report( wxString::Format( _( "These Altium design rules are only partly imported: %s." ),
+                                              partialRules ),
+                            RPT_SEVERITY_WARNING );
+    }
 }
 
 void ALTIUM_PCB::ParseBoardRegionsData( const ALTIUM_PCB_COMPOUND_FILE&     aAltiumPcbFile,

@@ -888,6 +888,10 @@ ARULE6::ARULE6( ALTIUM_BINARY_PARSER& aReader )
     {
         kind         = ALTIUM_RULE_KIND::CLEARANCE;
         clearanceGap = ALTIUM_PROPS_UTILS::ReadKicadUnit( props, wxT( "GAP" ), wxT( "10mil" ) );
+
+        // A list of "<type>-<type>:<gap>", where 0 stands for no clearance of its own
+        for( const wxString& entry : wxSplit( props[wxT( "OBJECTCLEARANCES" )], ';', '\0' ) )
+            hasObjectClearances |= !entry.IsEmpty() && !entry.EndsWith( wxT( ":0" ) );
     }
     else if( rulekind == wxT( "BoardOutlineClearance" ) )
     {
@@ -897,6 +901,7 @@ ARULE6::ARULE6( ALTIUM_BINARY_PARSER& aReader )
     else if( rulekind == wxT( "DiffPairsRouting" ) )
     {
         kind = ALTIUM_RULE_KIND::DIFF_PAIR_ROUTINGS;
+        hasPairWidths = props.contains( wxT( "TOPLAYER_MINWIDTH" ) );
     }
     else if( rulekind == wxT( "Height" ) )
     {
@@ -904,7 +909,10 @@ ARULE6::ARULE6( ALTIUM_BINARY_PARSER& aReader )
     }
     else if( rulekind == wxT( "HoleSize" ) )
     {
-        kind = ALTIUM_RULE_KIND::HOLE_SIZE;
+        // Limits in percent of the pad size have no counterpart in KiCad
+        if( ALTIUM_PROPS_UTILS::ReadBool( props, wxT( "ABSOLUTEVALUES" ), true ) )
+            kind = ALTIUM_RULE_KIND::HOLE_SIZE;
+
         minLimit = ALTIUM_PROPS_UTILS::ReadKicadUnit( props, wxT( "MINLIMIT" ), wxT( "1mil" ) );
         maxLimit = ALTIUM_PROPS_UTILS::ReadKicadUnit( props, wxT( "MAXLIMIT" ), wxT( "150mil" ) );
     }
@@ -932,6 +940,24 @@ ARULE6::ARULE6( ALTIUM_BINARY_PARSER& aReader )
         preferredWidth = ALTIUM_PROPS_UTILS::ReadKicadUnit(
                 props, wxT( "PREFEREDWIDTH" ),
                 ALTIUM_PROPS_UTILS::ReadString( props, wxT( "PREFERREDWIDTH" ), wxT( "6mil" ) ) );
+
+        // Altium leaves out what is the same as the general limit
+        wxString minText = ALTIUM_PROPS_UTILS::ReadString( props, wxT( "MINLIMIT" ), wxT( "6mil" ) );
+        wxString maxText = ALTIUM_PROPS_UTILS::ReadString( props, wxT( "MAXLIMIT" ), wxT( "40mil" ) );
+
+        for( int i = 1; i <= 32; ++i )
+        {
+            wxString layer = i == 1 ? wxString( wxT( "TOPLAYER" ) ) : wxString::Format( wxT( "MIDLAYER%d" ), i - 1 );
+
+            if( i == 32 )
+                layer = wxT( "BOTTOMLAYER" );
+
+            if( ALTIUM_PROPS_UTILS::ReadKicadUnit( props, layer + wxT( "_MINWIDTH" ), minText ) != minLimit
+                || ALTIUM_PROPS_UTILS::ReadKicadUnit( props, layer + wxT( "_MAXWIDTH" ), maxText ) != maxLimit )
+            {
+                layersWithLimits.insert( static_cast<ALTIUM_LAYER>( i ) );
+            }
+        }
     }
     else if( rulekind == wxT( "PasteMaskExpansion" ) )
     {
