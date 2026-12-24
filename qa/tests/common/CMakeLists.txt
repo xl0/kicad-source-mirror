@@ -157,6 +157,7 @@ set( QA_COMMON_SRCS
 
     transline_calculations/test_coax.cpp
     transline_calculations/test_coplanar.cpp
+    transline_calculations/test_dielectric_average.cpp
     transline_calculations/test_dielectric_selector.cpp
     transline_calculations/test_djordjevic_sarkar.cpp
     transline_calculations/test_djordjevic_sarkar_integration.cpp
