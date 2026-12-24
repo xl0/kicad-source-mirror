@@ -85,6 +85,12 @@ int CLI::JOBSET_RUN_COMMAND::doPerform( KIWAY& aKiway )
 
     jobFile.LoadFromFile();
 
+    if( !jobFile.GetParseError().IsEmpty() )
+    {
+        wxFprintf( stderr, wxS( "%s\n" ), jobFile.GetParseError() );
+        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+    }
+
     JOBS_RUNNER jobsRunner( &aKiway, &jobFile, project, CLI_REPORTER::GetInstance(), nullptr );
 
     int return_code = CLI::EXIT_CODES::SUCCESS;

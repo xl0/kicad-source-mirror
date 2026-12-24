@@ -130,3 +130,24 @@ def test_jobset_run_unknown_job_type(tmp_path):
     # negative returncode), and the unknown job reported by name.
     assert exitcode > 0
     assert "Unsupported job type 'special_from_the_future'" in stdout
+
+
+def test_jobset_run_malformed_file(tmp_path):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23141
+
+    A jobset with a syntax error was deleted, and the run succeeded without doing anything.
+    """
+    project = tmp_path / "test.kicad_pro"
+    project.touch()
+
+    jobset = tmp_path / "test.kicad_jobset"
+    malformed = '{\n  "jobs": [\n    1,\n  ]\n}\n'
+    jobset.write_text(malformed)
+
+    command = [utils.kicad_cli(), "jobset", "run", "--file", str(jobset), str(project)]
+
+    stdout, stderr, exitcode = utils.run_and_capture(command)
+
+    assert exitcode == 3
+    assert "line 4" in stderr
+    assert jobset.read_text() == malformed

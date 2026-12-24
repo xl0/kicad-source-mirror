@@ -34,6 +34,7 @@
 #include <settings/bom_settings.h>
 #include <settings/grid_settings.h>
 #include <settings/aui_settings.h>
+#include <string_utils.h>
 #include <wx/aui/framemanager.h>
 #include <wx/config.h>
 #include <wx/debug.h>
@@ -164,6 +165,7 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
 {
     // First, load all params to default values
     m_internals->clear();
+    m_parseError.clear();
     Load();
 
     bool success         = true;
@@ -275,7 +277,6 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
         if( !path.IsFileWritable() )
             m_writeFile = false;
 
-        bool parseError = false;
         bool parsed = parseAndMigrate(
                 [&]( nlohmann::json& aDoc )
                 {
@@ -286,21 +287,26 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
                     {
                         wxLogTrace( traceSettings, wxT( "%s exists but can't be opened for read" ),
                                     GetFullFilename() );
+                        m_parseError = _( "Cannot open the file." );
                         return false;
                     }
+
+                    // The parser rejects an empty file, but there is nothing in it to protect
+                    if( path.GetSize() == 0 )
+                        return false;
 
                     aDoc = nlohmann::json::parse( fstream, nullptr, ALLOW_EXCEPTIONS, IGNORE_COMMENTS );
                     return true;
                 },
-                migrated, parseError );
+                migrated, m_parseError );
 
         if( !parsed )
             success = false;
 
-        if( parseError )
+        if( !m_parseError.IsEmpty() )
         {
-            wxLogTrace( traceSettings, wxT( "Attempting migration in case file is in legacy format" ) );
-            migrateFromLegacy( path );
+            success = false;
+            m_parseError = wxString::Format( _( "Error reading file '%s'.\n%s" ), path.GetFullPath(), m_parseError );
         }
     }
 
@@ -351,7 +357,7 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
 
 
 bool JSON_SETTINGS::parseAndMigrate( const std::function<bool( nlohmann::json& )>& aParse, bool& aMigrated,
-                                     bool& aParseError )
+                                     wxString& aParseError )
 {
     bool success = true;
 
@@ -405,7 +411,7 @@ bool JSON_SETTINGS::parseAndMigrate( const std::function<bool( nlohmann::json& )
     catch( nlohmann::json::parse_error& error )
     {
         success = false;
-        aParseError = true;
+        aParseError = From_UTF8( error.what() );
 
         // The message text can carry a token of the document, which may be a password
         wxLogTrace( traceSettings, wxT( "Json parse error reading %s (id %d, byte %d)" ), GetFullFilename(),
@@ -423,7 +429,7 @@ bool JSON_SETTINGS::LoadFromBuffer( const std::string& aContents )
 
     // No LOCALE_IO here, this runs on library load threads and a wxLocale would race the GUI thread
     bool migrated = false;
-    bool parseError = false;
+    wxString parseError;
 
     bool success = parseAndMigrate(
             [&]( nlohmann::json& aDoc )
@@ -484,9 +490,10 @@ std::map<std::string, nlohmann::json> JSON_SETTINGS::GetFileHistories()
 
 bool JSON_SETTINGS::SaveToFile( const wxString& aDirectory, bool aForce )
 {
-    m_lastSaveFailed = false;
+    // Only defaults are in memory: do not write them over a file that the user can still repair
+    m_lastSaveFailed = !m_parseError.IsEmpty();
 
-    if( !m_writeFile )
+    if( m_lastSaveFailed || !m_writeFile )
         return false;
 
     // Default PROJECT won't have a filename set
