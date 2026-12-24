@@ -36,6 +36,7 @@
 #include <pcb_view.h>
 #include <pcbnew_settings.h>
 #include <tool/tool_manager.h>
+#include <tools/edit_tool.h>
 #include <tools/pcb_grid_helper.h>
 #include <tools/pcb_tool_base.h>
 
@@ -881,6 +882,51 @@ BOOST_FIXTURE_TEST_CASE( AngleBranchRetentionEndsWithItsOrigin, PCB_SNAP_FIXTURE
     SNAP_RESULT result = helper->ResolveSnap( second + VECTOR2I( 6 * px, -3 * px ), LSET( { F_SilkS } ) );
 
     BOOST_CHECK_EQUAL( result.position.y, second.y );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/18527
+// Several footprints were rotated about whatever anchor was near their center, a pad for example,
+// and ended up off the grid.
+BOOST_FIXTURE_TEST_CASE( RotatingSeveralFootprintsKeepsThemOnGrid, PCB_SNAP_FIXTURE )
+{
+    PCB_SELECTION           selection;
+    std::vector<FOOTPRINT*> footprints;
+
+    for( int y : { 0, 2 * MM, 4 * MM } )
+    {
+        // The third pad is next to the center of the selection and off the grid
+        std::vector<PAD*> pads = AddFootprintPads( { { 2 * MM, y },
+                                                     { 2 * MM - 600000, y },
+                                                     { 2 * MM + 200000, y },
+                                                     { 2 * MM + 900000, y } } );
+
+        footprints.push_back( pads.front()->GetParentFootprint() );
+        selection.Add( footprints.back() );
+    }
+
+    // The snap which must not be used here
+    const VECTOR2I offGrid = helper->ResolveSnap( selection.GetCenter(), nullptr ).position;
+    BOOST_REQUIRE_EQUAL( offGrid, VECTOR2I( 2 * MM + 200000, 2 * MM ) );
+
+    const VECTOR2I center = EDIT_TOOL::gridSnappedCenter( selection, *helper, false );
+    BOOST_CHECK_EQUAL( center, VECTOR2I( 2 * MM, 2 * MM ) );
+
+    for( FOOTPRINT* footprint : footprints )
+    {
+        footprint->Rotate( center, ANGLE_90 );
+        BOOST_CHECK_EQUAL( footprint->GetPosition().x % MM, 0 );
+        BOOST_CHECK_EQUAL( footprint->GetPosition().y % MM, 0 );
+    }
+
+    // Footprints have been placed on the grid for connected items, if that is set
+    GRID_SETTINGS& grid = settings.m_Window.grid;
+    grid.grids = { GRID{ wxEmptyString, wxS( "5 mm" ), wxS( "5 mm" ) } };
+    grid.overrides_enabled = true;
+    grid.override_connected = true;
+    grid.override_connected_idx = 0;
+
+    BOOST_CHECK_EQUAL( EDIT_TOOL::gridSnappedCenter( selection, *helper, false ), VECTOR2I( 0, 0 ) );
 }
 
 
