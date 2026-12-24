@@ -67,6 +67,7 @@
 #include <iterator>
 #include <limits>
 #include <queue>
+#include <type_traits>
 #include <vector>
 
 #ifdef DEBUG
@@ -112,9 +113,12 @@ class RTFileStream;    // File I/O helper class, look below for implementation a
 ///        array similar to MFC CArray or STL Vector for returning search query result.
 ///
 template <class DATATYPE, class ELEMTYPE, int NUMDIMS,
-          class ELEMTYPEREAL = ELEMTYPE, int TMAXNODES = 8, int TMINNODES = TMAXNODES / 2>
+          class ELEMTYPEREAL = double, int TMAXNODES = 8, int TMINNODES = TMAXNODES / 2>
 class RTree
 {
+    static_assert( std::is_floating_point_v<ELEMTYPEREAL>,
+                   "integer volumes overflow, and splitting a node then drops entries" );
+
 protected:
 
     struct Node; // Fwd decl.  Used by other internal structs and iterator
