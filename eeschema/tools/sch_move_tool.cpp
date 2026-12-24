@@ -1431,10 +1431,10 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
             SCH_LINE* line = static_cast<SCH_LINE*>( it );
 
             if( line->IsStartDangling() )
-                m_freeLineEnds.insert( { line, STARTPOINT } );
+                m_freeLineEnds[{ line, STARTPOINT }] = line->GetStartPoint();
 
             if( line->IsEndDangling() )
-                m_freeLineEnds.insert( { line, ENDPOINT } );
+                m_freeLineEnds[{ line, ENDPOINT }] = line->GetEndPoint();
         }
     }
 
@@ -2246,6 +2246,10 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
 
     // Where the free line ends are now, before lines get merged and split below
     std::set<VECTOR2I> freeLineEnds;
+
+    // An end that stayed in place may belong to a line created by the drag by now
+    for( const auto& [lineEnd, position] : m_freeLineEnds )
+        freeLineEnds.insert( position );
 
     for( SCH_ITEM* item : m_frame->GetScreen()->Items().OfType( SCH_LINE_T ) )
     {
