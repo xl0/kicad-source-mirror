@@ -27,7 +27,7 @@
 #include <sch_render_settings.h>
 #include <symbol_edit_frame.h>
 
-#include <kidialog.h>
+#include <confirm.h>
 #include <lib_symbol.h>
 #include <lib_symbol_library_manager.h>
 #include <sch_screen.h>
@@ -490,10 +490,7 @@ bool SYMBOL_EDIT_FRAME::promptAndCloseSymbolTab( int aIdx )
     {
         wxString msg = wxString::Format( _( "Save changes to '%s' before closing?" ), ctx->GetDisplayName( true ) );
 
-        KIDIALOG dlg( this, msg, _( "Confirmation" ), wxYES_NO | wxCANCEL | wxICON_WARNING );
-        dlg.SetYesNoCancelLabels( _( "Save" ), _( "Discard Changes" ), _( "Cancel" ) );
-
-        switch( dlg.ShowModal() )
+        switch( UnsavedChangesDialog( this, msg ) )
         {
         case wxID_YES:
             // saveCurrentSymbol operates on the active tab, so activate this one first to save it.
@@ -596,10 +593,7 @@ bool SYMBOL_EDIT_FRAME::promptToSaveInactiveInstanceTabs()
     {
         wxString msg = wxString::Format( _( "Save changes to '%s' before closing?" ), ctx->GetDisplayName() );
 
-        KIDIALOG dlg( this, msg, _( "Confirmation" ), wxYES_NO | wxCANCEL | wxICON_WARNING );
-        dlg.SetYesNoCancelLabels( _( "Save" ), _( "Discard Changes" ), _( "Cancel" ) );
-
-        const int answer = dlg.ShowModal();
+        const int answer = UnsavedChangesDialog( this, msg );
 
         if( answer == wxID_YES )
         {
