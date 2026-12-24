@@ -541,6 +541,7 @@ set( EESCHEMA_SRCS
     sch_textbox.cpp
     sch_validators.cpp
     sch_view.cpp
+    sch_wiring_edit.cpp
     schematic.cpp
     schematic_text_var_adapter.cpp
     schematic_settings.cpp
@@ -565,8 +566,10 @@ set( EESCHEMA_SRCS
     api/api_sch_enums.cpp
     api/api_sch_utils.cpp
     api/api_sch_annotation.cpp
+    api/api_sch_autoplace.cpp
     api/api_handler_sch_libraries.cpp
     api/api_handler_sch.cpp
+    api/api_handler_sch_edit.cpp
     api/api_handler_sch_tasks.cpp
     api/api_handler_symbol.cpp
     api/headless_sch_context.cpp
@@ -609,6 +612,7 @@ set( EESCHEMA_SRCS
     tools/sch_inspection_tool.cpp
     tools/sch_line_wire_bus_tool.cpp
     tools/sch_drag_net_collision.cpp
+    tools/sch_move_items.cpp
     tools/sch_move_tool.cpp
     tools/sch_navigate_tool.cpp
     tools/sch_point_editor.cpp

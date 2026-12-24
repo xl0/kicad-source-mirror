@@ -21,6 +21,7 @@
 #include <api/api_handler_sch.h>
 #include <api/api_enums.h>
 #include <api/api_sch_annotation.h>
+#include <api/api_sch_autoplace.h>
 #include <api/api_sch_utils.h>
 #include <api/api_utils.h>
 #include <api/api_server.h>
@@ -61,6 +62,7 @@
 #include <sch_sheet_path.h>
 #include <sch_sheet_pin.h>
 #include <sch_symbol.h>
+#include <sch_wiring_edit.h>
 #include <schematic.h>
 #include <variant_proxy_undo_item.h>
 #include <tool/actions.h>
@@ -210,6 +212,7 @@ API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
             &API_HANDLER_SCH::handleExpandTextVariables );
     registerHandler<PlaceSymbolFromLibrary, PlaceFromLibraryResponse>(
             &API_HANDLER_SCH::handlePlaceSymbolFromLibrary );
+    registerEditHandlers();
 }
 
 
@@ -1864,6 +1867,8 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                     continue;
                 }
 
+                AutoplaceCreatedItem( *commit, symbol, targetScreen );
+
                 if( PackSymbol( &packed, symbol, targetPath, schematic() ) )
                     (void) newItem.PackFrom( packed );
             }
@@ -1880,6 +1885,8 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                     aItemHandler( status, anyItem );
                     continue;
                 }
+
+                AutoplaceCreatedItem( *commit, sheet, targetScreen );
 
                 if( PackSheet( &packed, sheet, targetPath ) )
                     (void) newItem.PackFrom( packed );
@@ -1913,6 +1920,11 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 continue;
             }
 
+            std::optional<SYMBOL_FIELDS_UPDATE> fieldsUpdate;
+
+            if( existingItem->Type() == SCH_SYMBOL_T )
+                fieldsUpdate.emplace( *static_cast<SCH_SYMBOL*>( existingItem ) );
+
             // A sheet file change may have attached a new screen, which SCH_SHEET::swapData()
             // cannot restore, so do not stage an undo image for it.
             if( existingItem->Type() != SCH_SHEET_T || !sheetFileChanged )
@@ -1945,6 +1957,8 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                     aItemHandler( status, anyItem );
                     continue;
                 }
+
+                fieldsUpdate->Finish( *commit, *symbol, targetScreen );
 
                 if( PackSymbol( &packed, symbol, existingPath ) )
                     (void) newItem.PackFrom( packed );
@@ -2036,7 +2050,7 @@ void API_HANDLER_SCH::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& a
                                            const std::string& aClientName )
 {
     SCH_SHEET_LIST hierarchy = schematic()->Hierarchy();
-    COMMIT* commit = getCurrentCommit( aClientName );
+    SCH_COMMIT*    commit = static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) );
 
     for( auto& [id, status] : aItemsToDelete )
     {
@@ -2052,7 +2066,12 @@ void API_HANDLER_SCH::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& a
             continue;
         }
 
-        commit->Remove( item, path.LastScreen() );
+        // To the commit removing its own addition is to forget it, so take it off the sheet here
+        if( ( commit->GetStatus( item, path.LastScreen() ) & ( CHT_TYPE | CHT_DONE ) ) == ( CHT_ADD | CHT_DONE ) )
+            SCH_WIRING_EDIT( *commit, path.LastScreen(), frame() ).Remove( item );
+        else
+            commit->Remove( item, path.LastScreen() );
+
         status = ItemDeletionStatus::IDS_OK;
     }
 
@@ -2607,6 +2626,11 @@ API_HANDLER_SCH::handleGetSchematicNetlist( const HANDLER_CONTEXT<kiapi::schemat
     std::set<KICAD_T> typeFilter( types.begin(), types.end() );
     std::erase_if( typeFilter, []( KICAD_T aType ) { return !s_netlistTypes.contains( aType ); } );
 
+    std::set<wxString> netFilter;
+
+    for( const std::string& name : aCtx.Request.nets() )
+        netFilter.insert( wxString::FromUTF8( name ) );
+
     if( filterByType && typeFilter.empty() )
     {
         ApiResponseStatus e;
@@ -2627,26 +2651,8 @@ API_HANDLER_SCH::handleGetSchematicNetlist( const HANDLER_CONTEXT<kiapi::schemat
 
     if( engine )
     {
-        try
-        {
-            schematic()->RebuildConnectivity();
-        }
-        catch( const std::exception& error )
-        {
-            if( m_frame )
-            {
-                m_frame->ShowInfoBarError( _( "Unable to rebuild schematic connectivity." ), true );
-                frame()->RefreshConnectivity( true );
-            }
-
-            wxLogTrace( traceApi, wxS( "GetSchematicNetlist rebuild failed: %s" ),
-                        wxString::FromUTF8( error.what() ) );
-
-            ApiResponseStatus status;
-            status.set_status( ApiStatusCode::AS_UNKNOWN );
-            status.set_error_message( error.what() );
-            return tl::unexpected( status );
-        }
+        if( std::optional<ApiResponseStatus> error = rebuildConnectivity() )
+            return tl::unexpected( *error );
     }
 
     kiapi::schematic::commands::SchematicNetlistResponse response;
@@ -2661,6 +2667,9 @@ API_HANDLER_SCH::handleGetSchematicNetlist( const HANDLER_CONTEXT<kiapi::schemat
             {
                 continue;
             }
+
+            if( !netFilter.empty() && !netFilter.contains( group.name ) )
+                continue;
 
             kiapi::schematic::types::SchematicNet* net = nullptr;
 
@@ -2702,6 +2711,9 @@ API_HANDLER_SCH::handleGetSchematicNetlist( const HANDLER_CONTEXT<kiapi::schemat
             continue;
 
         if( firstSubgraph->GetDriverPriority() < CONNECTION_SUBGRAPH::PRIORITY::PIN )
+            continue;
+
+        if( !netFilter.empty() && !netFilter.contains( key.Name ) )
             continue;
 
         kiapi::schematic::types::SchematicNet* net = response.add_nets();
@@ -3799,15 +3811,15 @@ HANDLER_RESULT<PlaceFromLibraryResponse> API_HANDLER_SCH::handlePlaceSymbolFromL
         }
     }
 
-    if( SCH_EDIT_FRAME* frame = this->frame() )
-    {
-        if( frame->eeconfig()->m_AutoplaceFields.enable )
-            symbol->AutoplaceFields( nullptr, AUTOPLACE_AUTO );
-    }
-
     SCH_COMMIT* commit = static_cast<SCH_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
     SCH_SYMBOL* placed = symbol.release();
     commit->Add( placed, targetScreen );
+
+    if( IsAutoplaceEnabled() )
+    {
+        placed->AutoplaceFields( targetScreen, AUTOPLACE_MANUAL );
+        commit->AutoplaceOnPush( placed );
+    }
 
     if( !m_activeClients.contains( aCtx.ClientName ) )
         pushCurrentCommit( aCtx.ClientName, _( "Placed symbol via API" ) );

@@ -49,6 +49,10 @@ message GetSchematicNetlist
   // If not specified, all types will be returned.  Only connectable schematic items are valid
   // here (pins, labels, wires, etc).
   repeated kiapi.common.types.KiCadObjectType types = 2;
+
+  // If not empty, only the nets of these names, as they are in the netlist: "GND", "/power/VIN".
+  // Names of nets that don't exist are ignored.
+  repeated string nets = 3;
 }
 
 message SchematicNetlistResponse
