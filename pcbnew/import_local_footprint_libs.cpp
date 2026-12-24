@@ -129,7 +129,6 @@ std::vector<wxString> RegisterLocalFootprintLibraries( PROJECT& aProject, const 
     if( !success )
         return {};
 
-    manager.AbortAsyncLoads();
     manager.LoadProjectTables( { LIBRARY_TABLE_TYPE::FOOTPRINT } );
 
     for( const wxString& nick : added )

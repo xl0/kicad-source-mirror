@@ -637,7 +637,7 @@ MDW_ROWS_REGISTERED RegisterLibrarySourceRows( wxWindow* aParent, KIWAY& aKiway,
     }
 
     if( projectChanged )
-        manager.ProjectChanged();
+        manager.LoadProjectTables( { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } );
 
     if( changed || projectChanged || aFilesChanged )
     {
