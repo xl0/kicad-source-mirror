@@ -53,7 +53,9 @@ BOOST_AUTO_TEST_CASE( CellAddrCarriesPastZ )
 
 BOOST_AUTO_TEST_CASE( AddAndDeleteAtMergedCells )
 {
-    // Issue 24277: rows and columns added or deleted at merged cells left spans that did not match
+    // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24277
+    //
+    // Rows and columns added or deleted at merged cells left spans that did not match
     // the table. The board's table is laid out from the centre of its first cell, so it could also move.
 
     using EDITOR = KI_TEST::TABLE_EDITOR<PCB_TABLE, PCB_TABLECELL>;
