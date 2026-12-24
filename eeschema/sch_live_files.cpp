@@ -259,8 +259,14 @@ public:
         return SerializeSheetFiles( m_frame.Schematic(), m_frame.Prj() );
     }
 
-    void CheckLoadable( bool aProjectOnly ) override
+    wxString CheckLoadable( bool aProjectOnly ) override
     {
+        const std::vector<wxString> files = Files();
+
+        // The reader of the legacy format has no way to tell a damaged file from a complete one
+        if( files.empty() || wxFileName( files.front() ).GetExt() != FILEEXT::KiCadSchematicFileExtension )
+            return wxEmptyString;
+
         PROJECT&                          project = m_frame.Prj();
         std::vector<TOP_LEVEL_SHEET_INFO> topLevelSheets;
         std::vector<wxString>             topLevelFiles;
@@ -280,7 +286,7 @@ public:
         }
 
         if( aProjectOnly && ( topLevelSheets.empty() || m_frame.Schematic().TopLevelSheetsMatch( topLevelSheets ) ) )
-            return;
+            return wxEmptyString;
 
         for( const TOP_LEVEL_SHEET_INFO& info : topLevelSheets )
         {
@@ -289,7 +295,7 @@ public:
         }
 
         if( topLevelFiles.empty() )
-            topLevelFiles.push_back( Files().front() );
+            topLevelFiles.push_back( files.front() );
 
         BORROWED_SETTINGS  settings( project.GetProjectFile() );
         SCHEMATIC          schematic( &project );
@@ -299,15 +305,21 @@ public:
 
         // The schematic never adopts them
         std::vector<std::unique_ptr<SCH_SHEET>> loaded;
+        wxString                                missing;
 
         for( const wxString& path : topLevelFiles )
         {
             loaded.emplace_back( io.LoadSchematicFile( path, &schematic ) );
 
             // What is wrong below the top level is only reported here
-            if( !loaded.back() || !io.GetError().IsEmpty() )
-                THROW_IO_ERRORF( _( "'%s' cannot be loaded: %s" ), wxFileName( path ).GetFullName(), io.GetError() );
+            if( missing.IsEmpty() && ( !loaded.back() || !io.GetError().IsEmpty() ) )
+            {
+                missing = wxString::Format( _( "'%s' cannot be loaded: %s" ), wxFileName( path ).GetFullName(),
+                                            io.GetError() );
+            }
         }
+
+        return missing;
     }
 
     bool Reload() override

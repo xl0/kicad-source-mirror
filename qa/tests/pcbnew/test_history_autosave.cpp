@@ -902,6 +902,52 @@ BOOST_AUTO_TEST_CASE( CloudSyncTouchedAutosaveFalselyFlaggedStale )
     BOOST_CHECK_MESSAGE( stale.empty(),
                          "Content-identical autosave with newer mtime was flagged stale, "
                          "triggering a spurious recovery prompt (issue 24126)" );
+
+    // Nor after a save, which makes them differ
+    writeTextFile( sourcePath, wxS( "(kicad_pcb (version 20240108) (edited yes))\n" ) );
+    history.RemoveAutosaveFiles( path, { sourcePath } );
+    BOOST_CHECK( !wxFileExists( autosavePath ) );
+}
+
+
+// One from long before what the document is now would be offered at each opening
+BOOST_AUTO_TEST_CASE( OutdatedAutosavesAreNotOffered )
+{
+    SCOPED_PGM_BACKUP_SETTINGS restorePgmBackup;
+    Pgm().GetCommonSettings()->m_Backup.location = BACKUP_LOCATION::PROJECT_DIR;
+
+    KI_TEST::SCOPED_TEMP_DIR project( wxS( "kicad_qa_outdated_autosave" ) );
+    const wxString& path = project.PathStr();
+    const wxString  sep = wxFileName::GetPathSeparator();
+
+    writeTextFile( path + sep + wxS( "p.kicad_pro" ), wxS( "{}\n" ) );
+
+    SETTINGS_MANAGER&   mgr = Pgm().GetSettingsManager();
+    SCOPED_PROJECT_LOAD loadedProject( mgr, path + sep + wxS( "p.kicad_pro" ) );
+
+    const wxString              sourcePath = path + sep + wxS( "p.kicad_pcb" );
+    const wxString              autosavePath = path + sep + wxS( "_autosave-p.kicad_pcb" );
+    const std::vector<wxString> exts{ wxS( "kicad_pcb" ) };
+
+    LOCAL_HISTORY history;
+
+    auto offered = [&]( const wxString& aAutosaved, const wxTimeSpan& aAge )
+                   {
+                       writeTextFile( autosavePath, aAutosaved );
+
+                       wxDateTime time = wxFileName( sourcePath ).GetModificationTime() - aAge;
+                       BOOST_REQUIRE( wxFileName( autosavePath ).SetTimes( &time, &time, nullptr ) );
+
+                       return history.FindStaleAutosaveFiles( path, exts ).size() == 1;
+                   };
+
+    writeTextFile( sourcePath, wxS( "(kicad_pcb (version 20240108))\n" ) );
+
+    BOOST_CHECK( offered( wxS( "(kicad_pcb (version 20240108) (edited yes))\n" ), wxTimeSpan::Days( 20 ) ) );
+    BOOST_CHECK( offered( wxS( "(kicad_pcb (version 20250108) (edited yes))\n" ), wxTimeSpan() ) );
+    BOOST_CHECK( !offered( wxS( "(kicad_pcb (version 20240108) (edited yes))\n" ), wxTimeSpan::Days( 40 ) ) );
+    BOOST_CHECK( !offered( wxS( "(kicad_pcb (version 20170108) (edited yes))\n" ), wxTimeSpan() ) );
+    BOOST_CHECK( wxFileExists( autosavePath ) );
 }
 
 

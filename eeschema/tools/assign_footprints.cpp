@@ -19,6 +19,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <set>
+
 #include <confirm.h>
 #include <string_utils.h>
 #include <kiface_base.h>
@@ -39,7 +41,7 @@
 #include <kiplatform/ui.h>
 
 
-void SCH_EDITOR_CONTROL::AssignFootprints( const std::string& aChangedSetOfReferences )
+void SCH_EDITOR_CONTROL::AssignFootprints( const std::string& aAssignments )
 {
     // Build a flat list of symbols in schematic:
     SCH_REFERENCE_LIST refs;
@@ -48,7 +50,7 @@ void SCH_EDITOR_CONTROL::AssignFootprints( const std::string& aChangedSetOfRefer
 
     m_frame->Schematic().Hierarchy().GetSymbols( refs, SYMBOL_FILTER_NON_POWER );
 
-    DSNLEXER lexer( aChangedSetOfReferences, From_UTF8( __func__ ) );
+    DSNLEXER lexer( aAssignments, From_UTF8( __func__ ) );
     PTREE    doc;
 
     try
@@ -60,9 +62,16 @@ void SCH_EDITOR_CONTROL::AssignFootprints( const std::string& aChangedSetOfRefer
 
         for( PTREE::const_iterator ref = back_anno.begin();  ref != back_anno.end();  ++ref )
         {
-            wxASSERT( ref->first == "ref" );
+            wxASSERT( ref->first == "symbol" );
 
-            wxString reference = UTF8( ref->second.front().first );
+            // Of all units of the symbol
+            std::set<KIID> ids;
+
+            for( const auto& [key, child] : ref->second )
+            {
+                if( key == "uuid" )
+                    ids.insert( KIID( child.front().first ) );
+            }
 
             // Ensure the "fpid" node contains a footprint name, and get it if exists
             if( ref->second.get_child( "fpid" ).size() )
@@ -76,7 +85,7 @@ void SCH_EDITOR_CONTROL::AssignFootprints( const std::string& aChangedSetOfRefer
             // Search the symbol in the flat list
             for( unsigned ii = 0;  ii < refs.GetCount();  ++ii )
             {
-                if( reference == refs[ii].GetComposedRef() )
+                if( ids.contains( refs[ii].GetSymbol()->m_Uuid ) )
                 {
                     // We have found a candidate.
                     // Note: it can be not unique (multiple parts per package)

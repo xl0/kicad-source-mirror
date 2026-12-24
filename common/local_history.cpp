@@ -58,6 +58,7 @@
 #include <map>
 #include <functional>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 
 // Resolve the local-history storage directory for @p aProjectPath, honoring the
@@ -221,6 +222,39 @@ static bool filesContentEqual( const wxString& aPathA, const wxString& aPathB )
     }
 
     return true;
+}
+
+
+// The version of the format of a KiCad document, or 0
+static long fileFormatVersion( const wxString& aPath )
+{
+    wxFFile     file( aPath, wxS( "rb" ) );
+    std::string head( 512, '\0' );
+
+    if( !file.IsOpened() )
+        return 0;
+
+    head.resize( file.Read( head.data(), head.size() ) );
+
+    const std::string token = "(version ";
+    const size_t      at = head.find( token );
+
+    return at == std::string::npos ? 0 : std::strtol( head.c_str() + at + token.size(), nullptr, 10 );
+}
+
+
+// True for an autosave file from long before what the document is now.  Files that are copied or cloned have new times,
+// but the document may have been saved by a newer KiCad since.
+static bool isOutdatedAutosave( const wxString& aAutosavePath, const wxString& aSourcePath )
+{
+    if( !wxFileExists( aSourcePath ) )
+        return false;
+
+    const wxDateTime saved = wxFileName( aSourcePath ).GetModificationTime();
+    const wxDateTime autosaved = wxFileName( aAutosavePath ).GetModificationTime();
+
+    return ( saved.IsValid() && autosaved.IsValid() && saved - autosaved > wxTimeSpan::Days( 30 ) )
+           || fileFormatVersion( aAutosavePath ) < fileFormatVersion( aSourcePath );
 }
 
 
@@ -847,7 +881,7 @@ findAutosaveFilePairs( const wxString& aProjectPath )
 }
 
 
-wxString LOCAL_HISTORY::UndecidedAutosaves( const wxString& aProjectPath, const wxString& aExtension ) const
+wxString LOCAL_HISTORY::UndecidedAutosaves( const wxString& aProjectPath, const wxString& aExtension )
 {
     SETTINGS_MANAGER& mgr = Pgm().GetSettingsManager();
 
@@ -871,7 +905,7 @@ wxString LOCAL_HISTORY::UndecidedAutosaves( const wxString& aProjectPath, const 
 
 
 std::vector<std::pair<wxString, wxString>>
-LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions ) const
+LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions )
 {
     std::vector<std::pair<wxString, wxString>> results;
 
@@ -895,9 +929,12 @@ LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::
         if( !match )
             continue;
 
-        // The times tell nothing: cloud-sync clients touch either file (issue 24126), and another
-        // program may have written the source after the crash
-        if( !filesContentEqual( pair.first, pair.second ) )
+        // Which one is newer tells nothing: cloud-sync clients touch either file (issue 24126), and
+        // another program may have written the source after the crash.  One that holds nothing else
+        // is removed with the next save, after which it would differ.
+        if( filesContentEqual( pair.first, pair.second ) )
+            m_ownAutosaves.insert( pair.first );
+        else if( !isOutdatedAutosave( pair.first, pair.second ) )
             results.emplace_back( std::move( pair ) );
     }
 

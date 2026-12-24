@@ -25,6 +25,7 @@
 #include <map>
 #include <filesystem>
 
+#include <api/sch_api_save.h>
 #include <confirm.h>
 #include <common.h>
 #include <connection_graph.h>
@@ -135,6 +136,17 @@ bool SCH_EDIT_FRAME::ReloadFromDisk( int aCtl )
         {
             file = listed.GetFullPath();
             break;
+        }
+    }
+
+    TRACKED_FILES::READS reads;
+
+    if( GetLiveFiles() )
+    {
+        if( wxString error; !GetLiveFiles()->PrepareReload( reads, error ) )
+        {
+            reportOpenError( aCtl, wxString::Format( _( "Error loading schematic '%s'." ), file ), error );
+            return false;
         }
     }
 
@@ -1831,6 +1843,20 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
     if( !MdwConfirmSaves( this, GetInfoBar(), Prj(), sheetPaths ) )
         return false;
 
+    const bool newProject = Prj().IsNullProject() || ( aSaveAs && !saveCopy );
+    wxFileName projectPath( filenameMap.at( Schematic().RootScreen() ) );
+
+    projectPath.SetExt( FILEEXT::ProjectFileExtension );
+
+    if( newProject && !SCH_API_SAVE::MoveProject( Prj(), projectPath.GetFullPath(), createNewProject ) )
+    {
+        nameRollback.reset();
+        DisplayError( this, wxString::Format( _( "The schematic was not saved, because its project file '%s' could "
+                                                 "not be written." ),
+                                              projectPath.GetFullPath() ) );
+        return false;
+    }
+
     if( nameRollback )
         nameRollback->Keep();
 
@@ -1944,19 +1970,9 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
                                                                            MDW_LIBRARY_TYPE::SYMBOL ) );
     }
 
-    wxASSERT( filenameMap.count( Schematic().RootScreen() ) );
-    wxFileName projectPath( filenameMap.at( Schematic().RootScreen() ) );
-    projectPath.SetExt( FILEEXT::ProjectFileExtension );
-
-    if( Prj().IsNullProject() || ( aSaveAs && !saveCopy ) )
+    if( newProject && !createNewProject )
     {
-        if( !GetSettingsManager()->SaveProjectAs( projectPath.GetFullPath(), nullptr, createNewProject ) )
-        {
-            DisplayError( this, wxString::Format( _( "The sheets were saved, but the project file '%s' could not be "
-                                                     "written." ),
-                                                  projectPath.GetFullPath() ) );
-            success = false;
-        }
+        SCH_API_SAVE::SyncProjectFile( Schematic(), Prj() );
     }
     else if( saveCopy && createNewProject )
     {

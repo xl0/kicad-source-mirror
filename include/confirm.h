@@ -79,6 +79,9 @@ class KICOMMON_API DISCARD_UNSAVED_CHANGES
 public:
     DISCARD_UNSAVED_CHANGES();
     ~DISCARD_UNSAVED_CHANGES();
+
+    /// True while one exists.
+    static bool IsActive();
 };
 
 /** Return the result code from the last call to HandleUnsavedChanges(): wxID_YES, wxID_NO or

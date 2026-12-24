@@ -288,7 +288,27 @@ bool CVPCB_MAINFRAME::SaveFootprintAssociation( bool doSaveSchematic )
     std::string      payload;
     STRING_FORMATTER sf;
 
-    m_netlist.FormatCvpcbNetlist( &sf );
+    // Only what was assigned here.  The schematic may have changed since the list was read, by an edit or because its
+    // files were loaded again, so symbols are found by their id.
+    sf.Print( 0, "(cvpcb_netlist" );
+
+    for( unsigned ii = 0; ii < m_netlist.GetCount(); ii++ )
+    {
+        COMPONENT* component = m_netlist.GetComponent( ii );
+
+        if( component->GetFPID() == m_schematicFootprints.at( ii ) )
+            continue;
+
+        sf.Print( 0, "\n (symbol (fpid %s)", sf.Quotew( component->GetFPID().Format() ).c_str() );
+
+        for( const KIID& id : component->GetKIIDs() )
+            sf.Print( 0, " (uuid %s)", sf.Quotew( id.AsString() ).c_str() );
+
+        sf.Print( 0, ")" );
+        m_schematicFootprints[ii] = component->GetFPID();
+    }
+
+    sf.Print( 0, ")\n" );
 
     payload = sf.GetString();
     Kiway().ExpressMail( FRAME_SCH, MAIL_ASSIGN_FOOTPRINTS, payload );

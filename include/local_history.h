@@ -171,14 +171,15 @@ public:
      * Enumerate autosave files that differ from their corresponding source files for the
      * project at @p aProjectPath, restricted to sources whose extension is in
      * @p aExtensions.  Used by editors at startup to detect crash-recovery
-     * candidates for files they own.
+     * candidates for files they own.  Those from long before what the source is now are left out,
+     * and stay where they are.
      *
      * Each entry in the returned vector has:
      *   first  - autosave file path
      *   second - corresponding source path under the project directory
      */
     std::vector<std::pair<wxString, wxString>> FindStaleAutosaveFiles( const wxString&              aProjectPath,
-                                                                       const std::vector<wxString>& aExtensions ) const;
+                                                                       const std::vector<wxString>& aExtensions );
 
     /**
      * Enumerate every (autosave, source) pair found under @p aAutosaveRoot for the project
@@ -200,7 +201,7 @@ public:
      * @return which file with this extension has an autosave file that nobody has decided on, as a
      *         message, or an empty string.
      */
-    wxString UndecidedAutosaves( const wxString& aProjectPath, const wxString& aExtension ) const;
+    wxString UndecidedAutosaves( const wxString& aProjectPath, const wxString& aExtension );
 
     /**
      * Remove the autosave files this session wrote for @p aSourcePaths, which were saved or whose
@@ -313,7 +314,7 @@ private:
     };
 
     std::set<wxString>                 m_pendingFiles;
-    std::set<wxString>                 m_ownAutosaves; ///< Autosave files written by this session
+    std::set<wxString>                 m_ownAutosaves; ///< Autosave files written by this session, or found to be the same as their source
     std::map<const void*, SAVER_ENTRY> m_savers;
 
     std::atomic<bool> m_lastCommitFailed{ false };

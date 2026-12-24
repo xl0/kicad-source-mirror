@@ -191,6 +191,9 @@ bool HEADLESS_PCB_CONTEXT::SaveBoard( wxString& aError )
 
     SetContentModified( false );
 
+    if( m_kiway )
+        m_kiway->LocalHistory().RemoveAutosaveFiles( m_project->GetProjectPath(), { fileName } );
+
     wxFileName pro = fileName;
     pro.SetExt( FILEEXT::ProjectFileExtension );
     pro.MakeAbsolute();
@@ -224,21 +227,29 @@ bool HEADLESS_PCB_CONTEXT::SaveBoardAs( const wxString& aFileName, wxString& aEr
 
     wxString outPath = boardPath.GetFullPath();
 
-    if( !BOARD_LOADER::SaveBoard( outPath, *m_board ) )
-        return false;
-
     wxFileName pro( boardPath );
     pro.SetExt( FILEEXT::ProjectFileExtension );
 
+    // First, because nothing is to be written if somebody has that project open, or its file can't be written
     if( !Pgm().GetSettingsManager().SaveProjectAs( pro.GetFullPath(), m_project ) )
     {
-        aError = wxString::Format( _( "'%s' was written, but its project file '%s' could not be. The board that is "
-                                      "open is still the one it was." ),
-                                   outPath, pro.GetFullPath() );
+        aError = wxString::Format( _( "The board was not saved, because its project file '%s' could not be written." ),
+                                   pro.GetFullPath() );
         return false;
     }
 
     m_board->SetFileName( outPath );
+
+    if( !BOARD_LOADER::SaveBoard( outPath, *m_board ) )
+    {
+        SetContentModified();
+        aError = wxString::Format( _( "The project file '%s' was written, but the board could not be. What is open is "
+                                      "'%s' now, with unsaved changes." ),
+                                   pro.GetFullPath(), outPath );
+        return false;
+    }
+
+    Pgm().GetSettingsManager().SaveProject( pro.GetFullPath(), m_project );
     SetContentModified( false );
 
     trackFile();
