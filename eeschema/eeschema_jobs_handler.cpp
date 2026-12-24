@@ -19,6 +19,7 @@
  */
 
 #include "eeschema_jobs_handler.h"
+#include <api/sch_context.h>
 #include <diff_merge/merge_dispatch.h>
 #include <algorithm>
 #include <common.h>
@@ -235,11 +236,58 @@ void EESCHEMA_JOBS_HANDLER::ClearCachedSchematic()
 }
 
 
+SCHEMATIC* EESCHEMA_JOBS_HANDLER::OpenSchematic( const wxString& aPath ) const
+{
+    std::shared_ptr<SCH_CONTEXT> open = m_openSchematic.lock();
+
+    if( !open || !open->GetSchematic() )
+        return nullptr;
+
+    if( !aPath.IsEmpty() && !wxFileName( aPath ).SameAs( wxFileName( open->GetCurrentFileName() ) ) )
+        return nullptr;
+
+    return open->GetSchematic();
+}
+
+
+/// Puts the schematic's variant back when a job ends: it may be the open one, not a copy
+class SCOPED_SCHEMATIC_VARIANT
+{
+public:
+    explicit SCOPED_SCHEMATIC_VARIANT( SCHEMATIC& aSchematic ) :
+            m_schematic( aSchematic ),
+            m_previous( aSchematic.GetCurrentVariant() )
+    {
+    }
+
+    ~SCOPED_SCHEMATIC_VARIANT()
+    {
+        if( m_schematic.GetCurrentVariant() != m_previous )
+            m_schematic.SetCurrentVariant( m_previous );
+    }
+
+    SCOPED_SCHEMATIC_VARIANT( const SCOPED_SCHEMATIC_VARIANT& ) = delete;
+    SCOPED_SCHEMATIC_VARIANT& operator=( const SCOPED_SCHEMATIC_VARIANT& ) = delete;
+
+private:
+    SCHEMATIC& m_schematic;
+    wxString   m_previous;
+};
+
+
 SCHEMATIC* EESCHEMA_JOBS_HANDLER::getSchematic( const wxString& aPath, bool aRequireRoot )
 {
-    SCHEMATIC* sch = nullptr;
+    SCHEMATIC*      sch = nullptr;
+    SCH_EDIT_FRAME* openFrame = nullptr;
 
-    if( !Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpenNotDummy() )
+    if( Pgm().IsGUI() )
+        openFrame = static_cast<SCH_EDIT_FRAME*>( m_kiway->Player( FRAME_SCH, false ) );
+
+    if( SCHEMATIC* open = OpenSchematic( aPath ); open && !openFrame )
+    {
+        sch = open;
+    }
+    else if( !Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpenNotDummy() )
     {
         PROJECT& project = Pgm().GetSettingsManager().Prj();
         wxString schPath = aPath;
@@ -266,10 +314,8 @@ SCHEMATIC* EESCHEMA_JOBS_HANDLER::getSchematic( const wxString& aPath, bool aReq
     }
     else if( Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpen() )
     {
-        SCH_EDIT_FRAME* editFrame = static_cast<SCH_EDIT_FRAME*>( m_kiway->Player( FRAME_SCH, false ) );
-
-        if( editFrame )
-            sch = &editFrame->Schematic();
+        if( openFrame )
+            sch = &openFrame->Schematic();
     }
     else if( !aPath.IsEmpty() )
     {
@@ -354,6 +400,8 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+
+    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
 
     // Determine the variant to use.  The dialog edit path writes m_variant (the scalar),
     // while the CLI path populates m_variantNames directly.  Prefer the scalar so a
@@ -505,6 +553,8 @@ int EESCHEMA_JOBS_HANDLER::JobExportNetlist( JOB* aJob )
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
 
+    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
+
     // Apply variant if specified
     if( !aNetJob->m_variantNames.empty() )
     {
@@ -632,6 +682,8 @@ int EESCHEMA_JOBS_HANDLER::JobExportBom( JOB* aJob )
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+
+    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
 
     wxString currentVariant = aBomJob->GetSelectedVariant();
 

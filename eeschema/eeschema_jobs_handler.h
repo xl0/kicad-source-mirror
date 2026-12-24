@@ -21,10 +21,13 @@
 #ifndef EESCHEMA_JOBS_HANDLER_H
 #define EESCHEMA_JOBS_HANDLER_H
 
+#include <memory>
+
 #include <jobs/job_dispatcher.h>
 #include <diff_merge/diff_doc_kind.h>
 #include <wx/string.h>
 
+class SCH_CONTEXT;
 class SCH_RENDER_SETTINGS;
 class KIWAY;
 class SCHEMATIC;
@@ -94,6 +97,15 @@ public:
     void ClearCachedSchematic();
 
     /**
+     * Name the schematic that is open without an editor window.  Jobs on its file then work on the
+     * schematic as it stands, unsaved edits included.  Not kept alive by this.
+     */
+    void SetOpenSchematic( const std::shared_ptr<SCH_CONTEXT>& aContext ) { m_openSchematic = aContext; }
+
+    /// @return the schematic open without a window, if \a aPath is empty or its root file, else nullptr
+    SCHEMATIC* OpenSchematic( const wxString& aPath ) const;
+
+    /**
      * Configure the SCH_RENDER_SETTINGS object with the correct data to be used with plotting.
      *
      * It's sort of a kludge due to the plotter depending on this object normally managed by
@@ -110,6 +122,7 @@ public:
                              const wxString& aDrawingSheetOverride = wxEmptyString );
 
 private:
+    /// @return the schematic open in the editor or without a window, else the one read from \a aPath
     SCHEMATIC* getSchematic( const wxString& aPath, bool aRequireRoot = true );
 
     int doSymExportSvg( JOB_SYM_EXPORT_SVG* aSvgJob, SCH_RENDER_SETTINGS* aRenderSettings,
@@ -119,6 +132,8 @@ private:
 
     SCHEMATIC* m_cliSchematic;
     bool       m_cliSchematicRootValidated = false;
+
+    std::weak_ptr<SCH_CONTEXT> m_openSchematic;
 };
 
 #endif

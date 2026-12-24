@@ -715,6 +715,7 @@ ResolveFocusItems( SCHEMATIC& aSchematic, const std::vector<KIID>& aIds, const s
     }
 
     std::optional<BOX2I>     bbox;
+    std::optional<BOX2I>     bodies;    // The same without the fields of symbols
     std::vector<std::string> missing;
 
     for( const KIID& id : aIds )
@@ -739,10 +740,21 @@ ResolveFocusItems( SCHEMATIC& aSchematic, const std::vector<KIID>& aIds, const s
                                                                        "sheet to focus" ) );
         }
 
+        const BOX2I itemBox = item->GetBoundingBox();
+        const BOX2I body = item->Type() == SCH_SYMBOL_T
+                                   ? static_cast<SCH_SYMBOL*>( item )->GetBodyAndPinsBoundingBox()
+                                   : itemBox;
+
         if( bbox )
-            bbox->Merge( item->GetBoundingBox() );
+        {
+            bbox->Merge( itemBox );
+            bodies->Merge( body );
+        }
         else
-            bbox = item->GetBoundingBox();
+        {
+            bbox = itemBox;
+            bodies = body;
+        }
     }
 
     if( !missing.empty() )
@@ -752,5 +764,5 @@ ResolveFocusItems( SCHEMATIC& aSchematic, const std::vector<KIID>& aIds, const s
                                                                                 fmt::join( missing, ", " ) ) ) );
     }
 
-    return SCH_FOCUS_TARGET{ *sheet, *bbox };
+    return SCH_FOCUS_TARGET{ *sheet, CenterBoxOn( *bbox, bodies->Centre() ) };
 }

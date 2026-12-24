@@ -153,6 +153,7 @@
 #include <board_stackup_manager/board_stackup.h>
 #include <board_stackup_manager/board_stackup_reporter.h>
 #include <api/api_pcb_utils.h>
+#include <api/pcb_context.h>
 #include <api/board/board.pb.h>
 #include <google/protobuf/util/json_util.h>
 #include <fstream>
@@ -599,7 +600,17 @@ TOOL_MANAGER* PCBNEW_JOBS_HANDLER::getToolManager( BOARD* aBrd )
         if( editFrame )
             toolManager = editFrame->GetToolManager();
     }
-    else
+
+    if( toolManager )
+        return toolManager;
+
+    std::shared_ptr<PCB_CONTEXT> open = m_openBoard.lock();
+
+    if( open && open->GetBoard() == aBrd )
+    {
+        toolManager = open->GetToolManager();
+    }
+    else if( !Pgm().IsGUI() )
     {
         if( m_toolManager == nullptr )
         {
@@ -611,6 +622,20 @@ TOOL_MANAGER* PCBNEW_JOBS_HANDLER::getToolManager( BOARD* aBrd )
         toolManager->SetEnvironment( aBrd, nullptr, nullptr, Kiface().KifaceSettings(), nullptr );
     }
     return toolManager;
+}
+
+
+std::shared_ptr<PCB_CONTEXT> PCBNEW_JOBS_HANDLER::openBoard( const wxString& aPath ) const
+{
+    std::shared_ptr<PCB_CONTEXT> open = m_openBoard.lock();
+
+    if( !open || !open->GetBoard() )
+        return nullptr;
+
+    if( !aPath.IsEmpty() && !wxFileName( aPath ).SameAs( wxFileName( open->GetCurrentFileName() ) ) )
+        return nullptr;
+
+    return open;
 }
 
 
@@ -662,7 +687,16 @@ BOARD* PCBNEW_JOBS_HANDLER::getBoard( const wxString& aPath )
         }
     };
 
-    if( !Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpen() )
+    PCB_EDIT_FRAME* openFrame = nullptr;
+
+    if( Pgm().IsGUI() )
+        openFrame = static_cast<PCB_EDIT_FRAME*>( m_kiway->Player( FRAME_PCB_EDITOR, false ) );
+
+    if( std::shared_ptr<PCB_CONTEXT> open = openBoard( aPath ); open && !openFrame )
+    {
+        brd = open->GetBoard();
+    }
+    else if( !Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpen() )
     {
         wxString pcbPath = aPath;
 
@@ -681,10 +715,8 @@ BOARD* PCBNEW_JOBS_HANDLER::getBoard( const wxString& aPath )
     }
     else if( Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpen() )
     {
-        PCB_EDIT_FRAME* editFrame = (PCB_EDIT_FRAME*) m_kiway->Player( FRAME_PCB_EDITOR, false );
-
-        if( editFrame )
-            brd = editFrame->GetBoard();
+        if( openFrame )
+            brd = openFrame->GetBoard();
     }
     else
     {
@@ -3211,7 +3243,16 @@ bool PCBNEW_JOBS_HANDLER::fillAllZones( TOOL_MANAGER* aToolManager )
     if( !aToolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
         aToolManager->RegisterTool( new ZONE_FILLER_TOOL );
 
-    return aToolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter, true );
+    const bool filled = aToolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter, true );
+
+    // In the editor the commit does this
+    if( std::shared_ptr<PCB_CONTEXT> open = m_openBoard.lock();
+        filled && open && open->GetToolManager() == aToolManager )
+    {
+        open->SetContentModified();
+    }
+
+    return filled;
 }
 
 

@@ -570,15 +570,16 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
 
     notifyModel();
 
+    // Before the screens are marked dirty: the frame notes which command the saved state belongs to
+    if( !( aCommitFlags & SKIP_UNDO ) && frame && undoList.GetCount() > 0 )
+        frame->SaveCopyInUndoList( undoList, UNDO_REDO::UNSPECIFIED, false );
+
     // Mark the touched screens dirty so that the state is tracked even in headless API server mode
     if( !( aCommitFlags & SKIP_SET_DIRTY ) )
     {
         for( SCH_SCREEN* screen : touchedScreens )
             screen->SetContentModified();
     }
-
-    if( !( aCommitFlags & SKIP_UNDO ) && frame && undoList.GetCount() > 0 )
-        frame->SaveCopyInUndoList( undoList, UNDO_REDO::UNSPECIFIED, false );
 
     cleanupRemovedItems.clear();
 

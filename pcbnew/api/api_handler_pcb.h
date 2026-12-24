@@ -59,6 +59,8 @@ public:
 
     bool HandleInternalApiRequest( const std::string& aRequest, std::string& aResponse ) override;
 
+    bool mayHaveUnsavedChanges() override;
+
 protected:
     virtual bool processApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest,
                                     std::string& aResponse );
@@ -261,6 +263,8 @@ protected:
     void setDrawingSheetFileName( const wxString& aFileName ) override;
 
     void onModified() override;
+
+    bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
 
     void onNetSettingsChanged() override;
 
