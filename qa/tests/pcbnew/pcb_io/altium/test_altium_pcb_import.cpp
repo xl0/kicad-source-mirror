@@ -129,6 +129,41 @@ static std::unique_ptr<char[]> makeComponentBodyRecord( const std::string& aProp
 }
 
 
+/**
+ * Build the smallest Pads6 record that parses: an unnamed, unplated, simple pad of size 0 without
+ * a hole. Tests set the fields they need on the parsed pad.
+ */
+static APAD6 makePad()
+{
+    const uint32_t       geometrySize = 110;
+    std::vector<uint8_t> record = { static_cast<uint8_t>( ALTIUM_RECORD::PAD ) };
+
+    auto appendSubrecord =
+            [&]( uint32_t aSize )
+            {
+                const uint8_t* size = reinterpret_cast<const uint8_t*>( &aSize );
+
+                record.insert( record.end(), size, size + sizeof( aSize ) );
+                record.insert( record.end(), aSize, 0 );
+            };
+
+    appendSubrecord( 1 ); // name
+    appendSubrecord( 0 );
+    appendSubrecord( 0 );
+    appendSubrecord( 0 );
+    appendSubrecord( geometrySize );
+    record[record.size() - geometrySize] = static_cast<uint8_t>( ALTIUM_LAYER::MULTI_LAYER );
+    appendSubrecord( 0 ); // size and shape
+
+    std::unique_ptr<char[]> content = std::make_unique<char[]>( record.size() );
+    std::memcpy( content.get(), record.data(), record.size() );
+
+    ALTIUM_BINARY_PARSER reader( content, record.size() );
+
+    return APAD6( reader );
+}
+
+
 struct ALTIUM_PCB_IMPORT_FIXTURE
 {
     ALTIUM_PCB_IMPORT_FIXTURE() = default;
@@ -149,6 +184,13 @@ struct ALTIUM_PCB_IMPORT_FIXTURE
     {
         aImporter.m_altiumToKicadNetcodes = { NETINFO_LIST::UNCONNECTED };
         aImporter.ConvertArcs6ToBoardItemOnLayer( aArc, aLayer );
+    }
+
+    static PAD* convertPad( ALTIUM_PCB& aImporter, FOOTPRINT& aFootprint, const APAD6& aPad )
+    {
+        aImporter.m_altiumToKicadNetcodes = { NETINFO_LIST::UNCONNECTED };
+        aImporter.ConvertPads6ToFootprintItem( &aFootprint, aPad );
+        return aFootprint.Pads().back();
     }
 
     static std::vector<const ZONE*> collectRuleAreas( const BOARD& aBoard )
@@ -1477,6 +1519,79 @@ BOOST_AUTO_TEST_CASE( SlotDrillDimensionsSurviveUnsupportedRotation )
 
     BOOST_CHECK_EQUAL( altiumSlotDrillSize( 550000, 850000, 45.0, rotationSupported ), VECTOR2I( 850000, 550000 ) );
     BOOST_CHECK( !rotationSupported );
+}
+
+
+/**
+ * A hole without a land has a pad size of 0 in Altium. It has to become a pad of the size of its
+ * hole, as KiCad does not accept pads without a size, with the same solder mask opening.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26203
+ */
+BOOST_AUTO_TEST_CASE( HoleWithoutLandGetsTheSizeOfItsHole )
+{
+    BOARD                 board;
+    FOOTPRINT             footprint( &board );
+    LAYER_MAPPING_HANDLER layerMappingHandler;
+    ALTIUM_PCB            importer( &board, nullptr, layerMappingHandler );
+
+    const int hole = pcbIUScale.mmToIU( 1.5 );
+    const int slot = pcbIUScale.mmToIU( 3 );
+
+    // The values of the issue: a mask opening of 1.6 mm around a hole of 1.5 mm
+    APAD6 elem = makePad();
+    elem.holesize = hole;
+    elem.topshape = ALTIUM_PAD_SHAPE::CIRCLE;
+    elem.soldermaskexpansionmode = ALTIUM_MODE::MANUAL;
+    elem.soldermaskexpansionmanual = pcbIUScale.mmToIU( 0.8 );
+
+    PAD* pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK( pad->GetAttribute() == PAD_ATTRIB::NPTH );
+    BOOST_CHECK( pad->GetShape( PADSTACK::ALL_LAYERS ) == PAD_SHAPE::CIRCLE );
+    BOOST_CHECK_EQUAL( pad->GetSize( PADSTACK::ALL_LAYERS ), VECTOR2I( hole, hole ) );
+    BOOST_CHECK_EQUAL( pad->GetDrillSize(), VECTOR2I( hole, hole ) );
+    BOOST_CHECK_EQUAL( pad->GetLocalSolderMaskMargin().value_or( -1 ), pcbIUScale.mmToIU( 0.05 ) );
+
+    // An opening smaller than the hole ends at the hole
+    elem.soldermaskexpansionmanual = pcbIUScale.mmToIU( 0.1 );
+    pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK_EQUAL( pad->GetLocalSolderMaskMargin().value_or( -1 ), 0 );
+
+    // The corners of a rectangle would be copper outside the hole
+    elem.topshape = ALTIUM_PAD_SHAPE::RECT;
+    pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK( pad->GetShape( PADSTACK::ALL_LAYERS ) == PAD_SHAPE::CIRCLE );
+    BOOST_CHECK( pad->IsNPTHWithNoCopper() );
+
+    // Slot
+    elem.sizeAndShape = std::make_unique<APAD6_SIZE_AND_SHAPE>();
+    elem.sizeAndShape->holeshape = ALTIUM_PAD_HOLE_SHAPE::SLOT;
+    elem.sizeAndShape->slotsize = slot;
+    elem.sizeAndShape->slotrotation = 90.0;
+    pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK( pad->GetShape( PADSTACK::ALL_LAYERS ) == PAD_SHAPE::OVAL );
+    BOOST_CHECK_EQUAL( pad->GetSize( PADSTACK::ALL_LAYERS ), VECTOR2I( hole, slot ) );
+    BOOST_CHECK_EQUAL( pad->GetDrillSize(), VECTOR2I( hole, slot ) );
+    BOOST_CHECK( pad->IsNPTHWithNoCopper() );
+
+    // Only the inner layers lack a land: the outer ones and the mask stay as they are
+    const VECTOR2I land( pcbIUScale.mmToIU( 2.5 ), pcbIUScale.mmToIU( 2.5 ) );
+
+    elem.sizeAndShape.reset();
+    elem.plated = true;
+    elem.padmode = ALTIUM_PAD_MODE::TOP_MIDDLE_BOTTOM;
+    elem.topshape = elem.midshape = elem.botshape = ALTIUM_PAD_SHAPE::CIRCLE;
+    elem.topsize = elem.botsize = land;
+    pad = convertPad( importer, footprint, elem );
+
+    BOOST_CHECK_EQUAL( pad->GetSize( F_Cu ), land );
+    BOOST_CHECK_EQUAL( pad->GetSize( PADSTACK::INNER_LAYERS ), VECTOR2I( hole, hole ) );
+    BOOST_CHECK_EQUAL( pad->GetSize( B_Cu ), land );
+    BOOST_CHECK_EQUAL( pad->GetLocalSolderMaskMargin().value_or( -1 ), pcbIUScale.mmToIU( 0.1 ) );
 }
 
 
