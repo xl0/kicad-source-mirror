@@ -229,15 +229,23 @@ MODEL3D_FORMAT_TYPE fileType( const char* aFileName )
     MODEL3D_FORMAT_TYPE format_type = FMT_NONE;
 
     // The expected header should be the first line.
-    // However some files can have a comment at the beginning of the file
-    // So read up to max_line_count lines to try to find the actual header
-    const int max_line_count = 3;
+    // However some files can have comments and blank lines at the beginning of the file
+    std::string line;
+    bool        inComment = false;
 
-    for( int ii = 0; ii < max_line_count; ii++ )
+    while( std::getline( ifile, line ) )
     {
-        memset( iline, 0, 82 );
-        ifile.getline( iline, 82 );
+        if( inComment || line.starts_with( "/*" ) )
+        {
+            inComment = line.find( "*/" ) == std::string::npos;
+            continue;
+        }
 
+        if( line.find_first_not_of( " \t\r" ) == std::string::npos )
+            continue;
+
+        memset( iline, 0, 82 );
+        line.copy( iline, 82 );
         iline[81] = 0;  // ensure NULL termination when string is too long
 
         // check for STEP in Part 21 format
@@ -267,9 +275,7 @@ MODEL3D_FORMAT_TYPE fileType( const char* aFileName )
             break;
         }
 
-        // Only a comment (starting by "/*") is allowed as header
-        if( strncmp( iline, "/*", 2 ) != 0 )    // not a comment
-             break;
+        break;
     }
 
     CLOSE_STREAM( ifile );

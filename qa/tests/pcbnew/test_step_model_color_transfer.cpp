@@ -46,6 +46,7 @@
 #include <geometry/shape_segment.h>
 #include <layer_ids.h>
 #include <footprint.h>
+#include <plugins/3dapi/model_import.h>
 
 #include <exporters/step/step_pcb_model.h>
 
@@ -160,6 +161,40 @@ BOOST_AUTO_TEST_CASE( TO252_2_ColorsPreserved )
     // Keep the file around for inspection when the test fails.
     if( styled > 0 && colors > 2 && std::filesystem::exists( outputFile ) )
         std::filesystem::remove( outputFile );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25610
+ */
+BOOST_AUTO_TEST_CASE( LeadingComment )
+{
+    const std::filesystem::path source =
+            std::filesystem::path( KI_TEST::GetPcbnewTestDataDir() ) / "step_model_colors" / "TO-252-2.step";
+    const KI_TEST::SCOPED_TEMP_DIR tempDir( "kicad_qa_step_comment" );
+    const wxString                 modelPath = tempDir.ChildPathStr( "model.step" );
+
+    {
+        std::ifstream in( source, std::ios::binary );
+        std::ofstream out( modelPath.ToStdString(), std::ios::binary );
+
+        // An 'S' in column 73 is the mark of an IGES file, but not in a comment
+        out << "/*" << std::string( 70, '=' ) << "S\n"
+            << " * " << std::string( 100, '-' ) << "\n"
+            << " * CREATE DATE:2025-09-20\n"
+            << " */\n\r\n\n"
+            << in.rdbuf();
+        BOOST_REQUIRE( out.good() );
+    }
+
+    BOOST_CHECK( S3D::ImportModel( modelPath.ToStdString() ) );
+
+    NULL_REPORTER  reporter;
+    STEP_PCB_MODEL model( wxT( "test" ), &reporter );
+
+    BOOST_CHECK( model.AddComponent( wxT( "model" ), modelPath, {}, wxT( "U1" ), false, VECTOR2D( 5.0, 5.0 ), 0.0,
+                                     VECTOR3D( 0.0, 0.0, 0.0 ), VECTOR3D( 0.0, 0.0, 0.0 ), VECTOR3D( 1.0, 1.0, 1.0 ),
+                                     false ) );
 }
 
 
