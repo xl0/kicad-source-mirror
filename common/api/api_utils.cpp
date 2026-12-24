@@ -242,11 +242,17 @@ KICOMMON_API SHAPE_LINE_CHAIN UnpackPolyLine( const types::PolyLine& aInput, con
 {
     SHAPE_LINE_CHAIN slc;
 
+    // Closed before the points go in, as the file parser does: closing afterwards would merge a
+    // repeated closing point, and the footprint would no longer match its library
+    slc.SetClosed( aInput.closed() );
+
     for( const types::PolyLineNode& node : aInput.nodes() )
     {
+        // Repeated points stay, as the file parser keeps them: a symbol drawn with one differs from its
+        // library otherwise
         if( node.has_point() )
         {
-            slc.Append( UnpackVector2( node.point(), aScale ) );
+            slc.Append( UnpackVector2( node.point(), aScale ), /* aAllowDuplication = */ true );
         }
         else if( node.has_arc() )
         {
@@ -256,8 +262,6 @@ KICOMMON_API SHAPE_LINE_CHAIN UnpackPolyLine( const types::PolyLine& aInput, con
                                    0 ) );
         }
     }
-
-    slc.SetClosed( aInput.closed() );
 
     return slc;
 }
