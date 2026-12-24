@@ -484,20 +484,15 @@ int ALIGN_DISTRIBUTE_TOOL::DistributeItems( const TOOL_EVENT& aEvent )
                 // Don't filter for free pads.  We want to allow for distributing other
                 // items (such as a via) between two pads.
                 // sTool->FilterCollectorForFreePads( aCollector );
-
-                sTool->FilterCollectorForLockedItems( aCollector );
             } );
-
-    if( m_selectionTool->ReportFilteredLockedItems() )
-        return 0;
 
     // Need at least 3 items to distribute - one at each end and at least on in the middle
     if( selection.Size() < 3 )
         return 0;
 
-    BOARD_COMMIT                               commit( m_frame );
-    wxString                                   commitMsg;
-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> itemsToDistribute;
+    wxString                                      commitMsg;
+    std::vector<std::pair<BOARD_ITEM*, BOX2I>>    itemsToDistribute;
+    std::vector<std::pair<BOARD_ITEM*, VECTOR2I>> moves;
 
     for( EDA_ITEM* item : selection )
     {
@@ -510,23 +505,42 @@ int ALIGN_DISTRIBUTE_TOOL::DistributeItems( const TOOL_EVENT& aEvent )
 
     if( aEvent.Matches( PCB_ACTIONS::distributeHorizontallyCenters.MakeEvent() ) )
     {
-        doDistributeCenters( true, itemsToDistribute, commit );
+        moves = GetMovesForDistributeCenters( true, itemsToDistribute );
         commitMsg = PCB_ACTIONS::distributeHorizontallyCenters.GetFriendlyName();
     }
     else if( aEvent.Matches( PCB_ACTIONS::distributeHorizontallyGaps.MakeEvent() ) )
     {
-        doDistributeGaps( true, itemsToDistribute, commit );
+        moves = GetMovesForDistributeGaps( true, itemsToDistribute );
         commitMsg = PCB_ACTIONS::distributeHorizontallyGaps.GetFriendlyName();
     }
     else if( aEvent.Matches( PCB_ACTIONS::distributeVerticallyCenters.MakeEvent() ) )
     {
-        doDistributeCenters( false, itemsToDistribute, commit );
+        moves = GetMovesForDistributeCenters( false, itemsToDistribute );
         commitMsg = PCB_ACTIONS::distributeVerticallyCenters.GetFriendlyName();
     }
     else
     {
-        doDistributeGaps( false, itemsToDistribute, commit );
+        moves = GetMovesForDistributeGaps( false, itemsToDistribute );
         commitMsg = PCB_ACTIONS::distributeVerticallyGaps.GetFriendlyName();
+    }
+
+    // Only the items that have to move must be unlocked; the outermost ones stay where they are.
+    GENERAL_COLLECTOR itemsToMove;
+
+    for( const auto& [item, delta] : moves )
+        itemsToMove.Append( item );
+
+    m_selectionTool->FilterCollectorForLockedItems( itemsToMove );
+
+    if( m_selectionTool->ReportFilteredLockedItems() )
+        return 0;
+
+    BOARD_COMMIT commit( m_frame );
+
+    for( const auto& [item, delta] : moves )
+    {
+        commit.Stage( item, CHT_MODIFY );
+        item->Move( delta );
     }
 
     commit.Push( commitMsg );
@@ -534,9 +548,8 @@ int ALIGN_DISTRIBUTE_TOOL::DistributeItems( const TOOL_EVENT& aEvent )
 }
 
 
-void ALIGN_DISTRIBUTE_TOOL::doDistributeGaps( bool                                        aIsXAxis,
-                                              std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
-                                              BOARD_COMMIT& aCommit ) const
+std::vector<std::pair<BOARD_ITEM*, VECTOR2I>>
+ALIGN_DISTRIBUTE_TOOL::GetMovesForDistributeGaps( bool aIsXAxis, std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems )
 {
     // Sort by start position.
     // This is a simple way to get the items in a sensible order but it's not perfect.
@@ -564,26 +577,24 @@ void ALIGN_DISTRIBUTE_TOOL::doDistributeGaps( bool                              
     // Get the deltas needed to distribute the items evenly
     const std::vector<int> deltas = GetDeltasForDistributeByGaps( itemSpans );
 
-    // Apply the deltas to the items
+    std::vector<std::pair<BOARD_ITEM*, VECTOR2I>> moves;
+
+    // The first and last items never move
     for( size_t i = 1; i < aItems.size() - 1; ++i )
     {
         const auto& [item, box] = aItems[i];
         const int delta = deltas[i];
 
         if( delta != 0 )
-        {
-            const VECTOR2I deltaVec = aIsXAxis ? VECTOR2I( delta, 0 ) : VECTOR2I( 0, delta );
-
-            aCommit.Stage( item, CHT_MODIFY );
-            item->Move( deltaVec );
-        }
+            moves.emplace_back( item, aIsXAxis ? VECTOR2I( delta, 0 ) : VECTOR2I( 0, delta ) );
     }
+
+    return moves;
 }
 
 
-void ALIGN_DISTRIBUTE_TOOL::doDistributeCenters( bool aIsXAxis,
-                                                 std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
-                                                 BOARD_COMMIT& aCommit ) const
+std::vector<std::pair<BOARD_ITEM*, VECTOR2I>>
+ALIGN_DISTRIBUTE_TOOL::GetMovesForDistributeCenters( bool aIsXAxis, std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems )
 {
     std::sort(
             aItems.begin(), aItems.end(),
@@ -604,20 +615,19 @@ void ALIGN_DISTRIBUTE_TOOL::doDistributeCenters( bool aIsXAxis,
 
     const std::vector<int> deltas = GetDeltasForDistributeByPoints( itemCenters );
 
-    // Apply the deltas to the items
+    std::vector<std::pair<BOARD_ITEM*, VECTOR2I>> moves;
+
+    // The first and last items never move
     for( size_t i = 1; i < aItems.size() - 1; ++i )
     {
         const auto& [item, box] = aItems[i];
         const int delta = deltas[i];
 
-        if ( delta != 0)
-        {
-            const VECTOR2I deltaVec = aIsXAxis ? VECTOR2I( delta, 0 ) : VECTOR2I( 0, delta );
-
-            aCommit.Stage( item, CHT_MODIFY );
-            item->Move( deltaVec );
-        }
+        if( delta != 0 )
+            moves.emplace_back( item, aIsXAxis ? VECTOR2I( delta, 0 ) : VECTOR2I( 0, delta ) );
     }
+
+    return moves;
 }
 
 
