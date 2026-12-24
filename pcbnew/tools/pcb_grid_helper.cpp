@@ -754,7 +754,8 @@ VECTOR2I PCB_GRID_HELPER::BestDragOrigin( const VECTOR2I& aMousePos, std::vector
         }
     }
 
-    VECTOR2I ret = best ? best->pos : aMousePos;
+    // Some items have no anchors, tuning patterns for one
+    VECTOR2I ret = best ? best->pos : Align( aMousePos, aGrid );
 
     if( best )
     {
@@ -1861,6 +1862,10 @@ void PCB_GRID_HELPER::computeAnchors( BOARD_ITEM* aItem, const VECTOR2I& aRefPos
                 return false;
             };
 
+    // Taking hold of an outline between its key points must not carry the raw mouse position into the
+    // drag origin, or the item is dropped off-grid.
+    const VECTOR2I outlineRefPos = aFrom ? Align( aRefPos, GetItemGrid( aItem ) ) : aRefPos;
+
     // As defaults, these are probably reasonable to avoid spamming key points
     const KIGEOM::OVAL_KEY_POINT_FLAGS ovalKeyPointFlags = KIGEOM::OVAL_CENTER
                                                            | KIGEOM::OVAL_CAP_TIPS
@@ -2056,7 +2061,7 @@ void PCB_GRID_HELPER::computeAnchors( BOARD_ITEM* aItem, const VECTOR2I& aRefPos
                         lc.Append( p );
                     }
 
-                    addAnchor( lc.NearestPoint( aRefPos ), OUTLINE, aItem );
+                    addAnchor( lc.NearestPoint( outlineRefPos ), OUTLINE, aItem );
                     break;
                 }
 
@@ -2426,7 +2431,13 @@ void PCB_GRID_HELPER::computeAnchors( BOARD_ITEM* aItem, const VECTOR2I& aRefPos
                 lc.Append( *iter );
             }
 
-            addAnchor( lc.NearestPoint( aRefPos ), OUTLINE, aItem );
+            if( aFrom )
+            {
+                for( auto iter = outline->CIterateSegmentsWithHoles(); iter; iter++ )
+                    addAnchor( ( *iter ).Center(), CORNER, aItem, POINT_TYPE::PT_MID );
+            }
+
+            addAnchor( lc.NearestPoint( outlineRefPos ), OUTLINE, aItem );
         }
 
         break;
