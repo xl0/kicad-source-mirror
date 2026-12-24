@@ -159,6 +159,12 @@ public:
     FOOTPRINT* GetOriginalFootprintCopy() const { return m_originalFootprintCopy.get(); }
     void       SetOriginalFootprintCopy( std::unique_ptr<FOOTPRINT> aCopy );
 
+    /**
+     * True when this tab holds the library footprint aId: under the name it shows or carries, which an undone rename
+     * tells apart, or the name its file has until a rename is saved. A board instance never does.
+     */
+    bool HoldsLibraryFootprint( const LIB_ID& aId ) const;
+
     const wxString& GetFootprintNameWhenLoaded() const { return m_footprintNameWhenLoaded; }
     void SetFootprintNameWhenLoaded( const wxString& aName ) { m_footprintNameWhenLoaded = aName; }
 

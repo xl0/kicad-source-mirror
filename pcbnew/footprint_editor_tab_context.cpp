@@ -105,6 +105,22 @@ bool FOOTPRINT_EDITOR_TAB_CONTEXT::IsModified() const
 }
 
 
+bool FOOTPRINT_EDITOR_TAB_CONTEXT::HoldsLibraryFootprint( const LIB_ID& aId ) const
+{
+    const FOOTPRINT* footprint = m_board ? m_board->GetFirstFootprint() : nullptr;
+
+    // A board footprint saved to a library with Save As keeps its tab, but no longer has a link
+    if( !footprint || footprint->GetLink() != niluuid )
+        return false;
+
+    const wxString name = aId.GetLibItemName();
+
+    return footprint->GetFPID() == aId
+           || ( m_libNickname == aId.GetLibNickname().wx_str()
+                && ( name == m_footprintName || name == m_footprintNameWhenLoaded ) );
+}
+
+
 void FOOTPRINT_EDITOR_TAB_CONTEXT::SetOriginalFootprintCopy( std::unique_ptr<FOOTPRINT> aCopy )
 {
     m_originalFootprintCopy = std::move( aCopy );
