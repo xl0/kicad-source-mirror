@@ -993,6 +993,11 @@ int CVPCB_MAINFRAME::readSchematicNetlist( const std::string& aNetlist )
     // Sort symbols by reference:
     m_netlist.SortByReference();
 
+    m_schematicFootprints.clear();
+
+    for( unsigned ii = 0; ii < m_netlist.GetCount(); ii++ )
+        m_schematicFootprints.push_back( m_netlist.GetComponent( ii )->GetFPID() );
+
     return 0;
 }
 

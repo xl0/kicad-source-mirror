@@ -83,9 +83,10 @@ public:
      *
      * @param aProjectOnly tells that just the project file changed, so that there is something to
      *                     try only if that makes the document be loaded again.
-     * @throw IO_ERROR if that fails in any way.
+     * @return what could not be loaded of it, or empty.
+     * @throw IO_ERROR if nothing could.
      */
-    virtual void CheckLoadable( bool aProjectOnly ) = 0;
+    virtual wxString CheckLoadable( bool aProjectOnly ) = 0;
 
     /// Load the document again, keeping the view and the selection where possible.
     virtual bool Reload() = 0;
@@ -172,6 +173,14 @@ public:
     /// @return false if that failed or the files can't be loaded, so that the document has to stay.
     bool BeforeRevert( wxString& aError );
 
+    /**
+     * To be asked before a load gives up what is open: reads the files to their end, and the load gets just that.
+     *
+     * @param aReads has to exist until the load has ended.
+     * @return false if the document can't be loaded, so that the open one has to stay.
+     */
+    bool PrepareReload( TRACKED_FILES::READS& aReads, wxString& aError );
+
     /// The load has succeeded: the document is what the files hold now.  Read-only if one of them
     /// is in an older format.
     void DocumentLoaded();
@@ -220,7 +229,7 @@ public:
      *         an earlier session left changes to a file with this extension that nobody has decided
      *         on.  Otherwise an empty string.
      */
-    static wxString RefuseWindowlessSave( const PROJECT& aProject, const LOCAL_HISTORY* aHistory,
+    static wxString RefuseWindowlessSave( const PROJECT& aProject, LOCAL_HISTORY* aHistory,
                                           const wxString& aExtension );
 
     /// @return why edited settings of the project are not in its file after a save, or an empty string.
@@ -236,7 +245,7 @@ public:
     wxString LoadBlocker() const override;
     bool     Unsaved() const override { return !m_readOnly && edited(); }
     bool     PreserveEdits() override;
-    void     CheckProjectLoadable() override { m_document->CheckLoadable( true ); }
+    void     CheckProjectLoadable() override { checkComplete( true ); }
     void     SyncProject() override { m_document->SyncProject(); }
     void     BeginLoading() override;
     void     EndLoading() override { m_loading--; }
@@ -276,7 +285,7 @@ public:
 
 private:
     using CLOCK = std::chrono::steady_clock;
-    using CONTENTS = std::map<wxString, std::string>;
+    using CONTENTS = TRACKED_FILES::CONTENTS;
 
     enum class CHOICE
     {
@@ -306,6 +315,7 @@ private:
 
     void handleChange( const std::vector<wxString>& aChanged );
     bool readable( const std::vector<wxString>& aChanged, bool aDocumentChanged, bool aProjectChanged, bool aTell );
+    void checkComplete( bool aProjectOnly );
     void loadFiles( const std::vector<wxString>& aChanged, const wxString& aWhereEditsAre );
     void keepMine( const std::vector<wxString>& aChanged );
     void autosave();
@@ -375,6 +385,7 @@ private:
     CLOCK::time_point m_changeSeen;
     CLOCK::time_point m_nextCheck;
     std::string       m_readableStamp;                   ///< The m_changeStamp found to be loadable
+    CONTENTS          m_checked;                         ///< What the files held then, for the load
     wxString          m_loadError;                       ///< Why loading that failed even so
     CLOCK::time_point m_nextLoadAttempt;
     CHOICE            m_choice = CHOICE::NONE;

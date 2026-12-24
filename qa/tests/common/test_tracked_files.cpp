@@ -421,6 +421,33 @@ BOOST_AUTO_TEST_CASE( FailingReadIsNoBlankFile )
 }
 
 
+// A load gets what was found to be loadable, and a file written since is seen as changed
+BOOST_AUTO_TEST_CASE( LoadsWhatWasChecked )
+{
+    writeOutside( "checked" );
+
+    {
+        TRACKED_FILES::READS load;
+
+        {
+            TRACKED_FILES::READS check;
+            TRACKED_FILES::ReadForLoading( m_path );
+            load.Reuse( check.All() );
+        }
+
+        writeOutside( "half of the ne" );
+
+        BOOST_CHECK( m_tracked.IsReusing() );
+        BOOST_CHECK_EQUAL( TRACKED_FILES::ReadForLoading( m_path ), "checked" );
+        m_tracked.Track( m_path, m_tracked.TakeRead( m_path ) );
+    }
+
+    BOOST_CHECK( m_tracked.Check( m_path ) == STATE::CHANGED );
+    BOOST_CHECK( !m_tracked.IsReusing() );
+    BOOST_CHECK_EQUAL( TRACKED_FILES::ReadForLoading( m_path ), "half of the ne" );
+}
+
+
 BOOST_AUTO_TEST_CASE( LinkPointedElsewhereIsAChange )
 {
     const auto     a = m_dir.Path() / "a";

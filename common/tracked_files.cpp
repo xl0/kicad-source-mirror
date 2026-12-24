@@ -212,12 +212,25 @@ void TRACKED_FILES::CheckRead( const wxString& aPath, const std::optional<std::s
 
 std::string TRACKED_FILES::ReadForLoading( const wxString& aPath )
 {
-    std::optional<std::string> content = ReadFile( aPath );
+    TRACKED_FILES&             self = Instance();
+    std::optional<std::string> content;
+
+    {
+        std::scoped_lock lock( self.m_mutex );
+
+        if( !self.m_reused.empty() )
+        {
+            if( auto it = self.m_reused.find( self.key( aPath ) ); it != self.m_reused.end() )
+                content = it->second;
+        }
+    }
+
+    if( !content )
+        content = ReadFile( aPath );
 
     if( !content )
         THROW_IO_ERRORF( _( "Unable to open %s for reading." ), aPath );
 
-    TRACKED_FILES&  self = Instance();
     std::scoped_lock lock( self.m_mutex );
 
     if( self.m_reading > 0 )
@@ -239,7 +252,31 @@ TRACKED_FILES::READS::~READS()
     std::scoped_lock lock( Instance().m_mutex );
 
     if( --Instance().m_reading == 0 )
+    {
         Instance().m_reads.clear();
+        Instance().m_reused.clear();
+    }
+}
+
+
+TRACKED_FILES::CONTENTS TRACKED_FILES::READS::All() const
+{
+    std::scoped_lock lock( Instance().m_mutex );
+    return Instance().m_reads;
+}
+
+
+void TRACKED_FILES::READS::Reuse( CONTENTS aContents )
+{
+    std::scoped_lock lock( Instance().m_mutex );
+    Instance().m_reused = std::move( aContents );
+}
+
+
+bool TRACKED_FILES::IsReusing() const
+{
+    std::scoped_lock lock( m_mutex );
+    return !m_reused.empty();
 }
 
 

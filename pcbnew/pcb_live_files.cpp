@@ -135,12 +135,14 @@ public:
         return { { Files().front(), SerializeBoardFile( *m_frame.GetBoard() ) } };
     }
 
-    void CheckLoadable( bool aProjectOnly ) override
+    wxString CheckLoadable( bool aProjectOnly ) override
     {
-        const wxString path = Files().front();
+        const std::vector<wxString> files = Files();
 
-        if( aProjectOnly )
-            return;
+        if( aProjectOnly || files.empty() )
+            return wxEmptyString;
+
+        const wxString path = files.front();
 
         // The reader of the legacy format has no way to tell a damaged file from a complete one
         if( wxFileName( path ).GetExt() == FILEEXT::KiCadPcbFileExtension )
@@ -151,6 +153,8 @@ public:
             if( !board )
                 THROW_IO_ERRORF( _( "'%s' holds no board." ), path );
         }
+
+        return wxEmptyString;
     }
 
     bool Reload() override

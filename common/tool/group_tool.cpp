@@ -110,8 +110,10 @@ GROUP_TOOL::GROUP_TOOL() : TOOL_INTERACTIVE( "common.Groups" )
 
 void GROUP_TOOL::Reset( RESET_REASON aReason )
 {
-    // It holds the group and its members
-    if( m_propertiesDialog && ( aReason == MODEL_RELOAD || aReason == SUPERMODEL_RELOAD || aReason == SHUTDOWN ) )
+    // It holds the group and its members.  In the schematic editor MODEL_RELOAD only changes the sheet.
+    if( m_propertiesDialog
+        && ( aReason == SUPERMODEL_RELOAD || aReason == SHUTDOWN
+             || ( aReason == MODEL_RELOAD && !m_frame->IsType( FRAME_SCH ) ) ) )
     {
         m_propertiesDialog->Destroy();
         m_propertiesDialog = nullptr;

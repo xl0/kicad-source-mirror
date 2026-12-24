@@ -380,13 +380,6 @@ public:
 
     void Format( const char* aDocName, OUTPUTFORMATTER* aOut, int aNestLevel, int aCtl = 0 );
 
-#define CTL_FOR_CVPCB    (CTL_OMIT_NETS | CTL_OMIT_FILTERS | CTL_OMIT_EXTRA)
-
-    void FormatCvpcbNetlist( OUTPUTFORMATTER* aOut )
-    {
-        Format( "cvpcb_netlist", aOut, 0, CTL_FOR_CVPCB );
-    }
-
 protected:
     boost::ptr_vector<COMPONENT>     m_components;          // Components found in the netlist.
     boost::ptr_vector<NETLIST_GROUP> m_groups;              // Groups found in the netlist.

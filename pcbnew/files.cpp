@@ -500,6 +500,21 @@ bool PCB_EDIT_FRAME::ReloadFromDisk( int aCtl )
 
     fileName = Prj().AbsolutePath( fileName );
 
+    TRACKED_FILES::READS reads;
+
+    if( GetLiveFiles() )
+    {
+        if( wxString error; !GetLiveFiles()->PrepareReload( reads, error ) )
+        {
+            reportOpenError( aCtl, wxString::Format( _( "Error loading PCB '%s'." ), fileName ), error );
+            return false;
+        }
+    }
+
+    // The user may keep it open, so ask before the lock of the file is given up
+    if( !CloseFootprintFieldsTableDialog() )
+        return false;
+
     ReleaseFile();
 
     if( !OpenProjectFiles( std::vector<wxString>( 1, fileName ), KICTL_REVERT | aCtl ) )

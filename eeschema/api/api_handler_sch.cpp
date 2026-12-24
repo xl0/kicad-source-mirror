@@ -655,24 +655,26 @@ API_HANDLER_SCH::handleSaveDocumentAs( const HANDLER_CONTEXT<SaveDocumentAs>& aC
 
     wxFileName oldSchematicFile( m_context->GetCurrentFileName() );
 
-    wxString error;
+    wxString   error;
+    const bool saved = context()->SaveSchematicAs( pathStr, error );
 
-    if( !context()->SaveSchematicAs( pathStr, error ) )
-    {
-        ApiResponseStatus e;
-        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( error.IsEmpty() ? fmt::format( "failed to save schematic to '{}'", pathStr.ToStdString() )
-                                             : error.utf8_string() );
-        return tl::unexpected( e );
-    }
-
-    if( KICAD_API_SERVER* server = apiServer() )
+    // It may have the new name although not all of it could be written
+    if( KICAD_API_SERVER* server = apiServer(); server && m_context->GetCurrentFileName() != oldSchematicFile.GetFullPath() )
     {
         wxFileName newSchematicFile( pathStr );
         newSchematicFile.SetExt( FILEEXT::KiCadSchematicFileExtension );
 
         server->NotifyDocumentRenamed( thisDocumentType(), oldSchematicFile.GetFullPath(),
                                        newSchematicFile.GetFullPath() );
+    }
+
+    if( !saved )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( error.IsEmpty() ? fmt::format( "failed to save schematic to '{}'", pathStr.ToStdString() )
+                                             : error.utf8_string() );
+        return tl::unexpected( e );
     }
 
     return google::protobuf::Empty();

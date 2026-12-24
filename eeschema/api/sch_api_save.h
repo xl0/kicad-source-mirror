@@ -54,14 +54,23 @@ bool SaveSchematicCopy( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString
                         bool aCreateProject );
 
 /**
+ * Re-target the project for a Save As, before any sheet is written: if somebody has the project of that name open, or
+ * its file can't be written, nothing is to be saved.  The new file has no list of sheets yet, see UpdateProjectFile().
+ *
+ * @param aWriteFiles is false for a project that isn't to have any files.
+ * @return false if that failed.  The project is as it was then.
+ */
+bool MoveProject( PROJECT& aProject, const wxString& aProjectFile, bool aWriteFiles );
+
+/**
  * Save the schematic to @a aFileName and adopt it: the root sheet and screen are re-homed to
  * the new path, the whole hierarchy is written, and the project is re-targeted to the new
  * location (creating a project file if none exists there).  Used by the headless IPC API
  * SaveDocumentAs handler; there is no frame, so no lock or file history is updated.
  *
- * @param aError is the reason for a failure, if known, and what was written.
- * @return true if the schematic was saved and the project re-targeted.  If just the project file
- *         could not be written, the schematic keeps its path and counts as modified.
+ * @param aError is the reason for a failure, if known.
+ * @return true if the schematic was saved and the project re-targeted.  Otherwise nothing was written and the schematic
+ *         keeps its path, unless it was a sheet that could not be written: then it has the new path, and is modified.
  */
 bool SaveSchematicAs( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& aFileName, wxString& aError );
 

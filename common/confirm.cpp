@@ -75,6 +75,12 @@ DISCARD_UNSAVED_CHANGES::~DISCARD_UNSAVED_CHANGES()
 }
 
 
+bool DISCARD_UNSAVED_CHANGES::IsActive()
+{
+    return g_discardUnsavedChanges;
+}
+
+
 int UnsavedChangesDialog( wxWindow* parent, const wxString& aMessage, bool* aApplyToAll )
 {
     if( g_discardUnsavedChanges )

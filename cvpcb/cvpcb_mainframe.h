@@ -368,6 +368,9 @@ public:
     FOOTPRINT_LIST* m_FootprintsList;
 
 protected:
+    /// The schematic's footprints as far as known here, by the component's index in m_netlist.
+    std::vector<LIB_ID> m_schematicFootprints;
+
     bool            m_modified;
     bool            m_skipComponentSelect;  // skip component selection event during
                                             // automatic selection/deletion of associations

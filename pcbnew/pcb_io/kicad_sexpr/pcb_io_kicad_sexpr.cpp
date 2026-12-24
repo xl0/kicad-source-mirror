@@ -287,8 +287,10 @@ bool PCB_IO_KICAD_SEXPR::CanReadBoard( const wxString& aFileName ) const
 
     try
     {
-        FILE_LINE_READER reader( aFileName );
-        PCB_IO_KICAD_SEXPR_PARSER       parser( &reader, nullptr, m_queryUserCallback );
+        // When a board is loaded again, this is to be about the bytes that are loaded
+        const std::string         content = TRACKED_FILES::ReadForLoading( aFileName );
+        STRING_LINE_READER        reader( content, aFileName );
+        PCB_IO_KICAD_SEXPR_PARSER parser( &reader, nullptr, m_queryUserCallback );
 
         return parser.IsValidBoardHeader();
     }

@@ -187,7 +187,8 @@ public:
 
     int GridFeedback( const TOOL_EVENT& aEvent );
 
-    void AssignFootprints( const std::string& aChangedSetOfReferences );
+    /// @param aAssignments is "(cvpcb_netlist (symbol (fpid ID) (uuid ID)...)...)", with the ids of all units of a symbol.
+    void AssignFootprints( const std::string& aAssignments );
 
     /**
      * Find a symbol in the schematic and an item in this symbol and select it.
