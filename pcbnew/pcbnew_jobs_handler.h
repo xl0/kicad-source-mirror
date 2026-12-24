@@ -120,6 +120,15 @@ public:
 
 private:
     BOARD* getBoard( const wxString& aPath = wxEmptyString );
+
+    /**
+     * Check that the board has the variants a job names, and report the first one it does not have.
+     *
+     * No name and the name shown for the default variant select the default variant. Case does not matter:
+     * an update from the schematic keeps the board's spelling of a name.
+     */
+    bool checkVariants( const BOARD& aBoard, const std::vector<wxString>& aNames ) const;
+
     bool fillAllZones( TOOL_MANAGER* aToolManager );
     bool refillFabZones( const JOB_EXPORT_PCB_FAB& aJob, BOARD* aBoard );
     LSEQ convertLayerArg( wxString& aLayerString, BOARD* aBoard ) const;
