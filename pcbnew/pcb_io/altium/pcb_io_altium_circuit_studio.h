@@ -41,6 +41,8 @@ public:
 
     bool CanReadBoard( const wxString& aFileName ) const override;
 
+    wxString GetImportedDesignRules() const override { return m_importedDesignRules; }
+
     long long GetLibraryTimestamp( const wxString& aLibraryPath ) const override
     {
         // TODO?
@@ -53,6 +55,9 @@ public:
 protected:
     void loadBoard( const wxString& aFileName, BOARD& aBoard, bool aIsNewLoad,
                     const std::map<std::string, UTF8>* aProperties, PROJECT* aProject = nullptr ) override;
+
+private:
+    wxString m_importedDesignRules;
 };
 
 #endif // PCB_IO_ALTIUM_CIRCUIT_STUDIO_H_
