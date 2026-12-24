@@ -23,6 +23,7 @@
 #include <footprint.h>
 #include <geometry/shape_circle.h>
 #include <pad.h>
+#include <pcb_track.h>
 #include <memory>
 
 BOOST_AUTO_TEST_SUITE( PadFlashing )
@@ -161,6 +162,78 @@ BOOST_AUTO_TEST_CASE( TechLayersPullFromAppropriateSide )
 
     BOOST_CHECK_EQUAL( pad->GetSize( F_Mask ).x, d1 );
     BOOST_CHECK_EQUAL( pad->GetSize( B_Mask ).x, d2 );
+}
+
+/**
+ * Undo and Redo save a clone of the item and swap it back in.  Both must keep the zone fill state,
+ * which decides whether a conditionally flashed pad or via has copper on a layer.
+ * https://gitlab.com/kicad/code/kicad/-/issues/25879
+ */
+BOOST_AUTO_TEST_CASE( SwapItemDataKeepsZoneLayerOverrides )
+{
+    BOARD board;
+    board.SetCopperLayerCount( 4 );
+
+    FOOTPRINT* footprint = new FOOTPRINT( &board );
+    PAD*       pad = new PAD( footprint );
+    PCB_VIA*   via = new PCB_VIA( &board );
+
+    pad->SetAttribute( PAD_ATTRIB::PTH );
+    pad->SetLayerSet( LSET::AllCuMask() );
+    pad->SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::REMOVE_EXCEPT_START_AND_END );
+
+    // Away from the pad, so that only the zone fill state can flash it
+    via->SetPosition( VECTOR2I( pcbIUScale.mmToIU( 10 ), 0 ) );
+
+    footprint->Add( pad );
+    board.Add( footprint );
+    board.Add( via );
+    board.BuildConnectivity();
+
+    auto checkSwap =
+            [&]( BOARD_ITEM* aSwapped, auto aGetItem )
+            {
+                aGetItem()->SetZoneLayerOverride( In1_Cu, ZLO_FORCE_FLASHED );
+                aGetItem()->SetZoneLayerOverride( In2_Cu, ZLO_FORCE_NO_ZONE_CONNECTION );
+
+                std::unique_ptr<BOARD_ITEM> image( static_cast<BOARD_ITEM*>( aSwapped->Clone() ) );
+
+                aGetItem()->SetZoneLayerOverride( In1_Cu, ZLO_FORCE_NO_ZONE_CONNECTION );
+                aGetItem()->SetZoneLayerOverride( In2_Cu, ZLO_NONE );
+
+                // Undo
+                aSwapped->SwapItemData( image.get() );
+                BOOST_CHECK_EQUAL( aGetItem()->GetZoneLayerOverride( In1_Cu ), ZLO_FORCE_FLASHED );
+                BOOST_CHECK_EQUAL( aGetItem()->GetZoneLayerOverride( In2_Cu ), ZLO_FORCE_NO_ZONE_CONNECTION );
+
+                // Redo
+                aSwapped->SwapItemData( image.get() );
+                BOOST_CHECK_EQUAL( aGetItem()->GetZoneLayerOverride( In1_Cu ), ZLO_FORCE_NO_ZONE_CONNECTION );
+                BOOST_CHECK_EQUAL( aGetItem()->GetZoneLayerOverride( In2_Cu ), ZLO_NONE );
+            };
+
+    BOOST_TEST_CONTEXT( "Via" )
+    {
+        checkSwap( via, [&]() { return via; } );
+    }
+
+    BOOST_TEST_CONTEXT( "Pad" )
+    {
+        checkSwap( pad, [&]() { return pad; } );
+
+        pad->SetZoneLayerOverride( In1_Cu, ZLO_FORCE_FLASHED );
+        std::unique_ptr<BOARD_ITEM> image( static_cast<BOARD_ITEM*>( pad->Clone() ) );
+        pad->ClearZoneLayerOverrides();
+        BOOST_CHECK( !pad->FlashLayer( In1_Cu ) );
+        pad->SwapItemData( image.get() );
+        BOOST_CHECK( pad->FlashLayer( In1_Cu ) );
+    }
+
+    // The footprint swap replaces its pads
+    BOOST_TEST_CONTEXT( "Footprint" )
+    {
+        checkSwap( footprint, [&]() { return footprint->Pads().front(); } );
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()
