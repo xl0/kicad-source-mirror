@@ -3277,8 +3277,38 @@ void BOARD::SynchronizeNetsAndNetClasses( bool aResetTrackAndViaSizes )
 
     bds.m_NetSettings->ClearAllCaches();
 
+    // BOARD_NETLIST_UPDATER keeps the pads of a no-connect pin apart: the first one is on the schematic
+    // net, the others are on NAME_1, NAME_2 and so on. The schematic only assigns netclasses to NAME.
+    std::map<wxString, wxString> sourceNets;
+
+    for( const FOOTPRINT* footprint : Footprints() )
+    {
+        for( const PAD* pad : footprint->Pads() )
+        {
+            wxString source = pad->GetNetname().BeforeLast( '_' );
+
+            if( !pad->IsNoConnectPad() || source.IsEmpty() || !FindNet( source ) )
+                continue;
+
+            for( const PAD* other : footprint->Pads() )
+            {
+                // Stacked pins share a net under different pad numbers. With a user-given name that
+                // looks the same as two pins on nets SIG and SIG_1, so leave those alone.
+                if( other->IsNoConnectPad() && other->GetNetname() == source
+                    && ( other->GetNumber() == pad->GetNumber() || source.StartsWith( wxS( "unconnected-(" ) ) ) )
+                {
+                    sourceNets[pad->GetNetname()] = source;
+                    break;
+                }
+            }
+        }
+    }
+
     for( NETINFO_ITEM* net : m_NetInfo )
-        net->SetNetClass( bds.m_NetSettings->GetEffectiveNetClass( net->GetNetname() ) );
+    {
+        const wxString& name = net->GetNetname();
+        net->SetNetClass( bds.m_NetSettings->GetEffectiveNetClass( name, sourceNets[name] ) );
+    }
 
     if( aResetTrackAndViaSizes )
     {
