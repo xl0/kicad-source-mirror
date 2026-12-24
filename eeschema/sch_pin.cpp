@@ -469,10 +469,9 @@ void SCH_PIN::Serialize( google::protobuf::Any& aContainer ) const
 
     kiapi::common::PackCustomProperties( pin.mutable_custom_properties(), *this );
 
-    if( m_numberDisplay != PIN_NUMBER_DISPLAY::INHERIT )
-        pin.set_number_display( ToProtoEnum<PIN_NUMBER_DISPLAY, SchematicPinNumberDisplay>( m_numberDisplay ) );
-
-    pin.set_stack_icon_on_name( m_stackIconOnName );
+    // As everything above, what the pin shows: a placed symbol's pins stand in for the library's in its definition
+    pin.set_number_display( ToProtoEnum<PIN_NUMBER_DISPLAY, SchematicPinNumberDisplay>( GetNumberDisplay() ) );
+    pin.set_stack_icon_on_name( GetStackIconOnName() );
 
     if( !aContainer.PackFrom( pin ) )
         wxFAIL_MSG( wxT( "Failed to pack SCH_PIN" ) );
