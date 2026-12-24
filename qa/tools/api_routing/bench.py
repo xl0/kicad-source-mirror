@@ -6,8 +6,8 @@ naive order (nets with the least to connect first, the shortest connection of a 
 
 For instance with
     --any-end --planes-first --rip-up --shorten 1 demos/pic_programmer/pic_programmer.kicad_pro
-all 86 connections are there without a DRC error: 1422 mm and 7 vias, where the original has 1746 mm and 6; 0.5 s per connection,
-1.1 s for the slowest, on a busy machine.
+all 86 connections are there without a DRC error: 1422 mm and 7 vias, where the original has 1746 mm and 6; 0.3 s per connection,
+0.7 s for the slowest, on a busy machine.
 
 Prints a summary per board as it is done, and the failures with -v. Works on copies in a temporary directory; needs no display."""
 import argparse
@@ -80,7 +80,8 @@ def run(project, args):
     log = open(f'{root}/server.log', 'w')
     server = subprocess.Popen([cli, 'api-server', '--socket', socket], env=env, stdout=log,
                               stderr=log)
-    r = dict(board=name, failures=[], seconds=[], wrong=[], requests=[], processor=0, shorten=[], shortened=[], rip_up=False, ripped=0)
+    r = dict(board=name, failures=[], seconds=[], wrong=[], requests=[], processor=0, shorten=[], shortened=[], rip_up=False, ripped=0,
+             timed_out=0)
     try:
         while not os.path.exists(socket) and server.poll() is None:
             time.sleep(0.1)
@@ -110,7 +111,8 @@ def run(project, args):
                 t, used = time.time(), processor_time(server.pid)
                 end = None if args.any_end else (edge.end.item, routing.Vector2(edge.end.position))
                 answer = routing.route(board, edge.start.item, end, layers=layers, width=width, mode=getattr(pb, args.mode),
-                                       rip_up=r['rip_up'])
+                                       rip_up=r['rip_up'], max_seconds=args.max_seconds)
+                r['timed_out'] += 'time limit' in answer.message
                 r['ripped'] += len(answer.ripped_up)
                 r['seconds'].append(time.time() - t)
                 r['requests'].append((r['seconds'][-1], edge.net.name, edge.length.value_nm / MM, pb.RouteStatus.Name(answer.status)))
@@ -199,7 +201,7 @@ def show(r, args):
     out = [f"{r['board']}: {n - r['open']} of {n} connections, {n - r['open_first']} before {r['ripped']} were ripped up; "
            f"answers {dict(r['statuses'])}, {r['narrow']} narrowed",
            f"  length {r['length']:.0f} mm (original {r['human_length']:.0f}), vias {r['vias']} ({r['human_vias']}), {r['fingerprint']}",
-           f"  time {r['total']:.0f} s, {sum(s):.0f} s of it routing ({r['processor']:.0f} s on the processor), per request median {s[len(s) // 2]:.2f}, 90 % {s[len(s) * 9 // 10]:.2f}, max {s[-1]:.2f}",
+           f"  time {r['total']:.0f} s, {sum(s):.0f} s of it routing ({r['processor']:.0f} s on the processor), per request median {s[len(s) // 2]:.2f}, 90 % {s[len(s) * 9 // 10]:.2f}, max {s[-1]:.2f}; {r['timed_out']} ran into a time limit",
            f"  DRC: more than the original {dict(new)}, less {dict(gone)}; unconnected {r['drc_open']} ({r['human_open']})"]
     for l0, v0, l1, v1 in r['shortened']:
         out.append(f"  shortened from {l0:.0f} mm, {v0} vias to {l1:.0f} mm, {v1} vias; "
@@ -233,6 +235,7 @@ def main():
     p.add_argument('--kicad', required=True, help='install directory')
     p.add_argument('--layers', default='F,B')
     p.add_argument('--mode', default='RM_SHOVE')
+    p.add_argument('--max-seconds', type=float, help='for one connection, instead of 20')
     p.add_argument('--rip-up', action='store_true', help='then try what failed again, with rip_up')
     p.add_argument('--shorten', type=int, default=0, metavar='N', help='then ShortenTracks, net by net, N times')
     p.add_argument('--planes-first', action='store_true', help='lay the nets with zones first')

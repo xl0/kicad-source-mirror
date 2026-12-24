@@ -20,6 +20,7 @@
 #ifndef KICAD_API_ROUTER_H
 #define KICAD_API_ROUTER_H
 
+#include <chrono>
 #include <deque>
 #include <limits>
 #include <map>
@@ -90,6 +91,7 @@ public:
         std::vector<WAYPOINT> waypoints;
         bool                  vias = true;
         bool                  ripUp = false;    ///< others' tracks may be taken up, to be laid anew elsewhere
+        double                maxSeconds = 20;  ///< then it is given up
     };
 
     /// A connection that was taken up
@@ -209,6 +211,7 @@ private:
     RESULT          refusal( const std::set<NETINFO_ITEM*>& aNets ) const;
     static void     addRemark( const wxString& aRemark, RESULT& aResult );
     wxString        fillsRemark() const;
+    wxString        timeRemark() const;
 
     /// The nets whose filled zones may come apart by a branch.
     std::set<NETINFO_ITEM*> suspects( PNS::NODE* aNode );
@@ -290,6 +293,9 @@ private:
     /// Set m_net and m_sizes to lay a connection again as it was.
     bool resizeAs( NETINFO_ITEM* aNet, const std::vector<PNS::ITEM*>& aItems, const LSET& aLayers );
 
+    /// Whether the client's time is up; noted, as what isn't tried for that reason may change the result.
+    bool isLate();
+
     /// Take up the connection of an item, if it may be and can be laid again, and note it for that.
     bool ripUp( PNS::ITEM* aItem );
 
@@ -315,6 +321,8 @@ private:
     std::unique_ptr<PNS::ROUTER>             m_router;
     PLANE_CHECK                              m_planes;
     int                                      m_followed = 0;       ///< how often the router was led along a path
+    bool                                     m_wasLate = false;
+    std::optional<std::chrono::steady_clock::time_point> m_deadline;       ///< when to give up
     bool                                     m_outdated = false;   ///< fills near what was laid are old
 
     NETINFO_ITEM*                      m_net = nullptr;

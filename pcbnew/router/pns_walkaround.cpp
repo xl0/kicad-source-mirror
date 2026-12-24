@@ -230,6 +230,7 @@ bool WALKAROUND::singleStep()
             if( elapsed > timeout_ms )
             {
                 PNS_DBG( Dbg(), Message, wxString::Format( "processCluster timeout after %d ms", timeout_ms ) );
+                Router()->SetTimedOut();
                 PNS_DBGN( Dbg(), EndGroup );
                 return false;
             }

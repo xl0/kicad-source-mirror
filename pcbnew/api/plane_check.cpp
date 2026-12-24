@@ -40,6 +40,7 @@
 #include <footprint.h>
 #include <ki_exception.h>
 #include <geometry/shape_circle.h>
+#include <geometry/shape_poly_tri_index.h>
 #include <geometry/shape_segment.h>
 #include <geometry/shape_simple.h>
 #include <pad.h>
@@ -333,22 +334,50 @@ PLANE_CHECK::PARTITION PLANE_CHECK::partitionOf( PNS::NODE* aNode, NETINFO_ITEM*
     {
         const int layer = m_iface->GetPNSLayerFromBoardLayer( aPieces[p].layer );
 
+        // SHAPE_POLY_SET::Collide() takes these for most pads, but hashes all of the polygon for each, to see if they are
+        // up to date
+        std::vector<std::unique_ptr<SHAPE_POLY_SET::TRIANGULATED_POLYGON>> triangles;
+        std::unique_ptr<TRIANGULATION_INDEX>                               index;
+
+        auto collides =
+                [&]( const SHAPE* aShape )
+                {
+                    if( aShape->Type() == SH_SEGMENT || aShape->Type() == SH_CIRCLE )
+                        return aPieces[p].shape.Collide( aShape, 0 );
+
+                    if( !index )
+                    {
+                        SHAPE_POLY_SET shape( aPieces[p].shape );
+                        shape.CacheTriangulation();
+
+                        for( unsigned int t = 0; t < shape.TriangulatedPolyCount(); ++t )
+                        {
+                            triangles.push_back( std::make_unique<SHAPE_POLY_SET::TRIANGULATED_POLYGON>(
+                                    *shape.TriangulatedPolygon( t ) ) );
+                        }
+
+                        index = std::make_unique<TRIANGULATION_INDEX>( triangles );
+                    }
+
+                    return AnyTriangleHit( index.get(), triangles, aShape );
+                };
+
         for( int i = 0; i < items; ++i )
         {
             const PNS::ITEM* item = copper.Item( i );
 
             if( root( i ) != root( items + p ) && item->Layers().Overlaps( layer )
                 && item->Shape( layer )->BBox().Intersects( boxes[p] )
-                && aPieces[p].shape.Collide( item->Shape( layer ), 0 ) )
+                && collides( item->Shape( layer ) ) )
             {
                 parent[root( i )] = root( items + p );
             }
         }
 
-        // Zones of one net that border on each other
+        // Zones of one net that border on each other; pieces of one zone don't
         for( size_t q = p + 1; q < aPieces.size(); ++q )
         {
-            if( aPieces[p].layer == aPieces[q].layer && root( items + p ) != root( items + q )
+            if( aPieces[p].layer == aPieces[q].layer && aPieces[p].zone != aPieces[q].zone && root( items + p ) != root( items + q )
                 && boxes[p].Intersects( boxes[q] ) && aPieces[p].shape.Collide( &aPieces[q].shape, 0 ) )
             {
                 parent[root( items + p )] = root( items + q );
@@ -366,7 +395,8 @@ PLANE_CHECK::PARTITION PLANE_CHECK::partitionOf( PNS::NODE* aNode, NETINFO_ITEM*
 }
 
 
-void PLANE_CHECK::addPieces( const SHAPE_POLY_SET& aFill, PCB_LAYER_ID aLayer, std::vector<PIECE>& aPieces )
+void PLANE_CHECK::addPieces( const SHAPE_POLY_SET& aFill, PCB_LAYER_ID aLayer, const ZONE* aZone,
+                             std::vector<PIECE>& aPieces )
 {
     SHAPE_POLY_SET fill = aFill.CloneDropTriangulation();
 
@@ -374,7 +404,7 @@ void PLANE_CHECK::addPieces( const SHAPE_POLY_SET& aFill, PCB_LAYER_ID aLayer, s
     fill.Simplify();
 
     for( int i = 0; i < fill.OutlineCount(); ++i )
-        aPieces.push_back( { fill.UnitSet( i ), aLayer } );
+        aPieces.push_back( { fill.UnitSet( i ), aLayer, aZone } );
 }
 
 
@@ -387,7 +417,7 @@ std::vector<PLANE_CHECK::PIECE> PLANE_CHECK::piecesOf( const std::vector<ZONE*>&
         for( PCB_LAYER_ID layer : zone->GetLayerSet() )
         {
             if( zone->GetNetCode() == aNetCode && zone->HasFilledPolysForLayer( layer ) )
-                addPieces( *zone->GetFilledPolysList( layer ), layer, pieces );
+                addPieces( *zone->GetFilledPolysList( layer ), layer, zone, pieces );
         }
     }
 
@@ -475,12 +505,12 @@ std::vector<PLANE_CHECK::PIECE> PLANE_CHECK::estimate( NETINFO_ITEM* aNet, PNS::
 
             if( holes.IsEmpty() )
             {
-                addPieces( *zone->GetFilledPolysList( layer ), layer, pieces );
+                addPieces( *zone->GetFilledPolysList( layer ), layer, zone, pieces );
                 continue;
             }
 
             holes.Simplify();
-            addPieces( cut( zone, layer, holes, aNode ), layer, pieces );
+            addPieces( cut( zone, layer, holes, aNode ), layer, zone, pieces );
         }
     }
 
@@ -566,9 +596,7 @@ PLANE_CHECK::VERDICT PLANE_CHECK::Suspects( PNS::NODE* aWorld, PNS::NODE* aNode 
 
 bool PLANE_CHECK::CanRefill() const
 {
-    // About what takes a second
-    constexpr int CORNERS = 60'000;
-    int           corners = 0;
+    int corners = 0;
 
     for( const ZONE* zone : filledZones() )
     {
@@ -579,7 +607,7 @@ bool PLANE_CHECK::CanRefill() const
         }
     }
 
-    return corners <= CORNERS;
+    return corners <= s_maxCorners;
 }
 
 

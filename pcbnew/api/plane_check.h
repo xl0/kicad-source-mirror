@@ -45,6 +45,9 @@ class ZONE;
 class PLANE_CHECK
 {
 public:
+    /// How many corners the board's fills may have together for Refill(): about what takes a second.  Tests lower it.
+    inline static int s_maxCorners = 60'000;
+
     struct VERDICT
     {
         std::set<NETINFO_ITEM*> nets;               ///< whose pads may come apart
@@ -80,6 +83,7 @@ private:
     {
         SHAPE_POLY_SET shape;
         PCB_LAYER_ID   layer;
+        const ZONE*    zone;
     };
 
     /// Pads by what does not change when they move, in sets that hang together
@@ -87,7 +91,8 @@ private:
 
     PARTITION partitionOf( PNS::NODE* aNode, NETINFO_ITEM* aNet, const std::vector<PIECE>& aPieces ) const;
 
-    static void addPieces( const SHAPE_POLY_SET& aFill, PCB_LAYER_ID aLayer, std::vector<PIECE>& aPieces );
+    static void addPieces( const SHAPE_POLY_SET& aFill, PCB_LAYER_ID aLayer, const ZONE* aZone,
+                           std::vector<PIECE>& aPieces );
 
     static std::vector<PIECE> piecesOf( const std::vector<ZONE*>& aZones, int aNetCode );
 
