@@ -914,10 +914,7 @@ bool SYMBOL_EDIT_FRAME::canCloseWindow( wxCloseEvent& aEvent )
         wxString msg = wxString::Format( _( "Save changes to '%s' before closing?" ),
                                          m_activeTab->GetDisplayName( true ) );
 
-        KIDIALOG dlg( this, msg, _( "Confirmation" ), wxYES_NO | wxCANCEL | wxICON_WARNING );
-        dlg.SetYesNoCancelLabels( _( "Save" ), _( "Discard Changes" ), _( "Cancel" ) );
-
-        switch( dlg.ShowModal() )
+        switch( UnsavedChangesDialog( this, msg ) )
         {
         case wxID_YES:
             if( !saveCurrentSymbol() )

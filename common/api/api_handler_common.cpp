@@ -26,6 +26,7 @@
 #include <api/api_handler_common.h>
 #include <api/api_task_scheduler.h>
 #include <build_version.h>
+#include <confirm.h>
 #include <eda_base_frame.h>
 #include <eda_shape.h>
 #include <eda_text.h>
@@ -902,6 +903,11 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleCloseEditor( const HANDLER_CONTE
 
     KIWAY&        kiway = ( *manager )->Kiway();
     KIWAY_PLAYER* player = kiway.Player( editor->frame, false );
+
+    std::optional<DISCARD_UNSAVED_CHANGES> discard;
+
+    if( aCtx.Request.force() )
+        discard.emplace();
 
     // False when the user kept the editor open (the save prompt was cancelled)
     if( !kiway.PlayerClose( editor->frame, aCtx.Request.force() ) )
