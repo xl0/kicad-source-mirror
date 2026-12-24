@@ -103,6 +103,9 @@ public:
     /// Identifies the connection of the request being handled.  A client that connects anew has another.
     std::uint32_t CurrentConnection() const;
 
+    /// How many clients are connected now
+    int ConnectionCount() const;
+
     /// @return true if a document of the registered handlers has, or may have, unsaved changes
     bool MayHaveUnsavedChanges() const;
 

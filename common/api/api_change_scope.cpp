@@ -21,49 +21,71 @@
 
 #include <utility>
 
+#include <wx/evtloop.h>
 
-static int  s_depth = 0;
-static bool s_hasCommand = false;
-static KIID s_commit( 0 );      // niluuid may not be initialized yet
+
+static API_CHANGE_SCOPE* s_innermost = nullptr;
+
+
+static bool isYielding()
+{
+    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+    return loop && loop->IsYielding();
+}
 
 
 API_CHANGE_SCOPE::API_CHANGE_SCOPE( const KIID& aCommit ) :
-        m_outerCommit( std::exchange( s_commit, aCommit ) )
+        m_outer( s_innermost ),
+        m_outermost( this ),
+        m_loop( wxEventLoopBase::GetActive() ),
+        m_yielding( isYielding() ),
+        m_commit( aCommit )
 {
-    if( s_depth++ == 0 )
-        s_hasCommand = false;
+    // Under a dialog, or served while other work yields, a request is a piece of work of its own
+    if( m_outer && m_outer->m_loop == m_loop && m_outer->m_yielding == m_yielding )
+        m_outermost = m_outer->m_outermost;
+
+    s_innermost = this;
 }
 
 
 API_CHANGE_SCOPE::~API_CHANGE_SCOPE()
 {
-    s_depth--;
-    s_commit = m_outerCommit;
+    s_innermost = m_outer;
 }
 
 
 bool API_CHANGE_SCOPE::IsActive()
 {
-    return s_depth > 0;
+    return s_innermost && !s_innermost->m_outermost->m_handedToUser
+           && s_innermost->m_loop == wxEventLoopBase::GetActive() && s_innermost->m_yielding == isYielding();
+}
+
+
+void API_CHANGE_SCOPE::NoteDialog()
+{
+    if( IsActive() )
+        s_innermost->m_outermost->m_handedToUser = true;
 }
 
 
 void API_CHANGE_SCOPE::NoteCommand()
 {
-    s_hasCommand = true;
+    if( s_innermost )
+        s_innermost->m_outermost->m_hasCommand = true;
 }
 
 
 bool API_CHANGE_SCOPE::HasCommand()
 {
-    return s_hasCommand;
+    return s_innermost && s_innermost->m_outermost->m_hasCommand;
 }
 
 
 KIID API_CHANGE_SCOPE::NextCommandId()
 {
-    if( s_commit == niluuid )
+    if( !s_innermost || s_innermost->m_commit == niluuid )
         return KIID();
 
-    return std::exchange( s_commit, niluuid );
+    return std::exchange( s_innermost->m_commit, niluuid );
 }

@@ -60,6 +60,9 @@ public:
     /// The connection that the request being handled came over, valid until Reply()
     std::uint32_t CurrentConnection() const { return m_currentConnection; }
 
+    /// How many clients are connected now
+    int ConnectionCount() const { return m_connectionCount; }
+
     void Reply( const std::string& aReply );
 
     const std::string& SocketPath() const { return m_socketUrl; }
@@ -79,6 +82,8 @@ private:
     std::function<void( std::uint32_t )> m_connectionClosedCallback;
 
     std::uint32_t m_currentConnection = 0;
+
+    std::atomic<int> m_connectionCount = 0;
 
     std::string m_sharedMessage;
 

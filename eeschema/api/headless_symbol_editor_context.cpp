@@ -95,7 +95,7 @@ bool HEADLESS_SYMBOL_EDITOR_CONTEXT::SaveSymbol()
         return false;
     }
 
-    m_contentModified = false;
+    SetContentModified( false );
     return true;
 }
 
@@ -131,7 +131,7 @@ bool HEADLESS_SYMBOL_EDITOR_CONTEXT::RevertSymbol()
         return false;
 
     m_symbol = std::make_unique<LIB_SYMBOL>( *loaded );
-    m_contentModified = false;
+    SetContentModified( false );
 
     return true;
 }
@@ -150,7 +150,7 @@ bool HEADLESS_SYMBOL_EDITOR_CONTEXT::LoadSymbol( const LIB_ID& aLibId )
 
     m_symbol = std::make_unique<LIB_SYMBOL>( *loaded );
     m_libId = aLibId;
-    m_contentModified = false;
+    SetContentModified( false );
 
     return true;
 }

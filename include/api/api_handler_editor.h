@@ -192,6 +192,15 @@ protected:
 
     virtual void onModified() {}
 
+    /// See BASE_SCREEN::GetTimesUnmodified()
+    virtual unsigned timesUnmodified();
+
+    /// Mark the document as modified: the file has an edit that was taken back since
+    virtual void onSavedEditDropped();
+
+    /// Take back what the client's open commit did so far, and forget the commit
+    void dropCommit( const std::string& aClientName );
+
 protected:
     std::map<std::string, std::pair<KIID, std::unique_ptr<COMMIT>>> m_commits;
 
@@ -199,6 +208,9 @@ protected:
 
     /// The connection over which each client began its last commit
     std::map<std::string, std::uint32_t> m_commitConnections;
+
+    /// timesUnmodified() when each client began its last commit
+    std::map<std::string, unsigned> m_commitTimesUnmodified;
 
     EDA_BASE_FRAME* m_frame;
 };

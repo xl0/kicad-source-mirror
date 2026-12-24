@@ -58,6 +58,8 @@ public:
 
     void SetContentModified( bool aModified = true ) override;
 
+    unsigned GetTimesUnmodified() const override { return m_timesUnmodified; }
+
     bool SaveBoard() override;
 
     bool SaveBoardAs( const wxString& aFileName ) override;
@@ -81,7 +83,8 @@ private:
 
     // Board currently doesn't track its own modification state the way SCH_SCREEN does
     // This could be cleaned up in the future
-    bool m_contentModified = false;
+    bool     m_contentModified = false;
+    unsigned m_timesUnmodified = 0;
 };
 
 #endif

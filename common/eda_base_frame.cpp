@@ -2055,6 +2055,13 @@ void EDA_BASE_FRAME::initExitKey()
 
 void EDA_BASE_FRAME::ClearUndoRedoList()
 {
+    if( !m_isClosing )
+        noteForgottenCommands();
+
+    m_savedCommand = niluuid;
+    m_seenUndoCommand = niluuid;
+    m_seenRedoCommand = niluuid;
+
     ClearUndoORRedoList( UNDO_LIST );
     ClearUndoORRedoList( REDO_LIST );
 }
@@ -2070,6 +2077,36 @@ void EDA_BASE_FRAME::noteSavedState()
     m_savedCommand = last ? last->GetId() : niluuid;
     m_otherChangeByApi = false;
     m_otherChangeByUser = false;
+}
+
+
+void EDA_BASE_FRAME::NoteChangesSoFar()
+{
+    noteSavedState();
+    m_otherChangeByUser = GetUnsavedChanges().otherByUser;
+}
+
+
+void EDA_BASE_FRAME::noteForgottenCommands( int aCount )
+{
+    const UNSAVED_CHANGES unsaved = GetUnsavedChanges();
+    const auto            oldest = m_undoList.m_CommandsList.begin();
+    const auto            end = aCount < 0 ? m_undoList.m_CommandsList.end() : oldest + aCount;
+
+    m_otherChangeByUser = unsaved.otherByUser;
+
+    for( const PICKED_ITEMS_LIST* command : unsaved.commands )
+    {
+        if( unsaved.undone )
+        {
+            if( aCount < 0 )
+                ( command->IsUndoneByApi() ? m_otherChangeByApi : m_otherChangeByUser ) = true;
+        }
+        else if( std::find( oldest, end, command ) != end )
+        {
+            ( command->IsMadeByApi() ? m_otherChangeByApi : m_otherChangeByUser ) = true;
+        }
+    }
 }
 
 
@@ -2119,6 +2156,12 @@ EDA_BASE_FRAME::UNSAVED_CHANGES EDA_BASE_FRAME::GetUnsavedChanges() const
 
     // All of them if the document was saved before the first one, or before the oldest that is kept
     collect( m_undoList.m_CommandsList, false );
+
+    // Something marked the document modified and did not tell.  Better wrongly the user's than not at all.
+    // With commands to redo, it may be back at the saved state.
+    if( changes.commands.empty() && !changes.otherByApi && m_redoList.m_CommandsList.empty() )
+        changes.otherByUser = true;
+
     return changes;
 }
 
@@ -2131,6 +2174,9 @@ void EDA_BASE_FRAME::PushCommandToUndoList( PICKED_ITEMS_LIST* aNewitem )
 
     if( aNewitem->GetId() == niluuid )
     {
+        if( !byApi )
+            NoteChangesSoFar();
+
         // A new command after undoing ones that had been saved: those are lost, and the document
         // differs from the saved one by more than the commands in the list
         if( m_savedCommand != niluuid
@@ -2142,20 +2188,22 @@ void EDA_BASE_FRAME::PushCommandToUndoList( PICKED_ITEMS_LIST* aNewitem )
         {
             const PICKED_ITEMS_LIST* last = GetLastCommand( UNDO_LIST );
 
-            for( const PICKED_ITEMS_LIST* undone : GetUnsavedChanges().commands )
-                ( undone->IsUndoneByApi() ? m_otherChangeByApi : m_otherChangeByUser ) = true;
-
+            noteForgottenCommands();
             m_savedCommand = last ? last->GetId() : niluuid;
         }
 
         aNewitem->SetId( byApi ? API_CHANGE_SCOPE::NextCommandId() : KIID() );
         aNewitem->SetMadeByApi( byApi );
+        m_newApiCommand = byApi ? aNewitem->GetId() : niluuid;
+    }
+    else
+    {
+        // Redone, or taken off to append to it: OnModify() is to see a new command in both cases
+        m_seenUndoCommand = niluuid;
     }
 
     if( byApi )
         API_CHANGE_SCOPE::NoteCommand();
-    else
-        m_userCommandPending = true;
 
     m_undoList.PushCommand( aNewitem );
 
@@ -2165,7 +2213,10 @@ void EDA_BASE_FRAME::PushCommandToUndoList( PICKED_ITEMS_LIST* aNewitem )
         int extraitems = GetUndoCommandCount() - m_undoRedoCountMax;
 
         if( extraitems > 0 )
+        {
+            noteForgottenCommands( extraitems );
             ClearUndoORRedoList( UNDO_LIST, extraitems );
+        }
     }
 }
 
@@ -2178,8 +2229,6 @@ void EDA_BASE_FRAME::PushCommandToRedoList( PICKED_ITEMS_LIST* aNewitem )
 
     if( byApi )
         API_CHANGE_SCOPE::NoteCommand();
-    else
-        m_userCommandPending = true;
 
     m_redoList.PushCommand( aNewitem );
 
@@ -2231,15 +2280,23 @@ void EDA_BASE_FRAME::OnModify()
     m_autoSaveRequired = true;
 
     const bool byApi = API_CHANGE_SCOPE::IsActive();
+    const KIID lastUndo = m_undoList.m_CommandsList.empty() ? niluuid : m_undoList.m_CommandsList.back()->GetId();
+    const KIID lastRedo = m_redoList.m_CommandsList.empty() ? niluuid : m_redoList.m_CommandsList.back()->GetId();
+    const bool newCommand = lastUndo != m_seenUndoCommand || lastRedo != m_seenRedoCommand;
 
-    if( !( byApi ? API_CHANGE_SCOPE::HasCommand() : m_userCommandPending ) )
+    if( !( byApi ? API_CHANGE_SCOPE::HasCommand() : newCommand ) )
     {
         noteSavedState();
         ( byApi ? m_otherChangeByApi : m_otherChangeByUser ) = true;
     }
 
-    if( !byApi )
-        m_userCommandPending = false;
+    // An action of the API's that saved a state to go back to, and then opened a dialog
+    if( !byApi && m_newApiCommand != niluuid && lastUndo == m_newApiCommand )
+        m_undoList.m_CommandsList.back()->SetMadeByApi( false );
+
+    m_newApiCommand = niluuid;
+    m_seenUndoCommand = lastUndo;
+    m_seenRedoCommand = lastRedo;
 }
 
 

@@ -27,6 +27,7 @@
 
 #include <common.h>
 #include <fmt.h>
+#include <api/api_change_scope.h>
 #include <api/api_handler_pcb.h>
 #include <api/api_pcb_annotation.h>
 #include <api/api_pcb_utils.h>
@@ -1742,6 +1743,8 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSetBoardOrigin(
             frame()->CallAfter(
                     [f, origin]()
                     {
+                        API_CHANGE_SCOPE changeScope;
+
                         // gridSetOrigin takes ownership and frees this
                         VECTOR2D*     dorigin = new VECTOR2D( origin );
                         TOOL_MANAGER* mgr = f->GetToolManager();
@@ -1767,7 +1770,8 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSetBoardOrigin(
             frame()->CallAfter(
                     [f, origin]()
                     {
-                        TOOL_MANAGER* mgr = f->GetToolManager();
+                        API_CHANGE_SCOPE changeScope;
+                        TOOL_MANAGER*    mgr = f->GetToolManager();
                         mgr->RunAction( PCB_ACTIONS::drillSetOrigin, origin );
                         f->Refresh();
                     } );
@@ -1871,13 +1875,17 @@ void API_HANDLER_PCB::setDrawingSheetFileName( const wxString& aFileName )
 
 void API_HANDLER_PCB::onModified()
 {
-    pcbContext()->SetContentModified();
-
+    // The frame's OnModify() sets the flag, after it noted the state it finds
     if( frame() )
     {
+        frame()->NoteChangesSoFar();
         frame()->Refresh();
         frame()->OnModify();
         frame()->UpdateUserInterface();
+    }
+    else
+    {
+        pcbContext()->SetContentModified();
     }
 }
 

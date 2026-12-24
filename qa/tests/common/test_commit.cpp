@@ -18,6 +18,8 @@
  */
 
 #include <boost/test/unit_test.hpp>
+#include <wx/evtloop.h>
+#include <api/api_change_scope.h>
 #include <commit.h>
 #include <undo_redo_container.h>
 #include <eda_item.h>
@@ -121,6 +123,64 @@ BOOST_AUTO_TEST_CASE( UnstageRemovesNewItem )
     commit.Unstage( item, nullptr );
 
     BOOST_CHECK( commit.Empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( SortPickersKeepsTheOrderWithinARank )
+{
+    TEST_EDA_ITEM first( PCB_T );
+    TEST_EDA_ITEM net( PCB_NETINFO_T );
+    TEST_EDA_ITEM last( PCB_T );
+
+    PICKED_ITEMS_LIST list;
+    list.PushItem( ITEM_PICKER( nullptr, &first, UNDO_REDO::CHANGED ) );
+    list.PushItem( ITEM_PICKER( nullptr, &net, UNDO_REDO::NEWITEM ) );
+    list.PushItem( ITEM_PICKER( nullptr, &last, UNDO_REDO::CHANGED ) );
+
+    list.SortPickers(
+            []( const ITEM_PICKER& aPicker )
+            {
+                return aPicker.GetItem()->Type() == PCB_NETINFO_T ? 0 : 1;
+            } );
+
+    BOOST_CHECK( list.GetPickedItem( 0 ) == &net );
+    BOOST_CHECK( list.GetPickedItem( 1 ) == &first );
+    BOOST_CHECK( list.GetPickedItem( 2 ) == &last );
+}
+
+
+// A dialog that a request opened runs its own event loop, where the user works
+BOOST_AUTO_TEST_CASE( ChangeScopeEndsAtDialogs )
+{
+    wxEventLoop loop;
+
+    BOOST_CHECK( !API_CHANGE_SCOPE::IsActive() );
+
+    {
+        API_CHANGE_SCOPE request;
+        BOOST_CHECK( API_CHANGE_SCOPE::IsActive() );
+
+        {
+            wxEventLoopActivator dialog( &loop );
+            BOOST_CHECK( !API_CHANGE_SCOPE::IsActive() );
+
+            // Another request, served while the dialog is open
+            API_CHANGE_SCOPE other;
+            API_CHANGE_SCOPE::NoteCommand();
+            BOOST_CHECK( API_CHANGE_SCOPE::IsActive() );
+        }
+
+        BOOST_CHECK( API_CHANGE_SCOPE::IsActive() );
+        BOOST_CHECK( !API_CHANGE_SCOPE::HasCommand() );
+
+        // What the dialog was for is done after it closed, also in a scope within this one
+        API_CHANGE_SCOPE commit;
+        API_CHANGE_SCOPE::NoteDialog();
+        BOOST_CHECK( !API_CHANGE_SCOPE::IsActive() );
+    }
+
+    API_CHANGE_SCOPE next;
+    BOOST_CHECK( API_CHANGE_SCOPE::IsActive() );
 }
 
 

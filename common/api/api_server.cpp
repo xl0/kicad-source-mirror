@@ -291,6 +291,12 @@ std::uint32_t KICAD_API_SERVER::CurrentConnection() const
 }
 
 
+int KICAD_API_SERVER::ConnectionCount() const
+{
+    return m_server ? m_server->ConnectionCount() : 0;
+}
+
+
 bool KICAD_API_SERVER::MayHaveUnsavedChanges() const
 {
     return std::any_of( m_handlers.begin(), m_handlers.end(),
