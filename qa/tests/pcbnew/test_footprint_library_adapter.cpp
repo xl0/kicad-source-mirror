@@ -906,4 +906,107 @@ BOOST_AUTO_TEST_CASE( GlobalProjectRelativeLibraryReloadsForNewProject )
     Pgm().GetSettingsManager().LoadProject( wxEmptyString );
 }
 
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23729
+ *
+ * One damaged .kicad_mod, such as the empty file a crash while saving leaves, must not take the library's
+ * other footprints with it.  They stay listed and editable, and the library keeps reporting the damaged file.
+ */
+BOOST_AUTO_TEST_CASE( DamagedFootprintDoesNotHideLibrary )
+{
+    KI_TEST::SCOPED_TEMP_DIR tmpLib( "kicad_qa_adapter_damaged" );
+    KI_TEST::SCOPED_TEMP_DIR tmpTable( "kicad_qa_adapter_damaged_table" );
+
+    const std::filesystem::path source =
+            std::filesystem::path( getResistorLibPath().ToStdString() ) / "R_0402_1005Metric.kicad_mod";
+
+    const std::map<wxString, std::string> damage = { { wxS( "Empty" ), "" },
+                                                     { wxS( "Truncated" ), "(footprint \"Bad\" (version 20240108)" } };
+
+    std::ofstream table( tmpTable.Path() / "fp-lib-table" );
+    table << "(fp_lib_table\n  (version 7)\n";
+
+    for( const auto& [nickname, content] : damage )
+    {
+        const std::filesystem::path lib = tmpLib.CreateChildDir( nickname + wxS( ".pretty" ) );
+        std::filesystem::copy_file( source, lib / "Good.kicad_mod" );
+        std::ofstream( lib / "Bad.kicad_mod" ) << content;
+        table << "  (lib (name \"" << nickname.ToStdString() << "\")(type \"KiCad\")(uri \"" << lib.string()
+              << "\")(options \"\")(descr \"\"))\n";
+    }
+
+    table << ")\n";
+    table.close();
+
+    LIBRARY_MANAGER manager;
+    manager.LoadProjectTables( tmpTable.PathStr(), { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+
+    for( bool async : { false, true } )
+    {
+        FOOTPRINT_LIBRARY_ADAPTER adapter( manager );
+
+        if( async )
+        {
+            adapter.AsyncLoad();
+            adapter.BlockUntilLoaded();
+        }
+
+        for( const auto& [nickname, content] : damage )
+        {
+            BOOST_TEST_CONTEXT( nickname << ( async ? " async" : " sync" ) )
+            {
+                if( !async )
+                    adapter.LoadOne( nickname );
+
+                BOOST_CHECK( adapter.IsLibraryLoaded( nickname ) );
+                BOOST_CHECK_EQUAL( adapter.GetFootprints( nickname, true ).size(), 1 );
+
+                std::vector<wxString> names;
+                BOOST_CHECK_NO_THROW( names = adapter.GetFootprintNames( nickname ) );
+                BOOST_CHECK_EQUAL( names.size(), 1 );
+
+                std::optional<LIBRARY_ERROR> error = adapter.LibraryError( nickname );
+                BOOST_CHECK( error && error->message.Contains( wxS( "Bad.kicad_mod" ) ) );
+            }
+        }
+
+        BOOST_CHECK_EQUAL( adapter.GetLibraryLoadErrors().size(), damage.size() );
+    }
+
+    // Saving and deleting work beside the damaged file, and saving over it repairs the library
+    FOOTPRINT_LIBRARY_ADAPTER adapter( manager );
+
+    for( const auto& [nickname, content] : damage )
+    {
+        BOOST_TEST_CONTEXT( nickname )
+        {
+            adapter.LoadOne( nickname );
+
+            std::unique_ptr<FOOTPRINT> fp( adapter.LoadFootprint( nickname, wxS( "Good" ), true ) );
+            BOOST_REQUIRE( fp );
+
+            for( const wxString& name : { wxS( "Other" ), wxS( "Another" ) } )
+            {
+                fp->SetFPID( LIB_ID( nickname, name ) );
+                BOOST_CHECK_NO_THROW( adapter.SaveFootprint( nickname, fp.get() ) );
+                adapter.RefreshLibraryIfChanged( nickname );
+            }
+
+            BOOST_CHECK_NO_THROW( adapter.DeleteFootprint( nickname, wxS( "Other" ) ) );
+            adapter.RefreshLibraryIfChanged( nickname );
+            BOOST_CHECK_EQUAL( adapter.GetFootprints( nickname, true ).size(), 2 );
+            BOOST_CHECK( adapter.LibraryError( nickname ) );
+
+            fp->SetFPID( LIB_ID( nickname, wxS( "Bad" ) ) );
+            BOOST_CHECK( adapter.SaveFootprint( nickname, fp.get(), false )
+                         == FOOTPRINT_LIBRARY_ADAPTER::SAVE_SKIPPED );
+            BOOST_CHECK_NO_THROW( adapter.SaveFootprint( nickname, fp.get() ) );
+            adapter.RefreshLibraryIfChanged( nickname );
+            BOOST_CHECK_EQUAL( adapter.GetFootprints( nickname, true ).size(), 3 );
+            BOOST_CHECK( !adapter.LibraryError( nickname ) );
+        }
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

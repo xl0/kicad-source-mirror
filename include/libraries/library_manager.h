@@ -51,7 +51,8 @@ enum class LOAD_STATUS
     LOAD_ERROR
 };
 
-/// The overall status of a loaded or loading library
+/// The overall status of a loaded or loading library.  LOADED with an error means that some of its items
+/// could not be read and were left out.
 struct KICOMMON_API LIB_STATUS
 {
     LOAD_STATUS                  load_status = LOAD_STATUS::INVALID;
@@ -305,6 +306,9 @@ protected:
     /// Set the status of aLib under the lock a queued load of it checks the status under
     LIB_STATUS setStatus( LIB_DATA* aLib, const LIB_STATUS& aStatus );
 
+    /// The lock that guards the library entries of a scope, their status included
+    std::shared_mutex& scopeMutex( LIBRARY_TABLE_SCOPE aScope );
+
     std::optional<const LIB_DATA*> fetchIfLoaded( const wxString& aNickname ) const;
 
     std::optional<LIB_DATA*> fetchIfLoaded( const wxString& aNickname );
@@ -440,8 +444,6 @@ private:
     /// The cache entry of a queued library, created and owned by this adapter when it is missing, so a global
     /// failure entry is still evicted with the adapter. The caller holds the lock of the library's scope.
     LIB_DATA& queuedRowEntry( const LOAD_WORK& aWork );
-
-    std::shared_mutex& scopeMutex( LIBRARY_TABLE_SCOPE aScope );
 };
 
 

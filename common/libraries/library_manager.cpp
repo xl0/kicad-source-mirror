@@ -2133,7 +2133,9 @@ std::vector<KI_ERROR> LIBRARY_MANAGER_ADAPTER::GetLibraryLoadErrors() const
 
     for( const auto& [nickname, status] : GetLibraryStatuses() )
     {
-        if( status.load_status == LOAD_STATUS::LOAD_ERROR && status.error )
+        // A loaded library has an error when some of its items could not be read
+        if( ( status.load_status == LOAD_STATUS::LOAD_ERROR || status.load_status == LOAD_STATUS::LOADED )
+            && status.error )
         {
             wxString title = status.error->message.BeforeFirst( '\n' );
             title.StartsWith( wxS( "IO_ERROR: " ), &title );
@@ -2692,7 +2694,7 @@ bool LIBRARY_MANAGER_ADAPTER::loadQueuedRow( const LOAD_WORK& aWork )
                 if( lib->status.load_status == LOAD_STATUS::LOADED )
                     return true;
 
-                lib->status.load_status = LOAD_STATUS::LOADING;
+                lib->status = { LOAD_STATUS::LOADING };
             }
 
             enumerateLibrary( lib, aWork.uri );

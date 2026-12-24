@@ -4008,6 +4008,24 @@ void PCB_IO_KICAD_SEXPR::validateCache( const wxString& aLibraryPath, bool check
 }
 
 
+void PCB_IO_KICAD_SEXPR::validateCacheForEdit( const wxString& aLibraryPath, bool checkModified )
+{
+    try
+    {
+        validateCache( aLibraryPath, checkModified );
+    }
+    catch( const IO_CANCELLED& )
+    {
+        throw;
+    }
+    catch( const IO_ERROR& )
+    {
+        if( !m_cache->Exists() )
+            throw;
+    }
+}
+
+
 void PCB_IO_KICAD_SEXPR::FootprintEnumerate( wxArrayString& aFootprintNames,
                                              const wxString& aLibPath, bool aBestEfforts,
                                              const std::map<std::string, UTF8>* aProperties )
@@ -4177,7 +4195,7 @@ void PCB_IO_KICAD_SEXPR::FootprintSave( const wxString& aLibraryPath, const FOOT
         }
     }
 
-    validateCache( libPath, !aProperties || !aProperties->contains( "skip_cache_validation" ) );
+    validateCacheForEdit( libPath, !aProperties || !aProperties->contains( "skip_cache_validation" ) );
 
     if( !m_cache->IsWritable() )
     {
@@ -4276,7 +4294,7 @@ void PCB_IO_KICAD_SEXPR::FootprintDelete( const wxString& aLibraryPath,
 {
     init( aProperties );
 
-    validateCache( aLibraryPath );
+    validateCacheForEdit( aLibraryPath );
 
     if( !m_cache->IsWritable() )
         THROW_IO_ERRORF( _( "Library '%s' is read only." ), aLibraryPath.GetData() );

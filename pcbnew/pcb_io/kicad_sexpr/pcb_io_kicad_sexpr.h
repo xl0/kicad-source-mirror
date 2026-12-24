@@ -493,6 +493,9 @@ protected:
 
     void validateCache( const wxString& aLibraryPath, bool checkModified = true );
 
+    /// Like validateCache(), but damaged files don't stop the library's other footprints from being edited
+    void validateCacheForEdit( const wxString& aLibraryPath, bool checkModified = true );
+
     const FOOTPRINT* getFootprint( const wxString& aLibraryPath, const wxString& aFootprintName,
                                    const std::map<std::string, UTF8>* aProperties, bool checkModified );
 
