@@ -100,6 +100,10 @@ public:
     /// Minimum meandering amplitude.
     int m_minAmplitude;
 
+    /// Lower the minimum amplitude to what the skew needs.  For new skew patterns: the placer does it
+    /// on the first move and clears the flag.
+    bool m_fitMinAmplitude;
+
     /// Maximum meandering amplitude.
     int m_maxAmplitude;
 
