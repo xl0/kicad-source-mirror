@@ -100,6 +100,8 @@ BOOST_AUTO_TEST_CASE( NumericSuffixNeedsTheSchematic )
 
 
 // A symbol whose variants use different footprints has one board footprint for each, all with its reference
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23178
 BOOST_AUTO_TEST_CASE( VariantFootprintsShareTheReference )
 {
     const wxString symbol = wxS( "/11111111-1111-1111-1111-111111111111" );
