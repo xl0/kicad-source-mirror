@@ -22,10 +22,13 @@
 #include <api/sch_context.h>
 #include <diff_merge/merge_dispatch.h>
 #include <algorithm>
+#include <fstream>
+#include <ranges>
 #include <common.h>
 #include <pgm_base.h>
 #include <kiface_base.h>
 #include <kiway_player.h>
+#include <kiplatform/io.h>
 #include <cli/exit_codes.h>
 #include <sch_plotter.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
@@ -1657,6 +1660,31 @@ int EESCHEMA_JOBS_HANDLER::JobSchErc( JOB* aJob )
 }
 
 
+/// Removes the temporary files that interrupted runs left beside aFileName.  Only those that hold nothing the file does
+/// not have: a longer or different one may be from an editor that crashed while it saved.
+static void removeUnfinishedSaves( const wxString& aFileName )
+{
+    auto readFile =
+            []( const wxString& aPath )
+            {
+                std::ifstream file( aPath.fn_str(), std::ios::binary );
+                return std::string( std::istreambuf_iterator<char>( file ), {} );
+            };
+
+    const wxFileName  target( KIPLATFORM::IO::ResolveSymlinkTarget( aFileName ) );
+    const std::string saved = readFile( target.GetFullPath() );
+    wxArrayString     leftovers;
+
+    wxDir::GetAllFiles( target.GetPath(), &leftovers, target.GetFullName() + wxT( ".kicad-save-*" ), wxDIR_FILES );
+
+    for( const wxString& leftover : leftovers )
+    {
+        if( saved.starts_with( readFile( leftover ) ) )
+            wxRemoveFile( leftover );
+    }
+}
+
+
 int EESCHEMA_JOBS_HANDLER::JobUpgrade( JOB* aJob )
 {
     JOB_SCH_UPGRADE* aUpgradeJob = dynamic_cast<JOB_SCH_UPGRADE*>( aJob );
@@ -1759,10 +1787,13 @@ int EESCHEMA_JOBS_HANDLER::JobUpgrade( JOB* aJob )
             }
         }
 
-        for( const auto& [fileName, formatter] : files )
+        // The root goes last: interrupted before that, the schematic still loads as one of the old version, with
+        // the instance data in the root, and can be upgraded again
+        for( auto& [fileName, formatter] : std::views::reverse( files ) )
         {
             path = fileName;
             formatter->Finish();
+            removeUnfinishedSaves( path );
             saved++;
         }
     }

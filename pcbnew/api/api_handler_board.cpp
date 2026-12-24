@@ -746,6 +746,8 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
             board::types::Group    proto;
             std::vector<EDA_ITEM*> members;
 
+            std::vector<std::string> leftOut;
+
             anyItem.UnpackTo( &proto );
 
             // As this commit has them: the replacements of those it updated, none it deletes
@@ -759,6 +761,14 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
 
                 if( member && !isStagedRemoval( commit, static_cast<BOARD_ITEM*>( member ) ) )
                     members.push_back( member );
+                else
+                    leftOut.push_back( memberId.value() );
+            }
+
+            if( !checkGroupMembers( group, members, leftOut, status ) )
+            {
+                aItemHandler( status, anyItem );
+                continue;
             }
 
             if( !aCreate )

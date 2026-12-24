@@ -509,6 +509,9 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
     UNDO_GROUP_STATE  groupState( *GetBoard(), *aList );
     UNDO_CONNECTIVITY connectivityUpdate;
 
+    // Children of footprints, by the ones they took the place of
+    std::unordered_map<const EDA_ITEM*, EDA_ITEM*> replaced;
+
     // Undo in the reverse order of list creation: (this can allow stacked changes
     // like the same item can be changes and deleted in the same complex command
 
@@ -597,6 +600,9 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
 
                 if( item->Type() != PCB_MARKER_T )
                     item->SwapItemData( image );
+
+                if( item->Type() == PCB_FOOTPRINT_T )
+                    BOARD_COMMIT::NoteReplacedChildren( item, image, {}, replaced );
 
                 clear_local_ratsnest_flags( item );
                 item->ClearFlags( UR_TRANSIENT );
@@ -729,6 +735,7 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
     if( not_found )
         wxMessageBox( _( "Incomplete undo/redo operation: some items not found" ) );
 
+    ReplaceInUndoRedoLists( replaced );
     groupState.Restore( *aList );
 
     // An item restored onto a net deleted since would otherwise get an airline from the update below
