@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """A person at the keyboard of an editor with a window, and a client of the API beside them.
 
-[K=part of a name] [SEED=1] [STEPS=25] [NAME=name of the bed] test_person.py project.kicad_pro
+[K=part of a name] [SEED=1] [STEPS=25] [NAME=name of the bed] [NET=1] test_person.py project.kicad_pro
+
+NET=1 for a build whose API_HANDLER_EDITOR::ReadyToEdit() does nothing: then a person's edit doesn't drop the commits it
+touches when it begins, and what it does at its end must be enough.
 
 Brings up a bed (agent-loop/bed.py) of its own and takes it down."""
+import itertools
 import json
 import random
 import re
@@ -15,7 +19,8 @@ import traceback
 
 import test_undo
 from sch_api import *  # noqa: F403
-from test_schedit import FREE_ENDS, check_free_end, connections, copy_of, draggable, free_corner, place_fields, refuse, two_pin
+from test_schedit import (FREE_ENDS, check_free_end, connections, copy_of, draggable, ended, free_corner, junctions, near, place_fields,
+                          refuse, two_pin)
 from test_undo import BED, bed
 
 test_undo.NAME = NAME = os.environ.get('NAME', 'schedit-person')
@@ -124,11 +129,11 @@ def settles(what, want, seconds=5):
 @contextlib.contextmanager
 def dropped(s):
     """A commit that is given up at the end of the block."""
-    begun = s.send(editor.BeginCommit(header=s.header())).id
+    begun = s.begin()
     try:
         yield
     finally:
-        s.send(editor.EndCommit(header=s.header(), id=begun, action=editor.CMA_DROP))
+        s.end(begun, None)
 
 
 def test_other_sheet(s, sheet):
@@ -188,35 +193,222 @@ def test_undo_in_commit(s, sheet):
         play('ctrl+y')
         assert settles(lambda: s.content(sheet), want), 'the steps are not done again one by one'
 
-    s.send(editor.BeginCommit(header=s.header()))
+    begun = s.begin()
     s.move([part], 0, 2.54, sheet=sheet)
     time.sleep(11)
     play('ctrl+z')
     assert settles(lambda: s.content(sheet), before), 'a quiet client keeps undo away'
-    try:
-        s.move([part], 0, 2.54, sheet=sheet)
-        raise AssertionError('the client is not told that its commit is gone')
-    except ApiError as error:
-        assert 'dropped' in str(error), error
+    how, text = ended(s, sheet, begun)
+    assert how == 'dropped', text
     s.move([part], 0, 2.54, sheet=sheet)
 
 
-def test_drop_forgets(s, sheet):
-    """What a dropped commit had made can't come back, though a person had moved it."""
+def test_undo_of_two(s, sheet):
+    """Two quiet clients: one Ctrl+Z drops the commits of both, and takes back one step of the person's."""
     x, y = free_corner(s, sheet)
+    part, far, _ = part_with_bent_wire(s, sheet, x, y)
+    first = s.content(sheet)
+    s.move([part], 0, 2.54, sheet=sheet)
+    other = Sch(s.socket, 'another').attach()
+    begun = [(i, i.begin()) for i in (s, other)]
+    new = copy_of(two_pin(s), x + 50.8, y, 'U902')
+    s.create(new, sheet=sheet)
+    s.move([part], 0, 2.54, sheet=sheet)
+    other.delete(far, sheet=sheet)
+    other.move([new.id.value], 0, 2.54, sheet=sheet)        # ends the commit of the first
+    how, text = ended(s, sheet, begun[0][1])
+    assert how == 'stayed', text
+    begun[0], was = (s, s.begin()), s.content(sheet)
+    s.move([new.id.value], 2.54, 0, sheet=sheet)
+    how, text = ended(other, sheet, begun[1][1])
+    assert how == 'stayed', text
+    begun[1] = other, other.begin()
+    other.create(wire((x, y + 60.96), (x + 10.16, y + 60.96)), sheet=sheet)
+    other.move([part], 2.54, 0, sheet=sheet)
+    time.sleep(11)
+    play('ctrl+z')
+    time.sleep(1)
+    now = s.content(sheet)
+    assert now not in (was, first)
+    for client, commit in begun:
+        how, text = ended(client, sheet, commit)
+        assert how == 'dropped', text
+    play('ctrl+y')
+    assert settles(lambda: s.content(sheet), was), 'one Ctrl+Z has taken back more than one step'
+    play('ctrl+z', 'ctrl+z', 'ctrl+z')
+    assert settles(lambda: s.content(sheet), first)
+
+
+# What a client does in its commit about the person's part, and the part that the person then edits
+def label_and_wire(s, sheet, part, x, y):
+    pin = s.bounds(part, sheet=sheet)[part].pins[1]
+    (px, py), out = at(pin.position), (pin.direction_x, pin.direction_y)
+    end = px + 7.62 * out[0], py + 7.62 * out[1]
+    label = st.LocalLabel(id=kiid(new_id()), spin_style=st.SLSS_RIGHT)
+    label.text.text, label.position.x_nm, label.position.y_nm = 'BY_THE_CLIENT', nm(end[0]), nm(end[1])
+    s.create(wire((px, py), end), label, sheet=sheet)
+    s.autoplace(part, sheet=sheet)
+    return part
+
+
+def own_part(s, sheet, part, x, y):
+    new = copy_of(two_pin(s), x + 50.8, y, 'U902')
+    s.create(new, sheet=sheet)
+    s.move([new.id.value], 0, 2.54, sheet=sheet)
+    return new.id.value
+
+
+def new_value(s, sheet, part, x, y):
+    now, = s.by_id(part, sheet=sheet)
+    now.value_field.text.text = 'BY_THE_CLIENT'
+    s.update(now, sheet=sheet)
+    return part
+
+
+def wire_only(s, sheet, part, x, y):
+    pin = s.bounds(part, sheet=sheet)[part].pins[1]
+    (px, py), out = at(pin.position), (pin.direction_x, pin.direction_y)
+    s.create(wire((px, py), (px + 10.16 * out[0], py + 10.16 * out[1])), sheet=sheet)
+    own_part(s, sheet, part, x, y)      # its move puts the wire on the sheet as well
+    return part
+
+
+DRAG, MOVE = ('g', (6, 6, 6), 'Return'), ('m', (6, 6, 6), 'Return')
+
+
+def check_ended(s, sheet, begun, before, applied, name):
+    """After the person has changed something that the open commit `begun` was about. `before` is the sheet before the
+    commit, `applied` that with what the commit had put there."""
+    after = s.content(sheet)
+    how, text = ended(s, sheet, begun)
+    assert how == ('stayed' if 'NET' in os.environ else 'dropped'), text
+    assert begun.value in text or how == 'dropped', text
+    steps = [i for i in (before, applied, after) if i != applied or how == 'stayed']
+    if how == 'dropped' and after == before:        # what the person has grabbed is gone
+        return how, text
+    assert after != steps[-2], f'{name}: the person has changed nothing'
+    for want in steps[-2::-1]:
+        play('ctrl+z')
+        assert settles(lambda: s.content(sheet), want), f'{name}: undo, {how}'
+    for want in steps[1:]:
+        play('ctrl+y')
+        assert settles(lambda: s.content(sheet), want), f'{name}: redo, {how}'
+    for want in steps[-2::-1]:
+        play('ctrl+z')
+        assert settles(lambda: s.content(sheet), want), f'{name}: undo once more, {how}'
+    return how, text
+
+
+def test_person_takes_over(s, sheet):
+    """The person edits what an open commit has changed: the person's edit stands, the client is told what became of its own,
+    and undo and redo go through both."""
+    x, y = free_corner(s, sheet)
+    part, _, _ = part_with_bent_wire(s, sheet, x, y)
+    before, said = s.content(sheet), set()
+    for change in label_and_wire, own_part, new_value, wire_only:
+        for keys in DRAG, MOVE, ('Delete',), ('r',), ('x',):
+            if change is wire_only and keys is not DRAG:
+                continue        # no edit of what the client has made
+            name = f'{change.__name__}, {keys[0]}'
+            begun = s.begin()
+            ident = change(s, sheet, part, x, y)
+            applied = s.content(sheet)
+            assert applied != before
+            staged = wire((x, y + 60.96), (x + 10.16, y + 60.96))
+            s.create(staged, sheet=sheet)
+            select(s, sheet, ident)
+            play(*keys)
+            settles(lambda: s.content(sheet) != applied, True)
+            play('Escape', 'Escape')
+            assert staged.id.value not in s.content(sheet), f'{name}: more of the commit was put on the sheet'
+            said.add(check_ended(s, sheet, begun, before, applied, name))
+            # Frees what redo had
+            s.create(wire((x, y + 71.12), (x + 10.16, y + 71.12)), sheet=sheet)
+            play('ctrl+z')
+            assert settles(lambda: s.content(sheet), before), name
+    return max(said)[1]
+
+
+def test_person_elsewhere(s, sheet):
+    """A commit stays open while the person edits other things, and copies its own."""
+    x, y = free_corner(s, sheet)
+    part, _, _ = part_with_bent_wire(s, sheet, x, y)
+    other, _, _ = part_with_bent_wire(s, sheet, x + 101.6, y)
     before = s.content(sheet)
-    n = copy_of(two_pin(s), x, y)
-    with dropped(s):
-        s.create(n, sheet=sheet)
-        s.move([n.id.value], 0, 2.54, sheet=sheet)
-        was = position(s, sheet, n.id.value)
-        select(s, sheet, n.id.value)
-        play('m', (6, 6, 6), 'Return')
-        assert settles(lambda: position(s, sheet, n.id.value) != was, True), 'the person could not move it'
-    assert s.content(sheet) == before
-    play('ctrl+y', 'ctrl+z')
-    time.sleep(0.5)
-    assert n.id.value not in s.content(sheet), 'a dropped part is back'
+    for change in label_and_wire, own_part, new_value, wire_only:
+        begun = s.begin()
+        ident = change(s, sheet, part, x, y)
+        s.move([part], 0, 2.54, sheet=sheet)
+        select(s, sheet, ident)
+        play('ctrl+c', 'grave')
+        for keys in DRAG, MOVE, ('r',), ('x',), ('Delete',):
+            was = s.content(sheet)
+            select(s, sheet, other)
+            play(*keys)
+            assert settles(lambda: s.content(sheet) != was, True), f'{keys[0]} did nothing'
+        s.end(begun)
+        after = s.content(sheet)
+        play(*['ctrl+z'] * 6)
+        assert settles(lambda: s.content(sheet), before), f'undo after {change.__name__}'
+        play(*['ctrl+y'] * 6)
+        assert settles(lambda: s.content(sheet), after), f'redo after {change.__name__}'
+        play(*['ctrl+z'] * 6)
+        assert settles(lambda: s.content(sheet), before), f'undo after {change.__name__}'
+
+
+def test_same_items(s, sheet):
+    """Random edits of the person among the items of an open commit: whatever becomes of it, undo leads back to what was
+    there before."""
+    rng = random.Random(int(os.environ.get('SEED', 1)))
+    counts = {}
+    for n in range(int(os.environ.get('STEPS', 25))):
+        before = s.content(sheet)
+        begun, mine = s.begin(), []
+        for _ in range(rng.randint(1, 3)):
+            kind, _, ident = rng.choice([i for i in draggable(s, sheet) if i[0] in ('symbol', 'wire', 'label')])
+            what = rng.choice(('value', 'drag', 'move', 'autoplace', 'delete', 'create'))
+            if what == 'create':
+                x, y = free_corner(s, sheet)
+                ident = own_part(s, sheet, None, x, y)
+            elif kind == 'symbol' and what in ('value', 'autoplace'):
+                new_value(s, sheet, ident, 0, 0) if what == 'value' else s.autoplace(ident, sheet=sheet)
+            elif what == 'delete':
+                s.delete(ident, sheet=sheet)
+            else:
+                s.move([ident], 0, rng.choice((-2.54, 2.54)), sheet=sheet, drag=what == 'drag', allow_net_changes=True)
+            mine.append(ident)
+        applied = s.content(sheet)
+        there = {i for _, _, i in draggable(s, sheet)}
+        mine = [i for i in mine if i in there]
+        ident = rng.choice(mine if mine and rng.random() < .7 else sorted(there))
+        keys = rng.choice((DRAG, DRAG, MOVE, ('Delete',), ('r',)))
+        name = f'{n}: {keys[0]} of {ident}'
+        select(s, sheet, ident)
+        play(*keys)
+        changed = settles(lambda: s.content(sheet) != applied, True, 2)
+        play('Escape', 'Escape')
+        try:
+            s.end(begun)
+            how = 'open'
+        except ApiError as error:
+            how = 'dropped' if 'nothing of it is in the document' in str(error) else 'stayed'
+        counts[how] = counts.get(how, 0) + 1
+        after = s.content(sheet)
+        presses = 0
+        while s.content(sheet) != before and presses < 2:
+            play('ctrl+z')
+            presses += 1
+            if how == 'stayed' and presses == 1:
+                assert settles(lambda: s.content(sheet), applied), f'{name} ({how}): one undo'
+            settles(lambda: s.content(sheet), before, 1.5)
+        assert s.content(sheet) == before, f'{name} ({how}): undo'
+        play(*['ctrl+y'] * presses)
+        assert settles(lambda: s.content(sheet), after), f'{name} ({how}): redo'
+        play(*['ctrl+z'] * presses)
+        assert settles(lambda: s.content(sheet), before), f'{name} ({how}): undo once more'
+        if rng.random() < .5:       # goes on from there, and frees what redo had
+            s.move([rng.choice([i for k, _, i in draggable(s, sheet) if k == 'symbol'])], 0, 2.54, sheet=sheet)
+    return counts
 
 
 def test_dropped_member(s, sheet):
@@ -236,7 +428,7 @@ def test_dropped_member(s, sheet):
     new = copy_of(two_pin(s), x + 50.8, y)
     other = st.Group(id=kiid(new_id()), name='another', items=[kiid(parts[1]), new.id])
 
-    for person in (), ('ctrl+z',), ('m', (6, 6, 6), 'Return'):
+    for person in (), ('ctrl+z',):
         with dropped(s):
             s.create(new, sheet=sheet)
             put(*parts, new.id.value)
@@ -361,6 +553,84 @@ def test_between(s, sheet):
     return f'{dragged} drags by hand'
 
 
+def joined(nets):
+    return {frozenset(pair) for net in nets for pair in itertools.combinations(net, 2)}
+
+
+def by_hand_and_api(s, sheet, ident, motion):
+    """One drag made both ways: ((connections, junctions) before, the same by hand, and through the API, the offset).
+
+    None if the hand moved nothing."""
+    def state():
+        return joined(connections(s)), set(junctions(s, sheet))
+
+    before, was, place = s.content(sheet), state(), position(s, sheet, ident)
+    select(s, sheet, ident)
+    play('g', motion, 'Return')
+    settles(lambda: s.content(sheet) != before, True, 2)
+    play('Escape', 'Escape')
+    if s.content(sheet) == before:
+        return None
+    x, y = position(s, sheet, ident)
+    hand = state()
+    play('ctrl+z')
+    assert settles(lambda: s.content(sheet), before), 'undo of a drag by hand'
+    r = s.move([ident], x - place[0], y - place[1], sheet=sheet, allow_net_changes=True)
+    api = state()
+    assert (api[0] != was[0]) == bool(r.net_changes), f'a drag of {ident} changed nets and did not say so'
+    play('ctrl+z')
+    assert settles(lambda: s.content(sheet), before), 'undo of a drag through the API'
+    return was, hand, api, (x - place[0], y - place[1])
+
+
+def test_pin_under_stretched_wire(s, sheet):
+    """It gets connected, by hand and through the API, and the API says so.
+
+    See https://gitlab.com/kicad/code/kicad/-/work_items/25002"""
+    x, y = free_corner(s, sheet)
+    part, _, _ = part_with_bent_wire(s, sheet, x, y)
+    pin = s.bounds(part, sheet=sheet)[part].pins[0]
+    (px, py), out = at(pin.position), (pin.direction_x, pin.direction_y)
+    target = px - 2.54 * out[0], py - 2.54 * out[1]
+    other, = s.create(copy_of(two_pin(s), x, y + 50.8, 'U901'), sheet=sheet)
+    for angle in 0, 90:         # with one pin only on the wire
+        other.transform.orientation = ANGLES[angle]
+        s.update(other, sheet=sheet)
+        first, second = s.bounds(other.id.value, sheet=sheet)[other.id.value].pins[:2]
+        (ax, ay), (bx, by) = at(first.position), at(second.position)
+        if (bx - ax) * out[1] != (by - ay) * out[0]:
+            break
+    s.move([other.id.value], target[0] - ax, target[1] - ay, sheet=sheet, drag=False)
+    path = '/'.join(p.value for p in sheet.path)
+    pair = frozenset(((path, pin.id.value), (path, first.id.value)))
+    for aside in 0, 0, 1, -1, 2, -2, 3, -3:     # KiCad may snap to something beside, and the wire misses the pin
+        was, hand, api, by = by_hand_and_api(s, sheet, part, (-24 * out[0] + aside * out[1], -24 * out[1] + aside * out[0], 4))
+        assert pair not in was[0]
+        if abs(by[0] * out[1]) + abs(by[1] * out[0]) < 1e-4:
+            break
+    else:
+        return 'NOT TESTED, no drag went straight'
+    for how, (nets, dots) in ('the API', api), ('hand', hand):
+        assert pair in nets, f'not connected by {how}'
+        assert any(near(p, target) for p in dots), f'no junction there by {how}'
+
+
+def test_as_by_hand(s, sheet):
+    """A drag connects and disconnects the same through the API as by hand."""
+    rng = random.Random(int(os.environ.get('SEED', 1)))
+    items = [ident for kind, _, ident in draggable(s, sheet) if kind != 'wire']
+    dragged = changed = 0
+    for _ in range(int(os.environ.get('STEPS', 25))):
+        ident, motion = rng.choice(items), (rng.randint(-14, 14), rng.randint(-14, 14), 3)
+        if nets := by_hand_and_api(s, sheet, ident, motion):
+            was, hand, api = (connected for connected, _ in nets[:3])       # the wires may take other ways
+            dragged += 1
+            changed += hand != was
+            assert hand == api, f'{ident}, {motion}: {len(hand - api)} connections by hand only, {len(api - hand)} by the API only'
+    assert dragged
+    return f'{dragged} drags, {changed} changed nets'
+
+
 def test_random_input(s, sheet):
     """Moves and drags mixed with undo, delete and cancel. Whatever comes of it, KiCad lives.
 
@@ -392,14 +662,20 @@ def main():
     failed = 0
     try:
         s = Sch(f'ipc://{directory}/tmp/kicad/api.sock').attach()
+        # Before that the drawing takes no keys
+        bed('click', NAME, '400', '110', '--window', 'Schematic Editor')
+        play('Escape')
         for name, test in [(n, t) for n, t in globals().items()
                            if n.startswith('test_') and callable(t) and os.environ.get('K', '') in n]:
             try:
                 print('ok  ', name, test(s, s.sheets()[0].path) or '', flush=True)
             except (ApiError, AssertionError) as error:
                 failed += 1
-                line = next(f for f in traceback.extract_tb(error.__traceback__)[::-1] if 'schedit' in f.filename)
-                print('FAIL', name, type(error).__name__, str(error)[:1500] or line.line, f'({line.name}:{line.lineno})', flush=True)
+                lines = [f for f in traceback.extract_tb(error.__traceback__)[1:] if 'schedit' in f.filename]
+                print('FAIL', name, type(error).__name__, str(error)[:1500] or lines[-1].line,
+                      ' '.join(f'{f.name}:{f.lineno}' for f in lines), flush=True)
+                with contextlib.suppress(ApiError):
+                    s.end(kiid(new_id()), None)     # of a commit that the test left open
             except pynng.exceptions.NNGException as error:
                 failed += 1
                 print('FAIL', name, 'KiCad does not answer', error)

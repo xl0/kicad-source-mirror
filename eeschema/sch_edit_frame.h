@@ -856,10 +856,8 @@ public:
      */
     bool ReadyForUndo();
 
-    /**
-     * Take items that were removed for good out of the undo and redo lists.
-     */
-    void ForgetItems( const std::unordered_set<const EDA_ITEM*>& aItems );
+    /// @see API_HANDLER_EDITOR::ReadyToEdit().
+    bool ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped );
 
     /**
      * Create a library \a aFileName that contains all symbols used in the current schematic.
@@ -1158,7 +1156,7 @@ private:
     void broadcastSchematicChanged();
 
     /**
-     * Make the symbol fields table let go of the schematic before it is freed.
+     * Make the symbol fields table and open commits of the API let go of the schematic before it is freed.
      *
      * The table is destroyed with any unsaved edits, as on a project change.
      */

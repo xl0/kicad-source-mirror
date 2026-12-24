@@ -41,7 +41,6 @@
 #include <functional>
 #include <memory>
 #include <set>
-#include <unordered_set>
 #include <wx/log.h>
 
 
@@ -82,9 +81,20 @@ SCH_COMMIT::~SCH_COMMIT()
 }
 
 
+void SCH_COMMIT::makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy, BASE_SCREEN* aScreen )
+{
+    if( m_onNewEntry )
+        m_onNewEntry( aItem );
+
+    COMMIT::makeEntry( aItem, aType, aCopy, aScreen );
+}
+
+
 COMMIT& SCH_COMMIT::Stage( EDA_ITEM *aItem, CHANGE_TYPE aChangeType, BASE_SCREEN *aScreen, RECURSE_MODE aRecurse )
 {
     wxCHECK( aItem, *this );
+
+    m_unfinished = true;
 
     if( !m_isLibEditor )
     {
@@ -176,12 +186,6 @@ void SCH_COMMIT::RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
         aItem->SwapItemData( static_cast<SCH_ITEM*>( entry->m_copy ) );
         aItem->SetFlags( STRUCT_DELETED );
     }
-    else if( entry && ( entry->m_type & CHT_TYPE ) == CHT_ADD )
-    {
-        // It leaves no trace in this commit, but the user may have edited it while a client's was open
-        if( SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() ) )
-            frame->ForgetItems( { aItem } );
-    }
 
     Removed( aItem, aScreen );
 }
@@ -253,10 +257,7 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
     std::set<const EDA_ITEM*> unmoved;
 
     if( aCommitFlags & FINISH_EDIT )
-    {
-        dropLostEntries();
         unmoved = unmovedItems();
-    }
 
     if( Empty() )
     {
@@ -336,32 +337,6 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
                 frame->UpdateHopOveredWires( schItem );
         }
     }
-
-    auto stageRemovedGroups =
-            [&]()
-            {
-                // Modify() appends to m_entries, so collect before staging group changes.
-                std::vector<std::pair<EDA_GROUP*, BASE_SCREEN*>> removedItemGroups;
-
-                for( COMMIT_LINE& entry : m_entries )
-                {
-                    SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( entry.m_item );
-                    int       changeType = entry.m_type & CHT_TYPE;
-
-                    wxCHECK2( schItem, continue );
-
-                    // A modification of a group that goes too would cancel its removal
-                    if( EDA_GROUP* group = schItem->GetParentGroup();
-                        group && changeType == CHT_REMOVE
-                        && ( GetStatus( group->AsEdaItem(), entry.m_screen ) & CHT_TYPE ) != CHT_REMOVE )
-                    {
-                        removedItemGroups.emplace_back( group, entry.m_screen );
-                    }
-                }
-
-                for( const auto& [group, screen] : removedItemGroups )
-                    Modify( group->AsEdaItem(), screen );
-            };
 
     stageRemovedGroups();
     bool cleanupPending = true;
@@ -807,8 +782,6 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
     std::vector<SCH_ITEM*>  itemsChanged;
     std::vector<SCH_GROUP*> groups;
 
-    std::unordered_set<const EDA_ITEM*> addedItems;
-
     // Detach added groups before restoring any saved group memberships.
     for( int ii = aCheckpoint; ii < (int) m_entries.size(); ++ii )
     {
@@ -849,7 +822,6 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
             screen->Remove( item );
             bulkRemovedItems.push_back( item );
-            addedItems.insert( item );
             break;
 
         case CHT_REMOVE:
@@ -979,9 +951,6 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
         for( EDA_ITEM* member : group->GetItems() )
             member->SetParentGroup( group );
     }
-
-    if( frame && !addedItems.empty() )
-        frame->ForgetItems( addedItems );
 
     if( schematic )
     {

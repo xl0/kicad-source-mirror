@@ -87,10 +87,15 @@ def redraw(s, sheet):
     found = groups(s, sheet)
     if not found:
         return [], []
-    pairs = [p for ends, _ in found for p in pairs_of(ends)]
+    # The labels first: each sits on the wire of a pin, and the other wires find that one there
+    labels = {i.id.value for k in (enums.KOT_SCH_LABEL, enums.KOT_SCH_GLOBAL_LABEL) for i in s.items(sheet, k)}
+    first, then = [], []
+    for ends, _ in found:
+        for p in pairs_of(ends):
+            (first if labels & set(p) else then).append(p)
     with s.commit('redraw'):
         s.delete(*[i for _, drawn in found for i in drawn], sheet=sheet)
-        return pairs, list(s.connect(*pairs, sheet=sheet).pairs)
+        return first + then, [r for pairs in (first, then) if pairs for r in s.connect(*pairs, sheet=sheet).pairs]
 
 
 def extent(s, sheet, margin=5):

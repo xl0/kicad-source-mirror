@@ -87,6 +87,9 @@ void SCH_EDIT_FRAME::SaveCopyInUndoList( SCH_SCREEN* aScreen, SCH_ITEM* aItem, U
 
     wxCHECK( aItem, /* void */ );
 
+    if( m_apiHandler )
+        m_apiHandler->EndCommitsWith( { aItem } );
+
     PICKED_ITEMS_LIST* lastUndo = PopCommandFromUndoList();
 
     // If the last stack was empty, use that one instead of creating a new stack
@@ -145,6 +148,16 @@ void SCH_EDIT_FRAME::SaveCopyInUndoList( const PICKED_ITEMS_LIST& aItemsList, UN
 
     if( !aItemsList.GetCount() )
         return;
+
+    if( m_apiHandler )
+    {
+        std::vector<const EDA_ITEM*> items;
+
+        for( unsigned ii = 0; ii < aItemsList.GetCount(); ++ii )
+            items.push_back( aItemsList.GetPickedItem( ii ) );
+
+        m_apiHandler->EndCommitsWith( items );
+    }
 
     PICKED_ITEMS_LIST* lastUndo = PopCommandFromUndoList();
 
@@ -624,10 +637,9 @@ bool SCH_EDIT_FRAME::ReadyForUndo()
 }
 
 
-void SCH_EDIT_FRAME::ForgetItems( const std::unordered_set<const EDA_ITEM*>& aItems )
+bool SCH_EDIT_FRAME::ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped )
 {
-    m_undoList.ForgetItems( aItems );
-    m_redoList.ForgetItems( aItems );
+    return !m_apiHandler || m_apiHandler->ReadyToEdit( aItems, aDropped );
 }
 
 

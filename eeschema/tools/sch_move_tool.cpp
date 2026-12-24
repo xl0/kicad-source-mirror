@@ -746,6 +746,10 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
     bool           unselect = false;
     SCH_SELECTION& selection = prepareSelection( unselect );
 
+    // Not when the commit has items already, such as wires to break: they are held then
+    if( aCommit->Empty() )
+        m_selectionTool->ReadyToEdit( m_mode == DRAG );
+
     // Keep an original copy of the starting points for cleanup after the move
     std::vector<DANGLING_END_ITEM> internalPoints;
 
@@ -1435,10 +1439,10 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
             SCH_LINE* line = static_cast<SCH_LINE*>( it );
 
             if( line->IsStartDangling() )
-                m_freeLineEnds.insert( { line, STARTPOINT } );
+                m_freeLineEnds[{ line, STARTPOINT }] = line->GetStartPoint();
 
             if( line->IsEndDangling() )
-                m_freeLineEnds.insert( { line, ENDPOINT } );
+                m_freeLineEnds[{ line, ENDPOINT }] = line->GetEndPoint();
         }
     }
 
@@ -2442,6 +2446,10 @@ std::set<VECTOR2I> SCH_MOVE_TOOL::freeLineEndPositions() const
 {
     std::set<VECTOR2I> positions;
 
+    // An end that stayed in place may belong to a line created by the drag by now
+    for( const auto& [lineEnd, position] : m_freeLineEnds )
+        positions.insert( position );
+
     for( SCH_ITEM* item : screen()->Items().OfType( SCH_LINE_T ) )
     {
         SCH_LINE* line = static_cast<SCH_LINE*>( item );
@@ -3141,7 +3149,7 @@ void SCH_MOVE_TOOL::moveItem( EDA_ITEM* aItem, const VECTOR2I& aDelta )
 int SCH_MOVE_TOOL::AlignToGrid( const TOOL_EVENT& aEvent )
 {
     EE_GRID_HELPER    grid( m_toolMgr);
-    SCH_SELECTION&    selection = m_selectionTool->RequestSelection( SCH_COLLECTOR::MovableItems );
+    SCH_SELECTION&    selection = m_selectionTool->RequestSelectionToEdit( SCH_COLLECTOR::MovableItems );
 
     m_selectionTool->FilterSelectionForLockedItems();
 

@@ -26,6 +26,7 @@
 #include <core/kicad_algo.h>
 #include <sch_commit.h>
 #include <sch_edit_frame.h>
+#include <sch_group.h>
 #include <sch_junction.h>
 #include <sch_line.h>
 #include <sch_screen.h>
@@ -225,12 +226,24 @@ void SCH_COMMIT::ApplyStaged()
     SCH_SELECTION_TOOL* selTool = m_toolMgr->GetTool<SCH_SELECTION_TOOL>();
     SCHEMATIC*          changedHierarchy = nullptr;
 
-    dropLostEntries();
+    if( !m_unfinished )
+        return;
+
+    std::set<SCH_SCREEN*> screens;
 
     for( COMMIT_LINE& entry : m_entries )
     {
         SCH_ITEM*   item = static_cast<SCH_ITEM*>( entry.m_item );
         SCH_SCREEN* screen = static_cast<SCH_SCREEN*>( entry.m_screen );
+
+        // SCH_ITEM::Duplicate() stages groups without one
+        if( !screen )
+            continue;
+
+        screens.insert( screen );
+
+        if( ( entry.m_type & CHT_TYPE ) != CHT_REMOVE )
+            updateOnScreen( item, screen );
 
         if( entry.m_type & CHT_DONE )
             continue;
@@ -265,11 +278,190 @@ void SCH_COMMIT::ApplyStaged()
 
     if( changedHierarchy )
         sheetsChanged( changedHierarchy );
+
+    SCH_COMMIT finish( m_toolMgr );
+    finish.finishEdit( m_entries, unmovedItems() );
+
+    for( SCH_SCREEN* screen : screens )
+    {
+        screen->Schematic()->CleanUp( &finish, screen );
+
+        for( SCH_ITEM* item : screen->Items() )
+            item->ClearEditFlags();
+    }
+
+    Absorb( finish );
+    m_unfinished = false;
+}
+
+
+void SCH_COMMIT::updateOnScreen( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
+{
+    if( !aScreen->CheckIfOnDrawList( aItem ) )
+        return;
+
+    SCH_EDIT_FRAME* frame = static_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
+
+    if( frame && frame->GetScreen() == aScreen )
+        frame->UpdateItem( aItem, false, true );
+    else
+        aScreen->Update( aItem );
+}
+
+
+void SCH_COMMIT::stageRemovedGroups()
+{
+    // Modify() appends to m_entries, so collect before staging group changes.
+    std::vector<std::pair<EDA_GROUP*, BASE_SCREEN*>> removedItemGroups;
+
+    for( COMMIT_LINE& entry : m_entries )
+    {
+        SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( entry.m_item );
+        int       changeType = entry.m_type & CHT_TYPE;
+
+        wxCHECK2( schItem, continue );
+
+        // A modification of a group that goes too would cancel its removal
+        if( EDA_GROUP* group = schItem->GetParentGroup();
+            group && changeType == CHT_REMOVE
+            && ( GetStatus( group->AsEdaItem(), entry.m_screen ) & CHT_TYPE ) != CHT_REMOVE )
+        {
+            removedItemGroups.emplace_back( group, entry.m_screen );
+        }
+    }
+
+    for( const auto& [group, screen] : removedItemGroups )
+        Modify( group->AsEdaItem(), screen );
+}
+
+
+bool SCH_COMMIT::HandOver( const wxString& aDescription )
+{
+    SCH_EDIT_FRAME*        frame = static_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
+    SCHEMATIC*             schematic = nullptr;
+    PICKED_ITEMS_LIST      undoList;
+    std::vector<SCH_ITEM*> added;
+    std::vector<SCH_ITEM*> removed;
+    std::vector<SCH_ITEM*> changed;
+    std::set<SCH_SCREEN*>  screens;
+
+    m_onNewEntry = nullptr;
+
+    // Nobody has seen these
+    std::erase_if( m_entries,
+                   []( const COMMIT_LINE& aEntry )
+                   {
+                       if( ( aEntry.m_type & CHT_TYPE ) == CHT_MODIFY || ( aEntry.m_type & CHT_DONE ) )
+                           return false;
+
+                       if( ( aEntry.m_type & CHT_TYPE ) == CHT_ADD )
+                       {
+                           if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( aEntry.m_item ) )
+                               group->RemoveAll();
+
+                           if( EDA_GROUP* group = aEntry.m_item->GetParentGroup() )
+                               group->RemoveItem( aEntry.m_item );
+
+                           delete aEntry.m_item;
+                       }
+
+                       delete aEntry.m_copy;
+                       return true;
+                   } );
+
+    // Brings the sets up to date
+    dropEntriesAfter( m_entries.size() );
+    stageRemovedGroups();
+
+    for( COMMIT_LINE& entry : m_entries )
+    {
+        SCH_ITEM*   item = static_cast<SCH_ITEM*>( entry.m_item );
+        SCH_SCREEN* screen = static_cast<SCH_SCREEN*>( entry.m_screen );
+        UNDO_REDO   change = UNDO_REDO::CHANGED;
+
+        if( !screen )
+            continue;
+
+        // Else somebody has deleted it since
+        const bool there = screen->CheckIfOnDrawList( item );
+
+        schematic = screen->Schematic();
+        screens.insert( screen );
+
+        switch( entry.m_type & CHT_TYPE )
+        {
+        case CHT_ADD:
+            change = UNDO_REDO::NEWITEM;
+
+            if( there )
+                added.push_back( item );
+
+            break;
+
+        case CHT_REMOVE:
+            change = UNDO_REDO::DELETED;
+            removed.push_back( item );
+
+            if( EDA_GROUP* group = item->GetParentGroup() )
+                group->RemoveItem( item );
+
+            if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( item ) )
+                group->RemoveAll();
+
+            break;
+
+        default:
+            if( there )
+            {
+                changed.push_back( item );
+                updateOnScreen( item, screen );
+            }
+
+            break;
+        }
+
+        item->ClearEditFlags();
+
+        if( frame )
+        {
+            ITEM_PICKER picker( screen, item, change );
+            picker.SetLink( entry.m_copy );
+            entry.m_copy = nullptr;   // now the undo list's
+            undoList.PushItem( picker );
+        }
+    }
+
+    if( !schematic )
+        return false;
+
+    undoList.SetDescription( aDescription );
+
+    if( frame )
+        frame->SaveCopyInUndoList( undoList, UNDO_REDO::UNSPECIFIED, false );
+
+    for( SCH_SCREEN* screen : screens )
+        screen->SetContentModified();
+
+    if( !added.empty() )
+        schematic->OnItemsAdded( added );
+
+    if( !removed.empty() )
+        schematic->OnItemsRemoved( removed );
+
+    if( !changed.empty() )
+        schematic->OnItemsChanged( changed );
+
+    if( frame )
+        frame->RecalculateConnections( nullptr, NO_CLEANUP );
+
+    return true;
 }
 
 
 void SCH_COMMIT::Absorb( SCH_COMMIT& aOther )
 {
+    const bool unfinished = m_unfinished;
+
     for( COMMIT_LINE& entry : aOther.m_entries )
     {
         SCH_ITEM*   item = static_cast<SCH_ITEM*>( entry.m_item );
@@ -300,36 +492,7 @@ void SCH_COMMIT::Absorb( SCH_COMMIT& aOther )
     }
 
     aOther.clear();
-}
-
-
-void SCH_COMMIT::dropLostEntries()
-{
-    std::erase_if( m_entries,
-                   []( COMMIT_LINE& aEntry )
-                   {
-                       SCH_ITEM*   item = static_cast<SCH_ITEM*>( aEntry.m_item );
-                       SCH_SCREEN* screen = static_cast<SCH_SCREEN*>( aEntry.m_screen );
-                       const bool  isAdd = ( aEntry.m_type & CHT_TYPE ) == CHT_ADD;
-                       const bool  isRemove = ( aEntry.m_type & CHT_TYPE ) == CHT_REMOVE;
-                       const bool  isDone = aEntry.m_type & CHT_DONE;
-
-                       if( !screen || ( isAdd && !isDone ) || ( isRemove && isDone ) || screen->CheckIfOnDrawList( item ) )
-                           return false;
-
-                       // These are on no screen, or part of something that is
-                       if( item->IsType( { SCH_FIELD_T, SCH_PIN_T, SCH_SHEET_PIN_T, SCH_TABLECELL_T } )
-                           || ( item->Type() == SCH_SHEET_T && static_cast<SCH_SHEET*>( item )->IsTopLevelSheet() ) )
-                       {
-                           return false;
-                       }
-
-                       delete aEntry.m_copy;
-                       return true;
-                   } );
-
-    // Brings the sets up to date
-    dropEntriesAfter( m_entries.size() );
+    m_unfinished = unfinished;
 }
 
 

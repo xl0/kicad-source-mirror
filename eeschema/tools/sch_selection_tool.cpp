@@ -2445,6 +2445,123 @@ SCH_SELECTION& SCH_SELECTION_TOOL::RequestSelection( const std::vector<KICAD_T>&
 }
 
 
+SCH_SELECTION& SCH_SELECTION_TOOL::RequestSelectionToEdit( const std::vector<KICAD_T>& aScanTypes,
+                                                           bool aPromoteCellSelections, bool aPromoteGroups )
+{
+    RequestSelection( aScanTypes, aPromoteCellSelections, aPromoteGroups );
+    ReadyToEdit( false );
+
+    return m_selection;
+}
+
+
+void SCH_SELECTION_TOOL::ReadyToEdit( bool aDrag )
+{
+    SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame );
+
+    if( !frame )
+        return;
+
+    const EDA_ITEM_FLAGS           selectionFlags = SELECTED | STARTPOINT | ENDPOINT;
+    std::map<KIID, EDA_ITEM_FLAGS> selected;
+    std::vector<EDA_ITEM*>         items;
+
+    for( EDA_ITEM* edaItem : m_selection )
+    {
+        SCH_ITEM* item = static_cast<SCH_ITEM*>( edaItem );
+
+        // Another tool has them, which has asked before
+        if( item->IsMoving() )
+            return;
+
+        selected[item->m_Uuid] = item->GetFlags() & selectionFlags;
+        items.push_back( item );
+
+        if( item->Type() == SCH_GROUP_T )
+        {
+            item->RunOnChildren(
+                    [&]( SCH_ITEM* aMember )
+                    {
+                        items.push_back( aMember );
+                    },
+                    RECURSE_MODE::RECURSE );
+        }
+    }
+
+    if( aDrag )
+    {
+        const size_t count = items.size();
+
+        auto isOn =
+                []( const VECTOR2I& aPoint, const SCH_ITEM* aItem )
+                {
+                    if( aItem->Type() != SCH_LINE_T )
+                        return alg::contains( aItem->GetConnectionPoints(), aPoint );
+
+                    const SCH_LINE* line = static_cast<const SCH_LINE*>( aItem );
+                    return IsPointOnSegment( line->GetStartPoint(), line->GetEndPoint(), aPoint );
+                };
+
+        for( size_t ii = 0; ii < count; ++ii )
+        {
+            const SCH_ITEM* item = static_cast<const SCH_ITEM*>( items[ii] );
+
+            if( !item->IsConnectable() )
+                continue;
+
+            for( SCH_ITEM* other : m_frame->GetScreen()->Items().Overlapping( item->GetBoundingBox() ) )
+            {
+                if( other->IsConnectable()
+                    && ( std::ranges::any_of( item->GetConnectionPoints(),
+                                              [&]( const VECTOR2I& aPoint )
+                                              {
+                                                  return isOn( aPoint, other );
+                                              } )
+                         || std::ranges::any_of( other->GetConnectionPoints(),
+                                                 [&]( const VECTOR2I& aPoint )
+                                                 {
+                                                     return isOn( aPoint, item );
+                                                 } ) ) )
+                {
+                    items.push_back( other );
+                }
+            }
+        }
+    }
+
+    bool dropped = false;
+
+    if( !frame->ReadyToEdit( items, &dropped ) )
+    {
+        ClearSelection();
+        return;
+    }
+
+    if( !dropped )
+        return;
+
+    // Items were exchanged with their images, which knew nothing of the selection
+    auto select =
+            [&]( SCH_ITEM* aItem )
+            {
+                aItem->ClearFlags( selectionFlags );
+
+                if( auto it = selected.find( aItem->m_Uuid ); it != selected.end() )
+                    aItem->SetFlags( it->second );
+            };
+
+    for( SCH_ITEM* item : m_frame->GetScreen()->Items() )
+    {
+        select( item );
+
+        if( item->Type() != SCH_GROUP_T )
+            item->RunOnChildren( select, RECURSE_MODE::NO_RECURSE );
+    }
+
+    RebuildSelection();
+}
+
+
 void SCH_SELECTION_TOOL::filterCollectedItems( SCH_COLLECTOR& aCollector, bool aMultiSelect )
 {
     if( aCollector.GetCount() == 0 )

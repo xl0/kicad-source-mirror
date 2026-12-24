@@ -113,7 +113,7 @@ template< typename T >
 size_t SCH_ALIGN_TOOL::GetSelections( std::vector<ITEM_BOX>& aItemsToAlign,
                                       std::vector<ITEM_BOX>& aLockedItems, T aCompare )
 {
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection( SCH_COLLECTOR::MovableItems );
+    SCH_SELECTION& selection = m_selectionTool->RequestSelectionToEdit( SCH_COLLECTOR::MovableItems );
 
     for( EDA_ITEM* item : selection )
     {
