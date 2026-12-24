@@ -244,6 +244,7 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
 {
     assert( aInflate >= 0 );
     outline.NewOutline();
+    bool     keptSharpCorner = false;
     VECTOR2I incoming = aCorners[0].m_position - aCorners.back().m_position;
 
     for( int n = 0, count = aCorners.size(); n < count; n++ )
@@ -338,7 +339,15 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
                     {
                         OPT_VECTOR2I intersect = outlineIn.IntersectLines( SEG( prevPt, pt ) );
 
-                        wxCHECK_RET( intersect, wxT( "No solutions exist!" ) );
+                        // With a radius of a few nm, rounding can put prevPt on this side of the
+                        // outline too, or even on pt.  Keep the sharp corner in this case.
+                        if( !intersect )
+                        {
+                            keptSharpCorner = true;
+                            angPos = endAngle;
+                            break;
+                        }
+
                         outline.Append( *intersect );
                         outline.Append( pt );
                         arcEnd = SEG( cornerPosition, arcCenter ).ReflectPoint( *intersect );
@@ -362,6 +371,10 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
 
         incoming = outgoing;
     }
+
+    // At this scale, rounding can also make the outline retrace itself
+    if( keptSharpCorner )
+        outline.Simplify();
 }
 
 
