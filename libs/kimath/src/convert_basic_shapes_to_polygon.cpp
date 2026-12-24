@@ -695,6 +695,15 @@ void TransformArcToPolygon( SHAPE_POLY_SET& aBuffer, const VECTOR2I& aStart, con
         return;
     }
 
+    // Ends which coincide, or differ only by rounding, give no usable chord.  The arc is a full circle,
+    // and CalcArcCenter() uses the same limit to put its center halfway between start and mid.
+    if( aStart.Distance( aEnd ) < 2.0 )
+    {
+        TransformRingToPolygon( aBuffer, CalcArcCenter( aStart, aMid, aEnd ),
+                                KiROUND( aStart.Distance( aMid ) / 2.0 ), aWidth, aError, aErrorLoc );
+        return;
+    }
+
     // Determine arc direction using cross product. For consistent polygon winding,
     // ensure we always process a CCW arc by swapping endpoints if needed.
     VECTOR2I startToMid = aMid - aStart;
