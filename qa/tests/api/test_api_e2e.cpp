@@ -939,12 +939,7 @@ BOOST_FIXTURE_TEST_CASE( SaveDocumentAs, API_SERVER_E2E_FIXTURE )
 
                 kiapi::common::types::DocumentSpecifier renamedDoc = docsResponse.documents( 0 );
 
-                // TODO(JE) clean up
-                // pcb reports the project directory without a trailing separator, schematic via
-                // PackProject which uses GetProjectPath() including the separator
-                wxString expectedProjectPath = ( aType == kiapi::common::types::DOCTYPE_PCB )
-                                                   ? newProjectFile.GetPath()
-                                                   : newProjectFile.GetPath( wxPATH_GET_SEPARATOR | wxPATH_GET_VOLUME );
+                wxString expectedProjectPath = newProjectFile.GetPath( wxPATH_GET_SEPARATOR | wxPATH_GET_VOLUME );
 
                 BOOST_CHECK_EQUAL( renamedDoc.project().path(), expectedProjectPath.ToStdString() );
                 BOOST_CHECK_EQUAL( renamedDoc.project().name(), newProjectFile.GetName().ToStdString() );
@@ -991,8 +986,9 @@ BOOST_FIXTURE_TEST_CASE( SaveDocumentAs, API_SERVER_E2E_FIXTURE )
           { wxString::FromUTF8( KI_TEST::GetPcbnewTestDataDir() ) + wxS( "api_kitchen_sink.kicad_pcb" ),
             wxS( "api_kitchen_sink.kicad_pcb" ), wxS( ".kicad_pcb" ) } },
         { kiapi::common::types::DOCTYPE_SCHEMATIC,
-          { wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir() ) + wxS( "api_kitchen_sink.kicad_sch" ),
-            wxS( "api_kitchen_sink.kicad_sch" ), wxS( ".kicad_sch" ) } }
+          // One file: a schematic without one of its sheets does not open
+          { wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir() ) + wxS( "variants/pic_sockets.kicad_sch" ),
+            wxS( "pic_sockets.kicad_sch" ), wxS( ".kicad_sch" ) } }
     };
 
     for( const auto& [docType, source] : cases )
