@@ -21,6 +21,7 @@
 
 #include <sch_item.h>
 #include <sch_line.h>
+#include <sch_pin.h>
 #include <sch_sheet.h>
 #include <sch_sheet_pin.h>
 #include <sch_screen.h>
@@ -107,6 +108,104 @@ bool LineEndStaysInDrag( const SCH_SCREEN* aScreen, const SCH_LINE* aLine, const
     }
 
     return held;
+}
+
+
+/**
+ * @return the direction in which a wire leaves the symbol or sheet pin at \a aPosition, or null if there is no pin.
+ */
+static VECTOR2I pinDirection( SCH_SCREEN* aScreen, const VECTOR2I& aPosition )
+{
+    // SCH_SCREEN::GetPin() does not find dragged pins: the RTree still has their items at the old places
+    for( SCH_ITEM* item : aScreen->Items() )
+    {
+        if( item->Type() == SCH_SYMBOL_T )
+        {
+            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+
+            if( const SCH_PIN* pin = symbol->GetPin( aPosition ) )
+            {
+                // The orientation is the direction from the connection point to the body
+                switch( pin->PinDrawOrient( symbol->GetTransform() ) )
+                {
+                case PIN_ORIENTATION::PIN_RIGHT: return VECTOR2I( -1, 0 );
+                case PIN_ORIENTATION::PIN_LEFT:  return VECTOR2I( 1, 0 );
+                case PIN_ORIENTATION::PIN_UP:    return VECTOR2I( 0, 1 );
+                case PIN_ORIENTATION::PIN_DOWN:  return VECTOR2I( 0, -1 );
+                default:                         break;
+                }
+            }
+        }
+        else if( item->Type() == SCH_SHEET_T )
+        {
+            if( const SCH_SHEET_PIN* pin = static_cast<SCH_SHEET*>( item )->GetPin( aPosition ) )
+            {
+                switch( pin->GetSide() )
+                {
+                case SHEET_SIDE::LEFT:   return VECTOR2I( -1, 0 );
+                case SHEET_SIDE::RIGHT:  return VECTOR2I( 1, 0 );
+                case SHEET_SIDE::TOP:    return VECTOR2I( 0, -1 );
+                case SHEET_SIDE::BOTTOM: return VECTOR2I( 0, 1 );
+                default:                 break;
+                }
+            }
+        }
+    }
+
+    return VECTOR2I( 0, 0 );
+}
+
+
+void SCH_DRAG_BEND::StraightenAtPin( SCH_SCREEN* aScreen )
+{
+    m_joint = m_bend->GetStartPoint();
+    m_corner = m_bend->GetEndPoint();
+
+    const VECTOR2I pin = m_line->HasFlag( STARTPOINT ) ? m_line->GetStartPoint() : m_line->GetEndPoint();
+    const VECTOR2I corner = m_joint.y == m_corner.y ? VECTOR2I( m_corner.x, pin.y ) : VECTOR2I( pin.x, m_corner.y );
+
+    // Otherwise the wire would run through the symbol, or leave the pin sideways
+    if( pinDirection( aScreen, pin ).Dot( corner - pin ) <= 0 )
+        return;
+
+    const SEG newWay[] = { { pin, corner }, { corner, m_corner } };
+    const SEG oldWay[] = { { pin, m_joint }, { m_joint, m_corner } };
+
+    // Don't connect to anything on the new way, nor leave a label behind on the old one
+    for( SCH_ITEM* item : aScreen->Items() )
+    {
+        if( !item->IsConnectable() || item == m_line || item == m_bend || item == m_rest )
+            continue;
+
+        const bool isLabel = item->IsType( { SCH_LABEL_LOCATE_ANY_T } );
+
+        for( const VECTOR2I& pt : item->GetConnectionPoints() )
+        {
+            if( pt == pin || pt == m_rest->GetEndPoint() )
+                continue;
+
+            if( newWay[0].Contains( pt ) || newWay[1].Contains( pt ) )
+                return;
+
+            if( isLabel && ( oldWay[0].Contains( pt ) || oldWay[1].Contains( pt ) ) )
+                return;
+        }
+    }
+
+    setCorners( pin, corner );
+}
+
+
+void SCH_DRAG_BEND::setCorners( const VECTOR2I& aJoint, const VECTOR2I& aCorner )
+{
+    if( m_line->HasFlag( STARTPOINT ) )
+        m_line->SetEndPoint( aJoint );
+    else
+        m_line->SetStartPoint( aJoint );
+
+    m_bend->SetStartPoint( aJoint );
+    m_bend->SetEndPoint( aCorner );
+    m_rest->SetStartPoint( aCorner );
 }
 
 
