@@ -1544,9 +1544,18 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
         SCH_SELECTION members = ungroupedSelection( selection );
         VECTOR2I      mirrorPoint;
 
-        // A grabbed group stays on the cursor
-        if( moving && selection.HasReferencePoint() && selection.HasType( SCH_GROUP_T ) )
+        // What is being moved stays on the cursor
+        if( moving && selection.HasReferencePoint() )
             mirrorPoint = selection.GetReferencePoint();
+        else if( moving )
+        {
+            // A single item picked up from under the mouse, with the wires it drags
+            for( EDA_ITEM* edaItem : selection )
+            {
+                if( !edaItem->HasFlag( SELECTED_BY_DRAG ) )
+                    mirrorPoint = edaItem->GetPosition();
+            }
+        }
         else
             mirrorPoint = gridCenter( m_toolMgr, members, members.GetCenter() );
 
