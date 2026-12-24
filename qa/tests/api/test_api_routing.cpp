@@ -128,6 +128,16 @@ struct ROUTING_FIXTURE
         return track;
     }
 
+    /// Joins the pads of net A, but passes the one: their edges overlap by 0.05 mm
+    void addGrazingTrack()
+    {
+        addTrack( mm( 5.55, 8 ), mm( 5.55, 12 ) )->SetNet( m_netA );
+        addTrack( mm( 5.55, 12 ), mm( 15, 12 ) )->SetNet( m_netA );
+        addTrack( mm( 15, 12 ), mm( 15, 10 ) )->SetNet( m_netA );
+        m_board->BuildConnectivity();
+        BOOST_REQUIRE( ratsnest().empty() );
+    }
+
     kiapi::common::types::DocumentSpecifier document() const
     {
         kiapi::common::types::DocumentSpecifier spec;
@@ -155,6 +165,22 @@ struct ROUTING_FIXTURE
 
         m_board->Add( zone );
         return zone;
+    }
+
+    /// A zone of net C from x = 1 to 13 at y = 13 that comes first, but a pad of net A at (5, 13) keeps it to its left
+    PAD* addStoppedZone()
+    {
+        NETINFO_ITEM* net = addNet( wxS( "C" ), 3 );
+        PAD*          stopper = addPad( m_netA, mm( 5, 13 ) );
+        ZONE*         zone = addZone( net, mm( 1, 12.3 ), mm( 13, 13.7 ), LSET( { F_Cu } ) );
+
+        stopper->SetSize( PADSTACK::ALL_LAYERS, mm( 1, 2 ) );
+        addPad( net, mm( 2, 13 ) );
+        zone->SetAssignedPriority( 1 );
+        zone->SetPadConnection( ZONE_CONNECTION::FULL );
+        KI_TEST::FillZones( m_board );
+        BOOST_REQUIRE_EQUAL( ratsnest().size(), 2 );    // both of net A
+        return stopper;
     }
 
     void setRules( const std::string& aRules )
@@ -448,6 +474,36 @@ BOOST_AUTO_TEST_CASE( RipsUpNothingWithArcs )
 }
 
 
+BOOST_AUTO_TEST_CASE( LeavesTheRestOfABlindViaWhole )
+{
+    // A detour over the back
+    for( const VECTOR2I& pos : { mm( 5, 14 ), mm( 15, 14 ) } )
+    {
+        PCB_VIA* via = new PCB_VIA( m_board );
+        via->SetPosition( pos );
+        via->SetWidth( PADSTACK::ALL_LAYERS, pcbIUScale.mmToIU( 0.6 ) );
+        via->SetDrill( pcbIUScale.mmToIU( 0.3 ) );
+        via->SetViaType( VIATYPE::BLIND );
+        via->SetLayerPair( F_Cu, B_Cu );
+        via->SetNet( m_netA );
+        m_board->Add( via );
+    }
+
+    addTrack( mm( 5, 10 ), mm( 5, 14 ) )->SetNet( m_netA );
+    addTrack( mm( 15, 10 ), mm( 15, 14 ) )->SetNet( m_netA );
+    PCB_TRACK* back = addTrack( mm( 5, 14 ), mm( 15, 14 ) );
+    back->SetLayer( B_Cu );
+    back->SetNet( m_netA );
+    m_board->BuildConnectivity();
+    BOOST_REQUIRE( ratsnest().empty() );
+
+    ShortenTracks command;
+    *command.mutable_board() = document();
+    BOOST_CHECK_EQUAL( send<ShortenTracksResponse>( command ).length().value_nm(), 0 );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 5 );
+}
+
+
 BOOST_AUTO_TEST_CASE( LeavesTheRestOfAGroupWhole )
 {
     addPad( m_netB, mm( 10, 1 ) );
@@ -574,6 +630,92 @@ BOOST_AUTO_TEST_CASE( KeepsLooseContacts )
     command.mutable_start()->mutable_item()->set_value( other->m_Uuid.AsStdString() );
     BOOST_CHECK_EQUAL( send<RouteConnectionResponse>( command ).status(), RTS_OK );
     BOOST_CHECK( ratsnest().empty() );
+}
+
+
+/// Copper that overlaps is connected, wherever the ends and centers are
+BOOST_AUTO_TEST_CASE( SeesCopperThatOnlyOverlaps )
+{
+    addGrazingTrack();
+    BOOST_CHECK_EQUAL( send<RouteConnectionResponse>( routeAcross() ).status(), RTS_ALREADY_CONNECTED );
+}
+
+
+BOOST_AUTO_TEST_CASE( KeepsCopperThatOnlyOverlaps )
+{
+    addGrazingTrack();
+
+    DragItems drag;
+    *drag.mutable_header()->mutable_document() = document();
+    drag.add_items()->set_value( m_padA1->GetParentFootprint()->m_Uuid.AsStdString() );
+    setPosition( drag.mutable_offset(), mm( -1, 0 ) );
+
+    DragItemsResponse dragged = send<DragItemsResponse>( drag );
+
+    BOOST_CHECK( ratsnest().empty() );
+    BOOST_CHECK_MESSAGE( dragged.status() != RTS_OK || m_padA1->GetPosition() == mm( 4, 10 ), dragged.message() );
+
+    // What comes from elsewhere must not push it off the pad, either
+    PAD* above = addPad( m_netB, mm( 6.2, 6 ) );
+    PAD* below = addPad( m_netB, mm( 6.2, 14 ) );
+    m_board->BuildConnectivity();
+
+    RouteConnection command = routeAcross();
+    command.mutable_start()->mutable_item()->set_value( above->m_Uuid.AsStdString() );
+    command.mutable_end()->mutable_item()->set_value( below->m_Uuid.AsStdString() );
+    send<RouteConnectionResponse>( command );
+
+    for( const RatsnestEdge& edge : ratsnest() )
+        BOOST_CHECK_EQUAL( edge.net().name(), "B" );
+}
+
+
+/// The edge of a round pad is where it is, not where a polygon around it is
+BOOST_AUTO_TEST_CASE( SeesNoContactWhereThereIsNone )
+{
+    m_padA1->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::ROUNDRECT );
+    m_padA1->SetRoundRectRadiusRatio( PADSTACK::ALL_LAYERS, 0.5 );
+
+    // 2 um off the arc
+    const VECTOR2I off = VECTOR2I( pcbIUScale.mmToIU( 0.6 ) + 2000, 0 );
+    const VECTOR2I start = m_padA1->GetPosition() + GetRotated( off, EDA_ANGLE( 22.0, DEGREES_T ) );
+
+    addTrack( start, mm( 15, start.y / 1e6 ) )->SetNet( m_netA );
+    addTrack( mm( 15, start.y / 1e6 ), mm( 15, 10 ) )->SetNet( m_netA );
+    m_board->BuildConnectivity();
+    BOOST_REQUIRE_EQUAL( ratsnest().size(), 1 );
+
+    BOOST_CHECK_EQUAL( send<RouteConnectionResponse>( routeAcross() ).status(), RTS_OK );
+    BOOST_CHECK( ratsnest().empty() );
+}
+
+
+/// Pads that the part itself joins, and zones that overlap
+BOOST_AUTO_TEST_CASE( SeesWhatIsJoinedWithoutTracks )
+{
+    FOOTPRINT* footprint = m_padA1->GetParentFootprint();
+    PAD*       twin = static_cast<PAD*>( m_padA1->Duplicate( false ) );
+
+    twin->SetPosition( mm( 15, 10 ) );
+    m_board->Remove( m_padA2->GetParentFootprint() );
+    footprint->Add( twin );
+    m_padA1->SetNumber( wxS( "1" ) );
+    twin->SetNumber( wxS( "1" ) );
+    footprint->SetDuplicatePadNumbersAreJumpers( true );
+    m_board->BuildConnectivity();
+    BOOST_REQUIRE( ratsnest().empty() );
+
+    RouteConnection command = routeAcross();
+    command.mutable_end()->mutable_item()->set_value( twin->m_Uuid.AsStdString() );
+    BOOST_CHECK_EQUAL( send<RouteConnectionResponse>( command ).status(), RTS_ALREADY_CONNECTED );
+
+    footprint->SetDuplicatePadNumbersAreJumpers( false );
+    addZone( m_netA, mm( 2, 7 ), mm( 11, 13 ), LSET( { F_Cu } ) )->SetAssignedPriority( 1 );
+    addZone( m_netA, mm( 10, 6 ), mm( 18, 14 ), LSET( { F_Cu } ) );
+    KI_TEST::FillZones( m_board );
+    BOOST_REQUIRE( ratsnest().empty() );
+
+    BOOST_CHECK_EQUAL( send<RouteConnectionResponse>( command ).status(), RTS_ALREADY_CONNECTED );
 }
 
 
@@ -786,6 +928,125 @@ BOOST_AUTO_TEST_CASE( LeavesThermalSpokes )
 
     BOOST_CHECK_EQUAL( response.status(), RTS_OK );
     BOOST_CHECK_MESSAGE( response.message().find( "spokes" ) == std::string::npos, response.message() );
+}
+
+
+/// Right after a fill nothing is older than the tracks and pads, whatever their shape
+BOOST_AUTO_TEST_CASE( KnowsAFreshFill )
+{
+    addZone( m_netB, mm( 1, 1 ), mm( 19, 19 ), LSET( { F_Cu } ) );
+    addPad( m_netB, mm( 3, 3 ) );
+    addPad( m_netB, mm( 17, 17 ) );
+
+    m_padA1->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::ROUNDRECT );
+    m_padA1->SetRoundRectRadiusRatio( PADSTACK::ALL_LAYERS, 0.5 );
+    m_padA2->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CUSTOM );
+    m_padA2->SetAnchorPadShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CIRCLE );
+    m_padA2->AddPrimitivePoly( PADSTACK::ALL_LAYERS, { mm( 0, 0 ), mm( 1.5, 0.3 ), mm( 1.5, 1.2 ), mm( 0.6, 0.6 ) }, 0,
+                               true );
+
+    // A hole alone
+    PAD* hole = addPad( nullptr, mm( 10, 5 ) );
+    hole->SetAttribute( PAD_ATTRIB::NPTH );
+    hole->SetLayerSet( PAD::UnplatedHoleMask() );
+    hole->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CIRCLE );
+    hole->SetDrillSize( mm( 1, 1 ) );
+    m_board->GetDesignSettings().m_HoleClearance = 0;
+    m_board->GetDesignSettings().m_DRCEngine->InitEngine( wxFileName() );
+    KI_TEST::FillZones( m_board );
+
+    RouteConnectionResponse response = send<RouteConnectionResponse>( routeAcross() );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
+    BOOST_CHECK_MESSAGE( response.message().find( "filled before" ) == std::string::npos, response.message() );
+}
+
+
+/// A zone that comes first and might grow must not hide what the new track does
+BOOST_AUTO_TEST_CASE( SeesACutBesidesOnesThatMayBeThere )
+{
+    addPad( m_netB, mm( 10, 3 ) );
+    addPad( m_netB, mm( 10, 17 ) );
+    addZone( m_netB, mm( 8, 1 ), mm( 12, 19 ), LSET( { F_Cu } ) );
+    addStoppedZone();
+
+    // Newer than the fill
+    addTrack( mm( 8.5, 6 ), mm( 9, 6 ) )->SetNet( m_board->FindNet( 3 ) );
+    m_board->BuildConnectivity();
+
+    RouteConnection command = routeAcross();
+    command.set_no_vias( true );
+    command.add_layers( kiapi::board::types::BL_F_Cu );
+
+    // On one attempt the last bit of the track runs back along the one before, and is tidied away by the router
+    for( double x : { 7.0, 10.0, 13.0 } )
+        setPosition( command.add_waypoints()->mutable_position(), mm( x, 10 ) );
+
+    const int corners = std::exchange( PLANE_CHECK::s_maxCorners, 0 );
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+    PLANE_CHECK::s_maxCorners = corners;
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+    BOOST_CHECK_MESSAGE( response.message().find( "of B " ) != std::string::npos, response.message() );
+}
+
+
+/// What moves away lets a zone grow, and that one cuts another far from there
+BOOST_AUTO_TEST_CASE( LetsNoZoneGrowThroughAPlane )
+{
+    addPad( m_netB, mm( 10, 3 ) );
+    addPad( m_netB, mm( 10, 17 ) );
+    addZone( m_netB, mm( 8, 1 ), mm( 12, 19 ), LSET( { F_Cu } ) );
+    PAD* stopper = addStoppedZone();
+
+    DragItems command;
+    *command.mutable_header()->mutable_document() = document();
+    command.add_items()->set_value( stopper->GetParentFootprint()->m_Uuid.AsStdString() );
+    setPosition( command.mutable_offset(), mm( 0, 4 ) );
+
+    DragItemsResponse response = send<DragItemsResponse>( command );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+    BOOST_CHECK_MESSAGE( response.message().find( "B" ) != std::string::npos, response.message() );
+    BOOST_CHECK( stopper->GetPosition() == mm( 5, 13 ) );
+}
+
+
+/// What a pad keeps clear is up to the rules for the place it comes to, and may concern a zone of its own net
+BOOST_AUTO_TEST_CASE( DragsNoClearanceThroughAPlane )
+{
+    addPad( m_netB, mm( 10, 3 ) );
+    addPad( m_netB, mm( 10, 17 ) );
+    addZone( m_netB, mm( 9, 1 ), mm( 11, 19 ), LSET( { F_Cu } ) );
+    addZone( nullptr, mm( 11.5, 8 ), mm( 13, 12 ), LSET( { F_Cu } ) )->SetZoneName( wxS( "near" ) );
+    KI_TEST::FillZones( m_board );
+    BOOST_REQUIRE_EQUAL( ratsnest().size(), 1 );
+
+    DragItems command;
+    *command.mutable_header()->mutable_document() = document();
+    command.add_items()->set_value( m_padA2->GetParentFootprint()->m_Uuid.AsStdString() );
+    setPosition( command.mutable_offset(), mm( -2.8, 0 ) );
+
+    // The trial would load the rules from the project
+    const int corners = std::exchange( PLANE_CHECK::s_maxCorners, 0 );
+
+    setRules( "(rule wide (condition \"A.intersectsArea('near')\") (constraint clearance (min 2.6mm)))" );
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_BLOCKED );
+    BOOST_CHECK( m_padA2->GetPosition() == mm( 15, 10 ) );
+
+    setRules( "" );
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_OK );
+    PLANE_CHECK::s_maxCorners = corners;
+
+    PAD* apart = addPad( m_netB, mm( 16, 15 ) );
+    apart->SetSize( PADSTACK::ALL_LAYERS, mm( 2, 1 ) );
+    apart->SetLocalZoneConnection( PADSTACK::ALL_LAYERS, ZONE_CONNECTION::NONE );
+    KI_TEST::FillZones( m_board );
+
+    command.mutable_items( 0 )->set_value( apart->GetParentFootprint()->m_Uuid.AsStdString() );
+    setPosition( command.mutable_offset(), mm( -6, -1 ) );
+    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_BLOCKED );
+    BOOST_CHECK( apart->GetPosition() == mm( 16, 15 ) );
 }
 
 

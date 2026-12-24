@@ -23,6 +23,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from kipy import KiCad
+from kipy.errors import ApiError
 from kipy.proto.board import board_routing_pb2 as pb
 from kipy.proto.board.board_types_pb2 import BoardLayer
 from kipy.proto.common.types.base_types_pb2 import DocumentType
@@ -110,8 +111,11 @@ def run(project, args):
                 before = len(routing.get_ratsnest(board))
                 t, used = time.time(), processor_time(server.pid)
                 end = None if args.any_end else (edge.end.item, routing.Vector2(edge.end.position))
-                answer = routing.route(board, edge.start.item, end, layers=layers, width=width, mode=getattr(pb, args.mode),
-                                       rip_up=r['rip_up'], max_seconds=args.max_seconds)
+                try:
+                    answer = routing.route(board, edge.start.item, end, layers=layers, width=width, mode=getattr(pb, args.mode),
+                                           rip_up=r['rip_up'], max_seconds=args.max_seconds)
+                except ApiError as e:  # from one zone to another, for one
+                    return pb.RouteConnectionResponse(status=pb.RTS_NO_PATH, message=str(e))
                 r['timed_out'] += 'time limit' in answer.message
                 r['ripped'] += len(answer.ripped_up)
                 r['seconds'].append(time.time() - t)
@@ -120,6 +124,11 @@ def run(project, args):
                 r['statuses'][pb.RouteStatus.Name(answer.status)] += 1
                 if args.v and len(r['seconds']) % 50 == 0:
                     print(f"{name}: {len(r['seconds'])} requests, {sum(r['seconds']):.0f} s, {before - 1} still open", file=sys.stderr, flush=True)
+                if args.check and answer.status == pb.RTS_OK:
+                    told = len(routing.get_ratsnest(board))
+                    board.refill_zones(poll_interval_seconds=0.05)
+                    if (after := len(routing.get_ratsnest(board))) > told:
+                        r['wrong'].append((told, after, edge, answer))
                 if answer.status == pb.RTS_OK and (after := len(routing.get_ratsnest(board))) >= before:
                     # The first via into a plane changes nothing, but then the same connection may not come again
                     key = (edge.start.item.value, after)
@@ -241,6 +250,7 @@ def main():
     p.add_argument('--planes-first', action='store_true', help='lay the nets with zones first')
     p.add_argument('--any-end', action='store_true', help='let the router pick where on the net to arrive, planes included')
     p.add_argument('--tmp', help='where the copies go; a short path, as the socket is there')
+    p.add_argument('--check', action='store_true', help='fill the zones after each route, and see if a net came apart; slow')
     p.add_argument('--keep', action='store_true', help='leave the routed copies')
     p.add_argument('-v', action='store_true')
     args = p.parse_args()
