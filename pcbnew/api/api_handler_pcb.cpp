@@ -106,6 +106,7 @@
 #include <specctra_import_export/specctra.h>
 #include <reporter.h>
 #include <richio.h>
+#include <scoped_set_reset.h>
 #include <api/board/board_rules.pb.h>
 #include <connectivity/connectivity_data.h>
 #include <google/protobuf/util/json_util.h>
@@ -2954,6 +2955,9 @@ HANDLER_RESULT<types::RunJobResponse> ExecuteBoardJob( PCB_CONTEXT* aContext, JO
         wxCHECK_MSG( false, response, "context missing valid kiway in ExecuteBoardJob?" );
         return response;
     }
+
+    // Jobs put their overrides, such as VARIANT, into the project, which is the open one
+    SCOPED_SET_RESET textVarsScope( aContext->GetKiway()->Prj().GetTextVars() );
 
     int exitCode = aContext->GetKiway()->ProcessJob( KIWAY::FACE_PCB, &aJob, &reporter );
 

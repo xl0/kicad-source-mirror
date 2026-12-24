@@ -27,6 +27,8 @@
 #include <drawing_sheet/ds_draw_item.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
 #include <page_info.h>
+#include <project.h>
+#include <settings/settings_manager.h>
 #include <text_var_dependency.h>
 #include <title_block.h>
 
@@ -334,6 +336,69 @@ BOOST_AUTO_TEST_CASE( EscapedTextVariableReachesTheSheetAsALiteral )
 
     // ERC keeps the escape so a later pass does not read it as a live reference.
     BOOST_CHECK_EQUAL( shownText( FOR_ERC_DRC ), std::string( "\\${SOMEVAR}" ) );
+}
+
+
+/**
+ * A project text variable can refer to other text variables, also when it is used directly in a text of
+ * the drawing sheet.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25426
+ */
+BOOST_AUTO_TEST_CASE( NestedProjectVariablesAreExpanded )
+{
+    SETTINGS_MANAGER mgr;
+    mgr.LoadProject( wxEmptyString );
+
+    std::map<wxString, wxString>& vars = mgr.Prj().GetTextVars();
+
+    vars[wxT( "PART" )] = wxT( "4" );
+    vars[wxT( "COMPOUND" )] = wxT( "${PART}-beta" );
+    vars[wxT( "OUTER" )] = wxT( "<${COMPOUND}>" );
+    vars[wxT( "SHEET_INFO" )] = wxT( "${TITLE} ${#}/${##}" );
+    vars[wxT( "ALIAS" )] = wxT( "${PART}" );
+    vars[wxT( "ESCAPED" )] = wxT( "\\${PART}" );
+    vars[wxT( "ASSERTION" )] = wxT( "${ERC_WARNING check}" );
+    vars[wxT( "LOOP" )] = wxT( "${LOOP}" );
+
+    PAGE_INFO   page;
+    TITLE_BLOCK tb;
+    tb.SetTitle( wxT( "Title ${COMPOUND}" ) );
+    tb.SetComment( 0, wxT( "${OUTER}" ) );
+
+    auto check = [&]( DS_DRAW_ITEM_LIST& aList, const wxString& aText, const wxString& aExpected )
+    {
+        BOOST_TEST_CONTEXT( aText )
+        {
+            BOOST_CHECK_EQUAL( aList.BuildFullText( aText ), aExpected );
+        }
+    };
+
+    DS_DRAW_ITEM_LIST noTitleBlock( unityScale, FOR_CANVAS );
+    noTitleBlock.SetProject( &mgr.Prj() );
+    check( noTitleBlock, wxT( "${COMPOUND}" ), wxT( "4-beta" ) );
+
+    DS_DRAW_ITEM_LIST list( unityScale, FOR_CANVAS );
+    list.SetProject( &mgr.Prj() );
+    list.SetPageNumber( wxT( "2" ) );
+    list.SetSheetCount( 3 );
+    list.BuildDrawItemsList( page, tb );
+
+    check( list, wxT( "Rev ${COMPOUND}" ), wxT( "Rev 4-beta" ) );
+    check( list, wxT( "${OUTER}" ), wxT( "<4-beta>" ) );
+    check( list, wxT( "${COMMENT1}" ), wxT( "<4-beta>" ) );
+    check( list, wxT( "${SHEET_INFO}" ), wxT( "Title 4-beta 2/3" ) );
+    check( list, wxT( "@{${ALIAS} + 1}" ), wxT( "5" ) );
+    check( list, wxT( "${ESCAPED}" ), wxT( "${PART}" ) );
+    check( list, wxT( "${LOOP}" ), wxT( "${LOOP}" ) );
+
+    // ERC and DRC look for the assertions in the expanded text
+    DS_DRAW_ITEM_LIST ercList( unityScale, FOR_ERC_DRC );
+    ercList.SetProject( &mgr.Prj() );
+    ercList.BuildDrawItemsList( page, tb );
+    check( ercList, wxT( "${ASSERTION}" ), wxT( "${ERC_WARNING check}" ) );
+
+    mgr.UnloadProject( &mgr.Prj(), false );
 }
 
 

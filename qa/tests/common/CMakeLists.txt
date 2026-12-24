@@ -72,6 +72,7 @@ set( QA_COMMON_SRCS
     test_file_history.cpp
     test_filename_resolver.cpp
     test_font_cache.cpp
+    test_filter_combobox.cpp
     test_frame_close_block.cpp
     test_hashtables.cpp
     test_hotkey_store.cpp
@@ -107,9 +108,12 @@ set( QA_COMMON_SRCS
     test_markup_parser.cpp
     test_notifications_manager.cpp
     test_paged_dialog.cpp
+    test_pg_editors.cpp
+    test_panel_color_settings.cpp
     test_project_archiver.cpp
     test_property.cpp
     test_svg_plotter.cpp
+    test_properties_panel.cpp
     test_property_holder.cpp
     test_reporting.cpp
     test_rhi_compute.cpp

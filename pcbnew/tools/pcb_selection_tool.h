@@ -325,6 +325,12 @@ public:
     static bool HasLockedDescendant( const BOARD_ITEM& aItem );
 
     /**
+     * @return true if a lock on aItem or a descendant keeps it from being edited while Override
+     * locks is off.  Items still being placed by paste or append (IS_PASTED) are not held back.
+     */
+    static bool IsLockedForEdit( const BOARD_ITEM& aItem );
+
+    /**
      * True if an item may be selected by connection expansion.
      *
      * While @a aEnteredGroup is entered, @a aItem qualifies only if it is within that group's scope.

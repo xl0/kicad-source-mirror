@@ -1145,14 +1145,20 @@ void SCH_SCREEN::Plot( PLOTTER* aPlotter, const SCH_PLOT_OPTS& aPlotOpts, const 
     }
 
     /// Sort to ensure plot-order consistency with screen drawing
-    std::sort( other.begin(), other.end(),
-               []( const SCH_ITEM* a, const SCH_ITEM* b )
-               {
-                    if( a->Type() == b->Type() )
-                        return a->GetLayer() > b->GetLayer();
-
+    auto drawOrder =
+            []( const SCH_ITEM* a, const SCH_ITEM* b )
+            {
+                if( a->Type() != b->Type() )
                     return a->Type() > b->Type();
-                } );
+
+                if( a->GetLayer() != b->GetLayer() )
+                    return a->GetLayer() > b->GetLayer();
+
+                return a->m_Uuid < b->m_Uuid;
+            };
+
+    std::sort( bitmaps.begin(), bitmaps.end(), drawOrder );
+    std::sort( other.begin(), other.end(), drawOrder );
 
     auto* renderSettings = static_cast<SCH_RENDER_SETTINGS*>( aPlotter->RenderSettings() );
     constexpr bool background = true;

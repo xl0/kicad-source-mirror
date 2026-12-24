@@ -178,7 +178,8 @@ const std::vector<wxString>& GetTitleBlockVariableNames()
 }
 
 
-wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject, const TITLE_BLOCK* aTitleBlock )
+wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject, const TITLE_BLOCK* aTitleBlock,
+                               bool aAllowEscapes )
 {
     std::map<wxString, wxString> builtins = GetExecuteBuiltinVariables( aProject );
 
@@ -192,7 +193,7 @@ wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject
         }
     }
 
-    wxString command = ExpandEnvVarSubstitutions( aCommand, aProject );
+    wxString command = ExpandEnvVarSubstitutions( aCommand, aProject, aAllowEscapes );
 
     // Text substitution because other threads expand variables, so the environment stays untouched
     // Done last so a user variable can refer to a built-in
@@ -209,7 +210,7 @@ wxString ExpandExecuteCommand( const wxString& aCommand, const PROJECT* aProject
 
             while( ( pos = command.find( form, pos ) ) != wxString::npos )
             {
-                if( pos > 0 && command[pos - 1] == wxS( '\\' ) )
+                if( aAllowEscapes && pos > 0 && command[pos - 1] == wxS( '\\' ) )
                 {
                     pos += form.length();
                     continue;

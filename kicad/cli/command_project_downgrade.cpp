@@ -26,6 +26,8 @@
 #include <kiplatform/io.h>
 #include <downgrade_copy.h>
 #include <downgrade_scan.h>
+#include <pgm_base.h>
+#include <settings/settings_manager.h>
 
 #include <wx/crt.h>
 #include <wx/file.h>
@@ -169,6 +171,10 @@ int CLI::PROJECT_DOWNGRADE_COMMAND::doPerform( KIWAY& aKiway )
     wxString             error;
     bool                 dropInsteadOfApproximate = m_argParser.get<bool>( ARG_DROP_APPROXIMATIONS );
     wxString             variant = wxString::FromUTF8( m_argParser.get<std::string>( ARG_VARIANT ) );
+
+    // A variant can use alternate symbols from the project's libraries, which only the active project provides
+    if( !variant.IsEmpty() )
+        Pgm().GetSettingsManager().LoadProject( proFn.GetFullPath() );
 
     if( !ClassifyProjectForDowngrade( aKiway, projectDir, projectName, targetName, report, error, nullptr,
                                       dropInsteadOfApproximate, variant ) )

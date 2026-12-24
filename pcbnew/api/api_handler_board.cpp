@@ -30,6 +30,7 @@
 #include <api/api_utils.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
+#include <constraints/pcb_constraint.h>
 #include <footprint.h>
 #include <kicad_clipboard.h>
 #include <pad.h>
@@ -348,6 +349,8 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
         // to add it in the future (and return IDS_IMMUTABLE)
     }
 
+    std::set<KIID> deletedIds;
+
     for( const KIID& id : validatedItems )
     {
         BOARD_ITEM* item = getItemById( id, commit ).value_or( nullptr );
@@ -355,6 +358,18 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
         // A child goes with its footprint
         if( !item || isStagedRemoval( commit, item ) )
             continue;
+
+        deletedIds.insert( id );
+
+        if( item->Type() == PCB_FOOTPRINT_T )
+        {
+            item->RunOnChildren(
+                    [&]( BOARD_ITEM* aChild )
+                    {
+                        deletedIds.insert( aChild->m_Uuid );
+                    },
+                    RECURSE_MODE::RECURSE );
+        }
 
         if( item->Type() == PCB_TABLECELL_T )
         {
@@ -402,7 +417,42 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
         }
     }
 
-    if( !m_activeClients.count( aClientName ) )
+    // As in the editor, constraints go with the last of their members
+    std::map<KIID, ItemDeletionStatus> orphans;
+
+    auto isGone =
+            [&]( const CONSTRAINT_MEMBER& aMember )
+            {
+                std::optional<BOARD_ITEM*> item = getItemById( aMember.m_item, commit );
+                return !item || isStagedRemoval( commit, *item );
+            };
+
+    auto findOrphans =
+            [&]( const CONSTRAINTS& aConstraints )
+            {
+                for( PCB_CONSTRAINT* constraint : aConstraints )
+                {
+                    if( !isStagedRemoval( commit, constraint )
+                        && std::ranges::any_of( constraint->GetMembers(),
+                                                [&]( const CONSTRAINT_MEMBER& aMember )
+                                                {
+                                                    return deletedIds.contains( aMember.m_item );
+                                                } )
+                        && std::ranges::all_of( constraint->GetMembers(), isGone ) )
+                    {
+                        orphans[constraint->m_Uuid] = ItemDeletionStatus::IDS_UNKNOWN;
+                    }
+                }
+            };
+
+    findOrphans( board()->Constraints() );
+
+    for( FOOTPRINT* footprint : board()->Footprints() )
+        findOrphans( footprint->Constraints() );
+
+    if( !orphans.empty() )
+        deleteItemsInternal( orphans, aClientName );   // Pushes the commit, too
+    else if( !m_activeClients.count( aClientName ) )
         pushCurrentCommit( aClientName, _( "Deleted items via API" ) );
 }
 

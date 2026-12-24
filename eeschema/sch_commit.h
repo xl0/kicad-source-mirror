@@ -124,9 +124,10 @@ public:
     /// is on the sheet, unless they were placed by hand in the meantime.
     void AutoplaceOnPush( const SCH_ITEM* aItem ) { m_autoplaceOnPush.insert( aItem ); }
 
-protected:
+    /// @return what the commit stages for \a aItem: itself, or the symbol, table, sheet or label that it is a part of
     EDA_ITEM* undoLevelItem( EDA_ITEM* aItem ) const override;
 
+protected:
     EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override;
 
     void makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy = nullptr,

@@ -31,11 +31,13 @@
 #include <gal/graphics_abstraction_layer.h>
 #include <pad.h>
 #include <pcb_painter.h>
+#include <pcb_reference_image.h>
 #include <pcb_shape.h>
 #include <pcb_track.h>
 #include <pcb_view.h>
 #include <pcbnew_settings.h>
 #include <tool/tool_manager.h>
+#include <tools/edit_tool.h>
 #include <tools/pcb_grid_helper.h>
 #include <tools/pcb_tool_base.h>
 
@@ -639,6 +641,125 @@ BOOST_FIXTURE_TEST_CASE( PadMagnetismTogglesIndependently, PCB_SNAP_FIXTURE )
 }
 
 
+/**
+ * With snapping to tracks or graphics off, moving along their outlines must not pull the cursor onto them.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( NeverSnapIgnoresOutlines, PCB_SNAP_FIXTURE )
+{
+    AddTrack( { 0, 1500000 }, { 10 * MM, 1500000 } );
+    AddSegment( { 0, 3500000 }, { 10 * MM, 3500000 } );
+    helper->SetUseGrid( false );
+
+    const VECTOR2I onTrack( 2400000, 1510000 );
+    const VECTOR2I onGraphic( 2400000, 3510000 );
+
+    const auto position = [&]( const VECTOR2I& aCursor )
+    {
+        return helper->ResolveSnap( aCursor, LSET( { F_Cu, F_SilkS } ) ).position;
+    };
+
+    magnetic.tracks = MAGNETIC_OPTIONS::NO_EFFECT;
+    BOOST_CHECK_EQUAL( position( onTrack ), onTrack );
+    BOOST_CHECK_EQUAL( position( onGraphic ), VECTOR2I( onGraphic.x, 3500000 ) );
+
+    magnetic.tracks = MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
+    magnetic.graphics = false;
+    BOOST_CHECK_EQUAL( position( onTrack ), VECTOR2I( onTrack.x, 1500000 ) );
+    BOOST_CHECK_EQUAL( position( onGraphic ), onGraphic );
+}
+
+
+/**
+ * Resting on a graphic must not offer its extensions to snap to when snapping to graphics is off.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( NeverSnapProposesNoExtensions, PCB_SNAP_FIXTURE )
+{
+    AddSegment( { 0, 1500000 }, { 4 * MM, 1500000 } );
+    helper->SetUseGrid( false );
+
+    const auto pendingCount = [&]()
+    {
+        helper->ResolveSnap( { 1200000, 1500000 }, LSET( { F_SilkS } ) );
+
+        std::vector<CONSTRUCTION_MANAGER::CONSTRUCTION_ITEM_BATCH> batches;
+        helper->SnapManager().GetConstructionManager().GetPendingConstructionItems( batches );
+        return batches.size();
+    };
+
+    magnetic.graphics = false;
+    BOOST_CHECK_EQUAL( pendingCount(), 0 );
+
+    magnetic.graphics = true;
+    BOOST_CHECK_EQUAL( pendingCount(), 1 );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( NeverSnapIgnoresReferenceImage, PCB_SNAP_FIXTURE )
+{
+    PCB_REFERENCE_IMAGE* image = new PCB_REFERENCE_IMAGE( &board, { 2 * MM, 2 * MM }, F_SilkS );
+    BOOST_REQUIRE( image->GetReferenceImage().SetImage( wxImage( 20, 20 ) ) );
+    board.Add( image );
+    view.SetLayerVisible( LAYER_DRAW_BITMAPS, true );
+    view.Add( image );
+    helper->SetUseGrid( false );
+
+    const VECTOR2I corner = image->GetBoundingBox().GetOrigin();
+    const VECTOR2I cursor = corner - VECTOR2I( 10000, 10000 );
+
+    magnetic.graphics = false;
+    BOOST_CHECK_EQUAL( helper->ResolveSnap( cursor, LSET( { F_SilkS } ) ).position, cursor );
+
+    magnetic.graphics = true;
+    BOOST_CHECK_EQUAL( helper->ResolveSnap( cursor, LSET( { F_SilkS } ) ).position, corner );
+}
+
+
+/**
+ * Vias follow the "tracks and vias" setting when aligning, not the graphics one.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( AlignmentToViaFollowsTrackMagnetism, PCB_SNAP_FIXTURE )
+{
+    PCB_SHAPE* moving = AddSegment( { 2 * MM, 2 * MM }, { 3 * MM, 2 * MM } );
+    PCB_VIA*   via = new PCB_VIA( &board );
+    via->SetPosition( { 2500000, 40 * MM } );
+    via->SetWidth( PADSTACK::ALL_LAYERS, MM );
+    via->SetDrill( MM / 2 );
+    board.Add( via );
+    view.SetLayerVisible( LAYER_VIAS, true );
+    view.Add( via );
+    view.SetViewport( BOX2D( { 0, 0 }, { 50 * MM, 50 * MM } ) );
+    settings.m_SnapInference.alignmentDistribution = true;
+
+    const auto aligned = [&]()
+    {
+        SNAP_RESULT result = helper->ResolveSnap( moving->GetStart(), LSET( { F_Cu } ), GRID_CURRENT, { moving },
+                                                  moving->GetStart() );
+
+        return std::any_of( result.accepted.begin(), result.accepted.end(),
+                            []( const SNAP_STABLE_ID& aId )
+                            {
+                                return aId.kind == SNAP_ID_KIND::BOUNDS_X;
+                            } );
+    };
+
+    magnetic.tracks = MAGNETIC_OPTIONS::NO_EFFECT;
+    BOOST_CHECK( !aligned() );
+
+    magnetic.tracks = MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
+    magnetic.graphics = false;
+    BOOST_CHECK( aligned() );
+}
+
+
 BOOST_FIXTURE_TEST_CASE( FeasibilityFallsBackToNextObjectCandidate, PCB_SNAP_FIXTURE )
 {
     const VECTOR2I firstSelfPoint( 1410000, 1590000 );
@@ -920,6 +1041,51 @@ BOOST_FIXTURE_TEST_CASE( FilledShapeKeepsRoutingPointUnderCursor, PCB_SNAP_FIXTU
     dot.SetEnd( { 5 * MM / 2 + MM / 4, 5 * MM / 2 } );
 
     BOOST_CHECK_EQUAL( align( dot, 2.6, 2.4 ), dot.GetCenter() );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/18527
+// Several footprints were rotated about whatever anchor was near their center, a pad for example,
+// and ended up off the grid.
+BOOST_FIXTURE_TEST_CASE( RotatingSeveralFootprintsKeepsThemOnGrid, PCB_SNAP_FIXTURE )
+{
+    PCB_SELECTION           selection;
+    std::vector<FOOTPRINT*> footprints;
+
+    for( int y : { 0, 2 * MM, 4 * MM } )
+    {
+        // The third pad is next to the center of the selection and off the grid
+        std::vector<PAD*> pads = AddFootprintPads( { { 2 * MM, y },
+                                                     { 2 * MM - 600000, y },
+                                                     { 2 * MM + 200000, y },
+                                                     { 2 * MM + 900000, y } } );
+
+        footprints.push_back( pads.front()->GetParentFootprint() );
+        selection.Add( footprints.back() );
+    }
+
+    // The snap which must not be used here
+    const VECTOR2I offGrid = helper->ResolveSnap( selection.GetCenter(), nullptr ).position;
+    BOOST_REQUIRE_EQUAL( offGrid, VECTOR2I( 2 * MM + 200000, 2 * MM ) );
+
+    const VECTOR2I center = EDIT_TOOL::gridSnappedCenter( selection, *helper, false );
+    BOOST_CHECK_EQUAL( center, VECTOR2I( 2 * MM, 2 * MM ) );
+
+    for( FOOTPRINT* footprint : footprints )
+    {
+        footprint->Rotate( center, ANGLE_90 );
+        BOOST_CHECK_EQUAL( footprint->GetPosition().x % MM, 0 );
+        BOOST_CHECK_EQUAL( footprint->GetPosition().y % MM, 0 );
+    }
+
+    // Footprints have been placed on the grid for connected items, if that is set
+    GRID_SETTINGS& grid = settings.m_Window.grid;
+    grid.grids = { GRID{ wxEmptyString, wxS( "5 mm" ), wxS( "5 mm" ) } };
+    grid.overrides_enabled = true;
+    grid.override_connected = true;
+    grid.override_connected_idx = 0;
+
+    BOOST_CHECK_EQUAL( EDIT_TOOL::gridSnappedCenter( selection, *helper, false ), VECTOR2I( 0, 0 ) );
 }
 
 

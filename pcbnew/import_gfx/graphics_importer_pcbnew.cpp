@@ -22,6 +22,7 @@
 #include "graphics_importer_pcbnew.h"
 
 #include <board.h>
+#include <board_design_settings_defaults.h>
 #include <footprint.h>
 #include <pcb_shape.h>
 #include <pcb_text.h>
@@ -106,12 +107,16 @@ int GRAPHICS_IMPORTER_PCBNEW::MapLineWidth( double aLineWidth )
 }
 
 
-STROKE_PARAMS GRAPHICS_IMPORTER_PCBNEW::MapStrokeParams( const IMPORTED_STROKE& aStroke )
+STROKE_PARAMS GRAPHICS_IMPORTER_PCBNEW::MapStrokeParams( const IMPORTED_STROKE& aStroke, bool aFilled )
 {
     // Historicaly -1 meant no-stroke in Eeschema, but this has never been the case for
     // PCBNew.  (The importer, which doesn't know which program it's creating content for,
     // also uses -1 for no-stroke.)
     int width = ( aStroke.GetWidth() == -1 ) ? 0 : MapLineWidth( aStroke.GetWidth() );
+
+    // Only filled shapes may have a zero line-width; the board parser enforces the same on load.
+    if( width <= 0 && !aFilled )
+        width = pcbIUScale.mmToIU( DEFAULT_LINE_WIDTH );
 
     return STROKE_PARAMS( width, aStroke.GetPlotStyle(), aStroke.GetColor() );
 }
@@ -123,7 +128,7 @@ void GRAPHICS_IMPORTER_PCBNEW::AddLine( const VECTOR2D& aStart, const VECTOR2D& 
     std::unique_ptr<PCB_SHAPE> line = std::make_unique<PCB_SHAPE>( m_parent );
     line->SetShape( SHAPE_T::SEGMENT );
     line->SetLayer( GetLayer() );
-    line->SetStroke( MapStrokeParams( aStroke ) );
+    line->SetStroke( MapStrokeParams( aStroke, false ) );
     line->SetStart( MapCoordinate( aStart ) );
     line->SetEnd( MapCoordinate( aEnd ) );
 
@@ -143,7 +148,7 @@ void GRAPHICS_IMPORTER_PCBNEW::AddCircle( const VECTOR2D& aCenter, double aRadiu
     circle->SetShape( SHAPE_T::CIRCLE );
     circle->SetFilled( aFilled );
     circle->SetLayer( GetLayer() );
-    circle->SetStroke( MapStrokeParams( aStroke ) );
+    circle->SetStroke( MapStrokeParams( aStroke, aFilled ) );
     circle->SetStart( MapCoordinate( aCenter ) );
     circle->SetEnd( MapCoordinate( VECTOR2D( aCenter.x + aRadius, aCenter.y ) ) );
 
@@ -184,7 +189,7 @@ void GRAPHICS_IMPORTER_PCBNEW::AddArc( const VECTOR2D& aCenter, const VECTOR2D& 
     arc->SetLayer( GetLayer() );
 
     arc->SetArcGeometry( MapCoordinate( aStart ), MapCoordinate( mid ), MapCoordinate( end ) );
-    arc->SetStroke( MapStrokeParams( aStroke ) );
+    arc->SetStroke( MapStrokeParams( aStroke, false ) );
 
     addItem( std::move( arc ) );
 }
@@ -212,7 +217,7 @@ void GRAPHICS_IMPORTER_PCBNEW::AddPolygon( const std::vector<VECTOR2D>& aVertice
         polygon->Move( parentFP->GetPosition() );
     }
 
-    polygon->SetStroke( MapStrokeParams( aStroke ) );
+    polygon->SetStroke( MapStrokeParams( aStroke, aFilled ) );
 
     if( polygon->IsPolyShapeValid() )
         addItem( std::move( polygon ) );
@@ -246,7 +251,7 @@ void GRAPHICS_IMPORTER_PCBNEW::AddSpline( const VECTOR2D& aStart, const VECTOR2D
     std::unique_ptr<PCB_SHAPE> spline = std::make_unique<PCB_SHAPE>( m_parent );
 
     spline->SetLayer( GetLayer() );
-    spline->SetStroke( MapStrokeParams( aStroke ) );
+    spline->SetStroke( MapStrokeParams( aStroke, false ) );
     spline->SetStart( MapCoordinate( aStart ) );
     spline->SetBezierC1( MapCoordinate( aBezierControl1 ));
     spline->SetBezierC2( MapCoordinate( aBezierControl2 ));
@@ -266,7 +271,7 @@ void GRAPHICS_IMPORTER_PCBNEW::AddEllipse( const VECTOR2D& aCenter, double aMajo
     std::unique_ptr<PCB_SHAPE> ellipse = std::make_unique<PCB_SHAPE>( m_parent );
     ellipse->SetShape( SHAPE_T::ELLIPSE );
     ellipse->SetLayer( GetLayer() );
-    ellipse->SetStroke( MapStrokeParams( aStroke ) );
+    ellipse->SetStroke( MapStrokeParams( aStroke, aFilled ) );
     ellipse->SetFilled( aFilled );
 
     VECTOR2I center = MapCoordinate( aCenter );
@@ -286,7 +291,7 @@ void GRAPHICS_IMPORTER_PCBNEW::AddEllipseArc( const VECTOR2D& aCenter, double aM
     std::unique_ptr<PCB_SHAPE> arc = std::make_unique<PCB_SHAPE>( m_parent );
     arc->SetShape( SHAPE_T::ELLIPSE_ARC );
     arc->SetLayer( GetLayer() );
-    arc->SetStroke( MapStrokeParams( aStroke ) );
+    arc->SetStroke( MapStrokeParams( aStroke, false ) );
 
     VECTOR2I center = MapCoordinate( aCenter );
     arc->SetEllipseCenter( center );

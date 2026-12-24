@@ -61,6 +61,7 @@ set( QA_EESCHEMA_SRCS
 
     sch_io/altium/test_altium_parser_sch.cpp
     sch_io/altium/test_altium_sch_import.cpp
+    sch_io/database/test_issue23219_chooser_fields.cpp
     sch_io/database/test_sch_io_database_cycle.cpp
     sch_io/pads/test_pads_sch_parser.cpp
     sch_io/pads/test_pads_sch_import.cpp
@@ -145,6 +146,7 @@ set( QA_EESCHEMA_SRCS
     test_issue15792_bus_breakout_hierarchy.cpp
     test_issue18119_bus_hierarchy.cpp
     test_issue18299_bus_member_rename.cpp
+    test_issue18392_bus_label_whitespace.cpp
     test_issue23840_bus_group_to_vector.cpp
     test_issue19951_directive_label_coincident.cpp
     test_issue20173_paste_subsheet.cpp
@@ -152,6 +154,7 @@ set( QA_EESCHEMA_SRCS
     test_issue21798_bus_sheet_copy.cpp
     test_issue21821_sheet_copy_refs.cpp
     test_issue22286_pin_alternate.cpp
+    test_issue22335_sim_exponent.cpp
     test_issue22620_group_annotation.cpp
     test_issue24335_group_move_ancestor.cpp
     test_sch_item_swap_group.cpp
@@ -195,6 +198,7 @@ set( QA_EESCHEMA_SRCS
     test_issue1441_bom_default_filename.cpp
     test_issue16915_bus_netclass.cpp
     test_issue24220_hierarchical_bus_netclass.cpp
+    test_issue17494_lib_symbol_mismatch.cpp
     test_issue24297_http_migrate.cpp
     test_issue24477_http_network_loss.cpp
     test_issue23023_http_fields.cpp
@@ -241,6 +245,7 @@ set( QA_EESCHEMA_SRCS
     test_ee_grid_helper.cpp
     test_ee_snap_pipeline.cpp
     test_sch_view_layer_order.cpp
+    test_issue26093_draw_order.cpp
     test_netlist_exporter_kicad.cpp
     test_issue24330_netlist_pin_truncation.cpp
     test_ee_item.cpp
@@ -324,6 +329,7 @@ set( QA_EESCHEMA_SRCS
     test_variant_symbol_compatibility.cpp
     test_ref_suffix.cpp
     test_sheet_suffix_properties.cpp
+    test_footprint_chooser_netlist.cpp
     test_variant_field_resolution.cpp
     test_sch_dynamic_properties.cpp
 
@@ -398,3 +404,20 @@ target_compile_definitions( qa_eeschema
 kicad_add_boost_test( qa_eeschema qa_eeschema )
 
 setup_qa_env( qa_eeschema )
+
+# Drives the schematic editor itself, so it needs xvfb-run and xdotool.  Skipped without them.
+if( UNIX AND NOT APPLE )
+    add_test(
+        NAME qa_eeschema_mirror_moved_group_e2e
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/mirror_moved_group_e2e.sh
+                $<TARGET_FILE:eeschema>
+                $<TARGET_FILE:kicad-cli>
+    )
+
+    set_tests_properties( qa_eeschema_mirror_moved_group_e2e PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 300
+    )
+
+    setup_qa_env( qa_eeschema_mirror_moved_group_e2e )
+endif()

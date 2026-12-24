@@ -78,6 +78,15 @@ public:
     // Variant names to export. Empty vector means default variant only.
     std::vector<wxString> m_variantNames;
 
+    /// The dialog sets m_variant, the command line only m_variantNames; m_variant wins
+    std::optional<wxString> GetVariantName() const override
+    {
+        if( m_variant.IsEmpty() && !m_variantNames.empty() )
+            return m_variantNames.front();
+
+        return m_variant;
+    }
+
     void FromJson( const nlohmann::json& aJson ) override;
 };
 

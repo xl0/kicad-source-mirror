@@ -39,6 +39,7 @@
 #include <json_common.h>
 #include <pin_map.h>
 
+#include <core/kicad_algo.h>
 #include <libraries/symbol_library_adapter.h>
 #include <database/database_connection.h>
 #include <database/database_lib_settings.h>
@@ -253,9 +254,16 @@ void SCH_IO_DATABASE::GetAvailableSymbolFields( std::vector<wxString>& aNames )
 
 void SCH_IO_DATABASE::GetDefaultSymbolFields( std::vector<wxString>& aNames )
 {
-    std::lock_guard<std::mutex> lock( m_symbolLoadMutex );
+    ensureSettings( wxEmptyString );
 
-    std::copy( m_defaultShownFields.begin(), m_defaultShownFields.end(), std::back_inserter( aNames ) );
+    for( const DATABASE_LIB_TABLE& table : m_settings->m_Tables )
+    {
+        for( const DATABASE_FIELD_MAPPING& mapping : table.fields )
+        {
+            if( mapping.visible_in_chooser && !alg::contains( aNames, mapping.name_wx ) )
+                aNames.emplace_back( mapping.name_wx );
+        }
+    }
 }
 
 
@@ -547,6 +555,35 @@ void SCH_IO_DATABASE::cacheLib( const std::shared_ptr<DATABASE_CONNECTION>& aCon
             tableResults.emplace_back( &table, std::move( results ) );
         }
     }
+
+    // A source library that is not loaded yet would leave its parts without graphics and pins
+    std::set<wxString> sourceLibs;
+
+    for( const auto& [table, results] : tableResults )
+    {
+        for( const DATABASE_CONNECTION::ROW& row : results )
+        {
+            auto it = row.find( table->symbols_col );
+
+            if( it == row.end() )
+                continue;
+
+            wxStringTokenizer tokenizer( wxString::FromUTF8( std::any_cast<std::string>( it->second ) ), ";\t\r\n",
+                                         wxTOKEN_STRTOK );
+
+            while( tokenizer.HasMoreTokens() )
+            {
+                LIB_ID id;
+                id.Parse( tokenizer.GetNextToken() );
+
+                if( id.IsValid() )
+                    sourceLibs.insert( id.GetLibNickname() );
+            }
+        }
+    }
+
+    for( const wxString& sourceLib : sourceLibs )
+        m_adapter->LoadSourceLibrary( sourceLib );
 
     if( m_loadCancelled.load() )
         THROW_IO_ERROR( _( "Database library load cancelled" ) );
@@ -1504,7 +1541,12 @@ std::unique_ptr<LIB_SYMBOL>  SCH_IO_DATABASE::loadSymbolFromRow( const wxString&
         wxString value( std::any_cast<std::string>( aRow.at( aTable.properties.footprint_filters ) )
                                 .c_str(),
                         wxConvUTF8 );
-        footprintsList.push_back( value );
+
+        // Split like the filters of a saved symbol, or the copy in a schematic differs once it is reloaded
+        wxStringTokenizer tokenizer( value, "\t\r\n", wxTOKEN_STRTOK );
+
+        while( tokenizer.HasMoreTokens() )
+            footprintsList.Add( tokenizer.GetNextToken() );
     }
 
     symbol->SetFPFilters( footprintsList );
@@ -1665,9 +1707,6 @@ std::unique_ptr<LIB_SYMBOL>  SCH_IO_DATABASE::loadSymbolFromRow( const wxString&
             symbol->AddDrawItem( field, false );
 
         m_customFields.insert( mapping.name_wx );
-
-        if( mapping.visible_in_chooser )
-            m_defaultShownFields.insert( mapping.name_wx );
     }
 
     symbol->GetDrawItems().sort();

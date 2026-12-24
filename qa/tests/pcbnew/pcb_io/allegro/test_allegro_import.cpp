@@ -55,6 +55,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <sstream>
 
 using namespace KI_TEST;
 
@@ -1505,6 +1506,140 @@ BOOST_AUTO_TEST_CASE( ConstraintSetsAreAssigned )
     {
         if( net->GetNetCode() > 0 )
             BOOST_CHECK_NE( net->GetNetClass()->GetName(), NETCLASS::Default );
+    }
+}
+
+
+/**
+ * Test that vias and through-hole pads have pads on the same layers as in the report Allegro extracted
+ * from the board. One board suppresses the unused pads of the inner layers, the other keeps them.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26172
+ */
+BOOST_AUTO_TEST_CASE( UnusedInnerPadsAreSuppressed )
+{
+    struct TEST_CASE
+    {
+        std::string m_File;
+        bool        m_Suppressed;
+    };
+
+    const std::vector<TEST_CASE> cases = {
+        { "BeagleBone-AI/BeagleBone-AI.brd", true },
+        { "CutiePi_V2_3_v166/CutiePi_V2_3.brd", false },
+    };
+
+    for( const TEST_CASE& testCase : cases )
+    {
+        BOOST_TEST_CONTEXT( testCase.m_File )
+        {
+            // The layers with a pad, by position in thousandths of a mil
+            std::map<std::pair<long, long>, std::set<wxString>> reference;
+
+            std::ifstream                 alg( AllegroBoardFile( testCase.m_File + ".alg" ) );
+            std::map<std::string, size_t> columns;
+            std::string                   line;
+
+            BOOST_REQUIRE( alg.is_open() );
+
+            while( std::getline( alg, line ) )
+            {
+                std::vector<std::string> fields;
+                std::istringstream       lineStream( line );
+
+                for( std::string field; std::getline( lineStream, field, '!' ); )
+                    fields.push_back( field );
+
+                if( fields[0] == "A" )
+                {
+                    columns.clear();
+
+                    for( size_t i = 0; i < fields.size(); ++i )
+                        columns[fields[i]] = i;
+                }
+
+                if( fields[0] != "S" || !columns.contains( "PAD_TYPE" ) )
+                    continue;
+
+                const auto value =
+                        [&]( const std::string& aColumn ) -> std::string
+                        {
+                            const auto it = columns.find( aColumn );
+                            return it != columns.end() && it->second < fields.size() ? fields[it->second] : "";
+                        };
+
+                if( value( "PAD_TYPE" ) != "REGULAR" )
+                    continue;
+
+                // The vias of footprints have their position only in the graphic data
+                const bool isPin = value( "CLASS" ) == "PIN";
+
+                reference[{ std::lround( std::stod( value( isPin ? "PIN_X" : "GRAPHIC_DATA_1" ) ) * 1000 ),
+                            std::lround( std::stod( value( isPin ? "PIN_Y" : "GRAPHIC_DATA_2" ) ) * 1000 ) }]
+                        .insert( value( "SUBCLASS" ) );
+            }
+
+            std::unique_ptr<BOARD> board = LoadAllegroBoard( testCase.m_File );
+
+            BOOST_REQUIRE( board != nullptr );
+            board->BuildConnectivity();
+
+            int checked = 0;
+            int suppressed = 0;
+            int wronglySuppressed = 0;
+            int wronglyKept = 0;
+
+            const auto check =
+                    [&]( const auto& aItem )
+                    {
+                        const VECTOR2I pos = aItem.GetPosition();
+                        const auto     it = reference.find( { std::lround( pos.x / 25.4 ),
+                                                              std::lround( -pos.y / 25.4 ) } );
+
+                        BOOST_REQUIRE( it != reference.end() );
+                        checked++;
+
+                        for( PCB_LAYER_ID layer : LSET::AllCuMask( board->GetCopperLayerCount() ) )
+                        {
+                            const bool flashed = aItem.FlashLayer( layer );
+                            const bool expected = it->second.contains( board->GetLayerName( layer ) );
+
+                            if( !flashed )
+                                suppressed++;
+
+                            if( flashed && !expected )
+                                wronglyKept++;
+                            else if( !flashed && expected )
+                                wronglySuppressed++;
+                        }
+                    };
+
+            for( const PCB_TRACK* track : board->Tracks() )
+            {
+                if( track->Type() == PCB_VIA_T )
+                    check( static_cast<const PCB_VIA&>( *track ) );
+            }
+
+            for( const FOOTPRINT* fp : board->Footprints() )
+            {
+                for( const PAD* pad : fp->Pads() )
+                {
+                    // The report has all pads of mechanical pins, which have no number
+                    if( pad->GetAttribute() == PAD_ATTRIB::PTH && !pad->GetNumber().IsEmpty() )
+                        check( *pad );
+                }
+            }
+
+            BOOST_TEST_MESSAGE( checked << " checked, " << suppressed << " suppressed, " << wronglySuppressed
+                                        << " wrongly suppressed, " << wronglyKept << " wrongly kept" );
+            BOOST_CHECK_GT( checked, 1000 );
+            BOOST_CHECK_EQUAL( suppressed > 0, testCase.m_Suppressed );
+            BOOST_CHECK_EQUAL( wronglySuppressed, 0 );
+
+            // KiCad counts some more items as connected, such as vias on top of each other and fills
+            // that only touch the edge of the pad
+            BOOST_CHECK_LT( wronglyKept, 50 );
+        }
     }
 }
 

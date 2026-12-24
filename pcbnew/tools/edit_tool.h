@@ -35,6 +35,7 @@
 class BOARD_COMMIT;
 class BOARD_ITEM;
 class CONNECTIVITY_DATA;
+class PCB_GRID_HELPER;
 class PCB_SHAPE;
 class STATUS_TEXT_POPUP;
 
@@ -250,6 +251,11 @@ public:
     /// Collect constrainable shapes and dimensions in @p aSelection recursing groups and footprints so
     /// contained items seed clusters too shared with properties panel for drag like settle on edit
     static void collectConstraintItems( const SELECTION& aSelection, std::vector<BOARD_ITEM*>& aItems );
+
+    /// The center of the selection, on the grid of its items: what several items are rotated and
+    /// mirrored about.
+    static VECTOR2I gridSnappedCenter( const PCB_SELECTION& aSelection, const PCB_GRID_HELPER& aGrid,
+                                       bool aIsFootprintEditor );
 
 private:
     PCB_SELECTION_TOOL*   m_selectionTool;

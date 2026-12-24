@@ -3701,8 +3701,6 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
             targetFP->SetLayerAndFlip( refFP->GetLayer() );
             targetFP->SetOrientation( refFP->GetOrientation() );
             targetFP->SetPosition( refFP->GetPosition() );
-            targetFP->Rotate( VECTOR2( 0, 0 ), rot );
-            targetFP->Move( disp );
 
             for( PCB_FIELD* refField : refFP->GetFields() )
             {
@@ -3718,8 +3716,6 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
                 targetField->SetAttributes( refField->GetAttributes() );
                 targetField->SetPosition( refField->GetPosition() );
                 targetField->SetTextAngle( refField->GetTextAngle() );
-                targetField->Rotate( VECTOR2( 0, 0 ), rot );
-                targetField->Move( disp );
                 targetField->SetIsKnockout( refField->IsKnockout() );
             }
 
@@ -3764,10 +3760,12 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
                 targetText->SetAttributes( refText->GetAttributes() );
                 targetText->SetPosition( refText->GetPosition() );
                 targetText->SetTextAngle( refText->GetTextAngle() );
-                targetText->Rotate( VECTOR2( 0, 0 ), rot );
-                targetText->Move( disp );
                 targetText->SetIsKnockout( refText->IsKnockout() );
             }
+
+            // Only now, so that the copied texts follow the footprint and are kept upright
+            targetFP->Rotate( VECTOR2( 0, 0 ), rot );
+            targetFP->Move( disp );
 
             // Copy 3D model settings
             targetFP->Models() = refFP->Models();

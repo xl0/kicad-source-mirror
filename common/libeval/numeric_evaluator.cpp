@@ -304,8 +304,8 @@ NUMERIC_EVALUATOR::Token NUMERIC_EVALUATOR::getToken()
                         [&]( char c ) -> bool
                         {
                             // Infix only between digits so 4k7 scales while 5mm and 100ps keep their units
-                            bool allowInfix = contextAllowsInfixNotation
-                                                && haveDigit && wxIsdigit( m_token.input[m_token.pos+1] );
+                            bool allowInfix = contextAllowsInfixNotation && haveDigit
+                                                && ch != 0 && IsDigit( m_token.input[m_token.pos+1] );
 
                             return NUMERIC_EVALUATOR::IsDecimalSeparator( ch, m_localeDecimalSeparator, allowInfix );
                         };
@@ -333,6 +333,23 @@ NUMERIC_EVALUATOR::Token NUMERIC_EVALUATOR::getToken()
                     ch = m_token.input[++m_token.pos];
 
                 } while( IsDigit( ch ) || isDecimalSeparator( ch ) );
+
+                // Exponent.  An E without digits after it is left for the parser to reject.
+                if( haveDigit && ( ch == 'e' || ch == 'E' ) )
+                {
+                    const char* exponent = &m_token.input[m_token.pos];
+                    size_t      len = ( exponent[1] == '+' || exponent[1] == '-' ) ? 2 : 1;
+
+                    if( IsDigit( exponent[len] ) )
+                    {
+                        while( IsDigit( exponent[len] ) )
+                            len++;
+
+                        memcpy( &m_token.token[idx], exponent, len );
+                        idx += len;
+                        m_token.pos += len;
+                    }
+                }
 
                 m_token.token[ idx ] = 0;
             };

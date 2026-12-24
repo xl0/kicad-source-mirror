@@ -22,6 +22,7 @@
 
 #include <wx/grid.h>
 #include <sch_symbol.h>
+#include <functional>
 #include <grid_tricks.h>
 #include <validators.h>
 #include <vector>
@@ -34,6 +35,10 @@ class SCH_SHEET;
 
 
 wxString BuildFootprintChooserSymbolNetlist( const LIB_SYMBOL* aSymbol );
+
+/// Use \a aFpFilters in place of the footprint filters stored in the symbol.
+wxString BuildFootprintChooserSymbolNetlist( const LIB_SYMBOL* aSymbol, const wxArrayString& aFpFilters );
+
 wxString BuildFootprintChooserSymbolNetlist( const std::vector<LIB_SYMBOL*>& aSymbols );
 
 
@@ -180,6 +185,15 @@ public:
 
     void DetachFields();
 
+    /**
+     * Supply the footprint filters for the footprint chooser from a dialog in which they can be
+     * edited, so that the chooser gets the edited ones rather than those stored in the symbol.
+     */
+    void SetFootprintFiltersProvider( std::function<wxArrayString()> aProvider )
+    {
+        m_footprintFiltersProvider = std::move( aProvider );
+    }
+
 protected:
     void initGrid( WX_GRID* aGrid );
 
@@ -200,6 +214,8 @@ private:
     std::vector<EMBEDDED_FILES*>& m_filesStack;
     wxString                      m_symbolNetlist;
     wxString                      m_curdir;
+
+    std::function<wxArrayString()> m_footprintFiltersProvider;    ///< Unset: m_symbolNetlist is used.
 
     FIELD_VALIDATOR   m_fieldNameValidator;
     FIELD_VALIDATOR   m_referenceValidator;

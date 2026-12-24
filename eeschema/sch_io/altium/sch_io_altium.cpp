@@ -60,6 +60,7 @@
 #include <bezier_curves.h>
 #include <compoundfilereader.h>
 #include <font/fontconfig.h>
+#include <font/outline_font.h>
 #include <reporter.h>
 #include <geometry/ellipse.h>
 #include <geometry/shape_utils.h>
@@ -717,6 +718,7 @@ SCH_SHEET* SCH_IO_ALTIUM::LoadSchematicFile( const wxString& aFileName, SCHEMATI
                 SCH_GLOBALLABEL* globalLabel = new SCH_GLOBALLABEL( hierLabel->GetPosition(),
                                                                      hierLabel->GetText() );
                 globalLabel->SetShape( hierLabel->GetShape() );
+                globalLabel->SetAttributes( *hierLabel, false );
                 globalLabel->SetSpinStyle( hierLabel->GetSpinStyle() );
                 globalLabel->GetField( FIELD_T::INTERSHEET_REFS )->SetVisible( false );
 
@@ -2116,6 +2118,7 @@ void SCH_IO_ALTIUM::pruneCyclicSheets( const std::vector<SCH_SHEET*>& aCyclicShe
             SCH_HIERLABEL* label = new SCH_HIERLABEL( pin->GetPosition(), pin->GetText() );
 
             label->SetShape( pin->GetShape() );
+            label->SetAttributes( *pin, false );
             label->SetSpinStyle( pin->GetSpinStyle() );
             aScreen->Append( label );
         }
@@ -3181,6 +3184,42 @@ void AdjustTextForSymbolOrientation( SCH_TEXT* aText, const ASCH_SYMBOL& aSymbol
 }
 
 
+void SCH_IO_ALTIUM::applyFont( EDA_TEXT* aText, int aFontId ) const
+{
+    if( !m_altiumSheet )
+        return;
+
+    if( aFontId == 0 )
+        aFontId = m_altiumSheet->systemFont;
+
+    if( aFontId <= 0 || aFontId > static_cast<int>( m_altiumSheet->fonts.size() ) )
+        return;
+
+    const ASCH_SHEET_FONT& altiumFont = m_altiumSheet->fonts.at( aFontId - 1 );
+    KIFONT::FONT*          font = KIFONT::FONT::GetFont( altiumFont.FontName, altiumFont.Bold, altiumFont.Italic );
+    double                 size = altiumFont.Size / 2.0;
+
+    if( font->IsOutline() )
+    {
+        KIFONT::OUTLINE_FONT* outlineFont = static_cast<KIFONT::OUTLINE_FONT*>( font );
+        const FT_Face         face = outlineFont->GetFace();
+        const double          cellUnits = face->ascender - face->descender;
+
+        // Altium's font size is the height of the face's text cell (hhea ascent + descent), ours scales its em
+        if( cellUnits > 0 )
+            size = altiumFont.Size * face->units_per_EM / ( cellUnits * outlineFont->GetEmSize( 1.0 ) );
+
+        aText->SetFont( font );
+    }
+
+    aText->SetTextSize( VECTOR2I( KiROUND( size ), KiROUND( size ) ) );
+
+    // The face is already the bold or italic one
+    aText->SetBoldFlag( altiumFont.Bold );
+    aText->SetItalicFlag( altiumFont.Italic );
+}
+
+
 bool SCH_IO_ALTIUM::ShouldPutItemOnSheet( int aOwnerindex )
 {
     // No component assigned -> Put on sheet
@@ -3236,18 +3275,7 @@ void SCH_IO_ALTIUM::ParseLabel( const std::map<wxString, wxString>& aProperties,
 
         SetTextPositioning( textItem, elem.justification, elem.orientation );
 
-        size_t fontId = static_cast<int>( elem.fontId );
-
-        if( m_altiumSheet && fontId > 0 && fontId <= m_altiumSheet->fonts.size() )
-        {
-            const ASCH_SHEET_FONT& font = m_altiumSheet->fonts.at( fontId - 1 );
-            textItem->SetTextSize( { font.Size / 2, font.Size / 2 } );
-
-            // Must come after SetTextSize()
-            textItem->SetBold( font.Bold );
-            textItem->SetItalic( font.Italic );
-        }
-
+        applyFont( textItem, elem.fontId );
         textItem->SetFlags( IS_NEW );
 
         SCH_SCREEN* screen = getCurrentScreen();
@@ -3313,14 +3341,9 @@ void SCH_IO_ALTIUM::ParseLabel( const std::map<wxString, wxString>& aProperties,
 
         size_t fontId = elem.fontId;
 
-        if( m_altiumSheet && fontId > 0 && fontId <= m_altiumSheet->fonts.size() )
+        if( schsym )
         {
-            const ASCH_SHEET_FONT& font = m_altiumSheet->fonts.at( fontId - 1 );
-            textItem->SetTextSize( { font.Size / 2, font.Size / 2 } );
-
-            // Must come after SetTextSize()
-            textItem->SetBold( font.Bold );
-            textItem->SetItalic( font.Italic );
+            applyFont( textItem, elem.fontId );
         }
         else if( fontId > 0 && fontId <= aFontSizes.size() )
         {
@@ -3390,19 +3413,7 @@ void SCH_IO_ALTIUM::AddTextBox( const ASCH_TEXT_FRAME *aElem )
         break;
     }
 
-    size_t fontId = static_cast<int>( aElem->FontID );
-
-    if( m_altiumSheet && fontId > 0 && fontId <= m_altiumSheet->fonts.size() )
-    {
-        const ASCH_SHEET_FONT& font = m_altiumSheet->fonts.at( fontId - 1 );
-        textBox->SetTextSize( { font.Size / 2, font.Size / 2 } );
-
-        // Must come after SetTextSize()
-        textBox->SetBold( font.Bold );
-        textBox->SetItalic( font.Italic );
-        //textBox->SetFont(  //how to set font, we have a font name here: ( font.fontname );
-    }
-
+    applyFont( textBox, aElem->FontID );
     textBox->SetFlags( IS_NEW );
 
     SCH_SCREEN* screen = getCurrentScreen();
@@ -3494,7 +3505,11 @@ void SCH_IO_ALTIUM::AddLibTextBox( const ASCH_TEXT_FRAME *aElem, std::vector<LIB
         break;
     }
 
-    if( aElem->FontID > 0 && aElem->FontID <= static_cast<int>( aFontSizes.size() ) )
+    if( schsym )
+    {
+        applyFont( textBox, aElem->FontID );
+    }
+    else if( aElem->FontID > 0 && aElem->FontID <= static_cast<int>( aFontSizes.size() ) )
     {
         int size = aFontSizes[aElem->FontID - 1];
         textBox->SetTextSize( { size, size } );
@@ -4932,6 +4947,7 @@ void SCH_IO_ALTIUM::ParseSheetEntry( const std::map<wxString, wxString>& aProper
         pinName += wxT( "{" ) + elem.harnessType + wxT( "}" );
 
     sheetPin->SetText( pinName );
+    applyFont( sheetPin, elem.textFontId );
     sheetPin->SetShape( LABEL_FLAG_SHAPE::L_UNSPECIFIED );
     //sheetPin->SetSpinStyle( getSpinStyle( term.OrientAngle, false ) );
     //sheetPin->SetPosition( getKiCadPoint( term.Position ) );
@@ -5267,6 +5283,7 @@ void SCH_IO_ALTIUM::ParsePowerPort( const std::map<wxString, wxString>& aPropert
     SCH_FIELD* valueField = symbol->GetField( FIELD_T::VALUE );
     valueField->SetVisible( elem.showNetName );
     valueField->SetPosition( libSymbol->GetValueField().GetPosition() );
+    applyFont( valueField, elem.fontId );
 
     symbol->SetPosition( elem.location + m_sheetOffset );
 
@@ -5454,6 +5471,7 @@ void SCH_IO_ALTIUM::ParsePortHelper( const ASCH_PORT& aElem )
         break;
     }
 
+    applyFont( label, aElem.FontID );
     label->AutoplaceFields( screen, AUTOPLACE_AUTO );
     label->SetFlags( IS_NEW );
 
@@ -5513,6 +5531,7 @@ void SCH_IO_ALTIUM::ParseNetLabel( const std::map<wxString, wxString>& aProperti
     wxCHECK( screen, /* void */ );
 
     SetTextPositioning( label, elem.justification, elem.orientation );
+    applyFont( label, elem.fontId );
 
     label->SetFlags( IS_NEW );
     screen->Append( label );
@@ -5790,6 +5809,7 @@ void SCH_IO_ALTIUM::ParseSheetName( const std::map<wxString, wxString>& aPropert
     sheetNameField->SetText( sheetName );
     sheetNameField->SetVisible( !elem.isHidden );
     SetTextPositioning( sheetNameField, ASCH_LABEL_JUSTIFICATION::BOTTOM_LEFT, elem.orientation );
+    applyFont( sheetNameField, elem.fontId );
 }
 
 
@@ -5814,6 +5834,7 @@ void SCH_IO_ALTIUM::ParseFileName( const std::map<wxString, wxString>& aProperti
     filenameField->SetText( elem.text );
     filenameField->SetVisible( !elem.isHidden );
     SetTextPositioning( filenameField, ASCH_LABEL_JUSTIFICATION::BOTTOM_LEFT, elem.orientation );
+    applyFont( filenameField, elem.fontId );
 }
 
 
@@ -5853,6 +5874,7 @@ void SCH_IO_ALTIUM::ParseDesignator( const std::map<wxString, wxString>& aProper
     field->SetVisible( visible );
     field->SetPosition( elem.location + m_sheetOffset );
     PlaceFieldText( field, elem.justification, elem.orientation, symbol->GetTransform() );
+    applyFont( field, elem.fontId );
 }
 
 
@@ -5985,6 +6007,7 @@ void SCH_IO_ALTIUM::ParseParameter( const std::map<wxString, wxString>& aPropert
         field.SetVisible( !elem.isHidden );
         field.SetNameShown( elem.isShowName );
         PlaceFieldText( &field, elem.justification, elem.orientation, TRANSFORM() );
+        applyFont( &field, elem.fontId );
         label->AddField( field );
 
         if( field.IsVisible() )
@@ -6050,6 +6073,7 @@ void SCH_IO_ALTIUM::ParseParameter( const std::map<wxString, wxString>& aPropert
         field->SetVisible( !elem.isHidden );
         field->SetNameShown( elem.isShowName );
         PlaceFieldText( field, elem.justification, elem.orientation, symbol->GetTransform() );
+        applyFont( field, elem.fontId );
     }
 }
 

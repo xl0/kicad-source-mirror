@@ -62,6 +62,7 @@
 #include <sch_symbol.h>
 #include <sch_wiring_edit.h>
 #include <schematic.h>
+#include <scoped_set_reset.h>
 #include <variant_proxy_undo_item.h>
 #include <tool/actions.h>
 #include <tool/common_tools.h>
@@ -112,6 +113,10 @@ HANDLER_RESULT<types::RunJobResponse> ExecuteSchematicJob( KIWAY* aKiway, JOB& a
 {
     types::RunJobResponse response;
     WX_STRING_REPORTER reporter;
+
+    // Jobs put their overrides, such as VARIANT, into the project, which is the open one
+    SCOPED_SET_RESET textVarsScope( aKiway->Prj().GetTextVars() );
+
     int exitCode = aKiway->ProcessJob( KIWAY::FACE_SCH, &aJob, &reporter );
 
     for( const JOB_OUTPUT& output : aJob.GetOutputs() )

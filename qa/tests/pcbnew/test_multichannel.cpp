@@ -3938,6 +3938,125 @@ BOOST_FIXTURE_TEST_CASE( RepeatLayoutCopiesPadOverrides, MULTICHANNEL_TEST_FIXTU
 }
 
 
+/**
+ * Repeat layout onto a rotated channel must give footprint texts the place and justification they get
+ * when the footprint itself is rotated, also when they are kept upright.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25753
+ */
+BOOST_FIXTURE_TEST_CASE( RepeatLayoutRotatedKeepsTextUpright, MULTICHANNEL_TEST_FIXTURE )
+{
+    for( bool keepUpright : { false, true } )
+    {
+        for( double degrees : { 0.0, 90.0, 180.0, 270.0 } )
+        {
+            BOOST_TEST_CONTEXT( "keep upright " << keepUpright << ", rotation " << degrees )
+            {
+                KI_TEST::LoadBoard( m_settingsManager, "issue22548/issue22548", m_board );
+
+                TOOL_MANAGER       toolMgr;
+                MOCK_TOOLS_HOLDER* toolsHolder = new MOCK_TOOLS_HOLDER;
+
+                toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, toolsHolder );
+
+                MULTICHANNEL_TOOL* mtTool = new MULTICHANNEL_TOOL;
+                toolMgr.RegisterTool( mtTool );
+
+                FOOTPRINT* refFP = m_board->FindFootprintByReference( wxT( "U1" ) );
+                FOOTPRINT* targetFP = m_board->FindFootprintByReference( wxT( "U2" ) );
+
+                BOOST_REQUIRE( refFP );
+                BOOST_REQUIRE( targetFP );
+
+                auto addText =
+                        []( FOOTPRINT* aFootprint )
+                        {
+                            PCB_TEXT* text = new PCB_TEXT( aFootprint );
+                            text->SetText( wxT( "KEEP" ) );
+                            text->SetLayer( F_SilkS );
+                            aFootprint->Add( text );
+                            return text;
+                        };
+
+                PCB_TEXT* refText = addText( refFP );
+                PCB_TEXT* targetText = addText( targetFP );
+
+                for( PCB_TEXT* text : { refText, static_cast<PCB_TEXT*>( &refFP->Reference() ) } )
+                {
+                    text->SetKeepUpright( keepUpright );
+                    text->SetHorizJustify( GR_TEXT_H_ALIGN_LEFT );
+                    text->SetVertJustify( GR_TEXT_V_ALIGN_BOTTOM );
+                    text->SetTextAngle( ANGLE_0 );
+                    text->SetPosition( refFP->GetPosition()
+                                       + VECTOR2I( pcbIUScale.mmToIU( 1 ), pcbIUScale.mmToIU( -2 ) ) );
+                }
+
+                // Already upside down: must be turned over by a rotation only, not by a plain copy
+                refText->SetTextAngle( ANGLE_180 );
+
+                const EDA_ANGLE rotation( degrees, DEGREES_T );
+                targetFP->SetOrientation( refFP->GetOrientation() + rotation );
+
+                std::unique_ptr<FOOTPRINT> expected( static_cast<FOOTPRINT*>( refFP->Clone() ) );
+                expected->Rotate( expected->GetPosition(), rotation );
+                expected->SetPosition( targetFP->GetPosition() );
+
+                PCB_TEXT* expectedText = nullptr;
+
+                for( BOARD_ITEM* item : expected->GraphicalItems() )
+                {
+                    if( item->m_Uuid == refText->m_Uuid )
+                        expectedText = static_cast<PCB_TEXT*>( item );
+                }
+
+                BOOST_REQUIRE( expectedText );
+
+                mtTool->FindExistingRuleAreas();
+
+                auto       ruleData = mtTool->GetData();
+                RULE_AREA* refArea = nullptr;
+                RULE_AREA* targetArea = nullptr;
+
+                for( RULE_AREA& ra : ruleData->m_areas )
+                {
+                    if( ra.m_components.contains( refFP ) )
+                        refArea = &ra;
+                    else if( ra.m_components.contains( targetFP ) )
+                        targetArea = &ra;
+                }
+
+                BOOST_REQUIRE( refArea );
+                BOOST_REQUIRE( targetArea );
+
+                mtTool->CheckRACompatibility( refArea->m_zone );
+
+                ruleData->m_compatMap[targetArea].m_doCopy = true;
+                ruleData->m_options.m_copyPlacement = true;
+                ruleData->m_options.m_anchor = refFP->m_Uuid;
+
+                BOOST_REQUIRE( mtTool->RepeatLayout( TOOL_EVENT(), refArea->m_zone ) >= 0 );
+
+                auto checkText =
+                        []( const PCB_TEXT& aText, const PCB_TEXT& aExpected )
+                        {
+                            BOOST_CHECK_EQUAL( aText.GetPosition(), aExpected.GetPosition() );
+                            BOOST_CHECK_EQUAL( aText.GetDrawRotation().AsDegrees(),
+                                               aExpected.GetDrawRotation().AsDegrees() );
+                            BOOST_CHECK_EQUAL( static_cast<int>( aText.GetHorizJustify() ),
+                                               static_cast<int>( aExpected.GetHorizJustify() ) );
+                            BOOST_CHECK_EQUAL( static_cast<int>( aText.GetVertJustify() ),
+                                               static_cast<int>( aExpected.GetVertJustify() ) );
+                        };
+
+                BOOST_CHECK_EQUAL( targetFP->GetOrientation().Normalize().AsDegrees(),
+                                   expected->GetOrientation().Normalize().AsDegrees() );
+                checkText( targetFP->Reference(), expected->Reference() );
+                checkText( *targetText, *expectedText );
+            }
+        }
+    }
+}
+
+
 static std::vector<PCB_GROUP*> findGroupsByName( BOARD* aBoard, const wxString& aName )
 {
     std::vector<PCB_GROUP*> found;

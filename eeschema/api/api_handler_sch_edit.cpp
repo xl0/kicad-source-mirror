@@ -166,14 +166,9 @@ COMMIT* API_HANDLER_SCH::getCurrentCommit( const std::string& aClientName )
 
 bool API_HANDLER_SCH::commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const
 {
-    // As in SCH_COMMIT::undoLevelItem()
-    if( const EDA_ITEM* parent = aItem->GetParent();
-        parent && parent->IsType( { SCH_SYMBOL_T, SCH_TABLE_T, SCH_SHEET_T, SCH_LABEL_LOCATE_ANY_T } ) )
-    {
-        aItem = parent;
-    }
+    const SCH_COMMIT& commit = static_cast<const SCH_COMMIT&>( aCommit );
 
-    return API_HANDLER_EDITOR::commitTouches( aCommit, aItem );
+    return API_HANDLER_EDITOR::commitTouches( aCommit, commit.undoLevelItem( const_cast<EDA_ITEM*>( aItem ) ) );
 }
 
 

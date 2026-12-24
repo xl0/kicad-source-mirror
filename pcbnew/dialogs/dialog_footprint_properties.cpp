@@ -649,7 +649,8 @@ bool DIALOG_FOOTPRINT_PROPERTIES::TransferDataFromWindow()
             view->Update( field );
         }
 
-        if( field->IsSelected() )
+        // The fields of a selected footprint are flagged too, but are not in the selection themselves
+        if( field->IsSelected() && !m_footprint->IsSelected() )
         {
             // The old copy was in the selection list, but this one is not.  Remove the
             // out-of-sync selection flag so we can re-add the field to the selection.

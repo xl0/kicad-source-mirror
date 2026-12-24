@@ -1384,7 +1384,9 @@ struct BLK_0x1C_PADSTACK
         uint8_t m_Flags;
         // First drill character, or 0x00. Normally repeats the low byte of m_DrillChars.
         uint8_t m_DrillChar;
-        uint8_t m_D;
+        // Internal layers setting: 0x02 for "optional", see AllowsUnusedPadSuppression().
+        // 0x01 is the only other value seen, presumably "fixed".
+        uint8_t m_InternalLayers;
 
         // Probably some kind of type:
         // 0x0000 for through-hole
@@ -1429,6 +1431,9 @@ struct BLK_0x1C_PADSTACK
             FLAG_PLATED     = 0x20,
         };
 
+        /// Bit of @c m_Options: the internal layers are "fixed", see AllowsUnusedPadSuppression()
+        static constexpr uint32_t OPTION_FIXED_INTERNAL_LAYERS = 0x100;
+
         // Presumably the same as the one in the v16x header
         uint32_t m_UnknownStr;
         uint32_t m_Unknown1; // 0?
@@ -1443,7 +1448,7 @@ struct BLK_0x1C_PADSTACK
         uint8_t m_Flags;
         uint8_t m_D;
 
-        uint32_t m_unknown3; // 1?
+        uint32_t m_Options;  // Seen: 0x001, 0x005, 0x101
         uint32_t m_Unknown4; // 0?
 
         uint16_t m_ArrayNX;
@@ -1639,6 +1644,23 @@ struct BLK_0x1C_PADSTACK
         {
             uint32_t operator()( const HEADER_v16x& h ) const { return h.m_LayerCount; }
             uint32_t operator()( const HEADER_v17x& h ) const { return h.m_LayerCount; }
+        };
+        return std::visit( Visitor{}, m_Header );
+    }
+
+    /**
+     * Whether unused pads may be left out on the internal layers ("optional") or are always there
+     * ("fixed"). This is FIXFLAG in Allegro's extracted reports.
+     */
+    bool AllowsUnusedPadSuppression() const
+    {
+        struct Visitor
+        {
+            bool operator()( const HEADER_v16x& h ) const { return h.m_InternalLayers == 0x02; }
+            bool operator()( const HEADER_v17x& h ) const
+            {
+                return ( h.m_Options & HEADER_v17x::OPTION_FIXED_INTERNAL_LAYERS ) == 0;
+            }
         };
         return std::visit( Visitor{}, m_Header );
     }
