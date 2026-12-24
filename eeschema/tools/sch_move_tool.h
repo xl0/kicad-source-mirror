@@ -201,6 +201,9 @@ private:
     /// The newest bend, made of new drag lines, of each dragged line
     std::map<SCH_LINE*, SCH_DRAG_BEND>  m_dragBends;
 
+    /// Wires added at the start of a drag to keep the dragged items connected
+    std::vector<SCH_DRAG_CONNECTOR>     m_dragConnectors;
+
     /// Lines changed by drag algorithm that weren't selected
     std::unordered_set<SCH_LINE*>       m_changedDragLines;
 
