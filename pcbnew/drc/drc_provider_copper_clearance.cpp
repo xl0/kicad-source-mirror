@@ -942,6 +942,10 @@ bool DRC_PROVIDER_COPPER_CLEARANCE::testPadOnLayerAgainstItem( PAD* pad, const s
             if( pad->GetNetCode() == 0 || pad->GetNetCode() == otherPad->GetNetCode() )
                 return true;
 
+            // The netlist updater gives each pad of a no-connect pin its own net
+            if( pad->IsNoConnectPad() && otherPad->IsNoConnectPad() )
+                return true;
+
             if( pad->GetShortNetname().StartsWith( wxS( "unconnected-(" ) )
                     && otherPad->GetShortNetname().StartsWith( wxS( "unconnected-(" ) ) )
             {

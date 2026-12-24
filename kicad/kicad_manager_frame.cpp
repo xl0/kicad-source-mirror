@@ -1092,6 +1092,14 @@ void KICAD_MANAGER_FRAME::OpenJobsFile( const wxFileName& aFileName, bool aCreat
 
         jobsFile->LoadFromFile();
 
+        if( !jobsFile->GetParseError().IsEmpty() )
+        {
+            DisplayErrorMessage( this, wxString::Format( _( "Error reading jobset file '%s'." ),
+                                                         aFileName.GetFullPath() ),
+                                 jobsFile->GetParseError() );
+            return;
+        }
+
         if( aCreate && !aFileName.FileExists() )
         {
             JOBSET_DESTINATION* dest = jobsFile->AddNewDestination( JOBSET_DESTINATION_T::FOLDER );

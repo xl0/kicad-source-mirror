@@ -1,0 +1,11 @@
+{
+  "meta": {
+    "filename": "jobset_hop_over.kicad_pro",
+    "version": 3
+  },
+  "schematic": {
+    "drawing": {
+      "hop_over_size_choice": 2
+    }
+  }
+}

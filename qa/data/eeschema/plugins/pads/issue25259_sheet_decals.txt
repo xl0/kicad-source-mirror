@@ -1,0 +1,342 @@
+*PADS-LOGIC-V9.0* DESIGN EXPORT FILE FROM PADS LOGIC VVX.1.2
+
+*SCH*        GENERAL PARAMETERS OF THE SCHEMATIC DESIGN"
+
+UNITS        0
+SHEET SIZE   A
+
+*SHT*   1 FIRST -1 $$$NONE
+
+*CAEDECAL*  ITEMS
+
+PINVRTS          34000 34000 100 10 100 10 0 1 0 0 3 1
+TIMESTAMP 2014.10.13.12.47.57
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+0     -100
+0     0
+
+CAP              32000 32000 100 10 100 10 0 1 0 2 26 0
+TIMESTAMP 2021.11.21.09.02.01
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+-100  -200
+100   -200
+T0     0     0 0 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+T0     -400  0 2 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+
+GATEA              32000 32000 100 10 100 10 0 1 0 2 26 0
+TIMESTAMP 2021.11.21.09.02.01
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+-100  -200
+100   -200
+T0     0     0 0 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+T0     -400  0 2 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+
+GATEB              32000 32000 100 10 100 10 0 1 0 2 26 0
+TIMESTAMP 2021.11.21.09.02.01
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+-100  -200
+100   -200
+T0     0     0 0 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+T0     -400  0 2 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+
+*PARTTYPE*   ITEMS
+
+CAP_100NF CAP  1   0   0     0
+TIMESTAMP 2021.06.17.06.25.47
+GATE 1 2 0
+CAP
+1 0 U
+2 0 U
+
+DUÄL ANA  2   0   0     0
+TIMESTAMP 2021.06.17.06.25.47
+GATE 1 2 0
+GATEA
+1 0 U
+2 0 U
+GATE 1 2 0
+GATEB
+3 0 U
+4 0 U
+
+*PART*       ITEMS
+
+C1          CAP_100NF 2000  4000    0 0 100 10 100 10 0 0 2 0 0 0
+"Default Font"
+"Default Font"
+
+U1-A          DUÄL 4000  4000    0 0 100 10 100 10 0 0 2 0 0 0
+"Default Font"
+"Default Font"
+
+U1-B          DUÄL 6000  4000    0 0 100 10 100 10 0 0 2 0 0 0
+"Default Font"
+"Default Font"
+
+*CONNECTION*
+
+*SIGNAL* N10 0 0
+C1.1        U1.1        2 0
+2000   4000
+4000   4000
+*SIGNAL* N11 0 0
+C1.2        U1.2        2 0
+2000   3600
+4000   3600
+*SIGNAL* N12 0 0
+U1.3        @@@O2        2 0
+6000   4000
+7000   4000
+*SIGNAL* N13 0 0
+U1.4        @@@O3        2 0
+6000   3600
+7000   3600
+
+*SHT*   2 SHIFTED -1 $$$NONE
+
+*CAEDECAL*  ITEMS
+
+PINVRTS          34000 34000 100 10 100 10 0 1 0 0 3 1
+TIMESTAMP 2014.10.13.12.47.57
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+0     -50
+0     0
+
+CAP              32000 32000 100 10 100 10 0 1 0 2 26 0
+TIMESTAMP 2021.11.21.09.02.01
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+-100  0
+100   0
+T0     200     0 0 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+T0     -200  0 2 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+
+GATEA              32000 32000 100 10 100 10 0 1 0 2 26 0
+TIMESTAMP 2021.11.21.09.02.01
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+-100  0
+100   0
+T0     200     0 0 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+T0     -200  0 2 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+
+GATEB              32000 32000 100 10 100 10 0 1 0 2 26 0
+TIMESTAMP 2021.11.21.09.02.01
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+-100  0
+100   0
+T0     200     0 0 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+T0     -200  0 2 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+
+*PARTTYPE*   ITEMS
+
+CAP_100NF CAP  1   0   0     0
+TIMESTAMP 2021.06.17.06.25.47
+GATE 1 2 0
+CAP
+1 0 U
+2 0 U
+
+DUÄL ANA  2   0   0     0
+TIMESTAMP 2021.06.17.06.25.47
+GATE 1 2 0
+GATEA
+1 0 U
+2 0 U
+GATE 1 2 0
+GATEB
+3 0 U
+4 0 U
+
+*PART*       ITEMS
+
+C2          CAP_100NF 2000  3800    0 0 100 10 100 10 0 0 2 0 0 0
+"Default Font"
+"Default Font"
+
+U2-A          DUÄL 4000  3800    0 0 100 10 100 10 0 0 2 0 0 0
+"Default Font"
+"Default Font"
+
+U2-B          DUÄL 6000  3800    0 0 100 10 100 10 0 0 2 0 0 0
+"Default Font"
+"Default Font"
+
+*CONNECTION*
+
+*SIGNAL* N20 0 0
+C2.1        U2.1        2 0
+2000   4000
+4000   4000
+*SIGNAL* N21 0 0
+C2.2        U2.2        2 0
+2000   3600
+4000   3600
+*SIGNAL* N22 0 0
+U2.3        @@@O2        2 0
+6000   4000
+7000   4000
+*SIGNAL* N23 0 0
+U2.4        @@@O3        2 0
+6000   3600
+7000   3600
+
+*SHT*   3 LIKE_FIRST -1 $$$NONE
+
+*CAEDECAL*  ITEMS
+
+PINVRTS          34000 34000 100 10 100 10 0 1 0 0 3 1
+TIMESTAMP 2014.10.13.12.47.57
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+0     -100
+0     0
+
+CAP              32000 32000 100 10 100 10 0 1 0 2 26 0
+TIMESTAMP 2021.11.21.09.02.01
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+-100  -200
+100   -200
+T0     0     0 0 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+T0     -400  0 2 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+
+CAP_1            32000 32000 100 10 100 10 0 1 0 2 26 0
+TIMESTAMP 2021.11.21.09.02.01
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+-100  -200
+100   -200
+T0     0     0 0 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+T0     -400  0 2 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+
+GATEA              32000 32000 100 10 100 10 0 1 0 2 26 0
+TIMESTAMP 2021.11.21.09.02.01
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+-100  -200
+100   -200
+T0     0     0 0 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+T0     -400  0 2 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+
+GATEB              32000 32000 100 10 100 10 0 1 0 2 26 0
+TIMESTAMP 2021.11.21.09.02.01
+"Default Font"
+"Default Font"
+OPEN   2   10  255
+-100  -200
+100   -200
+T0     0     0 0 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+T0     -400  0 2 20 -80 0 0 -20 -40 0 9 PINVRTS
+P-500 10 0 1 -30 14 0 1 0
+
+*PARTTYPE*   ITEMS
+
+CAP_100NF CAP  1   0   0     0
+TIMESTAMP 2021.06.17.06.25.47
+GATE 1 2 0
+CAP
+1 0 U
+2 0 U
+
+CAP_OTHER CAP  1   0   0     0
+TIMESTAMP 2021.06.17.06.25.47
+GATE 1 2 0
+CAP_1
+1 0 U
+2 0 U
+
+DUÄL ANA  2   0   0     0
+TIMESTAMP 2021.06.17.06.25.47
+GATE 1 2 0
+GATEA
+1 0 U
+2 0 U
+GATE 1 2 0
+GATEB
+3 0 U
+4 0 U
+
+*PART*       ITEMS
+
+C3          CAP_100NF 2000  4000    0 0 100 10 100 10 0 0 2 0 0 0
+"Default Font"
+"Default Font"
+
+U3-A          DUÄL 4000  4000    0 0 100 10 100 10 0 0 2 0 0 0
+"Default Font"
+"Default Font"
+
+U3-B          DUÄL 6000  4000    0 0 100 10 100 10 0 0 2 0 0 0
+"Default Font"
+"Default Font"
+
+C4          CAP_OTHER 8000  4000    0 0 100 10 100 10 0 0 2 0 0 0
+"Default Font"
+"Default Font"
+
+*CONNECTION*
+
+*SIGNAL* N30 0 0
+C3.1        U3.1        2 0
+2000   4000
+4000   4000
+*SIGNAL* N31 0 0
+C3.2        U3.2        2 0
+2000   3600
+4000   3600
+*SIGNAL* N32 0 0
+U3.3        @@@O2        2 0
+6000   4000
+7000   4000
+*SIGNAL* N33 0 0
+U3.4        @@@O3        2 0
+6000   3600
+7000   3600
+*SIGNAL* N34 0 0
+C4.1        @@@O4        2 0
+8000   4000
+9000   4000
+*SIGNAL* N35 0 0
+C4.2        @@@O5        2 0
+8000   3600
+9000   3600
+
+*END*

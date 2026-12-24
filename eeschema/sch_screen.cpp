@@ -2020,7 +2020,7 @@ bool SCH_SCREEN::InProjectPath() const
 }
 
 
-std::set<wxString> SCH_SCREEN::GetVariantNames() const
+std::set<wxString> SCH_SCREEN::GetVariantNames( const SCHEMATIC* aOwner ) const
 {
     std::set<wxString> variantNames;
 
@@ -2034,6 +2034,9 @@ std::set<wxString> SCH_SCREEN::GetVariantNames() const
 
         for( const SCH_SYMBOL_INSTANCE& instance : symbolInstances )
         {
+            if( aOwner && aOwner->IsForeignInstance( instance.m_Path, instance.m_ProjectName ) )
+                continue;
+
             for( const auto& [name, variant] : instance.m_Variants )
                 variantNames.emplace( name );
         }
@@ -2049,6 +2052,9 @@ std::set<wxString> SCH_SCREEN::GetVariantNames() const
 
         for( const SCH_SHEET_INSTANCE& instance : sheetInstances )
         {
+            if( aOwner && aOwner->IsForeignInstance( instance.m_Path, instance.m_ProjectName ) )
+                continue;
+
             for( const auto& [name, variant] : instance.m_Variants )
                 variantNames.emplace( name );
         }
@@ -2060,6 +2066,9 @@ std::set<wxString> SCH_SCREEN::GetVariantNames() const
 
         for( const SCH_RULE_AREA_INSTANCE& instance : ruleArea->GetInstances() )
         {
+            if( aOwner && aOwner->IsForeignInstance( instance.m_Path, instance.m_ProjectName ) )
+                continue;
+
             for( const auto& [name, variant] : instance.m_Variants )
                 variantNames.emplace( name );
         }
@@ -2750,13 +2759,13 @@ bool SCH_SCREENS::HasSymbolFieldNamesWithWhiteSpace() const
 }
 
 
-std::set<wxString> SCH_SCREENS::GetVariantNames() const
+std::set<wxString> SCH_SCREENS::GetVariantNames( const SCHEMATIC* aOwner ) const
 {
     std::set<wxString> variantNames;
 
     for( const SCH_SCREEN* screen : m_screens )
     {
-        for( const wxString& variantName : screen->GetVariantNames() )
+        for( const wxString& variantName : screen->GetVariantNames( aOwner ) )
             variantNames.emplace( variantName );
     }
 

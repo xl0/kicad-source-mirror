@@ -3601,6 +3601,79 @@ BOARD_STACKUP BOARD::GetStackupOrDefault() const
 }
 
 
+std::vector<wxString> BOARD::GetTuningProfilesOutdatedByStackup( const BOARD_STACKUP& aOldStackup ) const
+{
+    if( !m_project )
+        return {};
+
+    auto itemsOfTypes =
+            []( const BOARD_STACKUP& aStackup, std::initializer_list<BOARD_STACKUP_ITEM_TYPE> aTypes )
+            {
+                std::vector<const BOARD_STACKUP_ITEM*> items;
+
+                for( const BOARD_STACKUP_ITEM* item : aStackup.GetList() )
+                {
+                    if( item->IsEnabled() && alg::contains( aTypes, item->GetType() ) )
+                        items.push_back( item );
+                }
+
+                return items;
+            };
+
+    auto sameElectrically =
+            []( const BOARD_STACKUP_ITEM* aA, const BOARD_STACKUP_ITEM* aB )
+            {
+                if( aA->GetType() != aB->GetType() || aA->GetBrdLayerId() != aB->GetBrdLayerId()
+                    || aA->GetSublayersCount() != aB->GetSublayersCount() )
+                {
+                    return false;
+                }
+
+                for( int i = 0; i < aA->GetSublayersCount(); ++i )
+                {
+                    if( aA->GetThickness( i ) != aB->GetThickness( i )
+                        || aA->GetEpsilonR( i ) != aB->GetEpsilonR( i )
+                        || aA->GetLossTangent( i ) != aB->GetLossTangent( i )
+                        || aA->GetSpecFreq( i ) != aB->GetSpecFreq( i )
+                        || aA->GetDielectricModel( i ) != aB->GetDielectricModel( i ) )
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            };
+
+    const BOARD_STACKUP newStackup = GetStackupOrDefault();
+
+    auto hasChanged =
+            [&]( std::initializer_list<BOARD_STACKUP_ITEM_TYPE> aTypes )
+            {
+                return !std::ranges::equal( itemsOfTypes( aOldStackup, aTypes ), itemsOfTypes( newStackup, aTypes ),
+                                            sameElectrically );
+            };
+
+    const bool coreChanged = hasChanged( { BS_ITEM_TYPE_COPPER, BS_ITEM_TYPE_DIELECTRIC } );
+    const bool maskChanged = hasChanged( { BS_ITEM_TYPE_SOLDERMASK } );
+
+    std::vector<wxString> names;
+
+    for( const TUNING_PROFILE& profile : m_project->GetProjectFile().TuningProfileParameters()->GetTuningProfiles() )
+    {
+        const bool hasValues = std::ranges::any_of( profile.m_TrackPropagationEntries,
+                                                    []( const DELAY_PROFILE_TRACK_PROPAGATION_ENTRY& aEntry )
+                                                    {
+                                                        return aEntry.GetWidth() > 0 || aEntry.GetDelay( true ) > 0;
+                                                    } );
+
+        if( hasValues && ( coreChanged || ( maskChanged && profile.m_ModelSolderMask ) ) )
+            names.push_back( profile.m_ProfileName );
+    }
+
+    return names;
+}
+
+
 std::tuple<int, double, double, double, double> BOARD::GetTrackLength( const PCB_TRACK& aTrack ) const
 {
     std::shared_ptr<CONNECTIVITY_DATA>         connectivity = GetBoard()->GetConnectivity();

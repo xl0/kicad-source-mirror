@@ -77,12 +77,6 @@ namespace
     }
 
 
-    // A saved schematic keys its library on the LIB_ID, so two placements of one part type that
-    // build different symbols have to be told apart. Keyed by part-type name, valued by the
-    // distinct symbols seen under it and the unique name each was given.
-    using LIBRARY_SYMBOL_VARIANTS = std::map<wxString, std::vector<std::pair<std::unique_ptr<LIB_SYMBOL>, wxString>>>;
-
-
     VECTOR2I pagePoint( const SOURCE_POINT& aPoint, int aPageHeight )
     {
         return { toIU( aPoint.x ), aPageHeight - toIU( aPoint.y ) };
@@ -1021,46 +1015,22 @@ namespace
     }
 
 
-    /**
-     * Give the symbol a name no other content shares, and return that name. Placements of one part
-     * type that differ - a hidden pin number, a different gate's pins - are different symbols.
-     */
-    wxString resolveLibrarySymbolName( LIBRARY_SYMBOL_VARIANTS& aVariantsByName, LIB_SYMBOL* aSymbol )
-    {
-        const int compareFlags = ~( LIB_SYMBOL::COMPARE_FLAGS::UNIT | LIB_SYMBOL::COMPARE_FLAGS::UUID );
-        auto&     variants = aVariantsByName[aSymbol->GetName()];
-
-        for( const auto& [candidate, resolvedName] : variants )
-        {
-            if( candidate->Compare( *aSymbol, compareFlags ) == 0 )
-                return resolvedName;
-        }
-
-        wxString resolved = aSymbol->GetName();
-
-        if( !variants.empty() )
-            resolved = wxString::Format( wxS( "%s_%zu" ), resolved, variants.size() );
-
-        variants.emplace_back( std::make_unique<LIB_SYMBOL>( *aSymbol ), resolved );
-        return resolved;
-    }
-
-
-    std::unique_ptr<SCH_SYMBOL> makeSymbol( LIBRARY_SYMBOL_VARIANTS& aVariantsByName, const MODEL_INDEX& aIndex,
-                                            const MODEL_PLACEMENT& aPlacement, const SCH_SHEET_PATH& aPath,
-                                            int aPageHeight, std::vector<PARSER_DIAGNOSTIC>& aDiagnostics )
+    std::unique_ptr<SCH_SYMBOL> makeSymbol( PADS_SCH::LIBRARY_SYMBOL_NAMER& aSymbolNamer,
+                                            const MODEL_INDEX& aIndex, const MODEL_PLACEMENT& aPlacement,
+                                            const SCH_SHEET_PATH& aPath, int aPageHeight,
+                                            std::vector<PARSER_DIAGNOSTIC>& aDiagnostics )
     {
         wxString                    reference = aPlacement.reference.text;
         int                         unit = static_cast<int>( aPlacement.unit );
         std::unique_ptr<LIB_SYMBOL> library = makeLibrarySymbol( aIndex, aPlacement, aDiagnostics, reference, unit );
-        const wxString              libraryName = resolveLibrarySymbolName( aVariantsByName, library.get() );
+        const wxString              libraryName = aSymbolNamer.Resolve( *library );
 
         library->SetName( libraryName );
 
         auto   symbol = std::make_unique<SCH_SYMBOL>();
         LIB_ID libId;
         libId.SetLibNickname( LIB_ID::FixIllegalLibNicknameChars( wxS( "pads_import" ) ) );
-        libId.SetLibItemName( LIB_ID::FixIllegalLibItemChars( libraryName ) );
+        libId.SetLibItemName( libraryName );
         symbol->SetLibId( libId );
         symbol->SetExcludedFromBoard( library->GetGraphicalPins( ALL_UNITS, ALL_BODY_STYLES ).empty() );
         symbol->SetLibSymbol( library.release() );
@@ -1480,7 +1450,7 @@ namespace
         // Runs across every sheet because a per-sheet restart collides on sheet two
         int nextPowerOrdinal = 1;
 
-        LIBRARY_SYMBOL_VARIANTS librarySymbolVariants;
+        PADS_SCH::LIBRARY_SYMBOL_NAMER symbolNamer;
 
         static void ValidateScreen( const SCH_SCREEN* aScreen )
         {
@@ -1844,7 +1814,7 @@ namespace
         for( const MODEL_PLACEMENT* placement : MODEL_INDEX::ForSheet( aIndex.placementsBySheet, aSourceSheet.id ) )
         {
             std::unique_ptr<SCH_SYMBOL> symbol =
-                    makeSymbol( aStaged.librarySymbolVariants, aIndex, *placement, aPath, pageHeight,
+                    makeSymbol( aStaged.symbolNamer, aIndex, *placement, aPath, pageHeight,
                                 aStaged.result.diagnostics );
             aScreen->Append( symbol.get() );
             symbol.release();
@@ -2172,6 +2142,9 @@ BUILD_RESULT PADS_SCH_BINARY_BUILDER::Build( const PADS_SCH_MODEL& aModel, SCHEM
 
     if( aAppendToMe )
         staged.nextPowerOrdinal = PADS_SCH::PADS_SCH_SYMBOL_BUILDER::NextFreePowerOrdinal( aAppendToMe );
+
+    for( const MODEL_PART_TYPE& partType : aModel.partTypes )
+        staged.symbolNamer.Reserve( partType.name.text );
 
     validatePropertyDispositions( aModel, staged.result.diagnostics );
 

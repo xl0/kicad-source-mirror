@@ -73,7 +73,7 @@ void LIB_TABLE_GRID_TRICKS::onGridCellLeftClick( wxGridEvent& aEvent )
                 model->OnModify();
             }
         }
-        else if( !row.IsOk() )
+        else if( row.HasError() )
         {
             DisplayErrorMessage( m_grid, title, row.ErrorDescription() );
         }

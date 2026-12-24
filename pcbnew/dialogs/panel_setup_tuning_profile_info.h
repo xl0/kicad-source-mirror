@@ -24,6 +24,7 @@
 #include <project/tuning_profiles.h>
 #include <transline_calculations/coupled_microstrip.h>
 #include <transline_calculations/coupled_stripline.h>
+#include <transline_calculations/dielectric_average.h>
 #include <transline_calculations/microstrip.h>
 #include <transline_calculations/stripline.h>
 #include <widgets/unit_binder.h>
@@ -189,17 +190,12 @@ private:
     /// @return -1 if not found
     static int getStackupLayerId( const std::vector<BOARD_STACKUP_ITEM*>& aLayerList, PCB_LAYER_ID aPcbLayerId );
 
-    struct DIELECTRIC_INFO
-    {
-        double Height{ 0.0 };
-        double E_r{ 0.0 };
-        double Loss_Tangent{ 0.0 };
-    };
+    using DIELECTRIC_INFO = TRANSLINE_CALCULATIONS::DIELECTRIC_LAYER;
 
     /**
-     * Calculate the geometric average of the dielectric material properties. Note: This is a poor approximation as the
-     * electric field distribution is not equal across the dielectrics. However, it will do as an approximation before
-     * we have a field solver integrated.
+     * Calculate the average of the material properties of dielectrics stacked between a signal layer and one reference
+     * layer. Note: This is a poor approximation as fringing fields are neglected. However, it will do as an
+     * approximation before we have a field solver integrated.
      *
      * @returns #DIELECTRIC_INFO contining calculated values
      */

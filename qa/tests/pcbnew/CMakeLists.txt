@@ -146,6 +146,7 @@ set( QA_PCBNEW_SRCS
     test_plot_job_color_theme.cpp
     test_plot_pad_mask.cpp
     test_plot_footprint_scaled_text.cpp
+    test_pcb_text.cpp
     test_pcb_textbox.cpp
     test_pcb_table.cpp
     test_prettifier.cpp
@@ -254,6 +255,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_stub_length.cpp
     drc/test_drc_tuner_agreement.cpp
     drc/test_drc_length_item_order.cpp
+    drc/test_drc_length_marker_items.cpp
     drc/test_drc_skew_arc.cpp
     drc/test_drc_linewidth.cpp
     drc/test_drc_text_dims.cpp
@@ -338,6 +340,7 @@ set( QA_PCBNEW_SRCS
     pcb_io/odbpp/test_odbpp_rout.cpp
     test_fab_pin.cpp
     test_fab_stackup.cpp
+    test_tuning_profiles_stackup_change.cpp
     test_fab_pad_geometry.cpp
     pcb_io/odbpp/odb_test_utils.cpp
 

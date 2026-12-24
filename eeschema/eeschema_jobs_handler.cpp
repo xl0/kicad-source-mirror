@@ -513,7 +513,7 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
 
     plotOpts.m_theme = aPlotJob->m_theme;
     plotOpts.m_useBackgroundColor = aPlotJob->m_useBackgroundColor;
-    plotOpts.m_plotHopOver = aPlotJob->m_show_hop_over;
+    plotOpts.m_plotHopOver = aPlotJob->m_show_hop_over && sch->Settings().GetHopOverScale() > 0.0;
 
     if( !variantName.IsEmpty() )
         plotOpts.m_variant = variantName;

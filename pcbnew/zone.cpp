@@ -1170,6 +1170,27 @@ SHAPE_POLY_SET ZONE::GetBoardOutline() const
 }
 
 
+SHAPE_POLY_SET ZONE::GetMergedBoardOutline() const
+{
+    SHAPE_POLY_SET outline = GetBoardOutline();
+    SHAPE_POLY_SET merged;
+
+    outline.ClearArcs();
+
+    for( int ii = 0; ii < outline.OutlineCount(); ++ii )
+    {
+        SHAPE_POLY_SET part( outline.CPolygon( ii ) );
+
+        if( part.HoleCount( 0 ) > 0 )
+            part.NormalizeAreaOutlines();
+
+        merged.Append( part );
+    }
+
+    return merged;
+}
+
+
 bool ZONE::HitTest( const VECTOR2I& aPosition, int aAccuracy ) const
 {
     // When looking for an "exact" hit aAccuracy will be 0 which works poorly for very thin
@@ -2061,8 +2082,7 @@ bool ZONE::BuildSmoothedPoly( SHAPE_POLY_SET& aSmoothedPoly, PCB_LAYER_ID aLayer
 
     // Processing of arc shapes in zones is not yet supported because Clipper can't do boolean
     // operations on them.  The poly outline must be converted to segments first.
-    SHAPE_POLY_SET flattened = GetBoardOutline();
-    flattened.ClearArcs();
+    SHAPE_POLY_SET flattened = GetMergedBoardOutline();
 
     if( GetIsRuleArea() )
     {
@@ -2141,9 +2161,7 @@ bool ZONE::BuildSmoothedPoly( SHAPE_POLY_SET& aSmoothedPoly, PCB_LAYER_ID aLayer
         // in #16095.
         // (And we wouldn't need to collect all the diffNetIntersectingZones either.)
 
-        SHAPE_POLY_SET sameNetPoly = sameNetZone->GetBoardOutline();
-        sameNetPoly.ClearArcs();
-
+        SHAPE_POLY_SET sameNetPoly = sameNetZone->GetMergedBoardOutline();
         SHAPE_POLY_SET diffNetPoly;
 
         // Of course there's always a wrinkle.  The same-net intersecting zone *might* get knocked
@@ -2153,10 +2171,7 @@ bool ZONE::BuildSmoothedPoly( SHAPE_POLY_SET& aSmoothedPoly, PCB_LAYER_ID aLayer
             if( diffNetZone->HigherPriority( sameNetZone )
                     && diffNetZone->GetBoundingBox().Intersects( sameNetBoundingBox ) )
             {
-                SHAPE_POLY_SET diffNetOutline = diffNetZone->GetBoardOutline();
-                diffNetOutline.ClearArcs();
-
-                diffNetPoly.BooleanAdd( diffNetOutline );
+                diffNetPoly.BooleanAdd( diffNetZone->GetMergedBoardOutline() );
             }
         }
 
@@ -2167,9 +2182,7 @@ bool ZONE::BuildSmoothedPoly( SHAPE_POLY_SET& aSmoothedPoly, PCB_LAYER_ID aLayer
 
         if( diffNetPoly.OutlineCount() )
         {
-            SHAPE_POLY_SET thisPoly = GetBoardOutline();
-            thisPoly.ClearArcs();
-
+            SHAPE_POLY_SET thisPoly = flattened;
             thisPoly.BooleanSubtract( diffNetPoly );
             isolated = thisPoly.OutlineCount() == 0;
         }

@@ -2115,7 +2115,15 @@ void PCB_IO_PADS::loadGraphicLines()
         PCB_LAYER_ID graphicLayer = getMappedLayer( graphic.layer );
 
         if( graphicLayer == UNDEFINED_LAYER )
+        {
+            if( m_reporter )
+            {
+                m_reporter->Report( wxString::Format( _( "Skipping graphic on unmapped layer %d" ), graphic.layer ),
+                                    RPT_SEVERITY_WARNING );
+            }
+
             continue;
+        }
 
         if( pts.size() == 1 && pts[0].is_arc && std::abs( pts[0].arc.delta_angle - 360.0 ) < 0.1 )
         {

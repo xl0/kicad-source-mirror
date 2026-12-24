@@ -1940,6 +1940,8 @@ void PCB_EDIT_FRAME::ShowBoardSetupDialog( const wxString& aInitialPage, wxWindo
     // Make sure everything's up-to-date
     GetBoard()->BuildListOfNets();
 
+    const BOARD_STACKUP oldStackup = GetBoard()->GetStackupOrDefault();
+
     DIALOG_BOARD_SETUP dlg( this, aParent );
 
     if( !aInitialPage.IsEmpty() )
@@ -1956,6 +1958,32 @@ void PCB_EDIT_FRAME::ShowBoardSetupDialog( const wxString& aInitialPage, wxWindo
 
         Kiway().CommonSettingsChanged( TEXTVARS_CHANGED );
         RefreshProjectSettings();
+
+        const std::vector<wxString> outdated = GetBoard()->GetTuningProfilesOutdatedByStackup( oldStackup );
+
+        if( !outdated.empty() )
+        {
+            wxString names;
+
+            for( const wxString& name : outdated )
+                names << wxT( "\n" ) << name;
+
+            if( OKOrCancelDialog( this, _( "Board Stackup Changed" ),
+                                  _( "Track widths and delays stored in tuning profiles are not updated when "
+                                     "the board stackup changes. Length tuning and DRC will keep using the "
+                                     "stored values until they are recalculated." ),
+                                  _( "Tuning profiles to check:" ) + names, _( "Open Tuning Profiles" ),
+                                  _( "Keep Values" ) )
+                == wxID_OK )
+            {
+                // Only possible once this dialog is gone
+                CallAfter(
+                        [this]()
+                        {
+                            ShowBoardSetupDialog( _( "Tuning Profiles" ) );
+                        } );
+            }
+        }
     }
 
     GetCanvas()->SetFocus();

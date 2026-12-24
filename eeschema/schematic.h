@@ -345,6 +345,21 @@ public:
     bool IsInstancePathInProject( const KIID_PATH& aPath ) const;
 
     /**
+     * Test if instance data was stored by another project sharing the file.
+     *
+     * Data under a stale root UUID still belongs to this project if it carries its name.
+     */
+    bool IsForeignInstance( const KIID_PATH& aPath, const wxString& aProjectName ) const;
+
+    /**
+     * Test if any symbol has instance data of this project.
+     *
+     * If not, the file was opened outside of its project, such as a subsheet on its own, and the data of the
+     * other project is all there is.
+     */
+    bool HasOwnInstances() const;
+
+    /**
      * Replace the top level sheets, rebuilding the hierarchy and connectivity around them.
      *
      * Each sheet is parented to the root sheet rather than the root screen, so the schematic

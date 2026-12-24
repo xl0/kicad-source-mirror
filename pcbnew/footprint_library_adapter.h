@@ -68,7 +68,8 @@ public:
     /**
      * Retrieves a list of footprint names contained in a given loaded library
      * @param aNickname is the library to query
-     * @param aBestEfforts if true, don't throw on errors, just return a smaller or empty list.
+     * @param aBestEfforts if true, don't throw on errors, just return an empty list.
+     *                     Damaged footprints are left out either way; see LibraryError().
      * @return a list of names of footprints contained in the given library
      */
     std::vector<wxString> GetFootprintNames( const wxString& aNickname, bool aBestEfforts = false );
@@ -194,6 +195,7 @@ protected:
     std::shared_mutex& globalLibsMutex() override { return GlobalLibraryMutex.Get(); }
     std::shared_mutex& globalLibsMutex() const override { return GlobalLibraryMutex.Get(); }
 
+    /// Damaged footprints are skipped and reported in the status error; throws only if nothing could be read.
     void enumerateLibrary( LIB_DATA* aLib, const wxString& aUri ) override;
 
     LIBRARY_RESULT<IO_BASE*> createPlugin( const LIBRARY_TABLE_ROW* row ) override;
