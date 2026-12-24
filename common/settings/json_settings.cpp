@@ -290,7 +290,13 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
                         return false;
                     }
 
-                    aDoc = nlohmann::json::parse( fstream, nullptr, ALLOW_EXCEPTIONS, IGNORE_COMMENTS );
+                    std::string contents( std::istreambuf_iterator<char>( fstream ), {} );
+
+                    // A blank file, such as a project started with "touch", has no settings and nothing to repair
+                    if( contents.find_first_not_of( " \t\r\n" ) == std::string::npos )
+                        return false;
+
+                    aDoc = nlohmann::json::parse( contents, nullptr, ALLOW_EXCEPTIONS, IGNORE_COMMENTS );
                     return true;
                 },
                 migrated );

@@ -253,6 +253,34 @@ BOOST_AUTO_TEST_CASE( MalformedProjectNotOverwritten )
 }
 
 
+// A blank file is not a damaged one: it loads as defaults and the next save fills it
+BOOST_AUTO_TEST_CASE( BlankProjectIsFilledOnSave )
+{
+    KI_TEST::SCOPED_PROCESS_ENV_VAR allowWrites( wxS( "KICAD_INHIBIT_SETTINGS_WRITES" ), std::nullopt );
+
+    const fs::path pro = m_tempDir / "blank.kicad_pro";
+
+    for( const char* contents : { "", " \r\n\t\n" } )
+    {
+        WriteFile( pro, contents );
+
+        SETTINGS_MANAGER mgr;
+
+        BOOST_CHECK( mgr.LoadProject( Path( "blank.kicad_pro" ) ) );
+
+        PROJECT* project = mgr.GetProject( Path( "blank.kicad_pro" ) );
+        BOOST_REQUIRE( project );
+        BOOST_CHECK( project->GetProjectFile().GetParseError().IsEmpty() );
+
+        project->GetTextVars()[wxS( "REVISION" )] = wxS( "B" );
+
+        BOOST_CHECK( mgr.SaveProject() );
+        BOOST_CHECK_EQUAL( nlohmann::json::parse( ReadFile( pro ) )["text_variables"]["REVISION"].get<std::string>(),
+                           "B" );
+    }
+}
+
+
 // A wxConfig file from before KiCad 6 has another name, and is replaced by the migrated settings
 BOOST_AUTO_TEST_CASE( LegacyFileMigrated )
 {
