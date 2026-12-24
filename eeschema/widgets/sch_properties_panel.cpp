@@ -22,6 +22,7 @@
 #include "sch_properties_panel.h"
 
 #include <dialog_symbol_properties.h>
+#include <diff_merge/sch_diff_utils.h>
 #include <font/fontconfig.h>
 #include <pgm_base.h>
 #include <common.h>
@@ -140,8 +141,9 @@ SCH_PROPERTIES_PANEL::SCH_PROPERTIES_PANEL( wxWindow* aParent, SCH_BASE_FRAME* a
 
     auto netlistCallback = [this]()
     {
-        SCH_SELECTION& sel = m_frame->GetToolManager()->GetTool<SCH_SELECTION_TOOL>()->GetSelection();
-        LIB_SYMBOL*    libSymbol = nullptr;
+        SELECTION        fallbackSelection;
+        const SELECTION& sel = getSelection( fallbackSelection );
+        LIB_SYMBOL*      libSymbol = nullptr;
 
         for( EDA_ITEM* item : sel )
         {
@@ -228,6 +230,27 @@ const SELECTION& SCH_PROPERTIES_PANEL::getSelection( SELECTION& aFallbackSelecti
     SCH_SELECTION_TOOL* selectionTool = m_frame->GetToolManager()->GetTool<SCH_SELECTION_TOOL>();
     const SELECTION& selection = selectionTool->GetSelection();
 
+    m_searchTargets.clear();
+
+    if( selection.Empty() && m_frame->IsType( FRAME_SCH ) && !selectionTool->GetSearchHits().empty() )
+    {
+        aFallbackSelection.Clear();
+
+        for( const SCH_SHEET_PATH& sheet : static_cast<SCH_EDIT_FRAME*>( m_frame )->Schematic().Hierarchy() )
+        {
+            for( SCH_ITEM* item : sheet.LastScreen()->Items() )
+            {
+                if( selectionTool->GetSearchHits().contains( { sheet.Path(), item->m_Uuid } ) )
+                {
+                    aFallbackSelection.Add( item );
+                    m_searchTargets.emplace( item, sheet );
+                }
+            }
+        }
+
+        return aFallbackSelection;
+    }
+
     if( selection.Empty() && m_frame->IsType( FRAME_SCH_SYMBOL_EDITOR ) )
     {
         SYMBOL_EDIT_FRAME* symbolFrame = static_cast<SYMBOL_EDIT_FRAME*>( m_frame );
@@ -241,6 +264,28 @@ const SELECTION& SCH_PROPERTIES_PANEL::getSelection( SELECTION& aFallbackSelecti
     }
 
     return selection;
+}
+
+
+std::multimap<EDA_ITEM*, SCH_SHEET_PATH> SCH_PROPERTIES_PANEL::getTargets( const SELECTION& aSelection ) const
+{
+    if( !m_searchTargets.empty() )
+        return m_searchTargets;
+
+    std::multimap<EDA_ITEM*, SCH_SHEET_PATH> targets;
+
+    for( EDA_ITEM* item : aSelection )
+        targets.emplace( item, SCH_SHEET_PATH() );
+
+    return targets;
+}
+
+
+SCH_SCREEN* SCH_PROPERTIES_PANEL::getScreen( EDA_ITEM* aItem ) const
+{
+    auto it = m_searchTargets.find( aItem );
+
+    return it == m_searchTargets.end() ? m_frame->GetScreen() : it->second.LastScreen();
 }
 
 
@@ -314,6 +359,10 @@ void SCH_PROPERTIES_PANEL::rebuildProperties( const SELECTION& aSelection )
     }
 
     PROPERTIES_PANEL::rebuildProperties( aSelection );
+
+    // One item can be picked on several instances of its sheet
+    if( !m_searchTargets.empty() )
+        m_caption->SetLabel( wxString::Format( _( "%d objects selected" ), (int) m_searchTargets.size() ) );
 }
 
 
@@ -322,7 +371,7 @@ SCH_SYMBOL* SCH_PROPERTIES_PANEL::getSinglePinMappedSymbol()
     SELECTION        fallbackSelection;
     const SELECTION& selection = getSelection( fallbackSelection );
 
-    if( selection.Size() != 1 || selection.Front()->Type() != SCH_SYMBOL_T )
+    if( !m_searchTargets.empty() || selection.Size() != 1 || selection.Front()->Type() != SCH_SYMBOL_T )
         return nullptr;
 
     SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( selection.Front() );
@@ -412,10 +461,14 @@ void SCH_PROPERTIES_PANEL::valueChanging( wxPropertyGridEvent& aEvent )
     const SELECTION& selection = getSelection( fallbackSelection );
     wxVariant        newValue = aEvent.GetPropertyValue();
 
+    // Search hits are read and written on their own sheets, a selection on the displayed one
+    SCHEMATIC* schematic = m_searchTargets.empty() ? nullptr : &static_cast<SCH_EDIT_FRAME*>( m_frame )->Schematic();
+
     // valueChanged() writes every selected item, so a mixed selection must be valid for each of them
-    for( EDA_ITEM* item : selection )
+    for( const auto& [item, sheet] : getTargets( selection ) )
     {
-        PROPERTY_BASE* property = m_propMgr.GetProperty( item, aEvent.GetPropertyName() );
+        KICAD_DIFF::SHEET_SCOPE scope( schematic, &sheet );
+        PROPERTY_BASE*          property = m_propMgr.GetProperty( item, aEvent.GetPropertyName() );
 
         if( !property )
             continue;
@@ -464,16 +517,20 @@ void SCH_PROPERTIES_PANEL::valueChanged( wxPropertyGridEvent& aEvent )
 
     wxCHECK( getPropertyFromEvent( aEvent ), /* void */ );
 
-    wxVariant   newValue = aEvent.GetPropertyValue();
-    SCH_COMMIT  changes( m_frame );
-    SCH_SCREEN* screen = m_frame->GetScreen();
+    wxVariant  newValue = aEvent.GetPropertyValue();
+    SCH_COMMIT changes( m_frame );
 
     PROPERTY_COMMIT_HANDLER handler( &changes );
 
-    for( EDA_ITEM* edaItem : selection )
+    SCHEMATIC* schematic = m_searchTargets.empty() ? nullptr : &static_cast<SCH_EDIT_FRAME*>( m_frame )->Schematic();
+
+    for( const auto& [edaItem, sheetPath] : getTargets( selection ) )
     {
         if( !edaItem->IsSCH_ITEM() )
             continue;
+
+        KICAD_DIFF::SHEET_SCOPE scope( schematic, &sheetPath );
+        SCH_SCREEN*             screen = m_frame->GetScreen();
 
         SCH_ITEM* item = static_cast<SCH_ITEM*>( edaItem );
         PROPERTY_BASE* property = m_propMgr.GetProperty( item, aEvent.GetPropertyName() );
@@ -552,6 +609,10 @@ void SCH_PROPERTIES_PANEL::valueChanged( wxPropertyGridEvent& aEvent )
                                     symbol->Schematic()->GetCurrentVariant() );
         }
     }
+
+    // Symbols cache the reference and unit of the displayed sheet, and other instances were edited
+    if( schematic )
+        schematic->CurrentSheet().UpdateAllScreenReferences();
 
     changes.Push( _( "Edit Properties" ) );
 
@@ -669,8 +730,7 @@ void SCH_PROPERTIES_PANEL::onKeyRenamed( const wxString& aOldName, const wxStrin
         }
     }
 
-    SCH_COMMIT  changes( m_frame );
-    SCH_SCREEN* screen = m_frame->GetScreen();
+    SCH_COMMIT changes( m_frame );
     PROPERTY_COMMIT_HANDLER handler( &changes );
 
     for( EDA_ITEM* edaItem : selection )
@@ -678,6 +738,7 @@ void SCH_PROPERTIES_PANEL::onKeyRenamed( const wxString& aOldName, const wxStrin
         if( !edaItem->IsSCH_ITEM() )
             continue;
 
+        SCH_SCREEN* screen = getScreen( edaItem );
         SCH_ITEM* item = static_cast<SCH_ITEM*>( edaItem );
         bool      renamed = false;
 
@@ -729,7 +790,7 @@ bool SCH_PROPERTIES_PANEL::buildContextMenu( wxMenu& aMenu, wxPGProperty* aPGPro
     const SELECTION&   selection = getSelection( fallbackSelection );
     SCH_MDW_PART_TOOL* partTool = m_frame->GetToolManager()->GetTool<SCH_MDW_PART_TOOL>();
 
-    if( partTool && m_frame->IsType( FRAME_SCH ) && selection.Size() == 1
+    if( partTool && m_frame->IsType( FRAME_SCH ) && m_searchTargets.empty() && selection.Size() == 1
         && selection.Front()->Type() == SCH_SYMBOL_T
         && partTool->CanAssignPart( *static_cast<const SCH_SYMBOL*>( selection.Front() ) ) )
     {
@@ -811,8 +872,7 @@ void SCH_PROPERTIES_PANEL::addBlankField()
             break;
     }
 
-    SCH_COMMIT  changes( m_frame );
-    SCH_SCREEN* screen = m_frame->GetScreen();
+    SCH_COMMIT changes( m_frame );
     PROPERTY_COMMIT_HANDLER handler( &changes );
 
     for( EDA_ITEM* edaItem : selection )
@@ -820,6 +880,7 @@ void SCH_PROPERTIES_PANEL::addBlankField()
         if( !edaItem->IsSCH_ITEM() )
             continue;
 
+        SCH_SCREEN* screen = getScreen( edaItem );
         SCH_ITEM* item = static_cast<SCH_ITEM*>( edaItem );
 
         if( item->Type() == SCH_SYMBOL_T )
@@ -877,8 +938,7 @@ void SCH_PROPERTIES_PANEL::addBlankCustomProperty()
             break;
     }
 
-    SCH_COMMIT  changes( m_frame );
-    SCH_SCREEN* screen = m_frame->GetScreen();
+    SCH_COMMIT changes( m_frame );
     PROPERTY_COMMIT_HANDLER handler( &changes );
 
     for( EDA_ITEM* edaItem : selection )
@@ -886,6 +946,7 @@ void SCH_PROPERTIES_PANEL::addBlankCustomProperty()
         if( !edaItem->IsSCH_ITEM() )
             continue;
 
+        SCH_SCREEN* screen = getScreen( edaItem );
         SCH_ITEM* item = static_cast<SCH_ITEM*>( edaItem );
 
         changes.Modify( item, screen, RECURSE_MODE::NO_RECURSE );
@@ -906,8 +967,7 @@ void SCH_PROPERTIES_PANEL::removeField( const wxString& aName )
     SELECTION fallbackSelection;
     const SELECTION& selection = getSelection( fallbackSelection );
 
-    SCH_COMMIT  changes( m_frame );
-    SCH_SCREEN* screen = m_frame->GetScreen();
+    SCH_COMMIT changes( m_frame );
     PROPERTY_COMMIT_HANDLER handler( &changes );
 
     for( EDA_ITEM* edaItem : selection )
@@ -915,6 +975,7 @@ void SCH_PROPERTIES_PANEL::removeField( const wxString& aName )
         if( !edaItem->IsSCH_ITEM() )
             continue;
 
+        SCH_SCREEN* screen = getScreen( edaItem );
         SCH_ITEM* item = static_cast<SCH_ITEM*>( edaItem );
 
         if( item->Type() == SCH_SYMBOL_T )
@@ -955,8 +1016,7 @@ void SCH_PROPERTIES_PANEL::removeCustomProperty( const wxString& aName )
     SELECTION fallbackSelection;
     const SELECTION& selection = getSelection( fallbackSelection );
 
-    SCH_COMMIT  changes( m_frame );
-    SCH_SCREEN* screen = m_frame->GetScreen();
+    SCH_COMMIT changes( m_frame );
     PROPERTY_COMMIT_HANDLER handler( &changes );
 
     for( EDA_ITEM* edaItem : selection )
@@ -964,6 +1024,7 @@ void SCH_PROPERTIES_PANEL::removeCustomProperty( const wxString& aName )
         if( !edaItem->IsSCH_ITEM() )
             continue;
 
+        SCH_SCREEN* screen = getScreen( edaItem );
         SCH_ITEM* item = static_cast<SCH_ITEM*>( edaItem );
 
         changes.Modify( item, screen, RECURSE_MODE::NO_RECURSE );
@@ -1000,6 +1061,33 @@ void SCH_PROPERTIES_PANEL::OnLanguageChanged( wxCommandEvent& aEvent )
 
 
 bool SCH_PROPERTIES_PANEL::getItemValue( EDA_ITEM* aItem, PROPERTY_BASE* aProperty, wxVariant& aValue )
+{
+    auto [first, last] = m_searchTargets.equal_range( aItem );
+
+    if( first == last )
+        return getCurrentSheetValue( aItem, aProperty, aValue );
+
+    SCHEMATIC& schematic = static_cast<SCH_EDIT_FRAME*>( m_frame )->Schematic();
+    wxVariant  value;
+
+    for( auto it = first; it != last; ++it )
+    {
+        KICAD_DIFF::SHEET_SCOPE scope( &schematic, &it->second );
+
+        if( !getCurrentSheetValue( aItem, aProperty, value ) )
+            return false;
+
+        if( it == first )
+            aValue = value;
+        else if( value != aValue )
+            aValue.MakeNull();
+    }
+
+    return true;
+}
+
+
+bool SCH_PROPERTIES_PANEL::getCurrentSheetValue( EDA_ITEM* aItem, PROPERTY_BASE* aProperty, wxVariant& aValue )
 {
     // For SCH_FIELD "Text" property, return the variant-aware value when a variant is active
     if( aItem->Type() == SCH_FIELD_T

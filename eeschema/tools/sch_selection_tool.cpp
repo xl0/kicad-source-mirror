@@ -776,6 +776,7 @@ void SCH_SELECTION_TOOL::Reset( RESET_REASON aReason )
         // Remove pointers to the selected items from containers without changing their
         // properties (as they are already deleted while a new sheet is loaded)
         m_selection.Clear();
+        m_searchHits.clear();
 
         if( m_grid )
             m_grid->FullReset();
@@ -1478,7 +1479,7 @@ int SCH_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
             if( SCH_EDIT_FRAME* schframe = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
                 schframe->ClearFocus();
 
-            if( !GetSelection().Empty() )
+            if( !GetSelection().Empty() || !m_searchHits.empty() )
             {
                 ClearSelection();
             }
@@ -4205,8 +4206,10 @@ void SCH_SELECTION_TOOL::ClearSelection( bool aQuietMode )
     // A missed hover pick leaves the flag set on an empty selection
     m_selection.SetIsHover( false );
 
-    if( m_selection.Empty() )
+    if( m_selection.Empty() && m_searchHits.empty() )
         return;
+
+    m_searchHits.clear();
 
     while( m_selection.GetSize() )
         unhighlight( m_selection.Front(), SELECTED, &m_selection );
@@ -4244,7 +4247,10 @@ void SCH_SELECTION_TOOL::unselect( EDA_ITEM* aItem )
 void SCH_SELECTION_TOOL::highlight( EDA_ITEM* aItem, int aMode, SELECTION* aGroup )
 {
     if( aMode == SELECTED )
+    {
         aItem->SetSelected();
+        m_searchHits.clear();
+    }
     else if( aMode == BRIGHTENED )
         aItem->SetBrightened();
 
