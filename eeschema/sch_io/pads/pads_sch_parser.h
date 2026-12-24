@@ -152,7 +152,11 @@ struct SYMBOL_PIN
     bool        inverted = false;
     bool        clock = false;
 
+    // Mirroring after the rotation: bit 0 flips X, bit 1 flips Y
     int         side = 0;
+
+    // Angle in degrees at which the pin decal is drawn from the connection point
+    double      decal_angle = 0.0;
 
     // T line groups place the pin number (pn) and the pin label (pl); sizes come from the decal header
     POINT       pn_offset;
