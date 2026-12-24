@@ -172,6 +172,9 @@ BOOST_FIXTURE_TEST_CASE( DRCFalseNegativeRegressions, DRC_REGRESSION_TEST_FIXTUR
         { "issue19325/issue19325", 4, issue19325_ignore }, // Overlapping pad annular ring calculation
         { "issue22102", 2, issue22102_ignore },            // arc-to-rect collision; colocated arcs collision
         { "issue11814", 2, {} },                           // Teardrop clearance to pad
+        // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25895
+        // Pads of one number on different nets are a short (U2), but not those of a no-connect pin (U1)
+        { "issue25895", 1, {} },
     };
 
     for( const auto& [testName, expectedErrors, customSeverities] : tests )
