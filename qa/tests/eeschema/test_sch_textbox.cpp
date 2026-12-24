@@ -18,7 +18,12 @@
  */
 
 #include <qa_utils/wx_utils/unit_test_utils.h>
+#include <sch_commit.h>
 #include <sch_textbox.h>
+#include <preview_items/angle_item.h>
+#include <tool/point_editor_behavior.h>
+#include <tool/tool_manager.h>
+#include <tools/sch_point_editor.h>
 
 
 struct SCH_TEXTBOX_FIXTURE
@@ -31,6 +36,36 @@ struct SCH_TEXTBOX_FIXTURE
         m_textbox.SetTextSize( VECTOR2I( schIUScale.MilsToIU( 50 ), schIUScale.MilsToIU( 50 ) ) );
         m_textbox.SetStart( VECTOR2I( 0, 0 ) );
         m_textbox.SetEnd( VECTOR2I( schIUScale.MilsToIU( 2000 ), schIUScale.MilsToIU( 500 ) ) );
+    }
+};
+
+
+/// Drags the handles of the point editor without a frame.
+struct SCH_POINT_EDITOR_TEST_FIXTURE
+{
+    TOOL_MANAGER     m_manager;
+    SCH_POINT_EDITOR m_editor;
+
+    void DragHandle( SCH_ITEM& aItem, const VECTOR2I& aFrom, const VECTOR2I& aTo )
+    {
+        m_editor.makePointsAndBehavior( &aItem );
+
+        EDIT_POINTS& points = *m_editor.m_editPoints;
+        EDIT_POINT*  handle = nullptr;
+
+        for( unsigned i = 0; i < points.PointsSize() && !handle; ++i )
+        {
+            if( points.Point( i ).GetPosition() == aFrom )
+                handle = &points.Point( i );
+        }
+
+        BOOST_REQUIRE( handle );
+
+        SCH_COMMIT             commit( &m_manager );
+        std::vector<EDA_ITEM*> updatedItems;
+
+        handle->SetPosition( aTo );
+        m_editor.m_editBehavior->UpdateItem( *handle, points, commit, updatedItems );
     }
 };
 
@@ -148,6 +183,26 @@ BOOST_AUTO_TEST_CASE( GetMinSizeAllowsWidthReduction )
 
     BOOST_CHECK_EQUAL( minSize.x, 0 );
     BOOST_CHECK_GT( minSize.y, 0 );
+}
+
+
+/**
+ * Dragging the center handle moves the text box and keeps its size.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26140
+ */
+BOOST_AUTO_TEST_CASE( DragCenterHandleMovesBox )
+{
+    const VECTOR2I start = m_textbox.GetStart();
+    const VECTOR2I end = m_textbox.GetEnd();
+    const VECTOR2I center = m_textbox.GetCenter();
+    const VECTOR2I delta( schIUScale.MilsToIU( -300 ), schIUScale.MilsToIU( 700 ) );
+
+    SCH_POINT_EDITOR_TEST_FIXTURE editor;
+    editor.DragHandle( m_textbox, center, center + delta );
+
+    BOOST_CHECK_EQUAL( m_textbox.GetStart(), start + delta );
+    BOOST_CHECK_EQUAL( m_textbox.GetEnd(), end + delta );
 }
 
 
