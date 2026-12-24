@@ -45,7 +45,11 @@ public:
                               const wxSize& aSize = wxDefaultSize, long aStyle = wxTAB_TRAVERSAL,
                               const wxString& aName = wxEmptyString );
 
-    void Configure( FAB_CONTENT_FORMAT aFormat, BOARD* aBoard );
+    /**
+     * @param aForJob offers the default variant in place of the one shown in the editor. A job must
+     *                not depend on that one.
+     */
+    void Configure( FAB_CONTENT_FORMAT aFormat, BOARD* aBoard, bool aForJob );
     void SetContentChanged( std::function<void()> aCallback ) { m_contentChanged = std::move( aCallback ); }
 
     FAB::MODE                       GetDataSet() const;

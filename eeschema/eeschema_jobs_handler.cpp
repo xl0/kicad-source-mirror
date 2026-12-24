@@ -440,9 +440,11 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
     // All jobs share one schematic, which in the GUI is the one open in the editor
     wxON_BLOCK_EXIT_OBJ1( *sch, SCHEMATIC::SetCurrentVariant, sch->GetCurrentVariant() );
 
-    if( !variantName.IsEmpty() && variantName != wxS( "all" ) )
+    if( variantName != wxS( "all" ) )
     {
-        loadSymbolLibraries( sch );
+        if( !variantName.IsEmpty() )
+            loadSymbolLibraries( sch );
+
         sch->SetCurrentVariant( variantName );
     }
 
@@ -594,8 +596,7 @@ int EESCHEMA_JOBS_HANDLER::JobExportNetlist( JOB* aJob )
     // variant, not the one shown in the editor.
     wxString variantName = aNetJob->GetVariantName().value_or( wxString() );
 
-    if( variantName != wxS( "all" ) )
-        sch->SetCurrentVariant( variantName );
+    sch->SetCurrentVariant( variantName == wxS( "all" ) ? wxString() : variantName );
 
     // Annotation warning check
     SCH_REFERENCE_LIST referenceList;
@@ -726,8 +727,7 @@ int EESCHEMA_JOBS_HANDLER::JobExportBom( JOB* aJob )
 
     wxON_BLOCK_EXIT_OBJ1( *sch, SCHEMATIC::SetCurrentVariant, sch->GetCurrentVariant() );
 
-    if( currentVariant != wxS( "all" ) )
-        sch->SetCurrentVariant( currentVariant );
+    sch->SetCurrentVariant( currentVariant == wxS( "all" ) ? wxString() : currentVariant );
 
     // Annotation warning check
     SCH_REFERENCE_LIST referenceList;
@@ -1103,6 +1103,10 @@ int EESCHEMA_JOBS_HANDLER::JobExportPythonBom( JOB* aJob )
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+
+    // The job has no variant setting: export the default variant, not the one shown in the editor
+    wxON_BLOCK_EXIT_OBJ1( *sch, SCHEMATIC::SetCurrentVariant, sch->GetCurrentVariant() );
+    sch->SetCurrentVariant( wxEmptyString );
 
     // Annotation warning check
     SCH_REFERENCE_LIST referenceList;
@@ -1567,6 +1571,10 @@ int EESCHEMA_JOBS_HANDLER::JobSchErc( JOB* aJob )
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+
+    // The job has no variant setting: check the default variant, not the one shown in the editor
+    wxON_BLOCK_EXIT_OBJ1( *sch, SCHEMATIC::SetCurrentVariant, sch->GetCurrentVariant() );
+    sch->SetCurrentVariant( wxEmptyString );
 
     wxFileName defaultFn = sch->GetFileName();
     defaultFn.SetName( defaultFn.GetName() + wxS( "-erc" ) );
