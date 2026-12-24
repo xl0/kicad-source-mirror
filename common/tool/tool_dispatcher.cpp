@@ -40,6 +40,7 @@
 #include <geometry/geometry_utils.h>
 #include <eda_draw_frame.h>
 #include <core/kicad_algo.h>
+#include <hotkeys_basic.h>
 
 #include <kiplatform/app.h>
 #include <kiplatform/ui.h>
@@ -440,7 +441,7 @@ std::optional<TOOL_EVENT> TOOL_DISPATCHER::GetToolEvent( wxKeyEvent* aKeyEvent, 
     *keyIsSpecial = isKeySpecialCode( key );
 
     if( aKeyEvent->GetEventType() == wxEVT_CHAR_HOOK )
-        key = translateSpecialCode( key );
+        key = ShiftedKeyCode( *aKeyEvent, translateSpecialCode( key ) );
 
     int mods = decodeModifiers( aKeyEvent );
 
