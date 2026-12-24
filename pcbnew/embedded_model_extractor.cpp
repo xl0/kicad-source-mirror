@@ -283,6 +283,23 @@ bool EMBEDDED_MODEL_EXTRACTOR::HasEmbeddedModels( const BOARD& aBoard )
 }
 
 
+bool EMBEDDED_MODEL_EXTRACTOR::IsLinked( const wxString& aName, const FOOTPRINT& aFootprint,
+                                         const std::vector<FP_3DMODEL>& aModels,
+                                         const std::vector<PCB_FIELD>& aFields, const PROJECT* aProject )
+{
+    FOOTPRINT edited( aFootprint );
+    edited.Models() = aModels;
+
+    LINKS links;
+    CollectLinks( edited, aProject, links );
+
+    for( const PCB_FIELD& field : aFields )
+        CollectTextLink( field.GetText(), aProject, links );
+
+    return links.Needs( aName );
+}
+
+
 EMBEDDED_MODEL_EXTRACTOR::EMBEDDED_MODEL_EXTRACTOR( BOARD* aBoard ) :
         m_board( aBoard ),
         m_extractedCount( 0 )
