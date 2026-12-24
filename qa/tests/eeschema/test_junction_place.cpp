@@ -22,6 +22,7 @@
 #include <sch_line.h>
 #include <sch_junction.h>
 #include <sch_screen.h>
+#include <sch_bus_entry.h>
 #include <schematic.h>
 #include <tool/tool_manager.h>
 #include <sch_commit.h>
@@ -94,6 +95,80 @@ BOOST_AUTO_TEST_CASE( CrossingSegmentsKeepJunction )
     // There should be four wires connected at the explicit junction j2, the two
     // original h1, v2 and the two new segments h2, v3 after break.
     BOOST_CHECK_EQUAL( screen.GetBusesAndWires( VECTOR2I( 20, 0 ), false ).size(), 4 );
+}
+
+/**
+ * Wires and buses are divided where a bus entry touches them, and joined again once it is gone.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25373
+ */
+BOOST_AUTO_TEST_CASE( BusEntriesSplitLines )
+{
+    SCH_SCREEN   screen;
+    TOOL_MANAGER mgr;
+    SCHEMATIC    schematic( nullptr );
+
+    // Draws a bus at y = 0 and a wire at y = 100
+    auto drawLines =
+            [&]( SCH_COMMIT& aCommit )
+            {
+                for( const auto& [y, layer] : { std::pair( 0, LAYER_BUS ), std::pair( 100, LAYER_WIRE ) } )
+                {
+                    SCH_LINE* line = new SCH_LINE( VECTOR2I( -1000, y ), layer );
+                    line->SetEndPoint( VECTOR2I( 1000, y ) );
+                    screen.Append( line );
+                    aCommit.Added( line, &screen );
+                }
+            };
+
+    // 2 where a line is divided, 1 where it is not
+    auto linesAt =
+            [&]( int aX, int aY )
+            {
+                return screen.GetBusesAndWires( VECTOR2I( aX, aY ), false ).size();
+            };
+
+    SCH_COMMIT unused( &mgr );
+    drawLines( unused );
+
+    std::vector<SCH_BUS_WIRE_ENTRY*> entries;
+
+    for( int x : { 0, 500 } )
+    {
+        entries.push_back( new SCH_BUS_WIRE_ENTRY( VECTOR2I( x, 0 ) ) );
+        entries.back()->SetSize( VECTOR2I( 100, 100 ) );
+        screen.Append( entries.back() );
+    }
+
+    // Cleanup without an edit, e.g. after loading a file, must not modify the schematic
+    SCH_COMMIT noEdit( &mgr );
+    schematic.CleanUp( &noEdit, &screen );
+    BOOST_CHECK( noEdit.Empty() );
+
+    // Adding an entry divides the lines there, and only there
+    SCH_COMMIT addEntry( &mgr );
+    addEntry.Added( entries[0], &screen );
+    schematic.CleanUp( &addEntry, &screen );
+    BOOST_CHECK_EQUAL( linesAt( 0, 0 ), 2 );
+    BOOST_CHECK_EQUAL( linesAt( 100, 100 ), 2 );
+    BOOST_CHECK_EQUAL( linesAt( 500, 0 ), 1 );
+    BOOST_CHECK_EQUAL( linesAt( 600, 100 ), 1 );
+
+    // So does drawing lines across the entries, here over existing ones
+    SCH_COMMIT addLines( &mgr );
+    drawLines( addLines );
+    schematic.CleanUp( &addLines, &screen );
+    BOOST_CHECK_EQUAL( linesAt( 0, 0 ), 2 );
+    BOOST_CHECK_EQUAL( linesAt( 100, 100 ), 2 );
+    BOOST_CHECK_EQUAL( linesAt( 500, 0 ), 2 );
+    BOOST_CHECK_EQUAL( linesAt( 600, 100 ), 2 );
+
+    screen.Remove( entries[0] );
+    delete entries[0];
+
+    SCH_COMMIT removeEntry( &mgr );
+    schematic.CleanUp( &removeEntry, &screen );
+    BOOST_CHECK_EQUAL( linesAt( 0, 0 ), 1 );
+    BOOST_CHECK_EQUAL( linesAt( 500, 0 ), 2 );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
