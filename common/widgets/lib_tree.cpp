@@ -1064,6 +1064,8 @@ void LIB_TREE::onTreeCharHook( wxKeyEvent& aKeyStroke )
 
             int mods = aKeyStroke.GetModifiers();
 
+            hotkey = ShiftedKeyCode( aKeyStroke, hotkey );
+
             // Canvas delete hotkeys act on the item under the cursor, not on the tree selection
             if( ( hotkey == WXK_DELETE || hotkey == WXK_BACK )
                 && ( mods == wxMOD_NONE || mods == wxMOD_SHIFT ) )
