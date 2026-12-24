@@ -46,6 +46,13 @@ public:
     /// work: many tools apply what was entered only when the dialog is closed.
     static void NoteDialog();
 
+    /// To be called before a dialog that only tells the user about a problem: a client may have nobody at the screen.
+    /// @return true if a request is at work.  It gets the problem by TakeProblem(), and no dialog must be shown.
+    static bool NoteProblem( const wxString& aProblem );
+
+    /// @return what was noted last, and forget it; empty if nothing
+    static wxString TakeProblem();
+
     /// Tell that an undo command was made, undone or redone in the scope.
     static void NoteCommand();
 
@@ -62,6 +69,7 @@ private:
     bool              m_yielding;
     bool              m_hasCommand = false;     ///< Kept in m_outermost
     bool              m_handedToUser = false;   ///< Kept in m_outermost
+    wxString          m_problem;                ///< Kept in m_outermost
     KIID              m_commit;
 };
 

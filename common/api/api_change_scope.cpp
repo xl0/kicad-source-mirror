@@ -69,6 +69,22 @@ void API_CHANGE_SCOPE::NoteDialog()
 }
 
 
+bool API_CHANGE_SCOPE::NoteProblem( const wxString& aProblem )
+{
+    if( !IsActive() )
+        return false;
+
+    s_innermost->m_outermost->m_problem = aProblem;
+    return true;
+}
+
+
+wxString API_CHANGE_SCOPE::TakeProblem()
+{
+    return s_innermost ? std::exchange( s_innermost->m_outermost->m_problem, wxEmptyString ) : wxString();
+}
+
+
 void API_CHANGE_SCOPE::NoteCommand()
 {
     if( s_innermost )

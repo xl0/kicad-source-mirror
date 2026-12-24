@@ -158,6 +158,7 @@ protected:
     {
         REQUEST_HANDLER Handler;
         bool           AllowedDuringTask = false;
+        bool           AllowedInApplyEdits = false;
     };
 
     /**
@@ -174,10 +175,12 @@ protected:
      * @tparam HandlerType is the implied type of the API_HANDLER subclass
      * @param aHandler is the handler function for the given request and response types
      * @param aAllowedDuringTask marks the command as safe to serve while an async task is running
+     * @param aAllowedInApplyEdits marks a command that can be a part of ApplyEdits: all it changes goes into the client's
+     *                             open commit, it handles no events, and API_HANDLER_EDITOR::problemIn() knows its response
      */
     template <class RequestType, class ResponseType, class HandlerType>
     void registerHandler( HANDLER_RESULT<ResponseType> ( HandlerType::*aHandler )(
-            const HANDLER_CONTEXT<RequestType>& ), bool aAllowedDuringTask = false )
+            const HANDLER_CONTEXT<RequestType>& ), bool aAllowedDuringTask = false, bool aAllowedInApplyEdits = false )
     {
         std::string typeName { RequestType().GetTypeName() };
 
@@ -218,7 +221,7 @@ protected:
                     {
                         return tl::unexpected( response.error() );
                     }
-                }, aAllowedDuringTask };
+                }, aAllowedDuringTask, aAllowedInApplyEdits };
     }
 
     /// Maps type name (without the URL prefix) to a handler method

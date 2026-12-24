@@ -78,6 +78,21 @@ protected:
 
     bool commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const override;
 
+    void dropCommit( const std::string& aClientName ) override;
+
+    /**
+     * What the user has selected, with which ends of a line: by the item's ID, a field by that of its parent and its name
+     * (the API knows no IDs of fields).
+     *
+     * An edit that replaces the data of an item, or takes that back, replaces the item's flags and children, too.
+     */
+    using USER_SELECTION = std::map<std::pair<KIID, wxString>, EDA_ITEM_FLAGS>;
+
+    USER_SELECTION userSelection() const;
+
+    /// Select just that again, as far as it is still there
+    void restoreSelection( const USER_SELECTION& aSelection );
+
     kiapi::common::types::DocumentType thisDocumentType() const override
     {
         return kiapi::common::types::DOCTYPE_SCHEMATIC;
@@ -86,6 +101,8 @@ protected:
     const EDA_IU_SCALE& getIuScale() const override { return schIUScale; }
 
     int commitFlags() const override;
+
+    std::string problemIn( const google::protobuf::Any& aResponse ) const override;
 
     tl::expected<bool, ApiResponseStatus> validateDocumentInternal( const DocumentSpecifier& aDocument ) const override;
 
@@ -289,6 +306,9 @@ private:
     /// The items of a sheet with these ids, or why there are none.
     HANDLER_RESULT<std::vector<SCH_ITEM*>>
     findOnSheet( const SCH_SHEET_PATH& aSheet, const google::protobuf::RepeatedPtrField<types::KIID>& aIds ) const;
+
+    /// The pin of a symbol on a sheet by its number, or why there is none.
+    HANDLER_RESULT<SCH_ITEM*> findPin( const SCH_SHEET_PATH& aSheet, const kiapi::schematic::commands::SymbolPin& aPin ) const;
 
     /// The sheet a request is about, as resolveScreenFromDocument().
     SCH_SHEET_PATH requestedSheet( const DocumentSpecifier& aDocument ) const;
