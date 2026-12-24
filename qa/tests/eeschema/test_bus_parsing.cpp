@@ -22,6 +22,11 @@
 #include <connection_graph.h>
 #include <project/net_settings.h>
 #include <sch_connection.h>
+#include <sch_label.h>
+#include <sch_screen.h>
+#include <sch_sheet.h>
+#include <schematic.h>
+#include <settings/settings_manager.h>
 
 
 BOOST_AUTO_TEST_SUITE( BusParsing )
@@ -509,5 +514,63 @@ BOOST_AUTO_TEST_CASE( ParsesOverbarWrappingNameAndRange )
     BOOST_CHECK_EQUAL_COLLECTIONS( members.begin(), members.end(), expected.begin(), expected.end() );
 }
 
+
+BOOST_AUTO_TEST_CASE( TextVariableWithSpacesInBusName )
+{
+    // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/18392
+    // A bus label is still a bus if a text variable in its name expands to text with spaces.
+    SETTINGS_MANAGER manager;
+    manager.LoadProject( "" );
+    manager.Prj().GetTextVars() = { { wxS( "N" ), wxS( "2" ) },
+                                    { wxS( "MEMBERS" ), wxS( "M1 M2" ) },
+                                    { wxS( "BUSLIKE" ), wxS( "REV [1..2]" ) } };
+
+    SCHEMATIC schematic( &manager.Prj() );
+    schematic.Reset();
+
+    SCH_SHEET_PATH path;
+    path.push_back( schematic.GetTopLevelSheet( 0 ) );
+    path.Last()->SetName( wxS( "CIRCUIT A" ) );
+
+    SCH_LABEL* label = new SCH_LABEL();
+    path.LastScreen()->Append( label );
+
+    const std::vector<std::pair<wxString, std::vector<wxString>>> cases = {
+        { wxS( "${SHEETNAME}{A B}" ), { wxS( "CIRCUIT A.A" ), wxS( "CIRCUIT A.B" ) } },
+        { wxS( "${SHEETNAME}{${MEMBERS}}" ), { wxS( "CIRCUIT A.M1" ), wxS( "CIRCUIT A.M2" ) } },
+        { wxS( "${SHEETNAME}[1..${N}]" ), { wxS( "CIRCUIT A1" ), wxS( "CIRCUIT A2" ) } },
+        { wxS( "${SHEETNAME}[@{${N}-1}..0]" ), { wxS( "CIRCUIT A0" ), wxS( "CIRCUIT A1" ) } },
+
+        // Labels which are not written as a bus stay as they are
+        { wxS( "${SHEETNAME} [1..2]" ), {} },
+        { wxS( "${BUSLIKE}" ), {} }
+    };
+
+    for( const auto& [text, expected] : cases )
+    {
+        label->SetText( text );
+
+        SCH_CONNECTION connection( label, path );
+        connection.SetGraph( schematic.ConnectionGraph() );
+        connection.ConfigureFromLabel( label->GetShownText( &path, FOR_NETNAME ) );
+
+        std::vector<wxString> members;
+
+        for( const std::shared_ptr<SCH_CONNECTION>& member : connection.Members() )
+            members.push_back( member->Name( true ) );
+
+        BOOST_TEST_CONTEXT( text )
+        {
+            BOOST_CHECK_EQUAL_COLLECTIONS( members.begin(), members.end(), expected.begin(), expected.end() );
+        }
+    }
+
+    // Labels on the wires match the members, and the user does not see the escapes
+    label->SetText( wxS( "${SHEETNAME}.A" ) );
+    BOOST_CHECK_EQUAL( label->GetShownText( &path, FOR_NETNAME ), wxS( "CIRCUIT A.A" ) );
+
+    label->SetText( wxS( "${SHEETNAME}{A B}" ) );
+    BOOST_CHECK_EQUAL( label->GetShownText( &path, FOR_CANVAS ), wxS( "CIRCUIT A{A B}" ) );
+}
 
 BOOST_AUTO_TEST_SUITE_END()

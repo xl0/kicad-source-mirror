@@ -42,6 +42,7 @@
 #include <default_values.h>
 #include <wx/debug.h>
 #include <wx/log.h>
+#include <wx/regex.h>
 #include <dialogs/html_message_box.h>
 #include <project/project_file.h>
 #include <project/net_settings.h>
@@ -1047,8 +1048,37 @@ wxString SCH_LABEL_BASE::GetShownText( const SCH_SHEET_PATH* aPath, RESOLUTION_C
 
     if( HasTextVars() && aContext != RAW_VALUE )
     {
+        const wxString source = text;
+
         text = ResolveTextVars( text, &textResolver, depth );
         FinalizeTextVarExpansion( text, aContext );
+
+        // A bus name cannot contain bare spaces, but the text variables in it can expand to some. Escape them, so
+        // that the names of the bus members still match labels which use the same variables.
+        if( aContext == FOR_NETNAME && text.Contains( wxS( " " ) ) && SCH_CONNECTION::MightBeBusLabel( text )
+            && !SCH_CONNECTION::IsBusLabel( text ) )
+        {
+            // The name goes up to the bracket of the range or the members, not counting those of variables,
+            // expressions and formatting. Not static: labels are resolved on parallel workers.
+            wxRegEx  nameRegEx( wxS( "^([$@~^_]\\{[^[}]*\\}|[^ {[])+" ) );
+            wxString name = nameRegEx.Matches( source ) ? nameRegEx.GetMatch( source ) : wxString();
+            wxString rest = source.Mid( name.length() );
+
+            if( rest.StartsWith( wxS( "[" ) ) || rest.StartsWith( wxS( "{" ) ) )
+            {
+                for( wxString* part : { &name, &rest } )
+                {
+                    int partDepth = 0;
+                    *part = ResolveTextVars( *part, &textResolver, partDepth );
+                    FinalizeTextVarExpansion( *part, aContext );
+                }
+
+                name.Replace( wxS( " " ), wxS( "\\ " ) );
+
+                if( SCH_CONNECTION::IsBusLabel( name + rest ) )
+                    text = name + rest;
+            }
+        }
     }
 
     return text;
