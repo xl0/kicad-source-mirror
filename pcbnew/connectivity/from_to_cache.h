@@ -21,6 +21,7 @@
 #define FROM_TO_CACHE_H
 
 #include <list>
+#include <map>
 #include <mutex>
 #include <set>
 
@@ -70,6 +71,9 @@ private:
     std::vector<FT_ENDPOINT> m_ftEndpoints;
     std::list<FT_PATH>       m_ftPaths;
     std::recursive_mutex     m_mutex;
+
+    /// From/to wildcards without a path, with the time stamp of the board which was searched.
+    std::map<std::pair<wxString, wxString>, int> m_unmatched;
 
     BOARD*                   m_board;
 };
