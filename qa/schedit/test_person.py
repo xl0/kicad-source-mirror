@@ -877,7 +877,7 @@ def joined(nets):
 def by_hand_and_api(s, sheet, ident, motion):
     """One drag made both ways: ((connections, junctions) before, the same by hand, and through the API, the offset).
 
-    None if the hand moved nothing."""
+    None if the hand moved nothing, or dropped it into a sheet, as KiCad does with what nothing is connected to."""
     def state():
         return joined(connections(s)), set(junctions(s, sheet))
 
@@ -887,6 +887,11 @@ def by_hand_and_api(s, sheet, ident, motion):
     settles(lambda: s.content(sheet) != before, True, 2)
     play('Escape', 'Escape')
     if s.content(sheet) == before:
+        return None
+    if ident not in s.content(sheet):
+        assert any(ident in s.content(i.path) for i in s.sheets()), f'{ident} is on no sheet after a drag by hand'
+        play('ctrl+z')
+        assert settles(lambda: s.content(sheet), before), 'undo of a drop into a sheet'
         return None
     x, y = position(s, sheet, ident)
     hand = state()
