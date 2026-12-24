@@ -129,7 +129,16 @@ void EDA_GROUP::ReplaceItems( const std::vector<EDA_ITEM*>& aItems, COMMIT& aCom
     RemoveAll();
 
     for( EDA_ITEM* item : aItems )
+    {
+        // A group that this commit deletes keeps its list, which is what comes back if the commit is dropped
+        if( EDA_GROUP* previous = item->GetParentGroup();
+            previous && ( aCommit.GetStatus( previous->AsEdaItem(), aScreen ) & CHT_TYPE ) == CHT_REMOVE )
+        {
+            item->SetParentGroup( nullptr );
+        }
+
         AddItem( item );
+    }
 }
 
 

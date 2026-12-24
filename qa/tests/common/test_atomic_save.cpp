@@ -392,6 +392,35 @@ BOOST_AUTO_TEST_CASE( PrettifiedFormatter_DestructorDiscardsWhenTargetIsDirector
 }
 
 
+BOOST_AUTO_TEST_CASE( PrettifiedFormatter_WriteLeavesTargetAlone )
+{
+    // Write() puts all on disk and closes the temp file; only Finish() replaces the target.
+    KI_TEST::SCOPED_TEMP_DIR tempDir( wxT( "kicad-atomicsave-write" ) );
+    const wxString target = tempDir.PathStr() + wxFileName::GetPathSeparator() + wxT( "target" );
+
+    {
+        PRETTIFIED_FILE_OUTPUTFORMATTER f( target );
+        f.Print( 0, "(never finished)\n" );
+        f.Write();
+        BOOST_REQUIRE_EQUAL( countSiblingTemps( target ), 1u );
+    }
+
+    BOOST_REQUIRE( !wxFileName::FileExists( target ) );
+    BOOST_REQUIRE_EQUAL( countSiblingTemps( target ), 0u );
+
+    {
+        PRETTIFIED_FILE_OUTPUTFORMATTER f( target );
+        f.Print( 0, "(new_file content)\n" );
+        f.Write();
+        BOOST_REQUIRE( !wxFileName::FileExists( target ) );
+        BOOST_REQUIRE( f.Finish() );
+    }
+
+    BOOST_REQUIRE( KI_TEST::LoadStringData( target ).find( "new_file" ) != std::string::npos );
+    BOOST_REQUIRE_EQUAL( countSiblingTemps( target ), 0u );
+}
+
+
 BOOST_AUTO_TEST_CASE( PrettifiedFormatter_CreatesNewTarget )
 {
     // When the target file doesn't exist, atomic save must create it cleanly.

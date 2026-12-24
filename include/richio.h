@@ -530,9 +530,10 @@ public:
 
     /**
      * Does the first half of Finish(), which leaves the target alone: what is buffered goes to the sibling
-     * temp file. For files that must be replaced together: write all, then finish all.
+     * temp file, which is closed. For files that must be replaced together: write all, then finish all.
+     * Nothing can be added after it.
      *
-     * @throw IO_ERROR if prettification or the write fails.
+     * @throw IO_ERROR if prettification, the write, fsync or close fails.
      */
     void Write();
 
