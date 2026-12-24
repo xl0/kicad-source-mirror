@@ -111,5 +111,5 @@ void PCB_IO_SOLIDWORKS::loadBoard( const wxString& aFileName, BOARD& aBoard, boo
     // clang-format on
 
     LoadAltiumBoard( aFileName, m_board, mapping, m_props, aProject,
-                     m_progressReporter, m_layer_mapping_handler, m_reporter );
+                     m_progressReporter, m_layer_mapping_handler, m_reporter, m_importedDesignRules );
 }

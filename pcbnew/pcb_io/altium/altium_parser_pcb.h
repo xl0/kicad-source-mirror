@@ -676,13 +676,20 @@ struct ARULE6
     // ALTIUM_RULE_KIND::HOLE_TO_HOLE_CLEARANCE
     int clearanceGap = 0;
 
+    // ALTIUM_RULE_KIND::CLEARANCE
+    bool hasObjectClearances = false; ///< Some pairs of object types have a clearance of their own
+
     // ALTIUM_RULE_KIND::WIDTH
     // ALTIUM_RULE_KIND::HOLE_SIZE
     int minLimit = 0;
     int maxLimit = 0;
 
     // ALTIUM_RULE_KIND::WIDTH
-    int preferredWidth = 0;
+    int                    preferredWidth = 0;
+    std::set<ALTIUM_LAYER> layersWithLimits; ///< Copper layers that differ from minLimit or maxLimit
+
+    // ALTIUM_RULE_KIND::DIFF_PAIR_ROUTINGS
+    bool hasPairWidths = false; ///< Files of old versions leave the width of pairs to the WIDTH rules
 
     // ALTIUM_RULE_KIND::ROUTING_VIAS
     int width        = 0;
