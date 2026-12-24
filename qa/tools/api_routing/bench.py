@@ -172,7 +172,7 @@ def run(project, args):
             before = copper(board)[:2]
             for net in sorted(nets):  # each by itself, so that KiCad stays responsive
                 t = time.time()
-                routing.shorten(board, [net], layers=layers, mode=getattr(pb, args.mode))
+                routing.shorten(board, [net], layers=layers, mode=getattr(pb, args.mode), max_seconds=args.max_seconds)
                 r['shorten'].append(time.time() - t)
             r['shortened'].append((*before, *copper(board)[:2]))
         r['total'] = time.time() - started

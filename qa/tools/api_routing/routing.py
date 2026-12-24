@@ -62,9 +62,12 @@ def drag(board, items, offset, mode=SHOVE):
     return board.client.send(command, pb.DragItemsResponse)
 
 
-def shorten(board, nets=(), layers=(), mode=SHOVE):
-    """Lay connections anew where that makes them shorter: pb.ShortenTracksResponse. nets: names; all if none given."""
+def shorten(board, nets=(), layers=(), mode=SHOVE, max_seconds=None):
+    """Lay connections anew where that makes them shorter: pb.ShortenTracksResponse. nets: names; all if none given.
+    max_seconds: then it stops, after 20 by default, and the message says how far it came."""
     command = pb.ShortenTracks(board=board.document, layers=layers, mode=mode)
+    if max_seconds:
+        command.max_seconds = max_seconds
     for net in nets:
         command.nets.add(name=net)
     return board.client.send(command, pb.ShortenTracksResponse)
