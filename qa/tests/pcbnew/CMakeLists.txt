@@ -253,6 +253,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_stub_length.cpp
     drc/test_drc_tuner_agreement.cpp
     drc/test_drc_length_item_order.cpp
+    drc/test_drc_length_marker_items.cpp
     drc/test_drc_skew_arc.cpp
     drc/test_drc_linewidth.cpp
     drc/test_drc_text_dims.cpp
