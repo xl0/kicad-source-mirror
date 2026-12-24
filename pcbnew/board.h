@@ -1026,6 +1026,19 @@ public:
 
     BOARD_STACKUP GetStackupOrDefault() const;
 
+    /**
+     * Find the tuning profiles whose stored track widths and delays may no longer be right because
+     * the board stackup has changed.
+     *
+     * The stored values are either calculated from the stackup or typed in, and are never updated
+     * on their own.  Only changes of properties the transmission line calculations use count: solder
+     * mask for the profiles which model it, but no colors, materials or silkscreen.
+     *
+     * @param aOldStackup is the stackup before the change.
+     * @return the names of the profiles, empty if there are none or no such property has changed.
+     */
+    std::vector<wxString> GetTuningProfilesOutdatedByStackup( const BOARD_STACKUP& aOldStackup ) const;
+
     const PAGE_INFO& GetPageSettings() const                { return m_paper; }
     void SetPageSettings( const PAGE_INFO& aPageSettings )  { m_paper = aPageSettings; }
 
