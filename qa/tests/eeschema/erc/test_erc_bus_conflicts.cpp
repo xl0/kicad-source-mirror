@@ -201,3 +201,36 @@ BOOST_AUTO_TEST_CASE( ERCBusNetConflictsUsePublishedInstances )
         }
     }
 }
+
+
+BOOST_AUTO_TEST_CASE( ERCBusToBusConflictFollowsMemberBinding )
+{
+    // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25634
+    //
+    // Each bus joins a label to a sheet pin with another prefix. A{X Y} on P{X Y} connects by member
+    // name and B[0..1] on Q[4..5] by position. C{X Y} on R{Z W} connects nothing.
+    LOCALE_IO locale;
+    auto& enabled = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() ).m_ConnectivityEngine;
+    SCOPED_SET_RESET restore( enabled, true );
+
+    SETTINGS_MANAGER           settings;
+    std::unique_ptr<SCHEMATIC> schematic;
+    KI_TEST::LoadSchematic( settings, "issue25634/issue25634", schematic );
+    schematic->ConnectionGraph()->RunERC();
+
+    std::set<wxString> flagged;
+
+    for( SCH_ITEM* item : schematic->RootScreen()->Items().OfType( SCH_MARKER_T ) )
+    {
+        std::shared_ptr<RC_ITEM> error = static_cast<SCH_MARKER*>( item )->GetRCItem();
+
+        if( error->GetErrorCode() == ERCE_BUS_TO_BUS_CONFLICT )
+        {
+            for( const KIID& id : { error->GetMainItemID(), error->GetAuxItemID() } )
+                flagged.insert( static_cast<SCH_LABEL_BASE*>( schematic->ResolveItem( id ) )->GetText() );
+        }
+    }
+
+    const std::set<wxString> expected = { wxS( "C{X Y}" ), wxS( "R{Z W}" ) };
+    BOOST_CHECK_EQUAL_COLLECTIONS( flagged.begin(), flagged.end(), expected.begin(), expected.end() );
+}
