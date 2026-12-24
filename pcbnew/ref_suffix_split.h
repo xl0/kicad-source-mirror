@@ -50,16 +50,17 @@ struct FOOTPRINT_REF_SPLIT
 {
     wxString Base;            ///< Reference without its sheet suffix
     wxString Suffix;          ///< Composed suffix of the footprint's sheet path
-    KIID     Representative;  ///< Copy whose placement numbers the base this footprint shares
+    KIID     Representative;  ///< Footprint whose placement numbers the base this one shares
     bool     Unknown = false; ///< Text follows the number and no known suffix accounts for it
-    bool     Shared = false;  ///< One of the copies on reused sheets that share a base
+    bool     Shared = false;  ///< One of several footprints that share a base
 };
 
 /**
  * Split each footprint reference into its base and sheet suffix.
  *
  * Copies of one symbol on reused sheets that share a base form a group, which is numbered from the
- * copy on the first page so every copy keeps the same base.
+ * copy on the first page so every copy keeps the same base. The footprints that variants give one
+ * symbol also form a group, which is numbered from the first of them on the board.
  *
  * @param aSuffixes are the schematic's sheet suffixes, or null when there is no schematic to ask.
  * @param aSuffixMode is true when the project numbers reused sheets by suffix, which leaves a
