@@ -413,6 +413,12 @@ void VIEW::Add( VIEW_ITEM* aItem, int aDrawPriority )
 }
 
 
+int VIEW::GetDrawPriority( const VIEW_ITEM* aItem )
+{
+    return aItem->m_viewPrivData ? aItem->m_viewPrivData->m_drawPriority : -1;
+}
+
+
 void VIEW::AddBatch( const std::vector<VIEW_ITEM*>& aItems )
 {
     // Phase 1: Register all items and collect per-layer data

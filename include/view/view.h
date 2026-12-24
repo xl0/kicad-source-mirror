@@ -870,6 +870,19 @@ public:
     }
 
     /**
+     * @return the priority \a aItem got when it was added to a view, or -1 if it never was.
+     */
+    static int GetDrawPriority( const VIEW_ITEM* aItem );
+
+    /**
+     * @return true if the topmost item of a layer must be drawn first.
+     */
+    bool IsDrawOrderReversed() const
+    {
+        return m_useDrawPriority && m_reverseDrawOrder;
+    }
+
+    /**
      * Only takes effect if UseDrawPriority is true.
      *
      * @param aFlag is true if draw order should be reversed
