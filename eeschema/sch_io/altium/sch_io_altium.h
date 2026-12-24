@@ -186,6 +186,12 @@ private:
     void AddLibTextBox( const ASCH_TEXT_FRAME* aElem, std::vector<LIB_SYMBOL*>& aSymbol = nullsym,
                         std::vector<int>& aFontSize = nullint );
 
+    /**
+     * Give an item the KIID that the board importer derives from the same Altium unique id, so that
+     * footprints link to their symbols.  An item without an id, or with one already used, keeps its own.
+     */
+    void setUuidFromAltium( SCH_ITEM* aItem, const wxString& aUniqueId );
+
     void ParseComponent( int aIndex, const std::map<wxString, wxString>& aProperties );
     void ParseTemplate( int aIndex, const std::map<wxString, wxString>& aProperties );
     void ParsePin( const std::map<wxString, wxString>& aProperties, std::vector<LIB_SYMBOL*>& aSymbol = nullsym);
@@ -302,6 +308,9 @@ private:
 
     // Persists across sheets so variant application can match by Altium UniqueId
     std::map<const SCH_SYMBOL*, wxString> m_altiumSymbolToUid;
+
+    // KIIDs that are taken, as a copied Altium sheet or a second import repeats the unique ids
+    std::set<KIID> m_usedKiids;
 
     // Special strings sheet text refers to, which Altium resolves to nothing when no value exists
     std::set<wxString> m_sheetSpecialStrings;
