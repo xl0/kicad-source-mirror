@@ -227,7 +227,7 @@ bool WALKAROUND::singleStep()
             auto now = steady_clock::now();
             auto elapsed = duration_cast<milliseconds>( now - start_time ).count();
 
-            if( elapsed > timeout_ms )
+            if( elapsed > timeout_ms || Router()->IsPastDeadline() )
             {
                 PNS_DBG( Dbg(), Message, wxString::Format( "processCluster timeout after %d ms", timeout_ms ) );
                 Router()->SetTimedOut();
