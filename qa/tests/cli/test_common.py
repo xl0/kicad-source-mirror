@@ -107,6 +107,49 @@ def test_jobset_drc_uses_selected_variant(tmp_path):
     assert any("bill of materials" in d for d in descriptions)
 
 
+@pytest.mark.parametrize("source, job_type, variant", [
+    ("cli/variants", "sch_export_plot_pdf", {"variant_name": "Variant2"}),
+    ("cli/variants", "sch_export_netlist", {"variant_names": ["Variant2"]}),
+    ("cli/variants", "sch_export_bom", {"variant_names": ["Variant2"]}),
+    ("pcbnew/variant_test", "pcb_export_pdf", {"variant": "Variant A", "layers": ["F.Fab"]}),
+])
+def test_jobset_variant_does_not_leak_into_next_job(tmp_path, source, job_type, variant):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24373
+
+    A job for the default variant has neither the name nor the content of the variant job before it.
+    """
+    work_dir = tmp_path / "project"
+    shutil.copytree(Path(__file__).resolve().parent.parent.parent / "data" / source, work_dir)
+
+    project_file = next(work_dir.glob("*.kicad_pro"))
+    project = json.loads(project_file.read_text(encoding="utf-8"))
+    project["text_variables"] = {"VARIANT": "mine"}
+    project_file.write_text(json.dumps(project), encoding="utf-8")
+
+    jobs = [
+        ("sch_export_netlist", {"output_filename": "before-${VARIANT}.cir", "format": "spice"}),
+        (job_type, {"output_filename": "variant.out", **variant}),
+        ("sch_export_netlist", {"output_filename": "after-${VARIANT}.cir", "format": "spice"}),
+    ]
+    jobset = {
+        "jobs": [{"id": f"5261b358-63a1-4bc8-a8b2-6ec2ba79ea{i:02d}", "type": job_type,
+                  "description": "", "settings": settings}
+                 for i, (job_type, settings) in enumerate(jobs)],
+        "meta": {"version": 1},
+        "outputs": [{"id": "d9bbe1ae-e64d-4b3c-9bcd-e5b57a5a3b31", "type": "folder",
+                     "description": "", "settings": {"output_path": "out/"}}],
+    }
+    (work_dir / "variants.kicad_jobset").write_text(json.dumps(jobset), encoding="utf-8")
+
+    command = [utils.kicad_cli(), "jobset", "run", "--file", "variants.kicad_jobset", project_file.name]
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
+
+    assert exitcode == 0, stdout + stderr
+
+    out_dir = work_dir / "out"
+    assert (out_dir / "after-mine.cir").read_text() == (out_dir / "before-mine.cir").read_text()
+
+
 def test_jobset_run_unknown_job_type(tmp_path):
     """A jobset saved by a newer KiCad can contain job types this version does not know.
 
