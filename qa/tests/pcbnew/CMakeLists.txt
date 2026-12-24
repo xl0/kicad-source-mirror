@@ -338,6 +338,7 @@ set( QA_PCBNEW_SRCS
     group_saveload.cpp
     test_via_stack_saveload.cpp
     test_via_stack_selection.cpp
+    test_issue19696_toggle_box_selection.cpp
 
     # Geometric constraint solver (planegcs adapter)
     constraints/test_planegcs_smoke.cpp

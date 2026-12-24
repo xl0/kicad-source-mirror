@@ -170,6 +170,15 @@ public:
      */
     std::vector<BOARD_ITEM*> CollectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea );
 
+    /**
+     * The board items of a VIEW::Query() result, each one once and in the order found.
+     *
+     * The query returns an item once for every visible view layer it is on, which would toggle
+     * it back and forth in an exclusive-or selection.
+     */
+    static std::vector<BOARD_ITEM*>
+    UniqueBoardItems( const std::vector<KIGFX::VIEW::LAYER_ITEM_PAIR>& aCandidates );
+
     /// The area of the last selection that added items. Reading it clears it, so a later
     /// click cannot reuse it.
     std::optional<SHAPE_LINE_CHAIN> TakeLastAreaOutline();
