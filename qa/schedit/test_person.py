@@ -30,10 +30,13 @@ from bed import Bed
 b = Bed({NAME!r})
 with b.control():
     b.focus('Schematic Editor')
+    xtest.fake_input(b.x, X.MotionNotify, x=960, y=540)     # else it leaves the drawing step by step
+    b.x.sync()
+    time.sleep(0.1)
     for step in json.loads(sys.argv[1]):
         if isinstance(step, str):
             b.key(step)
-            time.sleep(0.3)
+            time.sleep(1 if step in 'mg' else 0.3)     # they begin where the pointer is when KiCad gets to them
         else:
             for _ in range(step[2]):
                 xtest.fake_input(b.x, X.MotionNotify, detail=1, x=step[0], y=step[1])
@@ -45,7 +48,7 @@ with b.control():
 
 
 def play(*steps):
-    """Keys as bed.py names them, and (dx, dy, n): n motions of the pointer from where it is, in pixels."""
+    """Keys as bed.py names them, and (dx, dy, n): n motions of the pointer, in pixels. It begins in the middle."""
     r = subprocess.run(['/usr/bin/python3', '-c', PLAY, json.dumps(steps)], capture_output=True, text=True)
     assert r.returncode == 0, f'the editor is gone after {steps}: {r.stderr[-300:]}'
 
@@ -143,9 +146,12 @@ def test_other_sheet(s, sheet):
             s.move([part.id.value], 0, 2.54, sheet=others[-1])
     play('Home')
     bed('drag', NAME, '400', '110', '1840', '950', '--window', 'Schematic Editor')
-    assert settles(lambda: bool(selected(s, sheet)), True), 'nothing selected'
+    settles(lambda: bool(selected(s, sheet)), True)
     found = selected(s, sheet)
     play('Escape', 'Escape')
+    # In a box around part of a symbol its fields are selected alone
+    assert len(found) > len(here) / 2, f'the box has got {len(found)} of {len(here)} items only'
+    here |= {p.id.value for b in s.bounds(sheet=sheet).values() for p in b.pins}     # those of sheets are selected too
     assert found <= here, f'{len(found - here)} items of another sheet can be selected'
 
 
@@ -211,6 +217,44 @@ def test_drop_forgets(s, sheet):
     play('ctrl+y', 'ctrl+z')
     time.sleep(0.5)
     assert n.id.value not in s.content(sheet), 'a dropped part is back'
+
+
+def test_dropped_member(s, sheet):
+    """A group lets go of what a dropped commit had put into it, and gets back what the commit had taken out."""
+    x, y = free_corner(s, sheet)
+    parts = [r.id.value for i in range(2) for r in s.create(copy_of(two_pin(s), x + 25.4 * i, y), sheet=sheet)]
+    group = st.Group(id=kiid(new_id()), name='made by a test', items=[kiid(i) for i in parts])
+    s.create(group, sheet=sheet)
+    before = s.content(sheet)
+
+    def put(*members):
+        now, = s.by_id(group.id.value, sheet=sheet)
+        del now.items[:]
+        now.items.extend(kiid(i) for i in members)
+        s.update(now, sheet=sheet)
+
+    new = copy_of(two_pin(s), x + 50.8, y)
+    other = st.Group(id=kiid(new_id()), name='another', items=[kiid(parts[1]), new.id])
+
+    for person in (), ('ctrl+z',), ('m', (6, 6, 6), 'Return'):
+        with dropped(s):
+            s.create(new, sheet=sheet)
+            put(*parts, new.id.value)
+            s.move([new.id.value], 0, 2.54, sheet=sheet)
+            put(parts[0], new.id.value)
+            s.create(other, sheet=sheet)
+            s.move([group.id.value], 2.54, 0, sheet=sheet)
+            if person:
+                select(s, sheet, new.id.value)
+                play(*person)
+                time.sleep(0.5)
+        assert s.content(sheet) == before, f'after {person}'
+    s.move([group.id.value], 0, 2.54, sheet=sheet)
+    s.delete(group.id.value, sheet=sheet)
+    play('ctrl+z', 'ctrl+z')
+    assert settles(lambda: s.content(sheet), before), 'after a move, a deletion and their undo'
+    play('ctrl+y', 'ctrl+y')
+    assert settles(lambda: group.id.value in s.content(sheet), False), 'redo'
 
 
 def test_changed_moved_deleted(s, sheet):
