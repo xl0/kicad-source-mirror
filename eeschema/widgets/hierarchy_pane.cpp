@@ -323,6 +323,8 @@ void HIERARCHY_PANE::UpdateHierarchyTree( bool aClear )
         }
     }
 
+    m_tree->SortChildren( projectRoot );
+
     UpdateHierarchySelection();
 
     m_tree->ExpandAll();
