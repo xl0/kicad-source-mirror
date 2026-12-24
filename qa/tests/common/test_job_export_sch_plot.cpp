@@ -18,8 +18,11 @@
  */
 
 #include <boost/test/unit_test.hpp>
+#include <jobs/job_export_sch_netlist.h>
 #include <jobs/job_export_sch_plot.h>
 #include <json_common.h>
+#include <project.h>
+#include <settings/settings_manager.h>
 
 
 BOOST_AUTO_TEST_SUITE( JobExportSchPlot )
@@ -75,6 +78,47 @@ BOOST_AUTO_TEST_CASE( VariantFromJobsetJson )
 
     BOOST_CHECK( loaded.m_variant == wxS( "var2" ) );
     BOOST_CHECK( loaded.m_variantNames.empty() );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24373
+// ${VARIANT} in the output path is the variant the job holds when it runs
+BOOST_AUTO_TEST_CASE( OutputPathFollowsTheJobVariant )
+{
+    SETTINGS_MANAGER manager;
+    manager.LoadProject( "" );
+    manager.Prj().GetTextVars()[wxS( "VARIANT" )] = wxS( "project" );
+
+    auto resolve =
+            [&]( const JOB& aJob ) -> wxString
+            {
+                return aJob.ResolveOutputPath( wxS( "${VARIANT}.pdf" ), false, &manager.Prj() );
+            };
+
+    // As added in the jobset editor. The default variant has no name
+    JOB_EXPORT_SCH_PLOT_PDF plot;
+    BOOST_CHECK_EQUAL( resolve( plot ), ".pdf" );
+
+    // The command line fills only the list
+    plot.m_variantNames = { wxS( "var1" ) };
+    BOOST_CHECK_EQUAL( resolve( plot ), "var1.pdf" );
+
+    JOB_EXPORT_SCH_PLOT_PDF edited;
+    edited.FromJson( nlohmann::json{ { "variant_name", "var1" } } );
+    edited.m_variant = wxS( "var2" );
+    BOOST_CHECK_EQUAL( resolve( edited ), "var2.pdf" );
+
+    edited.m_variant.clear();
+    BOOST_CHECK_EQUAL( resolve( edited ), ".pdf" );
+
+    // From before variants
+    JOB_EXPORT_SCH_PLOT_PDF old;
+    old.FromJson( nlohmann::json{ { "format", "pdf" } } );
+    BOOST_CHECK_EQUAL( resolve( old ), "project.pdf" );
+
+    JOB_EXPORT_SCH_NETLIST netlist;
+    netlist.m_variantNames = { wxS( "var1" ) };
+    BOOST_CHECK_EQUAL( resolve( netlist ), "var1.pdf" );
 }
 
 
