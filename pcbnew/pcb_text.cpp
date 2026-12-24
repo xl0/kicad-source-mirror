@@ -757,13 +757,9 @@ const SHAPE_POLY_SET& PCB_TEXT::GetKnockoutCache( const KIFONT::FONT* aFont, con
 }
 
 
-void PCB_TEXT::buildBoundingHull( SHAPE_POLY_SET* aBuffer, const SHAPE_POLY_SET& aRenderedText, int aClearance ) const
+void PCB_TEXT::buildBoundingHull( SHAPE_POLY_SET* aBuffer, const BOX2I& aExtents, int aClearance ) const
 {
-    SHAPE_POLY_SET poly( aRenderedText );
-
-    poly.Rotate( -GetDrawRotation(), GetDrawPos() );
-
-    BOX2I    rect = poly.BBox( aClearance );
+    BOX2I    rect = aExtents.GetInflated( aClearance );
     VECTOR2I corners[4];
 
     corners[0].x = rect.GetOrigin().x;
@@ -829,9 +825,11 @@ void PCB_TEXT::TransformTextToPolySet( SHAPE_POLY_SET& aBuffer, int aClearance, 
     if( IsKnockout() )
     {
         SHAPE_POLY_SET finalPoly;
+        SHAPE_POLY_SET unrotated( textShape );
         int            margin = GetKnockoutTextMargin( attrs.m_Size, penWidth );
 
-        buildBoundingHull( &finalPoly, textShape, margin + aClearance );
+        unrotated.Rotate( -GetDrawRotation(), GetDrawPos() );
+        buildBoundingHull( &finalPoly, unrotated.BBox(), margin + aClearance );
         finalPoly.BooleanSubtract( textShape );
 
         aBuffer.Append( finalPoly );
@@ -853,20 +851,104 @@ void PCB_TEXT::TransformTextToPolySet( SHAPE_POLY_SET& aBuffer, int aClearance, 
 
 double PCB_TEXT::GetCoverageArea( int aTextMargin ) const
 {
-    SHAPE_POLY_SET poly;
-    TransformTextToPolySet( poly, aTextMargin, ARC_LOW_DEF, ERROR_INSIDE );
-    return polygonArea( poly );
+    // Merging the strokes is slow: seconds for a long text.  Selection only needs to know which item
+    // is much smaller, so when there are many strokes merge evenly spread runs of them and scale up.
+    constexpr size_t RUN_COUNT = 20;
+    constexpr size_t RUN_LENGTH = 100;
+
+    std::shared_ptr<SHAPE_COMPOUND> textShape = GetEffectiveTextShape();
+    const std::vector<SHAPE*>&      shapes = textShape->Shapes();
+    SHAPE_POLY_SET                  poly;
+    SHAPE_POLY_SET                  hull;
+    double                          scale = 1.0;
+
+    if( shapes.size() <= RUN_COUNT * RUN_LENGTH )
+    {
+        for( const SHAPE* shape : shapes )
+            shape->TransformToPolygon( poly, ARC_LOW_DEF, ERROR_INSIDE );
+    }
+    else
+    {
+        for( size_t run = 0; run < RUN_COUNT; ++run )
+        {
+            size_t start = run * shapes.size() / RUN_COUNT;
+
+            for( size_t ii = start; ii < start + RUN_LENGTH; ++ii )
+                shapes[ii]->TransformToPolygon( poly, ARC_LOW_DEF, ERROR_INSIDE );
+        }
+
+        scale = (double) shapes.size() / ( RUN_COUNT * RUN_LENGTH );
+    }
+
+    poly.Simplify();
+
+    if( !IsKnockout() && aTextMargin > 0 )
+        poly.Inflate( aTextMargin, CORNER_STRATEGY::ROUND_ALL_CORNERS, ARC_LOW_DEF );
+
+    TransformShapeToPolygon( hull, GetLayer(), aTextMargin, ARC_LOW_DEF, ERROR_INSIDE );
+
+    double hullArea = polygonArea( hull );
+    double textArea = std::min( polygonArea( poly ) * scale, hullArea );
+
+    return IsKnockout() ? hullArea - textArea : textArea;
 }
 
 
 void PCB_TEXT::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aLayer, int aClearance, int aMaxError,
                                         ERROR_LOC aErrorLoc, bool aIgnoreLineWidth ) const
 {
-    SHAPE_POLY_SET poly;
+    // Only the extents are needed here.  Building and merging the polygons of all the strokes takes
+    // seconds for a long text, so collect just the points.  Only strokes have a pen width: the text of an
+    // outline font is made of triangles, but its overbars and underlines are strokes.
+    KIGFX::GAL_DISPLAY_OPTIONS empty_opts;
+    KIFONT::FONT*              font = GetDrawFont( nullptr );
+    int                        penWidth = GetEffectiveTextPenWidth();
+    TEXT_ATTRIBUTES            attrs = GetAttributes();
+    wxString                   shownText = GetShownText( FOR_CANVAS );
+    BOX2I                      extents;
+    bool                       hasShapes = false;
 
-    TransformTextToPolySet( poly, 0, aMaxError, aErrorLoc );
+    attrs.m_Angle = GetDrawRotation();
+    attrs.m_Size = GetTextSize();
 
-    buildBoundingHull( &aBuffer, poly, aClearance );
+    auto addPoint =
+            [&]( VECTOR2I aPoint, int aRadius )
+            {
+                RotatePoint( aPoint, GetDrawPos(), -GetDrawRotation() );
+                extents.Merge( BOX2I( aPoint, VECTOR2I( 0, 0 ) ).GetInflated( aRadius ) );
+                hasShapes = true;
+            };
+
+    CALLBACK_GAL callback_gal(
+            empty_opts,
+            // Stroke callback
+            [&]( const VECTOR2I& aPt1, const VECTOR2I& aPt2 )
+            {
+                addPoint( aPt1, penWidth / 2 );
+                addPoint( aPt2, penWidth / 2 );
+            },
+            // Triangulation callback
+            [&]( const VECTOR2I& aPt1, const VECTOR2I& aPt2, const VECTOR2I& aPt3 )
+            {
+                addPoint( aPt1, 0 );
+                addPoint( aPt2, 0 );
+                addPoint( aPt3, 0 );
+            } );
+
+    if( auto* cache = GetRenderCache( font, shownText ) )
+        callback_gal.DrawGlyphs( *cache );
+    else
+        font->Draw( &callback_gal, shownText, GetTextPos(), attrs, GetFontMetrics() );
+
+    if( hasShapes )
+    {
+        if( IsKnockout() )
+            aClearance += GetKnockoutTextMargin( attrs.m_Size, penWidth );
+        else if( aErrorLoc == ERROR_OUTSIDE )
+            aClearance += aMaxError;
+    }
+
+    buildBoundingHull( &aBuffer, extents, aClearance );
 }
 
 
