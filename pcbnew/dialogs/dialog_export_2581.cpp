@@ -213,7 +213,7 @@ void DIALOG_EXPORT_2581::onOKClick( wxCommandEvent& event )
 
 void DIALOG_EXPORT_2581::init()
 {
-    m_contentPanel->Configure( FAB_CONTENT_FORMAT::IPC2581, m_parent->GetBoard() );
+    m_contentPanel->Configure( FAB_CONTENT_FORMAT::IPC2581, m_parent->GetBoard(), m_job != nullptr );
 }
 
 

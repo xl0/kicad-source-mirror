@@ -43,6 +43,7 @@ enum MAIL_T
     MAIL_SCH_UPDATE,        // PCB->SCH forward update
     MAIL_IMPORT_FILE,       // Import a different format file
     MAIL_SCH_GET_NETLIST,   // Fetch a netlist from schematics
+    MAIL_SCH_GET_DEFAULT_VARIANT_NETLIST, // The same, with the symbols of the default variant
     MAIL_SCH_GET_ITEM,      // Fetch item from KIID
     MAIL_PCB_GET_NETLIST,   // Fetch a netlist from PCB layout
     MAIL_PCB_UPDATE_LINKS,  // Update the schematic symbol paths in the PCB's footprints
