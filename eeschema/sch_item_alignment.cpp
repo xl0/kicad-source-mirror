@@ -62,6 +62,54 @@ void MoveSchematicItem( EDA_ITEM* aItem, const VECTOR2I& aDelta )
 }
 
 
+bool LineEndStaysInDrag( const SCH_SCREEN* aScreen, const SCH_LINE* aLine, const VECTOR2I& aPoint,
+                         const SCH_ITEM* aDraggedItem )
+{
+    // Wires at a bus entry follow it, in particular when it is dragged along with its bus
+    bool canLeaveEnd = aDraggedItem->IsType( { SCH_LABEL_LOCATE_ANY_T } )
+                       || ( aLine->IsBus() && aDraggedItem->IsType( { SCH_BUS_WIRE_ENTRY_T, SCH_BUS_BUS_ENTRY_T } ) );
+
+    if( !canLeaveEnd || !aLine->IsEndPoint( aPoint ) )
+        return false;
+
+    bool held = false;
+
+    for( SCH_ITEM* item : aScreen->Items().Overlapping( aPoint, 1 ) )
+    {
+        // Skip the wires added for other items dragged off the same point, but not the new halves of split lines
+        bool isAddedWire = item->IsNew() && item->HasFlag( SELECTED_BY_DRAG );
+
+        if( item == aDraggedItem || isAddedWire || !item->IsConnected( aPoint ) )
+            continue;
+
+        bool isDragged = item->IsSelected() || item->HasFlag( SELECTED_BY_DRAG ) || item->HasSelectedAncestorGroup();
+
+        switch( item->Type() )
+        {
+        case SCH_BUS_WIRE_ENTRY_T:
+        case SCH_BUS_BUS_ENTRY_T:
+            held |= !isDragged;
+            break;
+
+        case SCH_LINE_T:
+        case SCH_SYMBOL_T:
+        case SCH_SHEET_T:
+            // These take the line along
+            if( isDragged )
+                return false;
+
+            held |= item != aLine;
+            break;
+
+        default:
+            break;
+        }
+    }
+
+    return held;
+}
+
+
 void AlignSchematicItemsToGrid( SCH_SCREEN* aScreen,
                                 const std::vector<EDA_ITEM*>& aItems,
                                 EE_GRID_HELPER& aGrid,
