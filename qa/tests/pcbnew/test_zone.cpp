@@ -124,6 +124,27 @@ BOOST_AUTO_TEST_CASE( SingleLayer )
     BOOST_TEST( zone.IsOnCopperLayer() == true );
 }
 
+/// A pad without a thermal gap of its own has the zone's
+BOOST_AUTO_TEST_CASE( ThermalReliefGapOfPad )
+{
+    ZONE      zone( &m_board );
+    FOOTPRINT footprint( &m_board );
+    PAD*      pad = new PAD( &footprint );
+    wxString  source;
+
+    footprint.Add( pad );
+    zone.SetThermalReliefGap( pcbIUScale.mmToIU( 0.5 ) );
+
+    BOOST_CHECK_EQUAL( zone.GetThermalReliefGap( pad, F_Cu, &source ), pcbIUScale.mmToIU( 0.5 ) );
+    BOOST_CHECK_EQUAL( source, _( "zone" ) );
+
+    pad->SetLocalThermalGapOverride( PADSTACK::ALL_LAYERS, pcbIUScale.mmToIU( 0.3 ) );
+
+    BOOST_CHECK_EQUAL( zone.GetThermalReliefGap( pad, F_Cu, &source ), pcbIUScale.mmToIU( 0.3 ) );
+    BOOST_CHECK_EQUAL( source, _( "pad" ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( MultipleLayers )
 {
     ZONE zone( &m_board );
