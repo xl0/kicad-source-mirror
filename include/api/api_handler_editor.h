@@ -81,6 +81,9 @@ public:
     /// Forgets all commits, whose items are about to be freed with the document.  To be called before that.
     void ForgetCommits();
 
+    /// Drops the commits that were begun over the connection
+    bool onConnectionClosed( std::uint32_t aConnection ) override;
+
 protected:
     /// The files a save of the open document writes, the main one first, for documents that can be
     /// read-only or in conflict with their files.
@@ -138,7 +141,46 @@ protected:
     /// What to call an item in a message.
     std::string describe( const EDA_ITEM* aItem ) const;
 
-    virtual void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage );
+    /// @param aCommitFlags are those of COMMIT::Push()
+    virtual void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
+                                    int aCommitFlags = 0 );
+
+    /**
+     * Push the client's commit and refill the zones that its changes touch, in the same undo command.
+     * @return false, and leave the commit open, in an editor without zones to fill
+     */
+    virtual bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) { return false; }
+
+    HANDLER_RESULT<commands::UndoCommitResponse> handleUndoCommit(
+        const HANDLER_CONTEXT<commands::UndoCommit>& aCtx );
+
+    HANDLER_RESULT<commands::RedoCommitResponse> handleRedoCommit(
+        const HANDLER_CONTEXT<commands::RedoCommit>& aCtx );
+
+    /**
+     * Undo or redo the last command if it is the commit named.
+     *
+     * @param aId is the commit's ID, or empty to go by the message
+     * @return the ID and message of the commit
+     */
+    HANDLER_RESULT<std::pair<KIID, wxString>> undoRedoCommit( const types::ItemHeader& aHeader,
+                                                              const std::string& aId, const wxString& aMessage,
+                                                              bool aUndo );
+
+    HANDLER_RESULT<commands::UnsavedChangesResponse> handleGetUnsavedChanges(
+        const HANDLER_CONTEXT<commands::GetUnsavedChanges>& aCtx );
+
+    HANDLER_RESULT<commands::SetHighlightedNetsResponse> handleSetHighlightedNets(
+        const HANDLER_CONTEXT<commands::SetHighlightedNets>& aCtx );
+
+    HANDLER_RESULT<commands::EditorViewResponse> handleGetEditorView(
+        const HANDLER_CONTEXT<commands::GetEditorView>& aCtx );
+
+    /**
+     * Fill in what only this kind of editor has, such as the active layer.  Called with a frame only.
+     * @return the same in words, in whole lines
+     */
+    virtual std::string describeView( commands::EditorViewResponse& aView ) { return {}; }
 
     /// Flags for COMMIT::Push() when a client's commit ends
     virtual int commitFlags() const { return 0; }
@@ -233,6 +275,9 @@ protected:
 
     /// Clients whose commit has ended without them, and why.  Until they begin another or end it, too.
     std::map<std::string, std::string> m_endedCommits;
+
+    /// The connection over which each client began its last commit
+    std::map<std::string, std::uint32_t> m_commitConnections;
 
     EDA_BASE_FRAME* m_frame;
 };

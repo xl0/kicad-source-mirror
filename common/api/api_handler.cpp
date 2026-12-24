@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_change_scope.h>
 #include <api/api_handler.h>
 #include <pgm_base.h>
 #include <wx/evtloop.h>
@@ -72,6 +73,7 @@ API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
             return tl::unexpected( *refused );
 
         REQUEST_HANDLER& handler = it->second.Handler;
+        API_CHANGE_SCOPE changeScope;
 
         // An exception must end the request with an error, not the program
         try

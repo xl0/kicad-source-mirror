@@ -256,6 +256,14 @@ public:
 
     void HandleRemoteNetHighlight( const wxString& aNetName );
 
+    /// The first of the nets that the schematic has
+    std::vector<wxString> FindNetsToHighlight( const std::vector<wxString>& aNetNames ) override;
+
+    void HighlightNets( const std::vector<wxString>& aNetNames ) override
+    {
+        HandleRemoteNetHighlight( aNetNames.empty() ? wxString() : aNetNames.front() );
+    }
+
     void KiwayMailIn( KIWAY_MAIL_EVENT& aEvent ) override;
 
     /**

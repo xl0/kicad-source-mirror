@@ -1302,6 +1302,7 @@ bool IFACE::handleOpenPcb( const wxString& aPath, bool aConvertFormat, KICAD_API
     }
 
     m_openContext = std::move( newContext );
+    m_jobHandler->SetOpenBoard( m_openContext );
 
     m_openHandler = std::make_unique<API_HANDLER_PCB>( m_openContext, nullptr );
     aServer->RegisterHandler( m_openHandler.get() );
@@ -1461,6 +1462,7 @@ bool IFACE::handleCreatePcb( const wxString& aPath, KICAD_API_SERVER* aServer, w
     }
 
     m_openContext = std::move( newContext );
+    m_jobHandler->SetOpenBoard( m_openContext );
 
     if( !m_apiHandlerFpLibs )
     {

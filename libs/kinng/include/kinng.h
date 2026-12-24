@@ -51,6 +51,15 @@ public:
 
     void SetCallback( std::function<void(std::string*)> aFunc ) { m_callback = aFunc; }
 
+    /// Called with a connection's ID, on a thread of nng's, after it was closed.  Set it before Start().
+    void SetConnectionClosedCallback( std::function<void( std::uint32_t )> aFunc )
+    {
+        m_connectionClosedCallback = std::move( aFunc );
+    }
+
+    /// The connection that the request being handled came over, valid until Reply()
+    std::uint32_t CurrentConnection() const { return m_currentConnection; }
+
     void Reply( const std::string& aReply );
 
     const std::string& SocketPath() const { return m_socketUrl; }
@@ -66,6 +75,10 @@ private:
     std::size_t m_maxMessageBytes;
 
     std::function<void(std::string*)> m_callback;
+
+    std::function<void( std::uint32_t )> m_connectionClosedCallback;
+
+    std::uint32_t m_currentConnection = 0;
 
     std::string m_sharedMessage;
 

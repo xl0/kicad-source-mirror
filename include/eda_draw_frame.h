@@ -317,6 +317,16 @@ public:
     virtual void ClearFocus() { FocusOnItem( nullptr ); }
 
     /**
+     * @return those of the given nets that the document has, as many as the editor can highlight at once
+     */
+    virtual std::vector<wxString> FindNetsToHighlight( const std::vector<wxString>& aNetNames ) { return {}; }
+
+    /**
+     * Highlight nets that FindNetsToHighlight() returned, and no others.  None ends the highlighting.
+     */
+    virtual void HighlightNets( const std::vector<wxString>& aNetNames ) {}
+
+    /**
      * Construct a "basic" menu for a tool, containing only items that apply to all tools
      * (e.g. zoom and grid).
      */

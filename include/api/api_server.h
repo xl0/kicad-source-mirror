@@ -22,13 +22,16 @@
 #define KICAD_API_SERVER_H
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <wx/event.h>
 #include <wx/filename.h>
+#include <wx/timer.h>
 
 #include <kicommon.h>
 #include <api/common/types/base_types.pb.h>
@@ -98,6 +101,12 @@ public:
 
     std::string SocketPath() const;
 
+    /// Identifies the connection of the request being handled.  A client that connects anew has another.
+    std::uint32_t CurrentConnection() const;
+
+    /// @return true if a document of the registered handlers has, or may have, unsaved changes
+    bool MayHaveUnsavedChanges() const;
+
     const std::string& Token() const { return m_token; }
 
     /**
@@ -159,6 +168,13 @@ private:
     void handleApiRequestString( std::string& aRequestString );
 
     void log( const std::string& aOutput );
+
+    /// Tell the handlers about closed connections, again later if one of them cannot deal with it now
+    void reportClosedConnections();
+
+    std::vector<std::uint32_t> m_closedConnections; ///< Not dealt with by all handlers yet
+
+    std::unique_ptr<wxTimer> m_closedConnectionsTimer;
 
     std::unique_ptr<KINNG_REQUEST_SERVER> m_server;
 

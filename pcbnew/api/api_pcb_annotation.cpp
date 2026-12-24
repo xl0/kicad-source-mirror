@@ -23,6 +23,7 @@
 
 #include <api/pcb_context.h>
 #include <board.h>
+#include <board_connected_item.h>
 #include <footprint.h>
 #include <netlist_reader/board_netlist_updater.h>
 #include <netlist_reader/netlist_reader.h>
@@ -32,6 +33,7 @@
 #include <pcb_field.h>
 #include <reporter.h>
 #include <richio.h>
+#include <string_utils.h>
 
 
 bool GenerateBoardNetlist( BOARD& aBoard, std::string& aNetlist )
@@ -160,10 +162,53 @@ bool ApplyNetlist( PCB_CONTEXT& aContext, NETLIST& aNetlist,
     updater->SetUpdateFields( aSettings.update_fields() );
     updater->SetRemoveExtraFields( aSettings.remove_extra_fields() );
 
-    const bool success = updater->UpdateNetlist( aNetlist );
+    auto copperNets =
+            [&]()
+            {
+                std::map<KIID, wxString> nets;
+
+                for( const BOARD_CONNECTED_ITEM* item : aContext.GetBoard()->AllConnectedItems() )
+                {
+                    if( item->Type() != PCB_PAD_T && item->IsOnCopperLayer() )
+                        nets[item->m_Uuid] = item->GetNetname();
+                }
+
+                return nets;
+            };
+
+    const std::map<KIID, wxString> netsBefore = copperNets();
+    const bool                     success = updater->UpdateNetlist( aNetlist );
 
     if( !aSettings.dry_run() && success )
+    {
         aContext.OnNetlistChanged( *updater, false );
+
+        std::map<wxString, int> lost;
+
+        for( const auto& [id, net] : copperNets() )
+        {
+            auto before = netsBefore.find( id );
+
+            if( before == netsBefore.end() || before->second == net )
+                continue;
+
+            aResult.copperNetChangedCount++;
+
+            if( net.IsEmpty() )
+            {
+                aResult.copperNetLostCount++;
+                lost[before->second]++;
+            }
+        }
+
+        for( const auto& [net, count] : lost )
+        {
+            aReporter.Report( wxString::Format( _( "%d tracks, vias, shapes and zones of net %s are left without "
+                                                   "a net." ),
+                                                count, UnescapeString( net ) ),
+                              RPT_SEVERITY_WARNING );
+        }
+    }
 
     aResult.errorCount = updater->GetErrorCount();
     aResult.warningCount = updater->GetWarningCount();

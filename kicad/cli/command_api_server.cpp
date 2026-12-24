@@ -672,6 +672,11 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
     commonHandler.SetCreateDocumentHandler( createDocument );
     commonHandler.SetCloseDocumentHandler( closeDocument );
     commonHandler.SetCloseAllDocumentsHandler( closeAllDocuments );
+    commonHandler.SetQuitHandler(
+            []()
+            {
+                g_apiServerExitRequested.store( true );
+            } );
 
     server->SetRenameListener(
             [&]( types::DocumentType aType, const wxString& aOldPath, const wxString& aNewPath )
@@ -762,6 +767,9 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
 #endif
 
     wxFprintf( stdout, "Shutting down\n" );
+
+    // The listener thread may still be sending the response to QuitServer
+    wxMilliSleep( 100 );
 
     commands::CloseAllDocuments closeAllReq;
     closeAllDocuments( closeAllReq );

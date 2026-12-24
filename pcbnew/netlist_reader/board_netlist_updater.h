@@ -200,6 +200,9 @@ private:
     REPORTER*        m_reporter;
 
     std::map<ZONE*, std::vector<PAD*>> m_zoneConnectionsCache;
+    /// For each net that pads left, how many of them went to which net
+    std::map<wxString, std::map<wxString, int>> m_padNetMoves;
+    /// For each net that pads left, the net that most of them went to
     std::map<wxString, wxString>       m_oldToNewNets;
     std::map<PAD*, wxString>           m_padNets;
     std::map<PAD*, wxString>           m_padPinFunctions;

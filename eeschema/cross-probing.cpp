@@ -315,6 +315,20 @@ void SCH_EDIT_FRAME::ExecuteRemoteCommand( const char* cmdline )
 }
 
 
+std::vector<wxString> SCH_EDIT_FRAME::FindNetsToHighlight( const std::vector<wxString>& aNetNames )
+{
+    const SCH_CONNECTIVITY::NAVIGATION_QUERY query( Schematic() );
+
+    for( const wxString& name : aNetNames )
+    {
+        if( query.HasNet( name ) )
+            return { name };
+    }
+
+    return {};
+}
+
+
 void SCH_EDIT_FRAME::HandleRemoteNetHighlight( const wxString& aNetName )
 {
     const bool exists = SCH_CONNECTIVITY::NAVIGATION_QUERY( Schematic() ).HasNet( aNetName );

@@ -19,6 +19,7 @@
  */
 
 #include "eeschema_jobs_handler.h"
+#include <api/sch_context.h>
 #include <diff_merge/merge_dispatch.h>
 #include <algorithm>
 #include <common.h>
@@ -257,11 +258,33 @@ void EESCHEMA_JOBS_HANDLER::ClearCachedSchematic()
 }
 
 
+SCHEMATIC* EESCHEMA_JOBS_HANDLER::OpenSchematic( const wxString& aPath ) const
+{
+    std::shared_ptr<SCH_CONTEXT> open = m_openSchematic.lock();
+
+    if( !open || !open->GetSchematic() )
+        return nullptr;
+
+    if( !aPath.IsEmpty() && !wxFileName( aPath ).SameAs( wxFileName( open->GetCurrentFileName() ) ) )
+        return nullptr;
+
+    return open->GetSchematic();
+}
+
+
 SCHEMATIC* EESCHEMA_JOBS_HANDLER::getSchematic( const wxString& aPath, bool aRequireRoot )
 {
-    SCHEMATIC* sch = nullptr;
+    SCHEMATIC*      sch = nullptr;
+    SCH_EDIT_FRAME* openFrame = nullptr;
 
-    if( !Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpenNotDummy() )
+    if( Pgm().IsGUI() )
+        openFrame = static_cast<SCH_EDIT_FRAME*>( m_kiway->Player( FRAME_SCH, false ) );
+
+    if( SCHEMATIC* open = OpenSchematic( aPath ); open && !openFrame )
+    {
+        sch = open;
+    }
+    else if( !Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpenNotDummy() )
     {
         PROJECT& project = Pgm().GetSettingsManager().Prj();
         wxString schPath = aPath;
@@ -288,10 +311,8 @@ SCHEMATIC* EESCHEMA_JOBS_HANDLER::getSchematic( const wxString& aPath, bool aReq
     }
     else if( Pgm().IsGUI() && Pgm().GetSettingsManager().IsProjectOpen() )
     {
-        SCH_EDIT_FRAME* editFrame = static_cast<SCH_EDIT_FRAME*>( m_kiway->Player( FRAME_SCH, false ) );
-
-        if( editFrame )
-            sch = &editFrame->Schematic();
+        if( openFrame )
+            sch = &openFrame->Schematic();
     }
     else if( !aPath.IsEmpty() )
     {
