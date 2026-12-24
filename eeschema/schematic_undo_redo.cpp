@@ -539,7 +539,13 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
         Schematic().OnItemsChanged( bulkChangedItems );
 
     if( refreshHierarchy )
+    {
         Schematic().RefreshHierarchy();
+
+        // The title block shows the page number and sheet count stored in the screen
+        SetSheetNumberAndCount();
+        GetCanvas()->GetView()->RefreshDrawingSheetPageInfo();
+    }
 
     // Undo can restore a suffix while one of its child sheets is on screen
     if( refSuffixChanged )
