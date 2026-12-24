@@ -705,6 +705,25 @@ bool LOCAL_HISTORY::RunRegisteredSaversAsAutosaveFiles( const wxString& aProject
 
             if( entry.prettify )
                 KICAD_FORMAT::Prettify( buf, entry.formatMode );
+
+            const wxString document = sourceForAutosaveFile( dst, aProjectPath, autosaveRoot, location );
+
+            // It would pass for unsaved work later.  Edits may have been undone since the last one.
+            if( TRACKED_FILES::Instance().IsUnedited( document, buf ) )
+            {
+                if( m_ownAutosaves.erase( dst ) )
+                    wxRemoveFile( dst );
+
+                continue;
+            }
+
+            // What an earlier session left may be all there is of its edits
+            if( !m_ownAutosaves.contains( dst ) && wxFileExists( dst ) && !filesContentEqual( dst, document )
+                && !KeepAutosave( dst, document ) )
+            {
+                wxLogTrace( traceAutoSave, wxS( "[autosave] cannot keep the existing '%s'" ), dst );
+                continue;
+            }
         }
         else if( !entry.sourcePath.IsEmpty() )
         {
@@ -736,6 +755,7 @@ bool LOCAL_HISTORY::RunRegisteredSaversAsAutosaveFiles( const wxString& aProject
         if( KIPLATFORM::IO::AtomicWriteFile( dst, buf.data(), buf.size(), &err ) )
         {
             anyWritten = true;
+            m_ownAutosaves.insert( dst );
             wxLogTrace( traceAutoSave, wxS( "[autosave] wrote %zu bytes to '%s'" ), buf.size(), dst );
         }
         else
@@ -749,10 +769,8 @@ bool LOCAL_HISTORY::RunRegisteredSaversAsAutosaveFiles( const wxString& aProject
 
 
 // Enumerate every (autosave, source) pair under the per-project autosave root, without
-// any modification-time filter.  Callers that want only files newer than their source
-// (the recovery-prompt path) apply that filter themselves; cleanup callers want the
-// full list so they can remove leftover autosave files even when the source has been
-// re-saved and is newer.
+// any filter.  Callers that want only files that differ from their source (the
+// recovery-prompt path) apply that filter themselves; cleanup callers want the full list.
 std::vector<std::pair<wxString, wxString>>
 LOCAL_HISTORY::CollectAutosaveFilePairs( const wxString& aAutosaveRoot, const wxString& aProjectPath,
                                          BACKUP_LOCATION aLocation )
@@ -877,20 +895,9 @@ LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::
         if( !match )
             continue;
 
-        wxDateTime srcTime;
-
-        if( srcFn.FileExists() )
-            srcTime = srcFn.GetModificationTime();
-
-        wxDateTime autosaveTime = wxFileName( pair.first ).GetModificationTime();
-
-        // mtime is only a pre-filter; cloud-sync clients bump the byte-identical autosave's
-        // mtime past the source, so confirm the content actually diverges (issue 24126).
-        bool stale = !srcTime.IsValid()
-                     || ( autosaveTime.IsLaterThan( srcTime )
-                          && !filesContentEqual( pair.first, pair.second ) );
-
-        if( stale )
+        // The times tell nothing: cloud-sync clients touch either file (issue 24126), and another
+        // program may have written the source after the crash
+        if( !filesContentEqual( pair.first, pair.second ) )
             results.emplace_back( std::move( pair ) );
     }
 
@@ -898,8 +905,7 @@ LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::
 }
 
 
-void LOCAL_HISTORY::RemoveAutosaveFiles( const wxString& aProjectPath,
-                                         const std::vector<wxString>& aSourcePaths ) const
+void LOCAL_HISTORY::RemoveAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aSourcePaths )
 {
     if( aSourcePaths.empty() )
         return;
@@ -930,9 +936,25 @@ void LOCAL_HISTORY::RemoveAutosaveFiles( const wxString& aProjectPath,
             }
         }
 
-        if( match && wxFileExists( autosavePath ) )
+        if( match && m_ownAutosaves.erase( autosavePath ) )
             wxRemoveFile( autosavePath );
     }
+}
+
+
+bool LOCAL_HISTORY::KeepAutosave( const wxString& aAutosavePath, const wxString& aSourcePath )
+{
+    const wxFileName  source( aSourcePath );
+    const wxString    name = source.GetName() + wxS( ".recovered." )
+                             + wxFileName( aAutosavePath ).GetModificationTime().Format( wxS( "%Y-%m-%d_%H%M%S" ) );
+    wxFileName        recovered( source );
+
+    recovered.SetName( name );
+
+    for( int seq = 1; recovered.FileExists(); seq++ )
+        recovered.SetName( name + wxString::Format( wxS( ".%d" ), seq ) );
+
+    return wxRenameFile( aAutosavePath, recovered.GetFullPath(), false );
 }
 
 

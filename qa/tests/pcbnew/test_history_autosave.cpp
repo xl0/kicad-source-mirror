@@ -994,12 +994,20 @@ BOOST_AUTO_TEST_CASE( OnlyTheGivenFilesAutosavesAreRemoved )
                                 path + sep + wxS( "p.recovered.2026-01-01_000000.kicad_pcb" ) };
 
     writeTextFile( sourcePath, wxS( "(kicad_pcb)\n" ) );
-    writeTextFile( autosavePath, wxS( "(kicad_pcb (edited yes))\n" ) );
 
     for( const wxString& other : others )
         writeTextFile( other, wxS( "(edited yes)\n" ) );
 
     LOCAL_HISTORY history;
+
+    history.RegisterSaver( &history,
+                           []( const wxString&, std::vector<HISTORY_FILE_DATA>& aFileData )
+                           {
+                               aFileData.push_back( { .relativePath = wxS( "p.kicad_pcb" ),
+                                                      .content = "(kicad_pcb (edited yes))\n" } );
+                           } );
+    BOOST_REQUIRE( history.RunRegisteredSaversAsAutosaveFiles( path ) );
+    history.UnregisterSaver( &history );
 
     history.RemoveAutosaveFiles( path, {} );
     BOOST_CHECK( wxFileExists( autosavePath ) );
@@ -1009,6 +1017,76 @@ BOOST_AUTO_TEST_CASE( OnlyTheGivenFilesAutosavesAreRemoved )
 
     for( const wxString& other : others )
         BOOST_CHECK_MESSAGE( wxFileExists( other ), other );
+}
+
+
+// What a crashed session left stays until the user has decided on it, also if another program has
+// written the document since, and whatever is saved or autosaved meanwhile.
+BOOST_AUTO_TEST_CASE( AutosavesOfAnEarlierSessionAreKept )
+{
+    SCOPED_PGM_BACKUP_SETTINGS restorePgmBackup;
+    Pgm().GetCommonSettings()->m_Backup.format = BACKUP_FORMAT::ZIP;
+    Pgm().GetCommonSettings()->m_Backup.location = BACKUP_LOCATION::PROJECT_DIR;
+
+    KI_TEST::SCOPED_TEMP_DIR project( wxS( "kicad_qa_earlier_autosave" ) );
+    const wxString& path = project.PathStr();
+    const wxString  sep = wxFileName::GetPathSeparator();
+
+    writeTextFile( path + sep + wxS( "p.kicad_pro" ), wxS( "{}\n" ) );
+
+    SETTINGS_MANAGER&   mgr = Pgm().GetSettingsManager();
+    SCOPED_PROJECT_LOAD loadedProject( mgr, path + sep + wxS( "p.kicad_pro" ) );
+
+    const wxString              sourcePath = path + sep + wxS( "p.kicad_pcb" );
+    const wxString              autosavePath = path + sep + wxS( "_autosave-p.kicad_pcb" );
+    const std::string           onDisk = "(kicad_pcb (theirs))\n";
+    const std::vector<wxString> exts{ wxS( "kicad_pcb" ) };
+    std::string                 content = onDisk;
+
+    writeTextFile( sourcePath, wxString::FromUTF8( onDisk ) );
+    writeTextFile( autosavePath, wxS( "(kicad_pcb (crashed))\n" ) );
+
+    wxDateTime older = wxFileName( sourcePath ).GetModificationTime() - wxTimeSpan::Seconds( 60 );
+    BOOST_REQUIRE( wxFileName( autosavePath ).SetTimes( &older, &older, nullptr ) );
+
+    TRACKED_FILES::Instance().Track( sourcePath, onDisk, onDisk );
+
+    LOCAL_HISTORY history;
+
+    BOOST_CHECK_EQUAL( history.FindStaleAutosaveFiles( path, exts ).size(), 1 );
+    BOOST_CHECK( !history.UndecidedAutosaves( path, wxS( "kicad_pcb" ) ).IsEmpty() );
+
+    history.RemoveAutosaveFiles( path, { sourcePath } );
+    BOOST_CHECK_EQUAL( readTextFile( autosavePath ), "(kicad_pcb (crashed))\n" );
+
+    history.RegisterSaver( &history,
+                           [&content]( const wxString&, std::vector<HISTORY_FILE_DATA>& aFileData )
+                           {
+                               aFileData.push_back( { .relativePath = wxS( "p.kicad_pcb" ), .content = content } );
+                           } );
+
+    // Another editor's autosave leaves the unedited board alone
+    history.RunRegisteredSaversAsAutosaveFiles( path );
+    BOOST_CHECK_EQUAL( readTextFile( autosavePath ), "(kicad_pcb (crashed))\n" );
+
+    content = "(kicad_pcb (edited))\n";
+    BOOST_REQUIRE( history.RunRegisteredSaversAsAutosaveFiles( path ) );
+    BOOST_CHECK_EQUAL( readTextFile( autosavePath ), content );
+
+    const wxString kept = path + sep + wxS( "p.recovered." ) + older.Format( wxS( "%Y-%m-%d_%H%M%S" ) )
+                          + wxS( ".kicad_pcb" );
+
+    BOOST_REQUIRE_MESSAGE( wxFileExists( kept ), kept );
+    BOOST_CHECK_EQUAL( readTextFile( kept ), "(kicad_pcb (crashed))\n" );
+
+    // The edit is undone
+    content = onDisk;
+    history.RunRegisteredSaversAsAutosaveFiles( path );
+    BOOST_CHECK( !wxFileExists( autosavePath ) );
+    BOOST_CHECK( wxFileExists( kept ) );
+
+    history.UnregisterSaver( &history );
+    TRACKED_FILES::Instance().Untrack( sourcePath );
 }
 
 

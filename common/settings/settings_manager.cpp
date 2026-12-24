@@ -1430,7 +1430,7 @@ bool SETTINGS_MANAGER::SaveProject( const wxString& aFullPath, PROJECT* aProject
 }
 
 
-bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProject )
+bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProject, bool aWriteFiles )
 {
     if( !aProject )
         aProject = &Prj();
@@ -1438,8 +1438,31 @@ bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
     wxString oldName = aProject->GetProjectFullName();
     wxString newName = projectKey( aFullPath );
 
+    const bool wasReadOnly = aProject->IsReadOnly();
+
     if( newName.IsSameAs( oldName ) )
-        return aProject->IsReadOnly() || SaveProject( oldName, aProject );
+    {
+        if( !aWriteFiles )
+            return true;
+
+        // Open in another KiCad
+        if( wasReadOnly && !aProject->HoldsLock() )
+            return false;
+
+        aProject->SetReadOnly( false );
+
+        if( SaveProject( oldName, aProject ) )
+            return true;
+
+        aProject->SetReadOnly( wasReadOnly );
+        return false;
+    }
+
+    // Whoever has the old project open doesn't matter in the new place, but somebody there does
+    LOCKFILE lock( newName );
+
+    if( aWriteFiles && !lock.Valid() )
+        return false;
 
     // Changing this will cause UnloadProject to not save over the "old" project when loading below
     aProject->setProjectFullName( newName );
@@ -1448,11 +1471,12 @@ bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
 
     PROJECT_FILE*  project = m_project_files.at( oldName );
     const wxString oldFilename = project->GetFilename();
+    const bool     fileWasReadOnly = project->IsReadOnly();
+    const bool     localWasReadOnly = aProject->GetLocalSettings().IsReadOnly();
 
-    // Ensure read-only flags are copied; this allows doing a "Save As" on a standalone board/sch
-    // without creating project files if the checkbox is turned off
-    project->SetReadOnly( aProject->IsReadOnly() );
-    aProject->GetLocalSettings().SetReadOnly( aProject->IsReadOnly() );
+    aProject->SetReadOnly( !aWriteFiles );
+    project->SetReadOnly( !aWriteFiles );
+    aProject->GetLocalSettings().SetReadOnly( !aWriteFiles );
 
     project->SetFilename( fn.GetName() );
     project->SaveToFile( fn.GetPath(), true );
@@ -1461,7 +1485,10 @@ bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
     if( project->LastSaveFailed() )
     {
         project->SetFilename( oldFilename );
+        project->SetReadOnly( fileWasReadOnly );
+        aProject->GetLocalSettings().SetReadOnly( localWasReadOnly );
         aProject->setProjectFullName( oldName );
+        aProject->SetReadOnly( wasReadOnly );
         return false;
     }
 
@@ -1480,6 +1507,8 @@ bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
 
     m_projects[fn.GetFullPath()] = m_projects[oldName];
     m_projects.erase( oldName );
+
+    aProject->SetProjectLock( lock.Valid() ? new LOCKFILE( std::move( lock ) ) : nullptr );
     return true;
 }
 

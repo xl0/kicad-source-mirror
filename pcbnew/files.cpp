@@ -511,9 +511,8 @@ bool PCB_EDIT_FRAME::ReloadFromDisk( int aCtl )
     if( !OpenProjectFiles( std::vector<wxString>( 1, fileName ), KICTL_REVERT | aCtl ) )
         return false;
 
-    // The user has given up the edits, but not what an earlier session left
-    if( !( aCtl & KICTL_UNATTENDED ) && KeepUndecidedAutosaves() )
-        Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), { fileName } );
+    // The edits are given up
+    Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), { fileName } );
 
     return true;
 }
@@ -680,7 +679,9 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         // opening a board that has been moved from its project folder.
         // For converted projects, we don't want to set the read-only flag because we want a
         // project to be saved for the new file in case things like netclasses got migrated.
-        Prj().SetReadOnly( !pro.Exists() && !converted );
+        // One that does exist is read-only if somebody else has it open.
+        if( !pro.Exists() )
+            Prj().SetReadOnly( !converted );
     }
 
     // Crash-recovery: when zip-format autosave is active, look for autosave files newer than
@@ -913,7 +914,9 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
 
         if( loadedBoard->m_LegacyDesignSettingsLoaded )
         {
-            Prj().SetReadOnly( false );
+            // Unless somebody else has the project open
+            if( Prj().HoldsLock() )
+                Prj().SetReadOnly( false );
 
             // Before we had a copper edge clearance setting, the edge line widths could be used
             // as a kludge to control them.  So if there's no setting then infer it from the
@@ -1161,12 +1164,8 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
     }
     else if( aChangeProject )
     {
-        const bool readOnly = Prj().IsReadOnly();
-        Prj().SetReadOnly( false );
-
         if( !GetSettingsManager()->SaveProjectAs( projectFile.GetFullPath() ) )
         {
-            Prj().SetReadOnly( readOnly );
             DisplayError( this, wxString::Format( _( "The board was not saved, because its project file '%s' could "
                                                      "not be written." ),
                                                   projectFile.GetFullPath() ) );

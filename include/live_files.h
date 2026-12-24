@@ -148,6 +148,9 @@ public:
     /// @return false if the project file object holds changes that are not in its file.
     static bool IsProjectClean( PROJECT& aProject );
 
+    /// Change a project setting without the user having asked for it, so that it doesn't count as an edit.
+    static void ApplyProjectDefault( PROJECT& aProject, const std::function<void()>& aChange );
+
     /// Brackets a load of the document, whatever way it ends.
     class LOADING
     {
@@ -298,6 +301,7 @@ private:
     std::vector<wxString> projectFiles() const;
     std::vector<wxString> changedFiles();
     void                  trackNewFiles();
+    void                  syncEditors();    ///< LIVE_DOCUMENT::SyncProject() of every open editor
     void                  ensureProjectBaseline();
 
     void handleChange( const std::vector<wxString>& aChanged );
@@ -354,7 +358,7 @@ private:
     bool              m_projectClean;                    ///< When the load started
 
     bool              m_edited = false;                  ///< Edited since the last load or save
-    bool              m_owed = false;                    ///< A save failed, maybe after some of the files
+    bool              m_owed = false;                    ///< To be saved whatever the document says: a save failed, or settings are left after a load
     bool              m_projectOwed = false;             ///< The project file is not ours, but is to be
     bool              m_modifiedByLoad = false;          ///< Loading repaired something
     bool              m_readOnly = false;                ///< In an older format and not converted

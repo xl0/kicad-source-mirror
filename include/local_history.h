@@ -162,12 +162,13 @@ public:
      *   USER_DIR     ->  "<user_root>/<reldir>/<basename>" (mirroring the project tree)
      *
      * Files are written via KIPLATFORM::IO::AtomicWriteFile so a crash mid-write
-     * cannot leave a half-written autosave on disk.
+     * cannot leave a half-written autosave on disk.  Documents without edits get none, and one that
+     * an earlier session left is kept under another name, see KeepAutosave().
      */
     bool RunRegisteredSaversAsAutosaveFiles( const wxString& aProjectPath );
 
     /**
-     * Enumerate autosave files newer than their corresponding source files for the
+     * Enumerate autosave files that differ from their corresponding source files for the
      * project at @p aProjectPath, restricted to sources whose extension is in
      * @p aExtensions.  Used by editors at startup to detect crash-recovery
      * candidates for files they own.
@@ -196,18 +197,23 @@ public:
                               BACKUP_LOCATION aLocation );
 
     /**
-     * @return which file with this extension has a newer autosave file that nobody has decided on,
-     *         as a message, or an empty string.  A save would take it out of the offer to restore it.
+     * @return which file with this extension has an autosave file that nobody has decided on, as a
+     *         message, or an empty string.
      */
     wxString UndecidedAutosaves( const wxString& aProjectPath, const wxString& aExtension ) const;
 
     /**
-     * Remove only the autosave files corresponding to @p aSourcePaths, which were saved or whose
+     * Remove the autosave files this session wrote for @p aSourcePaths, which were saved or whose
      * edits were given up, without touching unsaved siblings (e.g. a PCB save must not erase a
-     * dirty schematic sheet's autosave when both editors are open).
+     * dirty schematic sheet's autosave when both editors are open).  Those of an earlier session
+     * stay and are offered again, until the user decides on them.
      */
-    void RemoveAutosaveFiles( const wxString& aProjectPath,
-                              const std::vector<wxString>& aSourcePaths ) const;
+    void RemoveAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aSourcePaths );
+
+    /**
+     * Rename an autosave file to "<name>.recovered.<time>" beside its document.
+     */
+    static bool KeepAutosave( const wxString& aAutosavePath, const wxString& aSourcePath );
 
     /** Record that a file has been modified and should be included in the next snapshot. */
     void NoteFileChange( const wxString& aFile );
@@ -307,6 +313,7 @@ private:
     };
 
     std::set<wxString>                 m_pendingFiles;
+    std::set<wxString>                 m_ownAutosaves; ///< Autosave files written by this session
     std::map<const void*, SAVER_ENTRY> m_savers;
 
     std::atomic<bool> m_lastCommitFailed{ false };

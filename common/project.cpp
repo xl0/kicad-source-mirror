@@ -567,6 +567,12 @@ LOCKFILE* PROJECT::GetProjectLock() const
 }
 
 
+bool PROJECT::HoldsLock() const
+{
+    return m_project_lock && m_project_lock->Valid();
+}
+
+
 void PROJECT::SetProjectLock( LOCKFILE* aLockFile )
 {
     m_project_lock.reset( aLockFile );

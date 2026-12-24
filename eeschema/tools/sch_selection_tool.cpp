@@ -776,6 +776,7 @@ void SCH_SELECTION_TOOL::Reset( RESET_REASON aReason )
         // Remove pointers to the selected items from containers without changing their
         // properties (as they are already deleted while a new sheet is loaded)
         m_selection.Clear();
+        m_previous_first_cell = nullptr;
 
         if( m_grid )
             m_grid->FullReset();
