@@ -120,6 +120,9 @@ protected:
     /// Flags for COMMIT::Push() when a client's commit ends
     virtual int commitFlags() const { return 0; }
 
+    /// Called after a client's commit was reverted, because it was dropped or its request failed
+    virtual void onCommitReverted() {}
+
     HANDLER_RESULT<commands::CreateItemsResponse> handleCreateItems(
         const HANDLER_CONTEXT<commands::CreateItems>& aCtx );
 

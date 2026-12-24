@@ -409,6 +409,8 @@ std::optional<ApiResponseStatus> API_HANDLER_PCB::refillStaleZones()
     if( !mgr->FindTool( ZONE_FILLER_TOOL_NAME ) )
         mgr->RegisterTool( new ZONE_FILLER_TOOL );
 
+    m_filledInCommit = !m_commits.empty();
+
     if( mgr->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, nullptr, true ) )
         return std::nullopt;
 
@@ -1899,6 +1901,30 @@ void API_HANDLER_PCB::onModified()
 }
 
 
+void API_HANDLER_PCB::onCommitReverted()
+{
+    if( !m_filledInCommit )
+        return;
+
+    m_filledInCommit = false;
+
+    for( ZONE* zone : board()->Zones() )
+    {
+        if( !zone->GetIsRuleArea() )
+            zone->SetNeedRefill( true );
+    }
+
+    // Headless, the next save fills them (refillStaleZones)
+    if( frame() )
+    {
+        frame()->CallAfter( [mgr = toolManager()]()
+                            {
+                                mgr->RunAction( PCB_ACTIONS::zoneFillAll );
+                            } );
+    }
+}
+
+
 void API_HANDLER_PCB::onNetSettingsChanged()
 {
     if( BOARD* brd = board() )
@@ -2259,6 +2285,8 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
     // bare tool manager and register it on first use, like the CLI jobs do.
     if( !mgr->FindTool( ZONE_FILLER_TOOL_NAME ) )
         mgr->RegisterTool( new ZONE_FILLER_TOOL );
+
+    m_filledInCommit |= !m_commits.empty();
 
     if( aCtx.Request.zones().empty() )
     {

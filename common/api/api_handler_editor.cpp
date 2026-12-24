@@ -137,6 +137,7 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
         commit->Revert();
         m_commits.erase( aCtx.ClientName );
         m_activeClients.erase( aCtx.ClientName );
+        onCommitReverted();
         break;
     }
 
@@ -184,6 +185,7 @@ void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
     try
     {
         it->second.second->Revert();
+        onCommitReverted();
     }
     catch( const std::exception& )
     {
