@@ -64,6 +64,8 @@ public:
     {
         std::vector<LAYER>    layers;
         bool                  vias = true;
+        bool                  escapes = false;   ///< vias also before the pair is coupled, which takes longer to search
+        int                   viaDiameter = 0;
         int                   viaPitch = 0;      ///< between the centers of the two
         double                maxLeg = 0;        ///< how long a track may be by itself at each end
         std::vector<WAYPOINT> waypoints;
@@ -152,9 +154,25 @@ private:
         std::vector<int32_t> from;
     };
 
+    /// A via for each net near its pad, reached by its track alone, to be coupled on another layer from there
+    struct ESCAPE
+    {
+        int              layer;         ///< of the pads and tracks
+        SHAPE_LINE_CHAIN tracks[2];
+        VECTOR2I         vias[2];
+    };
+
+    /// What the legs to the coupled part come from
+    struct EXIT
+    {
+        std::vector<LEGS>     legs[2];  ///< by layer; empty if the pad isn't there
+        std::optional<ESCAPE> escape;   ///< then they come from its vias, else from the pads
+    };
+
     /// Where the coupled part begins or ends
     struct GATE
     {
+        int   exit;
         int   layer;
         int   node;
         int   dir;                      ///< the way the pair is heading, at the end too
@@ -165,17 +183,26 @@ private:
     struct END
     {
         bool              isOpen;
-        std::vector<LEGS> legs[2];      ///< by layer; empty if the pad isn't there
+        std::vector<EXIT> exits;        ///< none if open, else that from the pads first
         std::vector<GATE> gates;
     };
 
-    LEGS   searchLegs( int aNet, int aLayer, const PAD& aPad ) const;
+    LEGS   searchLegs( int aNet, int aLayer, const PAD& aPad, double aReach ) const;
     END    searchEnd( const PLACE& aPlace, bool aArriving ) const;
+
+    /// Search the legs from two pads or vias, and add the gates they lead to.
+    void addExit( END& aEnd, const PAD aPads[2], std::optional<ESCAPE> aEscape, bool aArriving ) const;
+
+    /// The best few places for vias near the pads
+    std::vector<ESCAPE> escapesFrom( const EXIT& aPads ) const;
 
     /// The tracks of a way, given by the states where it bends or has its vias, and their legs.  False if P and N come too
     /// close to each other.
     bool layOut( const std::vector<int>& aWay, const SHAPE_LINE_CHAIN aStartLegs[2], const SHAPE_LINE_CHAIN aEndLegs[2],
                  RESULT& aResult ) const;
+
+    /// Add the vias near the pads and their tracks, if the gate is reached from such.
+    void addEscape( const END& aEnd, const GATE& aGate, RESULT& aResult ) const;
 
     /// Fill in how good it is.
     void judge( RESULT& aResult ) const;

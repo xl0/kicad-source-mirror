@@ -12,5 +12,22 @@ They want a kipy that has this tree's protocol: `PYTHONPATH=<it>`. Each file tel
 | `gui_check.py`, `commit_check.py` | In an open editor: undo steps, several clients and a person at once |
 
 `pairs.py` lays each pair from pad to pad, the nearest first, without knowing the board. What to expect of the demos:
-`stickhub` is hard (two layers, 0.5 mm pitch, vias closer than the net class says), `cm5_minima --only ETH` has long pairs
-through an ESD array over poured ground, and is larger than what zones are filled for on trial.
+`stickhub` is hard (two layers, 0.5 mm pitch, vias closer than the net class says): 4 of 8. `cm5_minima --only ETH,USB` has long
+pairs through an ESD array over poured ground: all, some seconds each, most of it for filling the zones on trial.
+Not laid: the last bit in a USB-C connector whose D+ and D- pads alternate (`openair-max`, `tiny_tapeout`).
+
+What the answer to `RouteDiffPair` says, and what to do about it:
+
+- `RTS_OK`: compare `uncoupled` with `max_uncoupled` and `skew` with `max_skew`. The limits are only there if the board has such
+  rules; the pair is laid even if it can't keep to them, and `message` says so. `uncoupled` is that of the tracks just laid,
+  while the rule is for the whole nets: with several connections add them up. `skew` is of the whole nets, and only there once
+  all their pads are connected.
+- `RTS_NO_PATH`: `reached` is where it got stuck, `obstacles` what is near there. Move that, allow another layer, or give
+  waypoints. "Given up after" in `message` means that time was short: raise `max_seconds`.
+- `RTS_BLOCKED`: every way would cut a zone apart, or one of the nets is connected already; `message` tells which.
+- `RTS_START_BLOCKED`: the pair can't leave the pads at the start at all, not even by vias of its own.
+- Nothing is changed unless it is `RTS_OK`.
+
+Pairs find the most room on an empty board: with nothing else laid `stickhub` gets all 8. But a pair doesn't know what others
+will need: a router that then lays the rest left 3 to 6 lines open there, and none with the pairs of the original. If lines stay
+open near a pair, take it up and lay it by other waypoints or layers.

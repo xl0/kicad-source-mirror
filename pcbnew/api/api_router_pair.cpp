@@ -22,6 +22,7 @@
 #include <api/pair_search.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 #include <base_units.h>
@@ -219,7 +220,7 @@ tl::expected<API_ROUTER::PAIR_PLACE, wxString> API_ROUTER::resolvePairEnd( const
 
 PAIR_SEARCH::RESULT API_ROUTER::findPair( const PAIR& aPair, const PAIR_PLACE aEnds[2], const PAIR_RESULT& aLimits,
                                           const std::vector<std::pair<ROUTE_SEARCH::POINT, int>>& aAvoid, int aStep,
-                                          int aMaxLeg, wxString& aViolation )
+                                          int aMaxLeg, bool aEscapes, wxString& aViolation )
 {
     PNS::NODE*                 world = m_router->GetWorld();
     const PNS::SIZES_SETTINGS& sizes = m_sizes.begin()->second;
@@ -270,6 +271,8 @@ PAIR_SEARCH::RESULT API_ROUTER::findPair( const PAIR& aPair, const PAIR_PLACE aE
         bends.widths[layer.id] += KiROUND( ( layer.width + layer.gap ) * ( 1 / std::cos( M_PI / 8 ) - 1 ) );
 
     spec.vias = aPair.vias;
+    spec.escapes = aEscapes;
+    spec.viaDiameter = sizes.ViaDiameter();
     spec.viaPitch = std::max( sizes.ViaDiameter() + sizes.EffectiveDiffPairViaGap(),
                               sizes.ViaDrill() + sizes.GetDiffPairHoleToHole() );
     spec.maxLeg = aMaxLeg;
@@ -389,7 +392,12 @@ PNS::NODE* API_ROUTER::branchWith( const PAIR_SEARCH::RESULT& aFound, NETINFO_IT
 
 tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAIR& aPair )
 {
+    const auto  begun = std::chrono::steady_clock::now();
     PAIR_RESULT result;
+
+    auto secondsSince =
+            []( std::chrono::steady_clock::time_point aThen )
+            { return std::chrono::duration<double>( std::chrono::steady_clock::now() - aThen ).count(); };
 
     startClock( aPair.maxSeconds );
 
@@ -527,16 +535,17 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
     // Ways that would harm the zones, and what to keep away from for their sake
     std::vector<std::pair<ROUTE_SEARCH::POINT, int>> avoid;
     std::optional<RESULT>                            refused;
+    double                                           spentBefore = 0;
 
     for( int trials = 3; trials > 0; --trials )
     {
         found = {};
 
-        // Coarse and only near the pads first, which takes a tenth of the time
-        for( const auto& [step, leg] : { std::pair( 0.1, 2.5 ), std::pair( 0.05, 4.0 ) } )
+        // Coarse, only near the pads and the plain ways first, which takes a tenth of the time
+        for( const bool fine : { false, true } )
         {
-            PAIR_SEARCH::RESULT next = findPair( aPair, ends, result, avoid, pcbIUScale.mmToIU( step ),
-                                                 pcbIUScale.mmToIU( leg ), violation );
+            PAIR_SEARCH::RESULT next = findPair( aPair, ends, result, avoid, pcbIUScale.mmToIU( fine ? 0.05 : 0.1 ),
+                                                 pcbIUScale.mmToIU( fine ? 4.0 : 2.5 ), fine, violation );
 
             if( found.outcome != PAIR_SEARCH::OUTCOME::FOUND
                 || ( next.outcome == PAIR_SEARCH::OUTCOME::FOUND && next.excess < found.excess ) )
@@ -552,9 +561,11 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
             break;
 
         node = branchWith( found, result.nets );
-        harm = suspects( node );
+        harm = {};
+        harm.parted = m_planes.Touched( node, {} );
 
-        if( !harm.IsNone() && m_planes.CanRefill() )
+        // Without an estimate first: it is not quicker than the fill, and among pads and pours often suspects harm in vain
+        if( !harm.IsNone() )
             harm = m_planes.Refill( m_router->GetWorld(), node, {}, harm );
 
         if( !isForbidden( harm ) )
@@ -563,11 +574,19 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
             break;
         }
 
-        refused = refusal( harm );
+        refused.emplace();
+        refused->status = RTS_BLOCKED;
+        refused->message = harmMessage( harm );
+
         m_router->GetWorld()->KillChildren();
 
-        if( isLate() )
+        // Nor begin what will not come to its end in time
+        const double spent = secondsSince( begun );
+
+        if( spent + ( spent - spentBefore ) > aPair.maxSeconds )
             break;
+
+        spentBefore = spent;
 
         for( const PLANE_CHECK::THERMAL& thermal : harm.starved )
         {

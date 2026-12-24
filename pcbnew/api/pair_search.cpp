@@ -35,6 +35,10 @@ constexpr double VIAS_COST = 3.0;
 constexpr double LEG_FACTOR = 2.5;      // what is not coupled counts this much more
 constexpr double SKEW_FACTOR = 1.0;
 
+constexpr size_t ESCAPES = 8;           // places for vias to try at each end, as each takes a search of its own
+static const int ESCAPE_SPREAD = pcbIUScale.mmToIU( 0.5 );  // how much further apart than they must be
+static const int ESCAPE_LEG = pcbIUScale.mmToIU( 1.5 );     // how far from them the tracks may be by themselves
+
 constexpr int   DIRS[8][2] = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } };
 constexpr float INF = std::numeric_limits<float>::max();
 
@@ -189,11 +193,11 @@ int PAIR_SEARCH::go( int aLayer, int aNode, int aDir, int aSide, int aSteps ) co
 }
 
 
-PAIR_SEARCH::LEGS PAIR_SEARCH::searchLegs( int aNet, int aLayer, const PAD& aPad ) const
+PAIR_SEARCH::LEGS PAIR_SEARCH::searchLegs( int aNet, int aLayer, const PAD& aPad, double aReach ) const
 {
     using ENTRY = std::pair<float, int>;
 
-    const int    reach = m_spec.maxLeg / m_step;
+    const int    reach = aReach / m_step;
     const int    center = m_maps.pair.NodeAt( aPad.pos );
     const double mm = pcbIUScale.mmToIU( 1.0 ) / (double) m_step;
     const int    id = m_spec.layers[aLayer].id;
@@ -340,32 +344,68 @@ PAIR_SEARCH::END PAIR_SEARCH::searchEnd( const PLACE& aPlace, bool aArriving ) c
 
     end.isOpen = aPlace.isOpen;
 
-    for( int l = 0; l < (int) m_spec.layers.size(); ++l )
+    if( !aPlace.isOpen )
     {
-        const int id = m_spec.layers[l].id;
+        addExit( end, aPlace.pads, std::nullopt, aArriving );
 
-        if( aPlace.isOpen )
+        if( m_spec.escapes && m_spec.vias )
         {
-            const int node = m_maps.pair.NodeAt( aPlace.middle );
-
-            for( int state = 0; state < 16 && aPlace.layers.Overlaps( id ); ++state )
+            for( ESCAPE& escape : escapesFrom( end.exits.front() ) )
             {
-                if( isOpen( l, node, state / 2, state % 2 ) )
-                    end.gates.push_back( { l, node, state / 2, state % 2, 0.0f } );
+                const PAD vias[2] = { { escape.vias[0], PNS_LAYER_RANGE::All() }, { escape.vias[1], PNS_LAYER_RANGE::All() } };
+                addExit( end, vias, std::move( escape ), aArriving );
             }
-
-            continue;
         }
 
-        const bool there = aPlace.pads[0].layers.Overlaps( id ) && aPlace.pads[1].layers.Overlaps( id );
+        return end;
+    }
+
+    for( int l = 0; l < (int) m_spec.layers.size(); ++l )
+    {
+        const int node = m_maps.pair.NodeAt( aPlace.middle );
+
+        for( int state = 0; state < 16 && aPlace.layers.Overlaps( m_spec.layers[l].id ); ++state )
+        {
+            if( isOpen( l, node, state / 2, state % 2 ) )
+                end.gates.push_back( { 0, l, node, state / 2, state % 2, 0.0f } );
+        }
+    }
+
+    return end;
+}
+
+
+void PAIR_SEARCH::addExit( END& aEnd, const PAD aPads[2], std::optional<ESCAPE> aEscape, bool aArriving ) const
+{
+    const int    index = aEnd.exits.size();
+    const double mm = pcbIUScale.mmToIU( 1.0 ) / (double) m_step;
+    EXIT&        exit = aEnd.exits.emplace_back();
+    double       before[2] = { 0, 0 };
+
+    exit.escape = std::move( aEscape );
+
+    for( int net : { 0, 1 } )
+    {
+        if( exit.escape )
+            before[net] = exit.escape->tracks[net].Length() / (double) m_step;
+    }
+
+    for( int l = 0; l < (int) m_spec.layers.size(); ++l )
+    {
+        const int  id = m_spec.layers[l].id;
+        const bool there = aPads[0].layers.Overlaps( id ) && aPads[1].layers.Overlaps( id )
+                           && !( exit.escape && exit.escape->layer == l );
 
         for( int net : { 0, 1 } )
-            end.legs[net].push_back( there ? searchLegs( net, l, aPlace.pads[net] ) : LEGS() );
+        {
+            exit.legs[net].push_back( there ? searchLegs( net, l, aPads[net], exit.escape ? ESCAPE_LEG : m_spec.maxLeg )
+                                            : LEGS() );
+        }
 
         if( !there )
             continue;
 
-        const LEGS& legs = end.legs[0][l];
+        const LEGS& legs = exit.legs[0][l];
 
         for( int i = 0; i < legs.n * legs.n; ++i )
         {
@@ -384,19 +424,20 @@ PAIR_SEARCH::END PAIR_SEARCH::searchEnd( const PLACE& aPlace, bool aArriving ) c
                 double    cost[2] = { INF, INF };
 
                 for( int net : { 0, 1 } )
-                    legTo( end.legs[net][l], nodePos( node ) + offset( l, dir, side, net ), dir, aArriving, &cost[net] );
+                    legTo( exit.legs[net][l], nodePos( node ) + offset( l, dir, side, net ), dir, aArriving, &cost[net] );
 
                 if( cost[0] < INF && cost[1] < INF )
                 {
-                    end.gates.push_back( { l, node, dir, side,
-                                           (float) ( LEG_FACTOR * ( cost[0] + cost[1] ) / 2
-                                                     + SKEW_FACTOR * std::abs( cost[0] - cost[1] ) ) } );
+                    cost[0] += before[0];
+                    cost[1] += before[1];
+                    aEnd.gates.push_back( { index, l, node, dir, side,
+                                            (float) ( LEG_FACTOR * ( cost[0] + cost[1] ) / 2
+                                                      + SKEW_FACTOR * std::abs( cost[0] - cost[1] )
+                                                      + ( exit.escape ? VIAS_COST * mm : 0 ) ) } );
                 }
             }
         }
     }
-
-    return end;
 }
 
 
@@ -418,6 +459,161 @@ static bool tooClose( const SHAPE_LINE_CHAIN& aP, const SHAPE_LINE_CHAIN& aN, co
 }
 
 
+std::vector<PAIR_SEARCH::ESCAPE> PAIR_SEARCH::escapesFrom( const EXIT& aPads ) const
+{
+    struct SPOT
+    {
+        double cost;
+        int    layer;
+        int    nodes[2];
+    };
+
+    const int           reach = m_spec.maxLeg / m_step;
+    std::vector<SPOT>   spots;
+    std::vector<ESCAPE> escapes;
+
+    // Where one via can be from the other, by direction
+    std::vector<VECTOR2I> ring[8];
+
+    for( int y = -reach; y <= reach; ++y )
+    {
+        for( int x = -reach; x <= reach; ++x )
+        {
+            const double distance = std::hypot( x, y ) * m_step;
+
+            if( distance >= m_spec.viaPitch && distance <= m_spec.viaPitch + ESCAPE_SPREAD )
+                ring[KiROUND( std::atan2( y, x ) / M_PI_4 ) & 7].emplace_back( x, y );
+        }
+    }
+
+    // What it takes a track to get from its pad to a node, with a via there; not in the pad
+    auto costOf =
+            [&]( int aNet, int aLayer, const VECTOR2I& aNode ) -> double
+            {
+                const LEGS& legs = aPads.legs[aNet][aLayer];
+                const int   x = aNode.x - legs.x0;
+                const int   y = aNode.y - legs.y0;
+
+                if( x < 0 || y < 0 || x >= legs.n || y >= legs.n )
+                    return INF;
+
+                const float cost = *std::min_element( &legs.cost[( y * legs.n + x ) * 8], &legs.cost[( y * legs.n + x ) * 8] + 8 );
+
+                if( cost == INF || !single( aNet ).IsViaOpen( aNode.y * m_nx + aNode.x ) )
+                    return INF;
+
+                for( const OBSTACLE& own : m_spec.own[aNet] )
+                {
+                    if( own.layer == m_spec.layers[aLayer].id
+                        && own.shape->Collide( nodePos( aNode.y * m_nx + aNode.x ), m_spec.viaDiameter / 2 ) )
+                    {
+                        return INF;
+                    }
+                }
+
+                return cost;
+            };
+
+    for( int l = 0; l < (int) m_spec.layers.size(); ++l )
+    {
+        const LEGS& legs = aPads.legs[0][l];
+
+        if( legs.cost.empty() )
+            continue;
+
+        const LEGS&        legsN = aPads.legs[1][l];
+        std::vector<float> costsN( legsN.n * legsN.n );
+
+        for( int i = 0; i < legsN.n * legsN.n; ++i )
+            costsN[i] = costOf( 1, l, { legsN.x0 + i % legsN.n, legsN.y0 + i / legsN.n } );
+
+        for( int i = 0; i < legs.n * legs.n; ++i )
+        {
+            const VECTOR2I p( legs.x0 + i % legs.n, legs.y0 + i / legs.n );
+            const double   costP = ( p.x & 1 ) || ( p.y & 1 ) ? INF : costOf( 0, l, p );
+
+            for( int k = 0; k < 8 && costP < INF; ++k )
+            {
+                SPOT best{ INF, l, {} };
+
+                for( const VECTOR2I& way : ring[k] )
+                {
+                    const VECTOR2I n = p + way;
+                    const int      x = n.x - legsN.x0;
+                    const int      y = n.y - legsN.y0;
+
+                    if( x < 0 || y < 0 || x >= legsN.n || y >= legsN.n || costsN[y * legsN.n + x] == INF )
+                        continue;
+
+                    const double costN = costsN[y * legsN.n + x];
+                    const double cost = LEG_FACTOR * ( costP + costN ) / 2 + SKEW_FACTOR * std::abs( costP - costN );
+
+                    if( cost < best.cost )
+                        best = { cost, l, { p.y * m_nx + p.x, n.y * m_nx + n.x } };
+                }
+
+                if( best.cost < INF )
+                    spots.push_back( best );
+            }
+        }
+    }
+
+    std::ranges::sort( spots, {}, &SPOT::cost );
+
+    for( const SPOT& spot : spots )
+    {
+        const LAYER& layer = m_spec.layers[spot.layer];
+        ESCAPE       escape;
+
+        if( escapes.size() == ESCAPES || m_spec.isLate() )
+            break;
+
+        escape.layer = spot.layer;
+
+        for( int net : { 0, 1 } )
+            escape.vias[net] = nodePos( spot.nodes[net] );
+
+        // Others, not the same moved a little
+        if( std::ranges::any_of( escapes,
+                                 [&]( const ESCAPE& aOther )
+                                 {
+                                     return ( aOther.vias[0] - escape.vias[0] ).EuclideanNorm() < m_spec.viaDiameter
+                                            && ( aOther.vias[1] - escape.vias[1] ).EuclideanNorm() < m_spec.viaDiameter;
+                                 } ) )
+        {
+            continue;
+        }
+
+        for( int net : { 0, 1 } )
+        {
+            double best = INF;
+
+            for( int dir = 0; dir < 8; ++dir )
+            {
+                double cost = INF;
+                legTo( aPads.legs[net][spot.layer], escape.vias[net], dir, false, &cost );
+
+                if( cost < best )
+                {
+                    best = cost;
+                    escape.tracks[net] = legTo( aPads.legs[net][spot.layer], escape.vias[net], dir, false, nullptr );
+                }
+            }
+        }
+
+        if( !tooClose( escape.tracks[0], escape.tracks[1], layer )
+            && escape.tracks[0].Distance( escape.vias[1], true ) >= layer.viaDistance
+            && escape.tracks[1].Distance( escape.vias[0], true ) >= layer.viaDistance
+            && m_spec.isFree( 0, layer.id, escape.tracks[0] ) && m_spec.isFree( 1, layer.id, escape.tracks[1] ) )
+        {
+            escapes.push_back( std::move( escape ) );
+        }
+    }
+
+    return escapes;
+}
+
+
 bool PAIR_SEARCH::isValid( const END& aEnd, const GATE& aGate, bool aArriving, SHAPE_LINE_CHAIN aLegs[2] ) const
 {
     const LAYER&     layer = m_spec.layers[aGate.layer];
@@ -435,9 +631,19 @@ bool PAIR_SEARCH::isValid( const END& aEnd, const GATE& aGate, bool aArriving, S
             continue;
         }
 
-        aLegs[net] = legTo( aEnd.legs[net][aGate.layer], where, aGate.dir, aArriving, nullptr );
+        const EXIT& exit = aEnd.exits[aGate.exit];
+
+        aLegs[net] = legTo( exit.legs[net][aGate.layer], where, aGate.dir, aArriving, nullptr );
         tails[net] = aLegs[net];
         tails[net].Append( where + way.Resize( 2 * layer.width ) );
+
+        if( exit.escape )
+        {
+            if( tails[net].Distance( exit.escape->vias[1 - net], true ) < layer.viaDistance )
+                return false;
+
+            continue;
+        }
 
         // The DRC takes a coupled track for uncoupled that begins right on the edge of its pad
         for( const OBSTACLE& own : m_spec.own[net] )
@@ -573,6 +779,21 @@ bool PAIR_SEARCH::layOut( const std::vector<int>& aWay, const SHAPE_LINE_CHAIN a
 }
 
 
+void PAIR_SEARCH::addEscape( const END& aEnd, const GATE& aGate, RESULT& aResult ) const
+{
+    if( aEnd.isOpen || !aEnd.exits[aGate.exit].escape )
+        return;
+
+    const ESCAPE& escape = *aEnd.exits[aGate.exit].escape;
+
+    for( int net : { 0, 1 } )
+    {
+        aResult.tracks[net].lines.emplace_back( m_spec.layers[escape.layer].id, escape.tracks[net] );
+        aResult.tracks[net].vias.push_back( escape.vias[net] );
+    }
+}
+
+
 void PAIR_SEARCH::judge( RESULT& aResult ) const
 {
     double coupled = 0;
@@ -669,7 +890,8 @@ PAIR_SEARCH::RESULT PAIR_SEARCH::Find( const PLACE& aStart, const PLACE& aEnd ) 
     auto indexOf = [&]( int aLayer, int aNode, int aDir, int aSide )
                    { return ( aLayer * nodes + aNode ) * 16 + aDir * 2 + aSide; };
 
-    std::unordered_map<int, int> goals;         // by state, the gate there
+    std::unordered_multimap<int, int> goals;    // by state, the gates there
+    std::vector<std::pair<int, int>>  outs;     // of the entries GATE_OUT: the state before and the gate
     std::vector<ARRIVAL>         sources;
     std::vector<float>           left( nodes ); // by node, what is left at least to the next waypoint or the end
     std::vector<float>           cost( states );
@@ -809,26 +1031,28 @@ PAIR_SEARCH::RESULT PAIR_SEARCH::Find( const PLACE& aStart, const PLACE& aEnd ) 
                 continue;
             }
 
-            const int index = entry.index;
-            const int l = index / 16 / nodes;
-            const int node = index / 16 % nodes;
-            const int dir = index / 2 % 8;
-            const int side = index % 2;
-
             if( entry.kind == GATE_OUT )
             {
-                const int gate = goals.at( indexOf( l, go( l, node, dir, side, runOf( l, dir ) ), dir, side ) );
+                const auto& [before, outGate] = outs[entry.index];
+                const GATE& gateOut = end.gates[outGate];
 
-                if( !isValid( end, end.gates[gate], true, endLegs ) )
+                if( !isValid( end, gateOut, true, endLegs ) )
                     continue;
 
-                const ARRIVAL arrival = arrivalAt( index );
+                const ARRIVAL arrival = arrivalAt( before );
+                const GATE&   gateIn = start.gates[arrival.gate];
                 RESULT        candidate;
 
                 candidates++;
-                isValid( start, start.gates[arrival.gate], false, startLegs );
+                isValid( start, gateIn, false, startLegs );
 
-                if( !layOut( arrival.way, startLegs, endLegs, candidate ) || !m_spec.isAllowed( candidate ) )
+                if( !layOut( arrival.way, startLegs, endLegs, candidate ) )
+                    continue;
+
+                addEscape( start, gateIn, candidate );
+                addEscape( end, gateOut, candidate );
+
+                if( !m_spec.isAllowed( candidate ) )
                     continue;
 
                 judge( candidate );
@@ -842,6 +1066,12 @@ PAIR_SEARCH::RESULT PAIR_SEARCH::Find( const PLACE& aStart, const PLACE& aEnd ) 
 
                 continue;
             }
+
+            const int index = entry.index;
+            const int l = index / 16 / nodes;
+            const int node = index / 16 % nodes;
+            const int dir = index / 2 % 8;
+            const int side = index % 2;
 
             if( entry.estimate > cost[index] + left[node] + 0.01f )
                 continue;
@@ -861,10 +1091,13 @@ PAIR_SEARCH::RESULT PAIR_SEARCH::Find( const PLACE& aStart, const PLACE& aEnd ) 
 
             if( const int to = go( l, node, dir, side, runOf( l, dir ) ); isLast && to >= 0 )
             {
-                if( auto it = goals.find( indexOf( l, to, dir, side ) ); it != goals.end() )
+                const auto [first, last] = goals.equal_range( indexOf( l, to, dir, side ) );
+
+                for( auto it = first; it != last; ++it )
                 {
                     open.push( { cost[index] + end.gates[it->second].cost + runOf( l, dir ) * (float) stepLength( dir ),
-                                 GATE_OUT, index } );
+                                 GATE_OUT, (int) outs.size() } );
+                    outs.emplace_back( index, it->second );
                 }
             }
 
