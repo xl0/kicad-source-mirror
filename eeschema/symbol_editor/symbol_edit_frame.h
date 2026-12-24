@@ -28,6 +28,7 @@
 #include <sch_screen.h>
 #include <symbol_tree_pane.h>
 #include <widgets/editor_tab_context.h>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -150,6 +151,17 @@ public:
      */
     static bool libTreeAutoHiddenForSchematicEdit( bool aWasFromSchematic, bool aRestorePending,
                                                    bool aTreeShownNow );
+
+    /**
+     * Ask about every symbol of a selection before any of them is deleted.
+     *
+     * @param aConfirm asks about one symbol and fills in the names of the symbols derived from it. It
+     *                 returns wxID_YES to delete, wxID_NO to keep that symbol, or wxID_CANCEL to keep all.
+     * @return the symbols to delete, without those that go along with a base ahead of them.
+     */
+    static std::vector<LIB_ID>
+    confirmSymbolsToDelete( const std::vector<LIB_ID>&                                 aSelection,
+                            const std::function<int( const LIB_ID&, wxArrayString& )>& aConfirm );
 
     /**
      * Return the LIB_ID of the library or symbol selected in the symbol tree.

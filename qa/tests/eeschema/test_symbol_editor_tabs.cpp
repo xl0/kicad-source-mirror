@@ -93,6 +93,14 @@ struct SYMBOL_EDITOR_TABS_TEST_FIXTURE
         return SYMBOL_EDIT_FRAME::libTreeAutoHiddenForSchematicEdit( aWasFromSchematic,
                                                                      aRestorePending, aTreeShownNow );
     }
+
+    /// Expose the delete confirmation pass under test
+    static std::vector<LIB_ID>
+    confirmSymbolsToDelete( const std::vector<LIB_ID>&                                 aSelection,
+                            const std::function<int( const LIB_ID&, wxArrayString& )>& aConfirm )
+    {
+        return SYMBOL_EDIT_FRAME::confirmSymbolsToDelete( aSelection, aConfirm );
+    }
 };
 
 
@@ -320,6 +328,47 @@ BOOST_AUTO_TEST_CASE( LibTreeAutoHiddenRestoreAcrossSchematicEdit )
 
     // A visible tree always schedules a restore regardless of the prior pending state.
     BOOST_CHECK( libTreeAutoHiddenForSchematicEdit( true, false, true ) );
+}
+
+
+/// Canceling the warning about a base symbol keeps the whole selection, also what is derived from the
+/// base or was confirmed ahead of it
+/// https://gitlab.com/kicad/code/kicad/-/issues/25493
+BOOST_AUTO_TEST_CASE( CanceledDeleteKeepsWholeSelection )
+{
+    const LIB_ID alone( wxS( "Lib" ), wxS( "ALONE" ) );
+    const LIB_ID base( wxS( "Lib" ), wxS( "BASE" ) );
+    const LIB_ID derived( wxS( "Lib" ), wxS( "BASE_DERIVED" ) );
+
+    int                 baseAnswer = wxID_CANCEL;
+    std::vector<LIB_ID> asked;
+
+    auto confirm =
+            [&]( const LIB_ID& aLibId, wxArrayString& aDerived ) -> int
+            {
+                asked.push_back( aLibId );
+
+                if( aLibId != base )
+                    return wxID_YES;
+
+                aDerived.Add( wxS( "BASE_DERIVED" ) );
+                return baseAnswer;
+            };
+
+    BOOST_CHECK( confirmSymbolsToDelete( { alone, base, derived }, confirm ).empty() );
+    BOOST_CHECK( confirmSymbolsToDelete( { derived, base, alone }, confirm ).empty() );
+
+    // Keeping only the base leaves the other symbols to delete
+    baseAnswer = wxID_NO;
+    BOOST_CHECK( confirmSymbolsToDelete( { alone, base, derived }, confirm )
+                 == std::vector<LIB_ID>( { alone, derived } ) );
+
+    // The derived symbol goes with its base and is not asked about
+    baseAnswer = wxID_YES;
+    asked.clear();
+    BOOST_CHECK( confirmSymbolsToDelete( { alone, base, derived }, confirm )
+                 == std::vector<LIB_ID>( { alone, base } ) );
+    BOOST_CHECK( asked == std::vector<LIB_ID>( { alone, base } ) );
 }
 
 
