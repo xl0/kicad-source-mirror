@@ -534,4 +534,18 @@ BOOST_AUTO_TEST_CASE( MixedVariablesRespectClearEmptyAndMissingFields )
 }
 
 
+/**
+ * A datasheet can be embedded in the footprint only, not in the board.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/18896
+ */
+BOOST_AUTO_TEST_CASE( FindsFilesEmbeddedInFootprint )
+{
+    m_model.RebuildRows();
+
+    std::vector<EMBEDDED_FILES*> expected = { &m_board, m_footprint };
+    BOOST_CHECK( m_model.GetEmbeddedFilesStack( 0, &m_board ) == expected );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

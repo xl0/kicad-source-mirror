@@ -43,6 +43,8 @@ public:
 
     wxString GenerateInfo( LIB_ID const& aLibId, int aUnit ) override;
 
+    EMBEDDED_FILES GetEmbeddedFiles( const LIB_ID& aLibId ) override;
+
 protected:
     /**
      * Constructor; takes a set of libraries to be included in the search.

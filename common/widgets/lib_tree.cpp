@@ -1134,7 +1134,9 @@ void LIB_TREE::onDetailsLink( wxHtmlLinkEvent& aEvent )
     wxString docname = info.GetHref();
     PROJECT& prj = Pgm().GetSettingsManager().Prj();
 
-    GetAssociatedDocument( this, docname, &prj );
+    EMBEDDED_FILES files = m_adapter->GetEmbeddedFiles( GetSelectedLibId() );
+
+    GetAssociatedDocument( this, docname, &prj, nullptr, { &files } );
 }
 
 

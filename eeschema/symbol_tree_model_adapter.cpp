@@ -281,3 +281,13 @@ wxString SYMBOL_TREE_MODEL_ADAPTER::GenerateInfo( LIB_ID const& aLibId, int aUni
 {
     return GenerateAliasInfo( m_adapter, aLibId, aUnit ) + lifecycleInfo( aLibId );
 }
+
+
+EMBEDDED_FILES SYMBOL_TREE_MODEL_ADAPTER::GetEmbeddedFiles( const LIB_ID& aLibId )
+{
+    // Flattening adds the files of the symbols it is derived from
+    if( LIB_SYMBOL* symbol = m_adapter->LoadSymbol( aLibId ) )
+        return *symbol->Flatten()->GetEmbeddedFiles();
+
+    return EMBEDDED_FILES();
+}

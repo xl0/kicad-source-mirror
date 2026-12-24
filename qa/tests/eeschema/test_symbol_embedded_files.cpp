@@ -35,6 +35,7 @@
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
 #include <sch_symbol.h>
+#include <symbol_fields_data_model.h>
 #include <project.h>
 #include <lib_id.h>
 #include <settings/settings_manager.h>
@@ -380,6 +381,33 @@ BOOST_AUTO_TEST_CASE( AddEmbeddedFileToPlacedSymbolSurvivesSave )
     }
 
     BOOST_CHECK( foundSymbol );
+}
+
+
+/**
+ * A datasheet can be embedded in the symbol only, not in the schematic.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/18896
+ */
+BOOST_AUTO_TEST_CASE( FieldsTableFindsFilesEmbeddedInSymbol )
+{
+    SCHEMATIC schematic( nullptr );
+    schematic.Reset();
+
+    SCH_SHEET_PATH path;
+    path.push_back( schematic.GetTopLevelSheet( 0 ) );
+
+    SCH_SYMBOL symbol( LIB_SYMBOL( wxS( "R" ) ), LIB_ID( wxS( "lib" ), wxS( "R" ) ), &path, 0 );
+    symbol.SetRef( &path, wxS( "R1" ) );
+
+    SCH_REFERENCE_LIST refs;
+    refs.AddItem( SCH_REFERENCE( &symbol, path ) );
+
+    SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL model( refs );
+    model.RebuildRows();
+
+    std::vector<EMBEDDED_FILES*> expected = { &schematic, symbol.GetEmbeddedFiles() };
+    BOOST_CHECK( model.GetEmbeddedFilesStack( 0, &schematic ) == expected );
 }
 
 
