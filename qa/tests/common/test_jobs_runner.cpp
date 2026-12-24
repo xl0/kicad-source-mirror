@@ -379,6 +379,24 @@ BOOST_AUTO_TEST_CASE( ExecuteBuiltinVariables )
 }
 
 
+// A backslash before a variable is a path separator for cmd.exe and an escape for a POSIX shell
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22093
+BOOST_AUTO_TEST_CASE( ExecuteBackslashBeforeVariable )
+{
+    wxSetEnv( wxS( "KICAD_TEST_NAME" ), wxS( "RealName" ) );
+
+    wxString python = GetExecuteBuiltinVariables( nullptr )[EXEC_PYTHON_VAR_NAME];
+    wxString command = wxS( "${KICAD_TEST_NAME} temp\\${KICAD_TEST_NAME}.txt tools\\${KICAD_PYTHON}" );
+
+    BOOST_CHECK_EQUAL( ExpandExecuteCommand( command, nullptr, nullptr, false ),
+                       wxS( "RealName temp\\RealName.txt tools\\" ) + python );
+    BOOST_CHECK_EQUAL( ExpandExecuteCommand( command, nullptr, nullptr, true ),
+                       wxS( "RealName temp\\${KICAD_TEST_NAME}.txt tools\\${KICAD_PYTHON}" ) );
+
+    wxUnsetEnv( wxS( "KICAD_TEST_NAME" ) );
+}
+
+
 // The bundled interpreter is found in a later tool directory, not only beside the executable
 BOOST_AUTO_TEST_CASE( BundledPythonLookup )
 {
