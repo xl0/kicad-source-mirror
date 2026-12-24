@@ -679,6 +679,12 @@ message SchematicSymbolInstance
 
   repeated SchematicField user_fields = 19;
   PinMapInstanceOverride pin_map_override = 20;
+
+  // True if KiCad placed the fields and may do so again; it becomes false when a request moves one of them.
+  //
+  // KiCad places the visible fields of a created symbol if this is true, or if none of them was given a place, that is all are
+  // at (0, 0) or at the symbol's position.  If a request turns, mirrors or otherwise changes a symbol whose fields are
+  // autoplaced, they are placed again.  When the commit ends that is repeated with everything in it in its place.
   bool fields_autoplaced = 21;
 
   // May be different from definition.id in case the library symbol name changed since the

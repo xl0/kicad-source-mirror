@@ -41,6 +41,8 @@ class SCH_TOOL_BASE;
 #define SKIP_CONNECTIVITY  0x0008
 // With SKIP_UNDO (implicit headless), transfer ownership of removed items to the commit.
 #define DELETE_REMOVED_ITEMS 0x0010
+// Do what the tools do at the end of an edit: add needed junctions, see also AutoplaceOnPush().
+#define FINISH_EDIT        0x0020
 
 /**
  * Commit for the schematic and symbol editors.
@@ -75,6 +77,14 @@ public:
     /** Retain the pre-edit state of an item already removed from its screen by cleanup. */
     void RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
 
+    /// Put staged additions on their screens and take staged removals off now rather than in Push(),
+    /// for an operation that depends on what is on the sheet.  Revert() still undoes them.
+    void ApplyStaged();
+
+    /// Place the fields of an item of this commit again at a Push() with FINISH_EDIT, when everything
+    /// is on the sheet, unless they were placed by hand in the meantime.
+    void AutoplaceOnPush( const SCH_ITEM* aItem ) { m_autoplaceOnPush.insert( aItem ); }
+
 protected:
     EDA_ITEM* undoLevelItem( EDA_ITEM* aItem ) const override;
 
@@ -86,7 +96,12 @@ private:
 
     void revertLibEdit();
 
+    /// Stage what FINISH_EDIT asks for, given the entries that were pushed.
+    void finishEdit( const std::vector<COMMIT_LINE>& aPushed );
+
 private:
     TOOL_MANAGER*  m_toolMgr;
     bool           m_isLibEditor;
+
+    std::set<const SCH_ITEM*> m_autoplaceOnPush;
 };
