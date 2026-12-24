@@ -29,6 +29,7 @@
 #include <footprint.h>
 #include <gal/gal_display_options.h>
 #include <gal/graphics_abstraction_layer.h>
+#include <generators/pcb_tuning_pattern.h>
 #include <pad.h>
 #include <pcb_painter.h>
 #include <pcb_reference_image.h>
@@ -44,6 +45,7 @@
 #include <tools/pcb_selection.h>
 #include <tools/pcb_tool_base.h>
 #include <view/view_controls.h>
+#include <zone.h>
 
 
 namespace
@@ -566,6 +568,68 @@ BOOST_FIXTURE_TEST_CASE( DraggedPadDoesNotAlignToItsOwnStartPosition, PCB_SNAP_F
     SNAP_RESULT    result = helper->ResolveSnap( cursor, LSET( { F_Cu } ), GRID_CURRENT, dragged, origin );
 
     BOOST_CHECK( result.position.y != origin.y );
+}
+
+
+/**
+ * A zone is grabbed by a corner or an edge midpoint when the mouse is near one, else by the point of its
+ * outline next to the grid point under the mouse, never by an arbitrary point.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22836
+ */
+BOOST_FIXTURE_TEST_CASE( ZoneDragOrigin, PCB_SNAP_FIXTURE )
+{
+    view.SetLayerVisible( LAYER_ZONES, true );
+
+    const VECTOR2I corner( 137000, 219000 );
+    const VECTOR2I size( 30 * MM, 20 * MM );
+    const VECTOR2I midpoint = corner + VECTOR2I( size.x / 2, 0 );
+
+    std::vector<VECTOR2I> points = { corner, corner + VECTOR2I( size.x, 0 ), corner + size,
+                                     corner + VECTOR2I( 0, size.y ) };
+
+    ZONE* zone = new ZONE( &board );
+    zone->SetLayer( F_Cu );
+    zone->AddPolygon( SHAPE_LINE_CHAIN( points, true ) );
+    board.Add( zone );
+    view.Add( zone );
+
+    PCB_SHAPE* polygon = new PCB_SHAPE( &board, SHAPE_T::POLY );
+    polygon->SetLayer( F_SilkS );
+    polygon->SetPolyPoints( points );
+    board.Add( polygon );
+    view.Add( polygon );
+
+    std::vector<BOARD_ITEM*> zones = { zone };
+    std::vector<BOARD_ITEM*> polygons = { polygon };
+    const VECTOR2I           offset( 300000, 200000 );
+    const VECTOR2I           onEdge( 8 * MM + 300000, corner.y + 100000 );
+
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( corner + offset, zones ), corner );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( midpoint + offset, zones ), midpoint );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( onEdge, zones ), VECTOR2I( 8 * MM, corner.y ) );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( onEdge, polygons ), VECTOR2I( 8 * MM, corner.y ) );
+
+    helper->SetUseGrid( false );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( onEdge, zones ), VECTOR2I( onEdge.x, corner.y ) );
+}
+
+
+/**
+ * An item without anchors is grabbed by the grid point under the mouse.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22836
+ */
+BOOST_FIXTURE_TEST_CASE( DragOriginWithoutAnchors, PCB_SNAP_FIXTURE )
+{
+    PCB_TUNING_PATTERN* pattern = new PCB_TUNING_PATTERN( &board, F_Cu );
+    board.Add( pattern );
+    view.Add( pattern );
+
+    std::vector<BOARD_ITEM*> items = { pattern };
+    const VECTOR2I           mouse( 3 * MM + 300000, 2 * MM - 200000 );
+
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( mouse, items ), VECTOR2I( 3 * MM, 2 * MM ) );
 }
 
 
