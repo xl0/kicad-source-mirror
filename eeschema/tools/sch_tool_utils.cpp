@@ -650,3 +650,13 @@ void PrunePastedSymbolInstances( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSchemati
     for( const KIID_PATH& path : pathsToRemove )
         aSymbol->RemoveInstance( path );
 }
+
+
+bool NeedsNewPowerReference( const SCH_REFERENCE& aRef, std::set<wxString>& aUsedRefs )
+{
+    const wxString ref = aRef.GetRef();
+
+    return aRef.AlwaysAnnotate()
+           && ( !wxIsdigit( ref.Last() ) || aUsedRefs.contains( ref )
+                || !aUsedRefs.insert( aRef.GetCanonicalRef( true ) ).second );
+}
