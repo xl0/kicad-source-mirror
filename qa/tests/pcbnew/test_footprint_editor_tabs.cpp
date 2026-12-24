@@ -237,6 +237,32 @@ BOOST_AUTO_TEST_CASE( InstanceTabContextIsTransientAndKeyedByUuid )
 }
 
 
+/// A library footprint that a tab holds must not be renamed behind its back: the next save of the tab would bring the
+/// old name back and delete the renamed file.  Until a rename in the tab is saved, that covers both names.
+/// Seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/23345
+BOOST_AUTO_TEST_CASE( TabHoldsShownAndSavedName )
+{
+    FOOTPRINT_EDITOR_TAB_CONTEXT ctx( wxS( "Lib" ), wxS( "A" ), makeFpHolder( wxS( "Lib" ), wxS( "A" ) ) );
+    FOOTPRINT*                   footprint = ctx.GetBoard()->GetFirstFootprint();
+
+    BOOST_CHECK( ctx.HoldsLibraryFootprint( LIB_ID( wxS( "Lib" ), wxS( "A" ) ) ) );
+    BOOST_CHECK( !ctx.HoldsLibraryFootprint( LIB_ID( wxS( "Lib" ), wxS( "B" ) ) ) );
+    BOOST_CHECK( !ctx.HoldsLibraryFootprint( LIB_ID( wxS( "Other" ), wxS( "A" ) ) ) );
+
+    footprint->SetFPID( LIB_ID( wxS( "Lib" ), wxS( "B" ) ) );
+    ctx.SetFootprintName( wxS( "B" ) );
+
+    BOOST_CHECK( ctx.HoldsLibraryFootprint( LIB_ID( wxS( "Lib" ), wxS( "A" ) ) ) );
+    BOOST_CHECK( ctx.HoldsLibraryFootprint( LIB_ID( wxS( "Lib" ), wxS( "B" ) ) ) );
+
+    // The link to a footprint of the board marks an instance, which is not the library's
+    footprint->SetLink( KIID() );
+
+    BOOST_CHECK( !ctx.HoldsLibraryFootprint( LIB_ID( wxS( "Lib" ), wxS( "A" ) ) ) );
+    BOOST_CHECK( !ctx.HoldsLibraryFootprint( LIB_ID( wxS( "Lib" ), wxS( "B" ) ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( SettingsOpenTabsRoundTrip )
 {
     FOOTPRINT_EDITOR_SETTINGS settings;

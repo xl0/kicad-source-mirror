@@ -909,7 +909,11 @@ bool FOOTPRINT_EDIT_FRAME::SaveFootprint( FOOTPRINT* aFootprint )
     }
 
     if( aFootprint == GetBoard()->GetFirstFootprint() )
+    {
+        // Undoing a rename leaves the tab behind
+        RenameFootprintTab( aFootprint->GetFPID() );
         setLoadBaseline( *aFootprint );
+    }
 
     return true;
 }
@@ -1389,8 +1393,6 @@ bool FOOTPRINT_EDIT_FRAME::SaveFootprintAs( FOOTPRINT* aFootprint )
     if( !SaveFootprintInLibrary( aFootprint, libraryName ) )
         return false;
 
-    m_footprintNameWhenLoaded = aFootprint->GetFPID().GetUniStringLibItemName();
-
     // Once saved-as a board footprint is no longer a board footprint
     aFootprint->SetLink( niluuid );
 
@@ -1399,12 +1401,16 @@ bool FOOTPRINT_EDIT_FRAME::SaveFootprintAs( FOOTPRINT* aFootprint )
 
     wxString msg = wxString::Format( fmt, footprintName.GetData(), libraryName.GetData() );
     SetStatusText( msg );
-    RenameFootprintTab( old_FPID, aFootprint->GetFPID() );
     ReCreateHToolbar();
 
-    // Later saves check the new library's file against what this one wrote
+    // A footprint picked in the tree is not the open one, whose next save would delete the new file as its old name
     if( aFootprint == GetBoard()->GetFirstFootprint() )
+    {
+        RenameFootprintTab( aFootprint->GetFPID() );
+
+        // Later saves check the new library's file against what this one wrote
         setLoadBaseline( *aFootprint );
+    }
 
     return true;
 }

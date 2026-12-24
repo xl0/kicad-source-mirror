@@ -61,6 +61,7 @@
 #include <footprint_editor_settings.h>
 #include <footprint_editor_tab_context.h>
 #include <footprint_library_adapter.h>
+#include <gestfich.h>
 #include <gal/graphics_abstraction_layer.h>
 #include <pcb_painter.h>
 #include <render_settings.h>
@@ -104,6 +105,7 @@
 #include <wx/app.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <set>
 
 #include <wx/filedlg.h>
@@ -1277,7 +1279,7 @@ FOOTPRINT* FOOTPRINT_EDIT_FRAME::GetOpenFootprint( const LIB_ID& aId ) const
     if( aId == GetLoadedFPID() )
         return GetBoard()->GetFirstFootprint();
 
-    // A clean tab holds load-time placeholders, a tree rename leaves the old name in the footprint and an
+    // A clean tab holds load-time placeholders, an undone rename leaves another name in the footprint and an
     // unsaved name would be claimed on disk by the copy, so those read the library instead
     if( const FOOTPRINT_EDITOR_TAB_CONTEXT* ctx = findLibraryTab( aId ); ctx && ctx->IsModified() )
     {
@@ -1951,52 +1953,81 @@ void FOOTPRINT_EDIT_FRAME::CloseFootprintTab( const LIB_ID& aFPID )
 }
 
 
-void FOOTPRINT_EDIT_FRAME::RenameFootprintTab( const LIB_ID& aOldId, const LIB_ID& aNewId )
+void FOOTPRINT_EDIT_FRAME::RenameFootprintTab( const LIB_ID& aNewId )
 {
     const wxString newLib = aNewId.GetLibNickname();
     const wxString newName = aNewId.GetLibItemName();
 
-    if( aOldId.GetLibNickname().empty() )
-    {
-        // This test precludes a tree-driven rename, so we can assume that the active tab is being
-        // renamed.
-
-        // An unsaved import is keyed by a session id, not by aOldId, so the save-as that named it
-        // promotes the active tab.
-        if( m_activeTab && m_activeTab->IsUnsaved() && !newLib.IsEmpty() )
-        {
-            const wxString unsavedKey = m_activeTab->GetTabKey();
-
-            m_activeTab->PromoteToLibrary( newLib, newName );
-            m_tabsPanel->RenameTab( unsavedKey, m_activeTab->GetTabKey(), m_activeTab->GetDisplayName() );
-
-            return;
-        }
-
-        // A board footprint's tab is named from the board instance's reference, not any properties of
-        // the edited copy.
-        if( m_activeTab && m_activeTab->IsFromBoard() && aOldId.GetLibNickname().empty() )
-            return;
-    }
-
-    const wxString oldLib = aOldId.GetLibNickname();
-    const wxString oldName = aOldId.GetLibItemName();
-    const wxString oldKey = oldLib + wxT( ":" ) + oldName;
-    const int      idx = m_tabsPanel->FindTab( oldKey );
-
-    if( idx < 0 )
+    // An unsaved import has no library until a save-as names one
+    if( !m_activeTab || m_activeTab->IsFromBoard() || newLib.IsEmpty() )
         return;
 
-    if( idx < static_cast<int>( m_tabContexts.size() ) )
+    const wxString oldKey = m_activeTab->GetTabKey();
+
+    if( m_activeTab->IsUnsaved() )
     {
-        // A tab switch restores the context's baseline onto the frame, so it must track the rename too
-        // or the next save would delete the pre-renamed library entry
-        m_tabContexts[idx]->SetLibNickname( newLib );
-        m_tabContexts[idx]->SetFootprintName( newName );
-        m_tabContexts[idx]->SetFootprintNameWhenLoaded( newName );
+        m_activeTab->PromoteToLibrary( newLib, newName );
+    }
+    else
+    {
+        // The name when loaded stays: until the next save the library has the footprint under that one only
+        m_activeTab->SetLibNickname( newLib );
+        m_activeTab->SetFootprintName( newName );
     }
 
-    m_tabsPanel->RenameTab( oldKey, newLib + wxT( ":" ) + newName, newName );
+    m_tabsPanel->RenameTab( oldKey, m_activeTab->GetTabKey(), m_activeTab->GetDisplayName() );
+}
+
+
+wxString FOOTPRINT_EDIT_FRAME::GetRenameRefusal( const LIB_ID& aOldId, const LIB_ID& aNewId,
+                                                 const FOOTPRINT* aFootprint ) const
+{
+    // An import that was not saved yet is in no library
+    if( aOldId.GetLibNickname().empty() )
+        return wxEmptyString;
+
+    wxString oldName = aOldId.GetLibItemName();
+    wxString newName = aNewId.GetLibItemName();
+
+    for( const std::unique_ptr<FOOTPRINT_EDITOR_TAB_CONTEXT>& ctx : m_tabContexts )
+    {
+        if( aFootprint && ctx->GetBoard()->GetFirstFootprint() == aFootprint )
+        {
+            // An earlier rename may not be saved yet
+            oldName = ctx->GetFootprintNameWhenLoaded();
+            continue;
+        }
+
+        for( const LIB_ID& id : { aOldId, aNewId } )
+        {
+            if( ctx->HoldsLibraryFootprint( id ) )
+            {
+                return wxString::Format( _( "Footprint '%s' is open in a tab of the footprint editor.\n"
+                                            "Close that tab before renaming." ),
+                                         id.GetUniStringLibItemName() );
+            }
+        }
+    }
+
+    std::optional<wxString> uri = Pgm().GetLibraryManager().GetFullURI( LIBRARY_TABLE_TYPE::FOOTPRINT,
+                                                                        aOldId.GetLibNickname(), true );
+
+    if( uri && oldName != newName )
+    {
+        const wxFileName oldFile( *uri, oldName, FILEEXT::KiCadFootprintFileExtension );
+        const wxFileName newFile( *uri, newName, FILEEXT::KiCadFootprintFileExtension );
+        std::error_code  ec;
+
+        // Upper and lower case are the same on some filesystems, and a file may be a symbolic link to the other
+        if( std::filesystem::equivalent( ToFsPath( oldFile.GetFullPath() ), ToFsPath( newFile.GetFullPath() ), ec ) )
+        {
+            return wxString::Format( _( "'%s' and '%s' are the same file in library '%s'.\n"
+                                        "Rename the footprint to a different name first." ),
+                                     oldName, newName, aOldId.GetUniStringLibNickname() );
+        }
+    }
+
+    return wxEmptyString;
 }
 
 
