@@ -380,7 +380,7 @@ API_HANDLER_SYMBOL::handleGetItems( const HANDLER_CONTEXT<commands::GetItems>& a
         return tl::unexpected( valid.error() );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     LIB_SYMBOL* symbol = context()->GetCurSymbol();
@@ -446,7 +446,7 @@ API_HANDLER_SYMBOL::handleGetItemsById( const HANDLER_CONTEXT<commands::GetItems
         return tl::unexpected( valid.error() );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     LIB_SYMBOL* symbol = context()->GetCurSymbol();

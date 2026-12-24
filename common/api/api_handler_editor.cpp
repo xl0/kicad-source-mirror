@@ -19,6 +19,8 @@
  */
 
 #include <api/api_handler_editor.h>
+#include <wx/app.h>
+#include <wx/evtloop.h>
 
 #include <api/api_enums.h>
 #include <api/api_utils.h>
@@ -252,20 +254,29 @@ HANDLER_RESULT<std::optional<KIID>> API_HANDLER_EDITOR::validateItemHeaderDocume
 }
 
 
-std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkForBusy()
+std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkForBusy( bool aReadOnly )
 {
     if( !m_frame )
         return std::nullopt;
 
-    if( !m_frame->CanAcceptApiCommands() )
-    {
-        ApiResponseStatus e;
-        e.set_status( ApiStatusCode::AS_BUSY );
-        e.set_error_message( "KiCad is busy and cannot respond to API requests right now" );
-        return e;
-    }
+    // A modal dialog runs an event loop of its own, and on GTK a plain wxDialog does not disable the
+    // frame: an edit would land under it. A quasi-modal dialog disables the frame.
+    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+    const bool       dialog = ( loop && wxTheApp && loop != wxTheApp->GetMainLoop() ) || !m_frame->IsEnabled();
 
-    return std::nullopt;
+    if( !dialog && m_frame->CanAcceptApiCommands() )
+        return std::nullopt;
+
+    // While a dialog waits in its loop the document is consistent: a read may go through, not while
+    // an operation yields from inside its work. An enabled frame that refuses is in the middle of an
+    // operation (a drag, a route): no reads then either.
+    if( aReadOnly && dialog && loop && !loop->IsYielding() )
+        return std::nullopt;
+
+    ApiResponseStatus e;
+    e.set_status( ApiStatusCode::AS_BUSY );
+    e.set_error_message( "KiCad is busy and cannot respond to API requests right now" );
+    return e;
 }
 
 
