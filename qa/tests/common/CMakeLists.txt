@@ -264,6 +264,7 @@ set( QA_COMMON_SRCS
     test_job_export_sch_bom.cpp
     test_job_export_sch_plot.cpp
     test_job_sch_erc.cpp
+    test_wx_check.cpp
     test_jobs_runner.cpp
     test_jobs_output_archive.cpp
     test_job_output_path.cpp
