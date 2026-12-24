@@ -651,6 +651,10 @@ EDA_ITEM* SCH_COMMIT::undoLevelItem( EDA_ITEM* aItem ) const
         return aItem;
     }
 
+    // The parent of a top-level sheet is the virtual root, which holds none of the sheet's data
+    if( aItem->Type() == SCH_SHEET_T )
+        return aItem;
+
     if( parent && parent->IsType( { SCH_SYMBOL_T, SCH_TABLE_T, SCH_SHEET_T, SCH_LABEL_LOCATE_ANY_T } ) )
         return parent;
 
