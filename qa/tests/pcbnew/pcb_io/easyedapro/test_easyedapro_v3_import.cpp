@@ -35,6 +35,7 @@
 #include <pcbnew/pcb_io/pcb_io_mgr.h>
 
 #include <board.h>
+#include <board_design_settings.h>
 #include <footprint.h>
 
 #include <wx/dir.h>
@@ -156,6 +157,10 @@ BOOST_AUTO_TEST_CASE( BoardLoadImportsInnerLayers )
     BOOST_CHECK_EQUAL( board->GetLayerName( In1_Cu ), wxString( wxS( "Inner1" ) ) );
     BOOST_CHECK_EQUAL( board->GetLayerName( In2_Cu ), wxString( wxS( "Inner2" ) ) );
     BOOST_CHECK_EQUAL( board->GetLayerName( B_Cu ), wxString( wxS( "Bottom Layer" ) ) );
+
+    // The board editor infers the edge clearance from the outline width unless it is flagged as loaded
+    BOOST_CHECK_EQUAL( board->GetDesignSettings().m_CopperEdgeClearance, pcbIUScale.MilsToIU( 10 ) );
+    BOOST_CHECK( board->m_LegacyCopperEdgeClearanceLoaded );
 }
 
 
