@@ -47,6 +47,7 @@ FOOTPRINT* LoadFootprintFromProject( BOARD* aBoard, const LIB_ID& aFootprintId, 
 
             footprint->ApplyDefaultSettings( *aBoard, bds.m_StyleFPFields, bds.m_StyleFPText, bds.m_StyleFPShapes,
                                              bds.m_StyleFPDimensions, bds.m_StyleFPBarcodes );
+            footprint->ExpandInnerPadstackLayers( aBoard );
         }
     }
 

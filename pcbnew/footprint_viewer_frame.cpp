@@ -778,6 +778,8 @@ void FOOTPRINT_VIEWER_FRAME::AddFootprintToPCB()
             pad->SetNetCode( 0 );
         }
 
+        newFootprint->ExpandInnerPadstackLayers( pcbframe->GetBoard() );
+
         // Put it on FRONT layer,
         // (Can be stored flipped if the lib is an archive built from a board)
         if( newFootprint->IsFlipped() )
