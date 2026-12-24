@@ -345,20 +345,26 @@ void API_HANDLER_EDITOR::dropCommit( const std::string& aClientName )
     commit->Revert();
     m_commits.erase( aClientName );
     onCommitReverted();
+    noteSavedEdit( aClientName, edited );
+}
 
-    // One for a single request has no entry; nobody can have saved in between
+
+void API_HANDLER_EDITOR::noteSavedEdit( const std::string& aClientName, bool aEdited )
+{
+    // A commit for a single request has no entry; nobody can have saved in between
     auto begun = m_commitTimesUnmodified.find( aClientName );
 
     if( begun == m_commitTimesUnmodified.end() )
         return;
 
-    if( edited && begun->second != timesUnmodified() )
+    const bool saved = begun->second != timesUnmodified();
+    m_commitTimesUnmodified.erase( begun );
+
+    if( aEdited && saved )
     {
         API_CHANGE_SCOPE changeScope;
-        onSavedEditDropped();
+        onEditSavedEarly();
     }
-
-    m_commitTimesUnmodified.erase( begun );
 }
 
 
@@ -370,7 +376,7 @@ unsigned API_HANDLER_EDITOR::timesUnmodified()
 }
 
 
-void API_HANDLER_EDITOR::onSavedEditDropped()
+void API_HANDLER_EDITOR::onEditSavedEarly()
 {
     if( m_frame )
         m_frame->OnModify();
@@ -412,8 +418,10 @@ void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
     API_CHANGE_SCOPE        changeScope( it->second.first );
     std::unique_ptr<COMMIT> commit = std::move( it->second.second );
     m_commits.erase( it );
-    m_commitTimesUnmodified.erase( aClientName );
     m_activeClients.erase( aClientName );
+
+    // Before the push, or it would pass for a part of the new command: undoing that does not change the file
+    noteSavedEdit( aClientName, !commit->Empty() );
 
     commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, aCommitFlags | commitFlags() );
 }

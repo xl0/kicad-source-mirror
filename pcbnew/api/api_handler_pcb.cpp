@@ -2373,6 +2373,23 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    KIID commitId;
+
+    if( aCtx.Request.has_commit_id() )
+    {
+        const wxString id = wxString::FromUTF8( aCtx.Request.commit_id().value() );
+
+        if( !KIID::SniffTest( id ) )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( fmt::format( "'{}' is not a valid commit_id", id.ToStdString() ) );
+            return tl::unexpected( e );
+        }
+
+        commitId = KIID( id );
+    }
+
     TOOL_MANAGER* mgr = toolManager();
 
     // A frame's tool manager always carries the zone filler tool; headless sessions start with a
@@ -2386,8 +2403,9 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
     {
         if( frame() )
         {
-            frame()->CallAfter( [mgr]()
+            frame()->CallAfter( [mgr, commitId]()
                                 {
+                                    API_CHANGE_SCOPE changeScope( commitId );
                                     mgr->RunAction( PCB_ACTIONS::zoneFillAll );
                                 } );
         }
@@ -2424,13 +2442,17 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
             return tl::unexpected( e );
         }
 
+        API_CHANGE_SCOPE changeScope( commitId );
         commit->Push( _( "Fill Zone(s)" ), SKIP_CONNECTIVITY | ZONE_FILL_OP );
 
         // Push skipped connectivity, so run the same post-fill refresh as the interactive fill
         mgr->GetTool<ZONE_FILLER_TOOL>()->PostFillRefresh( frame() == nullptr );
     }
 
-    onModified();
+    // A frame hears of it from the commit
+    if( !frame() )
+        onModified();
+
     return Empty();
 }
 
@@ -2510,6 +2532,8 @@ HANDLER_RESULT<ForwardAnnotationResponse> API_HANDLER_PCB::handleUpdateBoardFrom
 
     WX_STRING_REPORTER reporter;
     ANNOTATION_RESULT  result;
+    const KIID         commitId;
+    API_CHANGE_SCOPE   changeScope( commitId );
 
     ApplySchematicNetlist( *pcbContext(), netlistResult.netlist(), aCtx.Request.settings(), result, reporter );
 
@@ -2520,6 +2544,9 @@ HANDLER_RESULT<ForwardAnnotationResponse> API_HANDLER_PCB::handleUpdateBoardFrom
     response.set_copper_net_changed_count( result.copperNetChangedCount );
     response.set_copper_net_lost_count( result.copperNetLostCount );
     response.set_report( reporter.GetMessages().ToUTF8() );
+
+    if( isLastCommand( commitId ) )
+        response.mutable_commit_id()->set_value( commitId.AsStdString() );
 
     return response;
 }
@@ -2573,6 +2600,8 @@ HANDLER_RESULT<ImportNetlistResponse> API_HANDLER_PCB::handleImportNetlist( cons
     }
 
     ANNOTATION_RESULT result;
+    const KIID        commitId;
+    API_CHANGE_SCOPE  changeScope( commitId );
     ApplyNetlist( *ctx, netlist, settings, result, reporter );
 
     ImportNetlistResponse response;
@@ -2582,6 +2611,10 @@ HANDLER_RESULT<ImportNetlistResponse> API_HANDLER_PCB::handleImportNetlist( cons
     response.set_new_footprint_count( result.newFootprintCount );
     response.set_copper_net_changed_count( result.copperNetChangedCount );
     response.set_copper_net_lost_count( result.copperNetLostCount );
+
+    if( isLastCommand( commitId ) )
+        response.mutable_commit_id()->set_value( commitId.AsStdString() );
+
     return response;
 }
 
