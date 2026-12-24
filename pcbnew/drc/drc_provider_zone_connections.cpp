@@ -64,6 +64,7 @@ void DRC_PROVIDER_ZONE_CONNECTIONS::testZoneLayer( ZONE* aZone, PCB_LAYER_ID aLa
     DRC_CONSTRAINT                     constraint;
 
     const std::shared_ptr<SHAPE_POLY_SET>& zoneFill = aZone->GetFilledPolysList( aLayer );
+    const SHAPE_POLY_SET                   zoneOutline = aZone->GetBoardOutline();
     ISOLATED_ISLANDS                       isolatedIslands;
 
     auto zoneIter = board->m_ZoneIsolatedIslandsMap.find( aZone );
@@ -169,6 +170,10 @@ void DRC_PROVIDER_ZONE_CONNECTIONS::testZoneLayer( ZONE* aZone, PCB_LAYER_ID aLa
             }
 
             if( spokes == 0 && ignoredSpokes == 0 )     // Not connected at all
+                continue;
+
+            // The filler cuts no thermal relief for a pad outside of the zone, so the fill can come this close
+            if( !zoneOutline.Collide( pad->GetEffectiveShape( aLayer ).get() ) )
                 continue;
 
             int customSpokes = 0;
