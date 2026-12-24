@@ -23,8 +23,14 @@
 #include <eda_units.h>
 #include <locale_io.h>
 
+#include <fmt/format.h>
+
 #include <algorithm>
+#include <clocale>
+#include <cmath>
 #include <iostream>
+#include <limits>
+#include <random>
 
 struct UnitFixture
 {
@@ -77,6 +83,87 @@ BOOST_AUTO_TEST_CASE( VECTOR2IUnitFormat )
     BOOST_CHECK_EQUAL( strOddNeg, "-0.35 0" );
 #endif
 
+}
+
+
+// As it was before the digits were taken from the integer
+static std::string referenceFormat( const EDA_IU_SCALE& aIuScale, int aValue, EDA_DATA_TYPE aDataType )
+{
+    double engUnits = aValue / EDA_UNIT_UTILS::GetScaleForInternalUnitType( aIuScale, aDataType );
+
+    if( engUnits == 0.0 || fabs( engUnits ) > 0.0001 )
+        return fmt::format( "{:.10g}", engUnits );
+
+    std::string buf = fmt::format( "{:.10f}", engUnits );
+
+    while( !buf.empty() && buf.back() == '0' )
+        buf.pop_back();
+
+    if( buf.back() == '.' )
+        buf.pop_back();
+
+    return buf;
+}
+
+
+/**
+ * What is written to files must stay the same to the byte.
+ */
+BOOST_AUTO_TEST_CASE( FormatAgainstReference )
+{
+    const std::string locale = setlocale( LC_ALL, nullptr );
+    std::mt19937      rng( 1 );
+    std::vector<int>  values = { std::numeric_limits<int>::min(), std::numeric_limits<int>::min() + 1,
+                                 std::numeric_limits<int>::max(), std::numeric_limits<int>::max() - 1 };
+
+    for( int i = -120000; i <= 120000; ++i )
+        values.push_back( i );
+
+    for( int64_t power = 1; power < std::numeric_limits<int>::max(); power *= 10 )
+    {
+        for( int64_t i = -21; i <= 21; ++i )
+        {
+            if( std::abs( power * i ) < std::numeric_limits<int>::max() )
+            {
+                for( int offset : { -1, 0, 1 } )
+                    values.push_back( static_cast<int>( power * i ) + offset );
+            }
+        }
+    }
+
+    for( int i = 0; i < 200000; ++i )
+    {
+        const int value = static_cast<int>( rng() );
+
+        values.push_back( value );
+        values.push_back( value % 300000000 / 1000 * 1000 );    // Like coordinates
+    }
+
+    // Has a decimal comma, if it is installed
+    setlocale( LC_ALL, "de_DE.UTF-8" );
+
+    for( const EDA_IU_SCALE& scale : { pcbIUScale, schIUScale, drawSheetIUScale, gerbIUScale, unityScale,
+                                       EDA_IU_SCALE( 254.0 ) } )
+    {
+        for( EDA_DATA_TYPE type : { EDA_DATA_TYPE::DISTANCE, EDA_DATA_TYPE::TIME, EDA_DATA_TYPE::LENGTH_DELAY,
+                                    EDA_DATA_TYPE::UNITLESS, EDA_DATA_TYPE::ANGLE } )
+        {
+            int differing = 0;
+
+            for( int value : values )
+            {
+                const std::string expected = referenceFormat( scale, value, type );
+                const std::string actual = EDA_UNIT_UTILS::FormatInternalUnits( scale, value, type );
+
+                if( actual != expected && ++differing < 10 )
+                    BOOST_ERROR( value << " at " << scale.IU_PER_MM << ": " << actual << ", not " << expected );
+            }
+
+            BOOST_CHECK_EQUAL( differing, 0 );
+        }
+    }
+
+    setlocale( LC_ALL, locale.c_str() );
 }
 
 
