@@ -140,7 +140,9 @@ void ROUTE_SEARCH::addObstacle( const PNS::ITEM* aItem, PNS::ITEM* aHead, int aH
     if( !shape->BBox().Intersects( area ) )
         return;
 
-    if( !holes && ( ( m_spec.net && aItem->Net() == m_spec.net ) || aItem->IsFreePad() ) )
+    const bool own = aItem->Net() && ( aItem->Net() == m_spec.net || aItem->Net() == m_spec.partner );
+
+    if( !holes && ( own || aItem->IsFreePad() ) )
         return;
 
     if( rules->IsKeepout( aItem, aHead, &enforce ) )

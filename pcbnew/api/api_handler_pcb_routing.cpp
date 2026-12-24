@@ -395,6 +395,163 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
 }
 
 
+HANDLER_RESULT<RouteDiffPairResponse> API_HANDLER_PCB::handleRouteDiffPair( const HANDLER_CONTEXT<RouteDiffPair>& aCtx )
+{
+    if( auto container = validateItemHeaderDocument( aCtx.Request.header() ); !container )
+        return tl::unexpected( container.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    const RouteDiffPair& request = aCtx.Request;
+    BOARD_COMMIT*        commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
+    API_ROUTER::PAIR     pair;
+    std::string          error;
+
+    // As for a single connection
+    BOX2I sane = board()->GetBoundingBox();
+    sane.Inflate( pcbIUScale.mmToIU( 100 ) );
+
+    auto unpackPosition =
+            [&]( const types::Vector2& aInput )
+            {
+                const VECTOR2I position = UnpackVector2( aInput );
+
+                if( !sane.Contains( position ) )
+                    error = "a position is more than 100 mm off the board";
+
+                return position;
+            };
+
+    auto unpackItem =
+            [&]( const types::KIID& aInput ) -> BOARD_CONNECTED_ITEM*
+            {
+                if( aInput.value().empty() )
+                    return nullptr;
+
+                const KIID  id( aInput.value() );
+                BOARD_ITEM* item = itemInCommit( commit, id, getItemById( id, commit ) );
+
+                if( !item )
+                    error = fmt::format( "an item with UUID {} does not exist", aInput.value() );
+                else if( !item->IsConnected() )
+                    error = fmt::format( "the item with UUID {} has no net", aInput.value() );
+
+                return dynamic_cast<BOARD_CONNECTED_ITEM*>( item );
+            };
+
+    auto unpackEnd =
+            [&]( const DiffPairEnd& aInput )
+            {
+                API_ROUTER::PAIR_END end;
+
+                end.item = unpackItem( aInput.item() );
+                end.partner = unpackItem( aInput.partner() );
+                end.layer = copperLayer( *board(), aInput.layer(), error );
+
+                if( end.layer != UNDEFINED_LAYER )
+                    pair.layers.set( end.layer );
+
+                if( aInput.has_position() )
+                    end.position = unpackPosition( aInput.position() );
+                else if( aInput.item().value().empty() )
+                    error = "an end of the pair has neither an item nor a position";
+
+                return end;
+            };
+
+    if( request.layers().empty() )
+        pair.layers = LSET( { F_Cu, B_Cu } );
+
+    for( int input : request.layers() )
+    {
+        if( const PCB_LAYER_ID layer = copperLayer( *board(), static_cast<BoardLayer>( input ), error ); layer >= 0 )
+            pair.layers.set( layer );
+        else
+            error = "UNDEFINED is not a layer to route on";
+    }
+
+    for( const RouteWaypoint& waypoint : request.waypoints() )
+    {
+        pair.waypoints.push_back( { unpackPosition( waypoint.position() ), copperLayer( *board(), waypoint.layer(), error ) } );
+
+        if( pair.waypoints.back().layer != UNDEFINED_LAYER )
+            pair.layers.set( pair.waypoints.back().layer );
+    }
+
+    pair.start = unpackEnd( request.start() );
+    pair.end = unpackEnd( request.end() );
+
+    if( !request.net().name().empty() )
+    {
+        pair.net = board()->FindNet( wxString::FromUTF8( request.net().name() ) );
+
+        if( !pair.net )
+            error = fmt::format( "there is no net '{}'", request.net().name() );
+    }
+
+    pair.vias = !request.no_vias();
+    pair.maxSeconds = maxSeconds( request, error );
+
+    if( !error.empty() )
+        return tl::unexpected( badRequest( error ) );
+
+    tl::expected<API_ROUTER::PAIR_RESULT, wxString> result =
+            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), PNS::RM_Walkaround ).RoutePair( pair );
+
+    if( !result )
+        return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
+
+    RouteDiffPairResponse response;
+    response.set_status( result->status );
+    response.set_message( result->message.ToUTF8() );
+
+    for( int i : { 0, 1 } )
+    {
+        board::types::Net& net = i ? *response.mutable_net_n() : *response.mutable_net_p();
+        net.set_name( result->nets[i]->GetNetname().ToUTF8() );
+        net.mutable_code()->set_value( result->nets[i]->GetNetCode() );
+    }
+
+    for( BOARD_ITEM* item : result->created )
+        SerializeApiItem( *item, *response.add_created_items(), aCtx.ActiveCapabilities );
+
+    for( const KIID& id : result->removed )
+        response.add_removed_items()->set_value( id.AsStdString() );
+
+    for( const KIID& id : result->obstacles )
+        response.add_obstacles()->set_value( id.AsStdString() );
+
+    if( result->maxUncoupled )
+        response.mutable_max_uncoupled()->set_value_nm( *result->maxUncoupled );
+
+    if( result->maxSkew )
+        response.mutable_max_skew()->set_value_nm( *result->maxSkew );
+
+    if( result->status == RTS_OK )
+    {
+        response.mutable_length_p()->set_value_nm( KiROUND( result->lengths[0] ) );
+        response.mutable_length_n()->set_value_nm( KiROUND( result->lengths[1] ) );
+        response.mutable_uncoupled()->set_value_nm( KiROUND( result->uncoupled ) );
+        response.set_via_count( result->vias );
+
+        if( result->netSkew )
+            response.mutable_skew()->set_value_nm( KiROUND( *result->netSkew ) );
+    }
+    else if( result->status != RTS_ALREADY_CONNECTED && result->reachedLayer != UNDEFINED_LAYER )
+    {
+        PackVector2( *response.mutable_reached(), result->reached );
+        response.set_reached_layer( ToProtoEnum<PCB_LAYER_ID, BoardLayer>( result->reachedLayer ) );
+        response.mutable_remaining()->set_value_nm( KiROUND( result->remaining ) );
+    }
+
+    if( !m_activeClients.count( aCtx.ClientName ) )
+        pushCurrentCommit( aCtx.ClientName, _( "Routed a differential pair via API" ) );
+
+    return response;
+}
+
+
 HANDLER_RESULT<ShortenTracksResponse> API_HANDLER_PCB::handleShortenTracks( const HANDLER_CONTEXT<ShortenTracks>& aCtx )
 {
     if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() ); !documentValidation )
@@ -473,6 +630,202 @@ HANDLER_RESULT<ShortenTracksResponse> API_HANDLER_PCB::handleShortenTracks( cons
 
     if( !m_activeClients.count( aCtx.ClientName ) )
         pushCurrentCommit( aCtx.ClientName, _( "Shortened tracks via API" ) );
+
+    return response;
+}
+
+
+HANDLER_RESULT<NetLengthsResponse> API_HANDLER_PCB::handleGetNetLengths( const HANDLER_CONTEXT<GetNetLengths>& aCtx )
+{
+    if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() ); !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
+        return tl::unexpected( *busy );
+
+    std::vector<NETINFO_ITEM*> nets;
+
+    for( const board::types::Net& net : aCtx.Request.nets() )
+    {
+        nets.push_back( board()->FindNet( wxString::FromUTF8( net.name() ) ) );
+
+        if( !nets.back() )
+            return tl::unexpected( badRequest( fmt::format( "there is no net '{}'", net.name() ) ) );
+    }
+
+    // Reading opens no commit
+    std::unique_ptr<COMMIT> none = m_commits.count( aCtx.ClientName ) ? nullptr : createCommit();
+    BOARD_COMMIT*           commit = static_cast<BOARD_COMMIT*>( none ? none.get() : getCurrentCommit( aCtx.ClientName ) );
+
+    tl::expected<std::vector<API_ROUTER::LENGTH>, wxString> lengths =
+            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), PNS::RM_Walkaround ).Lengths( nets );
+
+    if( !lengths )
+        return tl::unexpected( badRequest( lengths.error().ToStdString( wxConvUTF8 ) ) );
+
+    NetLengthsResponse response;
+
+    for( size_t i = 0; i < nets.size(); ++i )
+    {
+        const API_ROUTER::LENGTH& length = ( *lengths )[i];
+        NetLength&                output = *response.add_lengths();
+
+        output.mutable_net()->set_name( nets[i]->GetNetname().ToUTF8() );
+        output.mutable_net()->mutable_code()->set_value( nets[i]->GetNetCode() );
+        output.mutable_total()->set_value_nm( length.Total() );
+        output.mutable_tracks()->set_value_nm( length.tracks );
+        output.mutable_vias()->set_value_nm( length.vias );
+        output.mutable_pad_to_die()->set_value_nm( length.padToDie );
+        output.set_via_count( length.viaCount );
+        output.set_pad_count( length.padCount );
+        output.set_connected( length.isWhole );
+
+        if( length.allowed.HasMin() )
+            output.mutable_allowed()->set_min( length.allowed.Min() );
+
+        if( length.allowed.HasOpt() )
+            output.mutable_allowed()->set_opt( length.allowed.Opt() );
+
+        if( length.allowed.HasMax() )
+            output.mutable_allowed()->set_max( length.allowed.Max() );
+
+        if( length.maxSkew )
+            output.mutable_max_skew()->set_value_nm( *length.maxSkew );
+    }
+
+    return response;
+}
+
+
+HANDLER_RESULT<MatchLengthsResponse> API_HANDLER_PCB::handleMatchLengths( const HANDLER_CONTEXT<MatchLengths>& aCtx )
+{
+    if( auto container = validateItemHeaderDocument( aCtx.Request.header() ); !container )
+        return tl::unexpected( container.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    const MatchLengths&     request = aCtx.Request;
+    API_ROUTER::MATCH       match;
+    std::set<NETINFO_ITEM*> known;
+    std::string             error;
+
+    for( const LengthPath& path : request.paths() )
+    {
+        std::vector<NETINFO_ITEM*>& nets = match.paths.emplace_back();
+
+        for( const board::types::Net& net : path.nets() )
+        {
+            nets.push_back( board()->FindNet( wxString::FromUTF8( net.name() ) ) );
+
+            if( !nets.back() )
+                error = fmt::format( "there is no net '{}'", net.name() );
+            else if( !known.insert( nets.back() ).second )
+                error = fmt::format( "net '{}' is there twice", net.name() );
+        }
+
+        if( nets.empty() )
+            error = "a path has no nets";
+    }
+
+    if( match.paths.empty() )
+        error = "there are no paths to match";
+
+    for( int input : request.layers() )
+    {
+        if( const PCB_LAYER_ID layer = copperLayer( *board(), static_cast<BoardLayer>( input ), error ); layer >= 0 )
+            match.layers.set( layer );
+        else
+            error = "UNDEFINED is not a layer for meanders";
+    }
+
+    // Lengths are far from the limits of an int, and there is no harm in a target nothing reaches
+    auto sane =
+            [&]( const types::Distance& aInput, const char* aName )
+            {
+                if( aInput.value_nm() < 0 || aInput.value_nm() > pcbIUScale.mmToIU( 2000 ) )
+                    error = fmt::format( "{} is less than 0 or more than 2 m", aName );
+
+                return static_cast<int>( aInput.value_nm() );
+            };
+
+    if( request.has_target() )
+        match.target = sane( request.target(), "target" );
+
+    if( request.has_tolerance() )
+    {
+        match.hasTolerance = true;
+        match.tolerance = sane( request.tolerance(), "tolerance" );
+    }
+
+    const board::types::TuningPatternSettings& form = request.settings();
+    PNS::MEANDER_SETTINGS&                     settings = match.settings;
+
+    settings = board()->GetDesignSettings().m_SingleTrackMeanderSettings;
+
+    if( form.corner_style() != board::types::TPCS_UNKNOWN )
+        settings.m_cornerStyle = FromProtoEnum<PNS::MEANDER_STYLE>( form.corner_style() );
+
+    if( form.corner_radius_percent() < 0 || form.corner_radius_percent() > 100 )
+        error = "corner_radius_percent is from 0 to 100";
+    else if( form.corner_radius_percent() )
+        settings.m_cornerRadiusPercentage = form.corner_radius_percent();
+
+    settings.m_singleSided |= form.single_sided();
+
+    if( form.max_amplitude().value_nm() )
+        settings.m_maxAmplitude = sane( form.max_amplitude(), "max_amplitude" );
+
+    if( form.min_amplitude().value_nm() )
+        settings.m_minAmplitude = sane( form.min_amplitude(), "min_amplitude" );
+
+    if( form.min_spacing().value_nm() )
+        settings.m_spacing = sane( form.min_spacing(), "min_spacing" );
+
+    settings.m_minAmplitude = std::min( settings.m_minAmplitude, settings.m_maxAmplitude );
+    match.maxSeconds = maxSeconds( request, error );
+
+    if( !error.empty() )
+        return tl::unexpected( badRequest( error ) );
+
+    BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
+
+    tl::expected<API_ROUTER::MATCH_RESULT, wxString> result =
+            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), PNS::RM_Walkaround ).Match( match );
+
+    if( !result )
+        return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
+
+    MatchLengthsResponse response;
+    response.set_matched( true );
+
+    for( const API_ROUTER::MATCHED& path : result->paths )
+    {
+        LengthMatch& output = *response.add_paths();
+        output.set_status( path.status );
+        output.set_message( path.message.ToUTF8() );
+        output.mutable_before()->set_value_nm( path.before );
+        output.mutable_after()->set_value_nm( path.after );
+
+        for( const KIID& id : path.obstacles )
+            output.add_obstacles()->set_value( id.AsStdString() );
+
+        if( path.status != LMS_WITHIN && path.status != LMS_TUNED )
+            response.set_matched( false );
+    }
+
+    response.mutable_target()->set_value_nm( result->target );
+    response.mutable_tolerance()->set_value_nm( result->tolerance );
+    response.set_message( result->message.ToUTF8() );
+
+    for( BOARD_ITEM* item : result->created )
+        SerializeApiItem( *item, *response.add_created_items(), aCtx.ActiveCapabilities );
+
+    for( const KIID& id : result->removed )
+        response.add_removed_items()->set_value( id.AsStdString() );
+
+    if( !m_activeClients.count( aCtx.ClientName ) )
+        pushCurrentCommit( aCtx.ClientName, _( "Matched lengths via API" ) );
 
     return response;
 }
