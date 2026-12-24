@@ -2303,3 +2303,65 @@ BOOST_AUTO_TEST_CASE( PNSNodeFreesHolesOfItsViasAndSolids )
 
     BOOST_CHECK_EQUAL( holesAlive, 0 );
 }
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24359
+// A trace ending in a via on top of a parallel track on another layer lost its last segment.
+BOOST_AUTO_TEST_CASE( PNSViaOntoParallelTrackOnOtherLayer )
+{
+    const VECTOR2I start( 20000000, 25000000 );
+    const VECTOR2I end( 15000000, 15000000 );
+
+    BOARD         board;
+    NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxS( "A" ), 1 );
+    board.Add( net );
+
+    // The trace comes to the via along this track
+    PCB_TRACK* track = new PCB_TRACK( &board );
+    track->SetStart( VECTOR2I( 10000000, 10000000 ) );
+    track->SetEnd( VECTOR2I( 22000000, 22000000 ) );
+    track->SetWidth( 200000 );
+    track->SetLayer( F_Cu );
+    track->SetNet( net );
+    board.Add( track );
+
+    PCB_VIA* startVia = new PCB_VIA( &board );
+    startVia->SetPosition( start );
+    startVia->SetWidth( PADSTACK::ALL_LAYERS, 600000 );
+    startVia->SetDrill( 300000 );
+    startVia->SetNet( net );
+    board.Add( startVia );
+
+    PNS_KICAD_IFACE_BASE  iface;
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    PNS::ROUTER           router;
+
+    iface.SetBoard( &board );
+    router.SetInterface( &iface );
+    router.SyncWorld();
+    router.LoadSettings( &settings );
+    router.SetMode( PNS::PNS_MODE_ROUTE_SINGLE );
+
+    const int  layer = iface.GetPNSLayerFromBoardLayer( B_Cu );
+    PNS::ITEM* startItem = router.GetWorld()->FindItemByParent( startVia );
+    PNS::ITEM* endItem = router.GetWorld()->FindItemByParent( track );
+
+    BOOST_REQUIRE( router.StartRouting( start, startItem, layer ) );
+    router.ToggleViaPlacement();
+    BOOST_REQUIRE( router.Move( end, endItem ) );
+    BOOST_REQUIRE( router.FixRoute( end, endItem, false, false ) );
+    router.CommitRouting();
+
+    const PNS::JOINT* joint = router.GetWorld()->FindJoint( end, layer, net );
+
+    BOOST_REQUIRE( joint );
+    BOOST_CHECK_EQUAL( joint->LinkCount( PNS::ITEM::VIA_T ), 1 );
+
+    const std::vector<PNS::ITEM*>& links = joint->LinkList();
+    BOOST_CHECK_EQUAL( std::count_if( links.begin(), links.end(),
+                                      [&]( const PNS::ITEM* aItem )
+                                      {
+                                          return aItem->OfKind( PNS::ITEM::SEGMENT_T ) && aItem->Layer() == layer;
+                                      } ),
+                       1 );
+}
