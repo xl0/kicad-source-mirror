@@ -24,6 +24,7 @@
 #include <font/font.h>
 #include <sch_io/orcad/sch_io_orcad.h>
 #include <sch_io/orcad/orcad_converter.h>
+#include <sch_io/orcad/orcad_page.h>
 #include <sch_io/orcad/orcad_structures.h>
 #include <sch_io/ole_image.h>
 
@@ -1667,6 +1668,79 @@ BOOST_AUTO_TEST_CASE( Issue25502InterfaceSignalPinsKeepOccurrenceTreeAligned )
     BOOST_REQUIRE_EQUAL( top.size(), 3 );
     BOOST_CHECK_EQUAL( top[0]->GetName(), wxString( "g_Block Diagram" ) );
     BOOST_CHECK( top[0]->GetScreen()->Items().size() > 100 );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26341
+BOOST_AUTO_TEST_CASE( Issue26341LegacyPinOccurrencesAreIndexed )
+{
+    std::vector<char> data;
+
+    auto u16 = [&]( uint16_t aValue )
+    {
+        data.push_back( static_cast<char>( aValue & 0xFF ) );
+        data.push_back( static_cast<char>( aValue >> 8 ) );
+    };
+
+    auto u32 = [&]( uint32_t aValue )
+    {
+        u16( aValue & 0xFFFF );
+        u16( aValue >> 16 );
+    };
+
+    auto lzt = [&]( const std::string& aText )
+    {
+        u16( aText.size() );
+        data.insert( data.end(), aText.begin(), aText.end() );
+        data.push_back( 0 );
+    };
+
+    // Legacy prefix: type and property count only
+    auto header = [&]( char aType )
+    {
+        data.push_back( aType );
+        u16( 0 );
+    };
+
+    lzt( "SCHEMATIC1" );
+    data.insert( data.end(), 5, 0 );
+    u16( 0 ); // power pins
+
+    u16( 0 ); // nets
+    u16( 0 ); // title blocks
+    u16( 2 ); // parts
+
+    for( uint32_t part = 1; part <= 2; ++part )
+    {
+        header( 0x42 );
+        u32( 0x2B00 + part );
+        u32( 100 + part );
+        lzt( "" );
+        lzt( "U" + std::to_string( part ) );
+        u16( 0xFFFF ); // no unit
+        u16( 3 );      // pins
+
+        // Pin index 1 and the header of pin 2 also read as the string "D"
+        for( uint16_t pin = 1; pin <= 3; ++pin )
+        {
+            header( 0x44 );
+            u32( 0x2C00 + pin - 2 );
+            u16( pin );
+        }
+
+        u16( 0 ); // nets
+        u16( 0 ); // title blocks
+        u16( 0 ); // parts
+    }
+
+    ORCAD_DIALECT dialect;
+    dialect.legacy = true;
+
+    ORCAD_OCC_SCOPE root;
+    BOOST_REQUIRE_NO_THROW( root = OrcadReadOccurrenceTree( data, {}, []( const wxString& ) {}, dialect ) );
+
+    const std::map<uint32_t, std::string> expected = { { 101, "U1" }, { 102, "U2" } };
+    BOOST_CHECK( root.partRefs == expected );
 }
 
 

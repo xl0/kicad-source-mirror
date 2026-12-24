@@ -47,6 +47,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <fstream>
@@ -1392,6 +1393,99 @@ BOOST_AUTO_TEST_CASE( PadstackAperturePads )
 
     // All 19 signal pads are this way.
     BOOST_CHECK_EQUAL( apertureCount, 19 );
+}
+
+
+/**
+ * Test that a padstack with copper on both outer layers and no drill gives an SMD pad on each side.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26207
+ */
+BOOST_AUTO_TEST_CASE( TwoSidedPadstackWithoutDrill )
+{
+    std::unique_ptr<BOARD> board = LoadAllegroBoard( "mainBoard/mainBoard.brd" );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    // Both pins use the padstack R66_36
+    FOOTPRINT* fp = board->FindFootprintByReference( wxS( "C4" ) );
+
+    BOOST_REQUIRE( fp != nullptr );
+    BOOST_CHECK_EQUAL( fp->Pads().size(), 4 );
+
+    for( const wxString& number : { wxS( "1" ), wxS( "2" ) } )
+    {
+        BOOST_TEST_CONTEXT( "Pad " << number )
+        {
+            const PAD* top = nullptr;
+            const PAD* bottom = nullptr;
+
+            for( const PAD* pad : fp->Pads() )
+            {
+                if( pad->GetNumber() != number )
+                    continue;
+
+                BOOST_CHECK( pad->GetAttribute() == PAD_ATTRIB::SMD );
+                ( pad->IsOnLayer( B_Cu ) ? bottom : top ) = pad;
+            }
+
+            BOOST_REQUIRE( top && bottom );
+            BOOST_CHECK( ( top->GetLayerSet() & LSET::AllCuMask() ) == LSET( { F_Cu } ) );
+            BOOST_CHECK( ( bottom->GetLayerSet() & LSET::AllCuMask() ) == LSET( { B_Cu } ) );
+            BOOST_CHECK( !top->IsOnLayer( B_Mask ) && !bottom->IsOnLayer( F_Mask ) );
+            BOOST_CHECK_EQUAL( bottom->GetPosition(), top->GetPosition() );
+            BOOST_CHECK( bottom->GetOrientation() == top->GetOrientation() );
+            BOOST_CHECK_EQUAL( bottom->GetSize( B_Cu ), top->GetSize( F_Cu ) );
+            BOOST_CHECK_EQUAL( bottom->GetNetCode(), top->GetNetCode() );
+        }
+    }
+}
+
+
+/**
+ * Test that a two-pin net tie is still declared when its pins have a pad on each side.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26207
+ */
+BOOST_AUTO_TEST_CASE( TwoSidedPadsAreNetTie )
+{
+    std::ifstream     in( KI_TEST::AllegroBoardFile( "mainBoard/mainBoard.brd" ), std::ios::binary );
+    std::vector<char> data( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
+
+    // Make C4 a net tie: put both pins on the footprint's origin, and pin 2 on another net
+    const auto patch =
+            [&]( size_t aOffset, uint32_t aOld, uint32_t aNew )
+            {
+                uint32_t value = 0;
+
+                BOOST_REQUIRE( aOffset + sizeof( value ) <= data.size() );
+                std::memcpy( &value, &data[aOffset], sizeof( value ) );
+                BOOST_REQUIRE_EQUAL( value, aOld );
+                std::memcpy( &data[aOffset], &aNew, sizeof( aNew ) );
+            };
+
+    patch( 192616, static_cast<uint32_t>( -161 ), 0 ); // X of pin 1 (block 0x0D)
+    patch( 192804, 161, 0 );                           // X of pin 2 (block 0x0D)
+    patch( 177888, 0x0fe78f20, 0x0fe55988 );           // Net assignment of pin 2 (block 0x32)
+
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "allegro_two_sided_net_tie.brd";
+
+    {
+        std::ofstream out( path, std::ios::binary );
+        out.write( data.data(), data.size() );
+    }
+
+    std::unique_ptr<BOARD> board = m_allegroPlugin.LoadBoard( path.string() );
+    std::filesystem::remove( path );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    FOOTPRINT* tie = board->FindFootprintByReference( wxS( "C4" ) );
+
+    BOOST_REQUIRE( tie != nullptr );
+    BOOST_CHECK_EQUAL( tie->Pads().size(), 4 );
+    BOOST_REQUIRE_EQUAL( tie->GetNetTiePadGroups().size(), 1 );
+    BOOST_CHECK_EQUAL( tie->GetNetTiePadGroups()[0], wxS( "1,2" ) );
 }
 
 
@@ -3390,6 +3484,7 @@ BOOST_AUTO_TEST_CASE( UIImportPath_NullBoard )
  * on the bottom of the board, Flip() moves pads to B.Cu. So after import:
  *   - Front footprints should have SMD pads on F.Cu
  *   - Bottom footprints should have SMD pads on B.Cu
+ * Only the second pad of a two-sided padstack is on the other side.
  */
 BOOST_AUTO_TEST_CASE( SmdPadLayerConsistency )
 {
@@ -3419,6 +3514,18 @@ BOOST_AUTO_TEST_CASE( SmdPadLayerConsistency )
                     LSET layers = pad->GetLayerSet();
                     bool hasTopCopper = layers.Contains( F_Cu );
                     bool hasBotCopper = layers.Contains( B_Cu );
+
+                    // A padstack with copper on both sides and no drill has a second pad on the far side
+                    const bool isTwoSided = std::any_of( fp->Pads().begin(), fp->Pads().end(),
+                            [&]( const PAD* aOther )
+                            {
+                                return aOther->GetNumber() == pad->GetNumber()
+                                       && aOther->GetPosition() == pad->GetPosition()
+                                       && aOther->IsOnLayer( onBottom ? B_Cu : F_Cu );
+                            } );
+
+                    if( isTwoSided )
+                        continue;
 
                     if( onBottom && hasTopCopper && !hasBotCopper )
                     {

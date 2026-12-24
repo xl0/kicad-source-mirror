@@ -1412,6 +1412,53 @@ BOOST_AUTO_TEST_CASE( TransformIssue22475ArcToPolygon )
 
 
 /**
+ * An arc whose ends coincide, exactly or to within rounding, is a full circle.  It was converted
+ * to a dot at its start point.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25811
+ */
+BOOST_AUTO_TEST_CASE( TransformFullCircleArcToPolygon )
+{
+    const VECTOR2I center( 3000000, -2000000 );
+    const int      radius = 1000000;
+    const int      width = 200000;
+    const int      maxError = 5000;
+    const VECTOR2I start = center + VECTOR2I( radius, 0 );
+    const VECTOR2I mid = center - VECTOR2I( radius, 0 );
+
+    for( const VECTOR2I& gap : { VECTOR2I( 0, 0 ), VECTOR2I( -1, 0 ), VECTOR2I( 0, 1 ), VECTOR2I( -1, -1 ) } )
+    {
+        for( ERROR_LOC errorLoc : { ERROR_INSIDE, ERROR_OUTSIDE } )
+        {
+            BOOST_TEST_CONTEXT( "gap " << gap << ", error " << ( errorLoc == ERROR_INSIDE ? "inside" : "outside" ) )
+            {
+                SHAPE_POLY_SET buffer;
+                TransformArcToPolygon( buffer, start, mid, start + gap, width, maxError, errorLoc );
+
+                BOOST_CHECK( !buffer.Contains( center ) );
+
+                for( int degrees = 0; degrees < 360; degrees += 15 )
+                {
+                    auto onRay = [&]( int aRadius )
+                                 {
+                                     return center + GetRotated( VECTOR2I( aRadius, 0 ), EDA_ANGLE( degrees, DEGREES_T ) );
+                                 };
+
+                    BOOST_TEST_CONTEXT( "at " << degrees << " degrees" )
+                    {
+                        BOOST_CHECK( !buffer.Contains( onRay( radius - width / 2 - 2 * maxError ) ) );
+                        BOOST_CHECK( buffer.Contains( onRay( radius - width / 2 + 2 * maxError ) ) );
+                        BOOST_CHECK( buffer.Contains( onRay( radius + width / 2 - 2 * maxError ) ) );
+                        BOOST_CHECK( !buffer.Contains( onRay( radius + width / 2 + 2 * maxError ) ) );
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+/**
  * Test that SHAPE_ARC::Collide handles arcs with near-INT_MAX radius without crashing.
  * Reproduces a crash during PADS ASCII import where a near-collinear arc produced a
  * radius exceeding INT_MAX, overflowing the CIRCLE(int) constructor and KiROUND.

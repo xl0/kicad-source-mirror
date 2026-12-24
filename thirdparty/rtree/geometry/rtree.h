@@ -67,6 +67,7 @@
 #include <iterator>
 #include <limits>
 #include <queue>
+#include <type_traits>
 #include <vector>
 
 #ifdef DEBUG
@@ -104,7 +105,8 @@ class RTFileStream;    // File I/O helper class, look below for implementation a
 /// DATATYPE Referenced data, should be int, void*, obj* etc. no larger than sizeof<void*> and simple type
 /// ELEMTYPE Type of element such as int or float
 /// NUMDIMS Number of dimensions such as 2 or 3
-/// ELEMTYPEREAL Type of element that allows fractional and large values such as float or double, for use in volume calcs
+/// ELEMTYPEREAL Type of element that allows fractional and large values such as float or double, for use in volume calcs.
+///              An integer type would overflow, and splitting a node could then drop entries.
 ///
 /// NOTES: Inserting and removing data requires the knowledge of its constant Minimal Bounding Rectangle.
 ///        This version uses new/delete for nodes, I recommend using a fixed size allocator for efficiency.
@@ -112,9 +114,11 @@ class RTFileStream;    // File I/O helper class, look below for implementation a
 ///        array similar to MFC CArray or STL Vector for returning search query result.
 ///
 template <class DATATYPE, class ELEMTYPE, int NUMDIMS,
-          class ELEMTYPEREAL = ELEMTYPE, int TMAXNODES = 8, int TMINNODES = TMAXNODES / 2>
+          class ELEMTYPEREAL = double, int TMAXNODES = 8, int TMINNODES = TMAXNODES / 2>
 class RTree
 {
+    static_assert( std::is_floating_point_v<ELEMTYPEREAL>, "RTree volumes need a floating point type" );
+
 protected:
 
     struct Node; // Fwd decl.  Used by other internal structs and iterator
