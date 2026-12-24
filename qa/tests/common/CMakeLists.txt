@@ -106,6 +106,7 @@ set( QA_COMMON_SRCS
     test_notifications_manager.cpp
     test_paged_dialog.cpp
     test_pg_editors.cpp
+    test_panel_color_settings.cpp
     test_project_archiver.cpp
     test_property.cpp
     test_svg_plotter.cpp
