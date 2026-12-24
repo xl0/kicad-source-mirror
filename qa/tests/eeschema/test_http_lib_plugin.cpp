@@ -19,7 +19,9 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <atomic>
 #include <chrono>
+#include <future>
 #include <thread>
 
 #include <http_lib/http_lib_connection.h>
@@ -312,6 +314,71 @@ BOOST_AUTO_TEST_CASE( DescriptionFieldNotClobberedByEmptySummary )
 
     BOOST_REQUIRE( r10k );
     BOOST_CHECK_EQUAL( r10k->GetDescription(), wxString( wxS( "Field description" ) ) );
+}
+
+
+/// Reading the already loaded library must not wait for a background refresh that is stuck in a
+/// request: the symbol chooser calls these from the UI thread.
+/// https://gitlab.com/kicad/code/kicad/-/issues/26071
+BOOST_AUTO_TEST_CASE( StalledRefreshDoesNotBlockReaders )
+{
+    // Declared before the harness: the refresh thread uses these until the plugin joins it.
+    std::atomic<int>         listingRequests = 0;
+    std::promise<void>       stalled;
+    std::promise<void>       release;
+    std::shared_future<void> released = release.get_future().share();
+
+    HTTP_PLUGIN_HARNESS harness;
+    const wxString      settingsPath = httpLibSettingsPath();
+
+    // The first listing request is the initial load, the second one is the background refresh.
+    harness.plugin.SetConnectionBuilder(
+            [&]( const HTTP_LIB_SOURCE& aSource )
+            {
+                auto retriever =
+                        [&, inner = harness.server.MakeRetriever()]( const std::string& aUrl, int& aStatusCode,
+                                                                     std::string& aBody, std::string& aError )
+                        {
+                            if( aUrl == RootUrl + "parts/category/1.json" && ++listingRequests == 2 )
+                            {
+                                stalled.set_value();
+                                released.wait();
+                            }
+
+                            return inner( aUrl, aStatusCode, aBody, aError );
+                        };
+
+                return std::make_unique<HTTP_LIB_CONNECTION>( aSource, true, retriever );
+            } );
+
+    wxArrayString names;
+    harness.plugin.EnumerateSymbolLib( names, settingsPath );
+
+    bool refreshStalled = stalled.get_future().wait_for( std::chrono::seconds( 10 ) ) == std::future_status::ready;
+
+    std::vector<wxString>       subLibraries;
+    wxString                    description;
+    std::unique_ptr<LIB_SYMBOL> symbol;
+
+    std::future<void> reader = std::async( std::launch::async,
+            [&]()
+            {
+                symbol.reset( harness.plugin.LoadSymbol( settingsPath, wxS( "R_10K" ) ) );
+                harness.plugin.GetSubLibraryNames( subLibraries );
+                description = harness.plugin.GetSubLibraryDescription( wxS( "Resistors" ) );
+            } );
+
+    bool readerDone = reader.wait_for( std::chrono::seconds( 5 ) ) == std::future_status::ready;
+
+    // Let the refresh go before any check can leave the test, or joining its thread would hang.
+    release.set_value();
+    reader.get();
+
+    BOOST_CHECK( refreshStalled );
+    BOOST_CHECK( readerDone );
+    BOOST_CHECK( symbol );
+    BOOST_CHECK_EQUAL( subLibraries.size(), 2u );
+    BOOST_CHECK_EQUAL( description, wxString( wxS( "Resistors" ) ) );
 }
 
 
