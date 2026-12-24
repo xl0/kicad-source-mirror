@@ -718,37 +718,17 @@ SCH_PIN* PADS_SCH_SYMBOL_BUILDER::createPin( const SYMBOL_PIN& aPin, LIB_SYMBOL*
     int length = toKiCadUnits( aPin.length );
     pin->SetLength( length );
 
-    // Determine pin orientation from the T-line angle and side fields.
-    // The angle indicates pin text rotation (0=horizontal, 90=vertical) while
-    // the side field indicates which edge of the symbol body the pin is on.
-    // Pin decal names containing "VRT" indicate perpendicular pins.
-    PIN_ORIENTATION orientation = PIN_ORIENTATION::PIN_RIGHT;
-    bool            isVerticalDecal = ( aPin.pin_decal_name.find( "VRT" ) != std::string::npos );
-    int             angle = static_cast<int>( aPin.rotation ) % 360;
+    // Turn the pin the way its decal is drawn and placed
+    pin->SetOrientation( PIN_ORIENTATION::PIN_RIGHT );
 
-    if( isVerticalDecal )
-    {
-        orientation = ( aPin.side == 2 ) ? PIN_ORIENTATION::PIN_UP : PIN_ORIENTATION::PIN_DOWN;
-    }
-    else if( angle >= 45 && angle < 135 )
-    {
-        // Sides 0,1 (horizontal edges) point up; sides 2,3 (vertical edges) point down
-        orientation = ( aPin.side >= 2 ) ? PIN_ORIENTATION::PIN_DOWN : PIN_ORIENTATION::PIN_UP;
-    }
-    else if( angle >= 225 && angle < 315 )
-    {
-        orientation = ( aPin.side >= 2 ) ? PIN_ORIENTATION::PIN_UP : PIN_ORIENTATION::PIN_DOWN;
-    }
-    else if( angle >= 135 && angle < 225 )
-    {
-        orientation = ( aPin.side & 1 ) ? PIN_ORIENTATION::PIN_RIGHT : PIN_ORIENTATION::PIN_LEFT;
-    }
-    else
-    {
-        orientation = ( aPin.side & 1 ) ? PIN_ORIENTATION::PIN_LEFT : PIN_ORIENTATION::PIN_RIGHT;
-    }
+    for( int turns = KiROUND( ( aPin.decal_angle + aPin.rotation ) / 90.0 ); turns > 0; turns-- )
+        pin->RotatePin( pos, true );
 
-    pin->SetOrientation( orientation );
+    if( aPin.side & 1 )
+        pin->MirrorHorizontallyPin( pos.x );
+
+    if( aPin.side & 2 )
+        pin->MirrorVerticallyPin( pos.y );
 
     // Set electrical type
     ELECTRICAL_PINTYPE pinType = static_cast<ELECTRICAL_PINTYPE>( mapPinType( aPin.type ) );
@@ -919,6 +899,13 @@ LIB_SYMBOL* PADS_SCH_SYMBOL_BUILDER::BuildKiCadPowerSymbol( const std::string& a
         addPowerPin( sym, aKiCadName, PIN_ORIENTATION::PIN_UP );
         break;
     }
+    }
+
+    // Y points up in the coordinates above, as in the library, but down in memory
+    for( SCH_ITEM& item : sym->GetDrawItems() )
+    {
+        if( item.Type() == SCH_SHAPE_T )
+            item.MirrorVertically( 0 );
     }
 
     sym->GetReferenceField().SetText( wxT( "#PWR" ) );

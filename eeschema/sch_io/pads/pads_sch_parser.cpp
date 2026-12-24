@@ -19,6 +19,7 @@
 
 #include "pads_sch_parser.h"
 
+#include <geometry/eda_angle.h>
 #include <io/pads/pads_common.h>
 #include <ki_exception.h>
 #include <reporter.h>
@@ -924,9 +925,10 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
         i++;
     }
 
-    // Resolve pin lengths from pin-decal geometry. The SHORT/LONG name heuristic covers only
-    // standard decals; custom names need their length measured from the graphics.
+    // Resolve pin lengths and angles from pin-decal geometry. The SHORT/LONG/VRT name heuristic covers
+    // only standard decals; custom names need to be measured from the graphics.
     std::map<std::string, double> pinDecalLengths;
+    std::map<std::string, double> pinDecalAngles;
 
     for( const auto& sym : m_symbolDefs )
     {
@@ -946,6 +948,10 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
             double dx = last.x - first.x;
             double dy = last.y - first.y;
             pinDecalLengths[sym.name] = std::sqrt( dx * dx + dy * dy );
+
+            // The line can start or end at the connection point, which is the origin
+            EDA_ANGLE angle( VECTOR2D( first.x + last.x, first.y + last.y ) );
+            pinDecalAngles[sym.name] = angle.Normalize().AsDegrees();
             break;
         }
     }
@@ -963,7 +969,10 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
             auto it = pinDecalLengths.find( pin.pin_decal_name );
 
             if( it != pinDecalLengths.end() )
+            {
                 pin.length = it->second;
+                pin.decal_angle = pinDecalAngles[pin.pin_decal_name];
+            }
         }
     }
 
@@ -1276,6 +1285,9 @@ size_t PADS_SCH_PARSER::parseSymbolDef( const std::vector<std::string>& aLines, 
                 pin.length = 100.0;
             else if( pin.pin_decal_name.find( "LONG" ) != std::string::npos )
                 pin.length = 300.0;
+
+            if( pin.pin_decal_name.find( "VRT" ) != std::string::npos )
+                pin.decal_angle = 270.0;
         }
 
         idx++;
