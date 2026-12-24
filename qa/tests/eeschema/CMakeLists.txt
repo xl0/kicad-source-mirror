@@ -395,3 +395,20 @@ target_compile_definitions( qa_eeschema
 kicad_add_boost_test( qa_eeschema qa_eeschema )
 
 setup_qa_env( qa_eeschema )
+
+# Drives the schematic editor itself, so it needs xvfb-run and xdotool.  Skipped without them.
+if( UNIX AND NOT APPLE )
+    add_test(
+        NAME qa_eeschema_mirror_moved_group_e2e
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/mirror_moved_group_e2e.sh
+                $<TARGET_FILE:eeschema>
+                $<TARGET_FILE:kicad-cli>
+    )
+
+    set_tests_properties( qa_eeschema_mirror_moved_group_e2e PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 300
+    )
+
+    setup_qa_env( qa_eeschema_mirror_moved_group_e2e )
+endif()
