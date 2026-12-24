@@ -476,6 +476,21 @@ void ZONE::Serialize( google::protobuf::Any& aContainer ) const
         ra->set_placement_source( m_placementAreaSource.ToUTF8() );
         ra->set_placement_source_type( ToProtoEnum<PLACEMENT_SOURCE_T,
                                                    types::PlacementRuleSourceType>( m_placementAreaSourceType ) );
+
+        if( m_linkSet != niluuid )
+        {
+            types::RuleAreaLink* link = ra->mutable_link();
+            link->mutable_link_set()->set_value( m_linkSet.AsStdString() );
+            link->set_copy_placement( m_repeatOptions.m_copyPlacement );
+            link->set_copy_routing( m_repeatOptions.m_copyRouting );
+            link->set_connected_routing_only( m_repeatOptions.m_connectedRoutingOnly );
+            link->set_copy_other_items( m_repeatOptions.m_copyOtherItems );
+            link->set_group_items( m_repeatOptions.m_groupItems );
+            link->set_include_locked_items( m_repeatOptions.m_includeLockedItems );
+
+            if( m_repeatOptions.m_anchor != niluuid )
+                link->mutable_anchor()->set_value( m_repeatOptions.m_anchor.AsStdString() );
+        }
     }
     else
     {
@@ -507,6 +522,7 @@ void ZONE::Serialize( google::protobuf::Any& aContainer ) const
         hatch->mutable_orientation()->set_value_degrees( m_hatchOrientation.GetAngle().AsDegrees() );
         hatch->set_hatch_smoothing_ratio( m_hatchSmoothingValue );
         hatch->set_hatch_hole_min_area_ratio( m_hatchHoleMinArea );
+        hatch->set_hatch_smoothing_level( m_hatchSmoothingLevel );
 
         switch( m_hatchBorderAlgorithm )
         {
@@ -536,6 +552,9 @@ void ZONE::Serialize( google::protobuf::Any& aContainer ) const
             types::ZoneFilledPolygons* filledLayer = zone.add_filled_polygons();
             filledLayer->set_layer( ToProtoEnum<PCB_LAYER_ID, types::BoardLayer>( layer ) );
             kiapi::common::PackPolySet( *filledLayer->mutable_shapes(), *shape );
+
+            if( auto islands = m_insulatedIslands.find( layer ); islands != m_insulatedIslands.end() )
+                filledLayer->mutable_islands()->Add( islands->second.begin(), islands->second.end() );
         }
 
         for( const auto& [layer, properties] : m_layerProperties )
@@ -602,6 +621,23 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
         m_placementAreaEnabled = ra.placement_enabled();
         m_placementAreaSource = wxString::FromUTF8( ra.placement_source() );
         m_placementAreaSourceType = FromProtoEnum<PLACEMENT_SOURCE_T>( ra.placement_source_type() );
+
+        m_linkSet = niluuid;
+        m_repeatOptions = {};
+
+        if( ra.has_link() )
+        {
+            m_linkSet = KIID( ra.link().link_set().value() );
+            m_repeatOptions.m_copyPlacement = ra.link().copy_placement();
+            m_repeatOptions.m_copyRouting = ra.link().copy_routing();
+            m_repeatOptions.m_connectedRoutingOnly = ra.link().connected_routing_only();
+            m_repeatOptions.m_copyOtherItems = ra.link().copy_other_items();
+            m_repeatOptions.m_groupItems = ra.link().group_items();
+            m_repeatOptions.m_includeLockedItems = ra.link().include_locked_items();
+
+            if( ra.link().has_anchor() )
+                m_repeatOptions.m_anchor = KIID( ra.link().anchor().value() );
+        }
     }
     else
     {
@@ -630,6 +666,7 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
         m_hatchOrientation = EDA_ANGLE( cu.hatch_settings().orientation().value_degrees(), DEGREES_T );
         m_hatchSmoothingValue = cu.hatch_settings().hatch_smoothing_ratio();
         m_hatchHoleMinArea = cu.hatch_settings().hatch_hole_min_area_ratio();
+        m_hatchSmoothingLevel = cu.hatch_settings().hatch_smoothing_level();
 
         switch( cu.hatch_settings().border_mode() )
         {
@@ -688,6 +725,7 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
             PCB_LAYER_ID layer = FromProtoEnum<PCB_LAYER_ID>( fillLayer.layer() );
             SHAPE_POLY_SET shape = kiapi::common::UnpackPolySet( fillLayer.shapes() );
             m_FilledPolysList[layer] = std::make_shared<SHAPE_POLY_SET>( shape );
+            SetIslands( layer, { fillLayer.islands().begin(), fillLayer.islands().end() } );
         }
     }
     else
