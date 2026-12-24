@@ -4990,3 +4990,49 @@ BOOST_FIXTURE_TEST_CASE( CopperFieldGetsZoneClearance, ZONE_FILL_TEST_FIXTURE )
                          wxString::Format( "Fill covers the user field by %.4f mm^2.",
                                            overlap.Area() / ( pcbIUScale.IU_PER_MM * (double) pcbIUScale.IU_PER_MM ) ) );
 }
+
+
+// Cutouts moved onto each other stay separate holes of the zone outline. They must fill like merged ones.
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/19303
+BOOST_AUTO_TEST_CASE( RegressionOverlappingCutouts )
+{
+    const int mm = pcbIUScale.IU_PER_MM;
+
+    // The first two overlap, the third crosses the zone border
+    const std::vector<SHAPE_LINE_CHAIN> cutouts = {
+        SHAPE_LINE_CHAIN( { { 15 * mm, 15 * mm }, { 25 * mm, 15 * mm }, { 25 * mm, 24 * mm }, { 15 * mm, 24 * mm } }, true ),
+        SHAPE_LINE_CHAIN( { { 18 * mm, 15 * mm }, { 15 * mm, 18 * mm }, { 7 * mm, 10 * mm }, { 10 * mm, 7 * mm } }, true ),
+        SHAPE_LINE_CHAIN( { { 28 * mm, 5 * mm }, { 35 * mm, 5 * mm }, { 35 * mm, 10 * mm }, { 28 * mm, 10 * mm } }, true )
+    };
+
+    SHAPE_POLY_SET separate( BOX2D( { 0, 0 }, { 30.0 * mm, 30.0 * mm } ) );
+    SHAPE_POLY_SET merged = separate;
+
+    for( const SHAPE_LINE_CHAIN& cutout : cutouts )
+    {
+        separate.AddHole( cutout );
+        merged.BooleanSubtract( SHAPE_POLY_SET( cutout ) );
+    }
+
+    BOARD board;
+    board.GetDesignSettings().m_ZoneKeepExternalFillets = true;
+
+    auto smoothedPoly =
+            [&]( const SHAPE_POLY_SET& aOutline )
+            {
+                ZONE zone( &board );
+                zone.SetLayer( F_Cu );
+                zone.SetOutline( new SHAPE_POLY_SET( aOutline ) );
+                zone.SetCornerSmoothingType( ZONE_SETTINGS::CORNER_SMOOTHING::FILLET );
+                zone.SetCornerRadius( 2 * mm );
+
+                SHAPE_POLY_SET poly;
+                BOOST_REQUIRE( zone.BuildSmoothedPoly( poly, F_Cu, nullptr ) );
+                return poly;
+            };
+
+    SHAPE_POLY_SET difference;
+    difference.BooleanXor( smoothedPoly( separate ), smoothedPoly( merged ) );
+
+    BOOST_CHECK_LT( difference.Area(), 0.001 * mm * mm );
+}

@@ -435,6 +435,13 @@ public:
 
     SHAPE_POLY_SET GetBoardOutline() const;
 
+    /**
+     * Board outline ready for boolean operations and corner smoothing: arcs are flattened, and cutouts
+     * which overlap each other or cross the outline are merged.  GetBoardOutline() keeps such cutouts
+     * as they were drawn, and boolean operations take the area where they overlap for a solid one.
+     */
+    SHAPE_POLY_SET GetMergedBoardOutline() const;
+
     // @copydoc BOARD_ITEM::GetEffectiveShape
     std::shared_ptr<SHAPE> GetEffectiveShape( PCB_LAYER_ID aLayer = UNDEFINED_LAYER,
                                               FLASHING aFlash = FLASHING::DEFAULT,
