@@ -2830,13 +2830,17 @@ public:
 
         for( CLASS& c : m_classes )
             c.Format( out, nestLevel );
+
+        for( CLASS_CLASS& c : m_class_classes )
+            c.Format( out, nestLevel );
     }
 
 private:
     friend class SPECCTRA_DB;
 
-    boost::ptr_vector<NET>   m_nets;
-    boost::ptr_vector<CLASS> m_classes;
+    boost::ptr_vector<NET>         m_nets;
+    boost::ptr_vector<CLASS>       m_classes;
+    boost::ptr_vector<CLASS_CLASS> m_class_classes;
 };
 
 
