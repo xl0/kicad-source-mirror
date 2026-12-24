@@ -1259,6 +1259,18 @@ bool clusterOrderTieLess( const ITEM* aA, const ITEM* aB )
 } // namespace
 
 
+bool ItemOrderLess( const ITEM* aA, const ITEM* aB, int aLayer, RULE_RESOLVER* aResolver )
+{
+    const CLUSTER_ORDER_KEY keyA = clusterOrderKey( aA, aLayer, aResolver );
+    const CLUSTER_ORDER_KEY keyB = clusterOrderKey( aB, aLayer, aResolver );
+
+    if( keyA != keyB )
+        return keyA < keyB;
+
+    return clusterOrderTieLess( aA, aB );
+}
+
+
 const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, double aAreaExpansionLimit,
                                                   NET_HANDLE aExcludedNet, int aOverrideClearance,
                                                   size_t aMaxItems, bool aOverrideExemptPairs )

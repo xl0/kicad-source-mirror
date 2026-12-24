@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <vector>
 #include <cassert>
 #include <utility>
@@ -45,6 +46,7 @@
 #include "pns_index.h"
 #include "pns_debug_decorator.h"
 #include "pns_router.h"
+#include "pns_topology.h"
 #include "pns_utils.h"
 
 
@@ -343,6 +345,13 @@ NODE::OPT_OBSTACLE NODE::NearestObstacle( const LINE* aLine,
     const bool     simplifyHull = ( cornerMode == DIRECTION_45::MITERED_90
                                     || cornerMode == DIRECTION_45::ROUNDED_90 );
     const bool     hasVia = aLine->EndsWithVia();
+
+    // The set follows heap addresses, which would make the choice between equally near obstacles vary per run
+    std::sort( obstacles.begin(), obstacles.end(),
+               [&]( const OBSTACLE& aA, const OBSTACLE& aB )
+               {
+                   return ItemOrderLess( aA.m_item, aB.m_item, layer, ruleResolver );
+               } );
 
     auto makeHull = [&]( const SHAPE_LINE_CHAIN& cachedHull ) -> SHAPE_LINE_CHAIN
     {
