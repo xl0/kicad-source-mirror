@@ -23,6 +23,7 @@
 #include <footprint.h>
 #include <geometry/shape_circle.h>
 #include <pad.h>
+#include <pcb_track.h>
 #include <memory>
 
 BOOST_AUTO_TEST_SUITE( PadFlashing )
@@ -163,7 +164,6 @@ BOOST_AUTO_TEST_CASE( TechLayersPullFromAppropriateSide )
     BOOST_CHECK_EQUAL( pad->GetSize( B_Mask ).x, d2 );
 }
 
-
 // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26325
 BOOST_AUTO_TEST_CASE( NpthRingOnOneSide )
 {
@@ -188,6 +188,47 @@ BOOST_AUTO_TEST_CASE( NpthRingOnOneSide )
     pad.SetSize( B_Cu, drill );
 
     BOOST_CHECK( !pad.IsOnCopperLayer() );
+}
+
+
+/**
+ * Undo and Redo save a clone of the item and swap it back in.  Both must keep the zone fill state,
+ * which decides whether a conditionally flashed pad or via has copper on a layer.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25879
+ */
+BOOST_AUTO_TEST_CASE( SwapItemDataKeepsZoneLayerOverrides )
+{
+    BOARD      board;
+    FOOTPRINT* footprint = new FOOTPRINT( &board );
+    PCB_VIA*   via = new PCB_VIA( &board );
+
+    footprint->Add( new PAD( footprint ) );
+    board.Add( footprint );
+    board.Add( via );
+
+    auto checkSwap =
+            []( BOARD_ITEM* aSwapped, auto aGetItem )
+            {
+                aGetItem()->SetZoneLayerOverride( In1_Cu, ZLO_FORCE_FLASHED );
+                std::unique_ptr<BOARD_ITEM> image( static_cast<BOARD_ITEM*>( aSwapped->Clone() ) );
+                aGetItem()->SetZoneLayerOverride( In1_Cu, ZLO_FORCE_NO_ZONE_CONNECTION );
+
+                // Undo
+                aSwapped->SwapItemData( image.get() );
+                BOOST_CHECK_EQUAL( aGetItem()->GetZoneLayerOverride( In1_Cu ), ZLO_FORCE_FLASHED );
+
+                // Redo
+                aSwapped->SwapItemData( image.get() );
+                BOOST_CHECK_EQUAL( aGetItem()->GetZoneLayerOverride( In1_Cu ), ZLO_FORCE_NO_ZONE_CONNECTION );
+            };
+
+    // The footprint swap replaces its pads
+    auto getPad = [&]() { return footprint->Pads().front(); };
+
+    checkSwap( via, [&]() { return via; } );
+    checkSwap( getPad(), getPad );
+    checkSwap( footprint, getPad );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
