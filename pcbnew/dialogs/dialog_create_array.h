@@ -48,6 +48,8 @@ public:
                          bool aEnableNumbering, const VECTOR2I& aOrigPos );
     ~DIALOG_CREATE_ARRAY();
 
+    bool HoldsUnappliedInput() const override { return true; }
+
     // Implement the RECEIVER interface for the callback from the TOOL
     void UpdatePickedItem( const EDA_ITEM* aItem ) override;
     void UpdatePickedPoint( const std::optional<VECTOR2I>& aPoint ) override;

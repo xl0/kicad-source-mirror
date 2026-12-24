@@ -61,12 +61,27 @@ TRACKED_FILES& TRACKED_FILES::Instance()
 }
 
 
-wxString TRACKED_FILES::key( const wxString& aPath )
+static wxString absolute( const wxString& aPath )
 {
-    // Writers resolve a symlink before they replace its target, readers do not
-    wxFileName fn( KIPLATFORM::IO::ResolveSymlinkTarget( aPath ) );
+    wxFileName fn( aPath );
     fn.Normalize( wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE );
     return fn.GetFullPath();
+}
+
+
+wxString TRACKED_FILES::target( const wxString& aPath )
+{
+    // Writers resolve a symlink before they replace its target, readers do not
+    return absolute( KIPLATFORM::IO::ResolveSymlinkTarget( aPath ) );
+}
+
+
+wxString TRACKED_FILES::key( const wxString& aPath ) const
+{
+    std::scoped_lock lock( m_mutex );
+    auto             it = m_links.find( absolute( aPath ) );
+
+    return it != m_links.end() ? it->second : target( aPath );
 }
 
 
@@ -206,7 +221,7 @@ std::string TRACKED_FILES::ReadForLoading( const wxString& aPath )
     std::scoped_lock lock( self.m_mutex );
 
     if( self.m_reading > 0 )
-        self.m_reads[key( aPath )] = *content;
+        self.m_reads[self.key( aPath )] = *content;
 
     return std::move( *content );
 }
@@ -248,13 +263,22 @@ void TRACKED_FILES::Track( const wxString& aPath, std::optional<std::string> aCo
     {
         if( entry.content )
             entry.damage = ProjectDamage( *entry.content );
-        else if( stampOf( key( aPath ) ).exists )
+        else if( stampOf( target( aPath ) ).exists )
             entry.damage = _( "It could not be read to its end." );
     }
 
+    const wxString path = absolute( aPath );
+    const wxString file = target( aPath );
+
     // The stamp stays empty, so that the first Check() compares the contents
     std::scoped_lock lock( m_mutex );
-    m_files[key( aPath )] = std::move( entry );
+
+    if( file != path )
+        m_links[path] = file;
+    else
+        m_links.erase( path );
+
+    m_files[file] = std::move( entry );
 }
 
 
@@ -262,6 +286,7 @@ void TRACKED_FILES::Untrack( const wxString& aPath )
 {
     std::scoped_lock lock( m_mutex );
     m_files.erase( key( aPath ) );
+    m_links.erase( absolute( aPath ) );
 }
 
 
@@ -337,11 +362,15 @@ TRACKED_FILES::STATE TRACKED_FILES::Check( const wxString& aPath )
     if( it == m_files.end() )
         return STATE::UNTRACKED;
 
-    ENTRY&      entry = it->second;
-    const STAMP stamp = stampOf( path );
+    ENTRY&         entry = it->second;
+    const wxString file = target( aPath );
+    const STAMP    stamp = stampOf( file );
 
     if( !stamp.exists )
         return entry.content ? STATE::MISSING : STATE::SAME;
+
+    if( file != path )
+        return STATE::CHANGED;
 
     if( entry.content && stamp == entry.stamp
         && ( entry.settled || std::chrono::steady_clock::now() - entry.stamped < TIME_STEP ) )
@@ -368,7 +397,7 @@ bool TRACKED_FILES::MayReplace( const wxString& aPath )
     std::scoped_lock lock( m_mutex );
     auto            it = m_files.find( path );
 
-    if( isReadOnly( path ) || !refusedReason( path ).IsEmpty() )
+    if( isReadOnly( path ) || !refusedReason( path ).IsEmpty() || target( aPath ) != path )
         return false;
 
     return it == m_files.end() || holdsKnown( path, it->second );
@@ -392,9 +421,9 @@ bool TRACKED_FILES::Replace( const wxString& aTempPath, const wxString& aPath, c
 {
     const wxString path = key( aPath );
 
-    if( !MayReplace( path ) )
+    if( !MayReplace( aPath ) )
     {
-        aError = RefusalMessage( path );
+        aError = RefusalMessage( aPath );
         return false;
     }
 
@@ -628,7 +657,7 @@ wxString TRACKED_FILES::RefusalMessage( const wxString& aPath )
     wxString             reason;
 
     {
-        const wxString  path = key( aPath );
+        const wxString  path = self.key( aPath );
         std::scoped_lock lock( self.m_mutex );
 
         if( self.isReadOnly( path ) )

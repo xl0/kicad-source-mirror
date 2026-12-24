@@ -1443,7 +1443,8 @@ void SCH_EDIT_FRAME::doCloseWindow()
                 sheetSrcs.push_back( Prj().AbsolutePath( screen->GetFileName() ) );
         }
 
-        Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), sheetSrcs );
+        if( !sheetSrcs.empty() && KeepUndecidedAutosaves() )
+            Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), sheetSrcs );
     }
 
     // Close modeless dialogs.  They're trouble when they get destroyed after the frame.

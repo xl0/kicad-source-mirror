@@ -100,6 +100,9 @@ public:
 
     void UpdateNetHighlight( const wxString& aNetName );
 
+    /// True while a sheet's name is being typed.
+    bool IsTyping() const;
+
     /**
      * Returns a list of sheet paths for nodes that are currently collapsed.
      */

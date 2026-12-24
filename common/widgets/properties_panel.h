@@ -67,6 +67,9 @@ public:
     /// @return the files which embedded links of the shown item can refer to, most-global first
     virtual std::vector<EMBEDDED_FILES*> GetEmbeddedFilesStack() { return {}; }
 
+    /// True while something is typed into a cell that isn't entered yet.
+    bool IsTyping() const;
+
     wxPropertyGrid* GetPropertyGrid()
     {
         return m_grid;

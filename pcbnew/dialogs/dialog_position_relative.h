@@ -35,6 +35,8 @@ public:
     DIALOG_POSITION_RELATIVE( PCB_BASE_FRAME* aParent );
     ~DIALOG_POSITION_RELATIVE() = default;
 
+    bool HoldsUnappliedInput() const override { return true; }
+
     // Implement the RECEIVER interface for the callback from the TOOL
     void UpdatePickedItem( const EDA_ITEM* aItem ) override;
     void UpdatePickedPoint( const std::optional<VECTOR2I>& aPoint ) override;

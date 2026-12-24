@@ -152,7 +152,7 @@ public:
     static const wxString QUANTITY_VARIABLE;
     static const wxString ITEM_NUMBER_VARIABLE;
 
-    bool IsEdited() { return m_edited; }
+    bool IsEdited() const { return m_edited; }
 
     virtual void AddColumn( const wxString& aFieldName, const wxString& aLabel, bool aAddedByUser ) = 0;
 

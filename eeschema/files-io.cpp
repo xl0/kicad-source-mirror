@@ -143,8 +143,22 @@ bool SCH_EDIT_FRAME::ReloadFromDisk( int aCtl )
         GetToolManager()->RunAction<SCH_SHEET_PATH*>( SCH_ACTIONS::changeSheet, &rootSheetPath );
     }
 
+    SCH_SCREENS           screens( Schematic().Root() );
+    std::vector<wxString> files;
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+        files.push_back( Prj().AbsolutePath( screen->GetFileName() ) );
+
     ReleaseFile();
-    return OpenProjectFiles( std::vector<wxString>( 1, file ), KICTL_REVERT | aCtl );
+
+    if( !OpenProjectFiles( std::vector<wxString>( 1, file ), KICTL_REVERT | aCtl ) )
+        return false;
+
+    // The user has given up the edits, but not what an earlier session left
+    if( !( aCtl & KICTL_UNATTENDED ) && KeepUndecidedAutosaves() )
+        Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), files );
+
+    return true;
 }
 
 
@@ -207,7 +221,8 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     // We insist on caller sending us an absolute path, if it does not, we say it's a bug.
     wxASSERT_MSG( wx_filename.IsAbsolute(), wxS( "Path is not absolute!" ) );
 
-    if( !LockFile( fullFileName ) )
+    // Somebody who took over the lock of an open document keeps it when that is loaded again
+    if( !LockFile( fullFileName ) && !( ( aCtl & KICTL_UNATTENDED ) && ( aCtl & KICTL_REVERT ) ) )
     {
         // If project-level lock override was already granted, silently override this file's lock
         if( Prj().IsLockOverrideGranted() )
@@ -976,6 +991,10 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     RefreshGitCommitPane();
 
     ShowTeamLibraryNotice( this, Prj() );
+
+    // Else the keyboard may start on a toolbar, where hotkeys do nothing
+    if( !( aCtl & KICTL_UNATTENDED ) )
+        GetCanvas()->SetFocus();
 
     if( GetLiveFiles() )
     {

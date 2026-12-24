@@ -591,11 +591,11 @@ static wxString buildRecoveredFileName( const wxFileName& aSrcFn, const wxDateTi
 void EDA_BASE_FRAME::CheckForAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions,
                                             int aCtl )
 {
-    // Loading the same files again decides nothing
-    if( ( aCtl & KICTL_UNATTENDED ) && ( aCtl & KICTL_REVERT ) )
+    // Loading the same files again decides nothing.  What a revert gives up, the editor removes.
+    if( aCtl & KICTL_REVERT )
         return;
 
-    auto stale = Kiway().LocalHistory().ResolveAutosavesForLoad( aProjectPath, aExtensions, aCtl & KICTL_REVERT );
+    auto stale = Kiway().LocalHistory().FindStaleAutosaveFiles( aProjectPath, aExtensions );
 
     m_undecidedAutosaves = stale;
 

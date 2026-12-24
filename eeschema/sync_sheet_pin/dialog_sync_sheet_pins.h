@@ -51,6 +51,8 @@ public:
 
     ~DIALOG_SYNC_SHEET_PINS() override;
 
+    bool HoldsUnappliedInput() const override { return true; }
+
     void OnClose( wxCloseEvent& aEvent );
 
     /**

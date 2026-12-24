@@ -31,6 +31,7 @@
 #include <sch_edit_frame.h>
 #include <widgets/wx_infobar.h>
 #include <kiway.h>
+#include <live_files.h>
 #include <confirm.h>
 #include <gestfich.h>
 #include <bitmaps.h>
@@ -319,7 +320,8 @@ void SIMULATOR_FRAME::SaveSettings( APP_SETTINGS_BASE* aCfg )
 
     bool modified = Prj().GetProjectFile().m_SchematicSettings->m_NgspiceSettings->SaveToFile();
 
-    if( m_schematicFrame && modified )
+    // Settings that merely were not in the project file yet are no edit
+    if( m_schematicFrame && modified && !LIVE_FILES::IsProjectClean( Prj() ) )
         m_schematicFrame->OnModify();
 }
 

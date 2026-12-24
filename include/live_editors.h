@@ -44,6 +44,10 @@ public:
     /// True unless a load, an operation, a dialog or a client's commit is going on.
     virtual bool Idle() const = 0;
 
+    /// What is open in the editor that loading its document again would lose, as the event to wait
+    /// for ("the simulator is closed"), or empty.  Saving doesn't have to wait for it.
+    virtual wxString LoadBlocker() const = 0;
+
     virtual bool Unsaved() const = 0;
 
     /// Put unsaved edits in the local history or in copies.

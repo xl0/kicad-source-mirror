@@ -28,7 +28,10 @@
 
 #include <ki_exception.h>
 #include <live_files.h>
+#include <project.h>
+#include <project/project_file.h>
 #include <richio.h>
+#include <settings/settings_manager.h>
 #include <tracked_files.h>
 
 using STATE = TRACKED_FILES::STATE;
@@ -401,8 +404,92 @@ BOOST_AUTO_TEST_CASE( FailingReadIsNoBlankFile )
     BOOST_CHECK( m_tracked.Check( path ) == STATE::CHANGED );
     BOOST_CHECK( !m_tracked.MayReplace( path ) );
     m_tracked.Untrack( path );
+
+    // Loaded, it leaves default settings
+    SETTINGS_MANAGER manager;
+    manager.LoadProject( path );
+    BOOST_CHECK( !m_tracked.Refusal( path ).IsEmpty() );
+
+    // Put right and loaded again
+    const std::string good = "{\n  \"meta\": { \"version\": 3 }\n}\n";
+    std::filesystem::remove( file );
+    std::ofstream( file, std::ios::binary ) << good;
+    manager.Prj().GetProjectFile().LoadFromFile( m_dir.PathStr() );
+    BOOST_CHECK( m_tracked.Refusal( path ).IsEmpty() );
+    BOOST_CHECK_EQUAL( m_tracked.KnownContent( path ), good );
+    m_tracked.Untrack( path );
+}
+
+
+BOOST_AUTO_TEST_CASE( LinkPointedElsewhereIsAChange )
+{
+    const auto     a = m_dir.Path() / "a";
+    const auto     b = m_dir.Path() / "b";
+    const auto     link = m_dir.Path() / "link";
+    const wxString path = wxString::FromUTF8( link.string() );
+    wxString       error;
+
+    std::ofstream( a ) << "a";
+    std::ofstream( b ) << "b";
+    std::filesystem::create_symlink( a, link );
+    m_tracked.Track( path, "a" );
+    BOOST_CHECK( m_tracked.Check( path ) == STATE::SAME );
+
+    std::filesystem::remove( link );
+    BOOST_CHECK( m_tracked.Check( path ) == STATE::MISSING );
+    std::filesystem::create_symlink( b, link );
+    BOOST_CHECK( m_tracked.Check( path ) == STATE::CHANGED );
+    BOOST_CHECK( !m_tracked.MayReplace( path ) );
+    BOOST_CHECK( !m_tracked.Write( path, "mine", error ) );
+    BOOST_CHECK_EQUAL( m_tracked.KnownContent( path ), "a" );
+
+    m_tracked.Track( path, TRACKED_FILES::ReadFile( path ) );
+    BOOST_CHECK( m_tracked.Check( path ) == STATE::SAME );
+    BOOST_CHECK( m_tracked.Write( path, "mine", error ) );
+    BOOST_CHECK( std::filesystem::is_symlink( link ) );
+    BOOST_CHECK( TRACKED_FILES::ReadFile( wxString::FromUTF8( b.string() ) ) == "mine" );
+    BOOST_CHECK( TRACKED_FILES::ReadFile( wxString::FromUTF8( a.string() ) ) == "a" );
+    m_tracked.Untrack( path );
 }
 #endif
+
+
+// Keeping one's own project settings, none of them edited, means writing over another's file
+BOOST_AUTO_TEST_CASE( ForcedSaveBringsProjectBack )
+{
+    const auto        file = m_dir.Path() / "c.kicad_pro";
+    const wxString    path = wxString::FromUTF8( file.string() );
+    const std::string theirs = "{\n  \"text_variables\": { \"THEIRS\": \"1\" }\n}\n";
+
+    std::ofstream( file, std::ios::binary ) << "{\n  \"text_variables\": { \"MINE\": \"1\" }\n}\n";
+
+    SETTINGS_MANAGER manager;
+    manager.LoadProject( path );
+
+    PROJECT_FILE& project = manager.Prj().GetProjectFile();
+    m_tracked.SetSerialized( path, project.SerializeToString() );
+
+    for( bool removed : { false, true } )
+    {
+        std::filesystem::remove( file );
+
+        if( !removed )
+            std::ofstream( file, std::ios::binary ) << theirs;
+
+        // Never by itself, as long as the other's version was not looked at
+        project.SaveToFile( m_dir.PathStr(), true );
+        BOOST_CHECK( TRACKED_FILES::ReadFile( path ) == ( removed ? std::nullopt : std::optional( theirs ) ) );
+
+        m_tracked.Track( path, TRACKED_FILES::ReadFile( path ) );
+        BOOST_CHECK( !m_tracked.HasSerialized( path ) );
+        project.SaveToFile( m_dir.PathStr(), true );
+        BOOST_CHECK( !project.LastSaveFailed() );
+        BOOST_CHECK( m_tracked.HasSerialized( path ) );
+        BOOST_CHECK( TRACKED_FILES::ReadFile( path ).value_or( "" ).find( "MINE" ) != std::string::npos );
+    }
+
+    m_tracked.Untrack( path );
+}
 
 
 BOOST_AUTO_TEST_CASE( ReadsFilesOfAnySize )

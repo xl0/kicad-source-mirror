@@ -77,6 +77,8 @@ public:
 
     wxString resolveCellUri( int aRow, int aCol, const wxString& aUri );
 
+    bool HoldsUnappliedInput() const override;
+
     void ShowEditTab();
     void ShowExportTab();
     void ShowHideColumn( int aCol, bool aShow );
