@@ -88,9 +88,10 @@ protected:
 
     /**
      * Checks if the editor can accept commands
+     * @param aReadOnly the request only reads the document: allowed while a modal dialog waits
      * @return an error status if busy, std::nullopt if not busy
      */
-    virtual std::optional<ApiResponseStatus> checkForBusy();
+    virtual std::optional<ApiResponseStatus> checkForBusy( bool aReadOnly = false );
 
     HANDLER_RESULT<commands::BeginCommitResponse> handleBeginCommit(
         const HANDLER_CONTEXT<commands::BeginCommit>& aCtx );

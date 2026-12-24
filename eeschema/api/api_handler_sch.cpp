@@ -949,7 +949,7 @@ HANDLER_RESULT<GetItemsResponse> API_HANDLER_SCH::handleGetItems( const HANDLER_
         return tl::unexpected( valid.error() );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     std::vector<KICAD_T> requestedTypes = parseRequestedItemTypes( aCtx.Request.types() );
@@ -1044,7 +1044,7 @@ HANDLER_RESULT<GetItemsResponse> API_HANDLER_SCH::handleGetItemsById( const HAND
         return tl::unexpected( e );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     SCH_SHEET_LIST hierarchy = schematic()->Hierarchy();
@@ -3096,7 +3096,7 @@ HANDLER_RESULT<VariantsResponse> API_HANDLER_SCH::handleGetVariants( const HANDL
     if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.document() ); !documentValidation )
         return tl::unexpected( documentValidation.error() );
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     VariantsResponse response;
