@@ -863,6 +863,10 @@ message HatchFillSettings
   double hatch_smoothing_ratio = 4;
   double hatch_hole_min_area_ratio = 5;
   ZoneHatchFillBorderMode border_mode = 6;
+
+  // Corners of the holes: 0 square, 1 chamfered, 2 round, 3 round and finer
+  // Since: 11.0
+  int32 hatch_smoothing_level = 7;
 }
 
 enum ThievingPattern
@@ -974,6 +978,24 @@ enum PlacementRuleSourceType
   PRST_DESIGN_BLOCK = 4;
 }
 
+// Placement areas that repeat the layout of each other, and what is copied between them
+// Since: 11.0
+message RuleAreaLink
+{
+  // The same in all areas of a set
+  kiapi.common.types.KIID link_set = 1;
+
+  bool copy_placement = 2;
+  bool copy_routing = 3;
+  bool connected_routing_only = 4;
+  bool copy_other_items = 5;
+  bool group_items = 6;
+  bool include_locked_items = 7;
+
+  // This area's own anchor footprint.  Left out if the center of the area is the anchor
+  kiapi.common.types.KIID anchor = 8;
+}
+
 message RuleAreaSettings
 {
   bool keepout_copper = 1;
@@ -985,6 +1007,13 @@ message RuleAreaSettings
   bool placement_enabled = 6;
   PlacementRuleSourceType placement_source_type = 7;
   string placement_source = 8;
+
+  // Settings that a rule area has in its file too, though they have no effect.  Left out, they are reset
+  // Since: 11.0
+  CopperZoneSettings copper_settings = 9;
+
+  // Since: 11.0
+  RuleAreaLink link = 10;
 }
 
 enum ZoneBorderStyle
@@ -1008,6 +1037,10 @@ message ZoneFilledPolygons
   BoardLayer layer = 1;
 
   kiapi.common.types.PolySet shapes = 2;
+
+  // Which of the shapes have no connection to the net of the zone
+  // Since: 11.0
+  repeated int32 islands = 3;
 }
 
 message ZoneLayerProperties
