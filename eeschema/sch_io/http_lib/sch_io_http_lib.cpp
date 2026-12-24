@@ -688,7 +688,7 @@ LIB_SYMBOL* SCH_IO_HTTP_LIB::loadSymbolFromPart( const wxString& aLibraryPath, c
             }
             else
             {
-                originalSymbol = m_adapter->LoadSymbol( symbolId );
+                originalSymbol = m_adapter->LoadSourceSymbol( symbolId );
             }
         }
 
@@ -825,7 +825,11 @@ LIB_SYMBOL* SCH_IO_HTTP_LIB::loadSymbolFromPart( const wxString& aLibraryPath, c
         symbol->SetKeyWords( aPart.keywords );
 
     for( const std::string& filter : aPart.fp_filters )
-        fp_filters.push_back( filter );
+    {
+        // An empty filter is not saved, so the copy in a schematic would differ after a reload
+        if( !filter.empty() )
+            fp_filters.push_back( filter );
+    }
 
     symbol->SetFPFilters( fp_filters );
 

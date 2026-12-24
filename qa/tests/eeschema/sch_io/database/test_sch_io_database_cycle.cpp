@@ -24,6 +24,8 @@
 #include <libraries/library_manager.h>
 #include <libraries/symbol_library_adapter.h>
 #include <reporter.h>
+#include <qa_utils/env_var_utils.h>
+#include <qa_utils/wx_utils/unit_test_utils.h>
 
 // We need access to private members of SCH_IO_DATABASE to drive the cycle-detection
 // state directly. The plugin declares SCH_IO_DATABASE_CYCLE_DETECTION_FIXTURE as a friend.
@@ -187,6 +189,52 @@ BOOST_AUTO_TEST_CASE( ReportsMalformedSymbolReference )
     fixture.Invoke( plugin, wxS( "R-001" ), table, row );
     BOOST_CHECK_EQUAL( reporter.GetMessages(),
                        wxString( "'NotASymbol' is not a symbol; expected Library:Symbol.\n" ) );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/17494
+// ERC reported unchanged parts as different from the library after the schematic was reopened.
+BOOST_AUTO_TEST_CASE( PartMatchesItsSavedCopy )
+{
+    const wxString                  dataDir = KI_TEST::GetTestDataRootDir() + "libraries";
+    KI_TEST::SCOPED_PROCESS_ENV_VAR libDir( wxS( "QA_ISSUE24855_DIR" ), dataDir );
+
+    LIBRARY_MANAGER        libManager;
+    SYMBOL_LIBRARY_ADAPTER adapter( libManager );
+    libManager.LoadProjectTables( dataDir + "/issue24855", { LIBRARY_TABLE_TYPE::SYMBOL } );
+
+    SCH_IO_DATABASE plugin;
+    plugin.SetLibraryManagerAdapter( &adapter );
+
+    DATABASE_LIB_TABLE table;
+    table.symbols_col = "Symbols";
+    table.properties.footprint_filters = "Filters";
+    table.fields.emplace_back( "Sheet", "datasheet", false, false, false, false );
+
+    DATABASE_CONNECTION::ROW row;
+    row["Symbols"] = std::string( "DeviceEnabled:R" );
+    row["Filters"] = std::string( "R_*\r\nR0603*" );
+    row["Sheet"] = std::string( "r.pdf" );
+
+    SCH_IO_DATABASE_CYCLE_DETECTION_FIXTURE fixture;
+
+    // The preload may reach the library with the symbols after the database
+    BOOST_REQUIRE( !adapter.IsLibraryLoaded( "DeviceEnabled" ) );
+    std::unique_ptr<LIB_SYMBOL> part = fixture.Invoke( plugin, wxS( "R-001" ), table, row );
+    BOOST_CHECK_EQUAL( part->GetGraphicalPins().size(), 2 );
+
+    // The parser splits filters, and ignores the case of mandatory field names
+    BOOST_CHECK_EQUAL( part->GetRawFPFilters().size(), 2 );
+    BOOST_CHECK_EQUAL( part->GetDatasheetField().GetText(), "r.pdf" );
+
+    row["Filters"] = std::string();
+    part = fixture.Invoke( plugin, wxS( "R-001" ), table, row );
+    BOOST_CHECK( part->GetRawFPFilters().IsEmpty() );
+
+    // A disabled library is not contacted
+    row["Symbols"] = std::string( "DeviceDisabled:R" );
+    fixture.Invoke( plugin, wxS( "R-001" ), table, row );
+    BOOST_CHECK( !adapter.IsLibraryLoaded( "DeviceDisabled" ) );
 }
 
 

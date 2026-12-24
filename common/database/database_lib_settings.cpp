@@ -32,6 +32,7 @@
 #include <settings/json_settings_internals.h>
 #include <settings/parameters.h>
 #include <string_utils.h>
+#include <template_fieldnames.h>
 #include <wildcards_and_files_ext.h>
 
 #include <wx/filename.h>
@@ -54,14 +55,13 @@ DATABASE_FIELD_MAPPING::DATABASE_FIELD_MAPPING( const std::string& aColumn, cons
                                                 bool aVisibleOnAdd, bool aVisibleInChooser,
                                                 bool aShowName, bool aInheritProperties ) :
         column( aColumn ),
-        name( aName ),
-        name_wx( aName.c_str(), wxConvUTF8 ),
         visible_on_add( aVisibleOnAdd ),
         visible_in_chooser( aVisibleInChooser ),
         show_name( aShowName ),
         inherit_properties( aInheritProperties ),
         source( nlohmann::json::object() )
 {
+    SetName( aName );
 }
 
 
@@ -69,6 +69,15 @@ void DATABASE_FIELD_MAPPING::SetName( const std::string& aName )
 {
     name = aName;
     name_wx = wxString( aName.c_str(), wxConvUTF8 );
+
+    // The schematic parser ignores the case of these names too
+    for( FIELD_T fieldId : MANDATORY_FIELDS )
+    {
+        wxString mandatoryName = GetDefaultFieldName( fieldId, UNTRANSLATED );
+
+        if( name_wx.CmpNoCase( mandatoryName ) == 0 )
+            name_wx = mandatoryName;
+    }
 }
 
 
