@@ -3265,6 +3265,56 @@ void BOARD::ApplyNetChainNetclasses()
 }
 
 
+/**
+ * Find the nets BOARD_NETLIST_UPDATER made to keep the pads of a no-connect pin apart. The first pad
+ * is on the schematic net, the others on that name plus "_1", "_2" and so on.
+ *
+ * @return the schematic net name for each of those nets.
+ */
+static std::map<wxString, wxString> findNoConnectNetSources( const BOARD& aBoard )
+{
+    std::map<wxString, wxString> sources;
+
+    for( const FOOTPRINT* footprint : aBoard.Footprints() )
+    {
+        std::map<wxString, std::set<wxString>> padNumbersByNet;
+
+        for( const PAD* pad : footprint->Pads() )
+        {
+            if( pad->IsNoConnectPad() && !pad->GetNetname().IsEmpty() )
+                padNumbersByNet[pad->GetNetname()].insert( pad->GetNumber() );
+        }
+
+        for( const auto& [netName, padNumbers] : padNumbersByNet )
+        {
+            wxString suffix;
+            wxString source = netName.BeforeLast( '_', &suffix );
+            auto     it = padNumbersByNet.find( source );
+
+            if( it == padNumbersByNet.end() || suffix.IsEmpty()
+                || suffix.find_first_not_of( wxS( "0123456789" ) ) != wxString::npos )
+            {
+                continue;
+            }
+
+            // Stacked pins share a net under different pad numbers. With a user-given name that
+            // looks the same as two pins on nets SIG and SIG_1, so leave those alone.
+            if( source.StartsWith( wxS( "unconnected-(" ) )
+                || std::ranges::any_of( padNumbers,
+                                        [&]( const wxString& aNumber )
+                                        {
+                                            return it->second.contains( aNumber );
+                                        } ) )
+            {
+                sources[netName] = source;
+            }
+        }
+    }
+
+    return sources;
+}
+
+
 void BOARD::SynchronizeNetsAndNetClasses( bool aResetTrackAndViaSizes )
 {
     if( !m_project )
@@ -3275,7 +3325,8 @@ void BOARD::SynchronizeNetsAndNetClasses( bool aResetTrackAndViaSizes )
 
     ApplyNetChainNetclasses();
 
-    bds.m_NetSettings->ClearAllCaches();
+    // This also clears the effective netclass caches
+    bds.m_NetSettings->SetNoConnectNetSources( findNoConnectNetSources( *this ) );
 
     for( NETINFO_ITEM* net : m_NetInfo )
         net->SetNetClass( bds.m_NetSettings->GetEffectiveNetClass( net->GetNetname() ) );
