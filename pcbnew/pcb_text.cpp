@@ -796,6 +796,7 @@ void PCB_TEXT::TransformTextToPolySet( SHAPE_POLY_SET& aBuffer, int aClearance, 
 
     attrs.m_Angle = GetDrawRotation();
     attrs.m_Size = GetTextSize();
+    attrs.m_StrokeWidth = penWidth;     // stroke fonts are positioned depending on it
 
     // The polygonal shape of a text can have many basic shapes, so combining these shapes can
     // be very useful to create a final shape with a lot less vertices to speedup calculations.

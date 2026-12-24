@@ -24,9 +24,12 @@
 #include <footprint.h>
 #include <pcb_field.h>
 #include <pcb_text.h>
+#include <pcb_textbox.h>
 #include <pcbplot.h>
 #include <plotters/plotter_gerber.h>
 #include <pcb_plot_params.h>
+#include <geometry/shape_compound.h>
+#include <gr_text.h>
 #include <qa_utils/pdf_test_utils.h>
 
 #include <wx/filename.h>
@@ -37,9 +40,9 @@
 #include <string>
 
 
-// Plot F.SilkS to Gerber and return the bbox of all plotted coords. The box
+// Plot F.SilkS (or aLayer) to Gerber and return the bbox of all plotted coords. The box
 // scales with the drawn text size.
-static BOX2I plotSilkBBox( BOARD& aBoard )
+static BOX2I plotSilkBBox( BOARD& aBoard, PCB_LAYER_ID aLayer = F_SilkS )
 {
     GERBER_PLOTTER         plotter;
     SIMPLE_RENDER_SETTINGS renderSettings;
@@ -55,7 +58,7 @@ static BOX2I plotSilkBBox( BOARD& aBoard )
     PCB_PLOT_PARAMS plotOpts;
     plotOpts.SetFormat( PLOT_FORMAT::GERBER );
 
-    PlotStandardLayer( &aBoard, &plotter, LSET( { F_SilkS } ), plotOpts );
+    PlotStandardLayer( &aBoard, &plotter, LSET( { aLayer } ), plotOpts );
 
     BOOST_REQUIRE( plotter.EndPlot() );
 
@@ -159,6 +162,120 @@ BOOST_AUTO_TEST_CASE( ScaledFootprintGraphicTextPlotsScaled )
 
     BOOST_CHECK_CLOSE( (double) bbox2.GetWidth(), 2.0 * bbox1.GetWidth(), 12.0 );
     BOOST_CHECK_CLOSE( (double) bbox2.GetHeight(), 2.0 * bbox1.GetHeight(), 12.0 );
+}
+
+
+BOOST_AUTO_TEST_SUITE_END()
+
+
+BOOST_AUTO_TEST_SUITE( PlotTextPosition )
+
+
+// Polygons and collision shapes of stroke font text must lie where the text is plotted, whatever
+// the stored thickness is.  Knockout text is plotted from the polygons.
+// https://gitlab.com/kicad/code/kicad/-/issues/20374
+BOOST_AUTO_TEST_CASE( StrokeTextShapesMatchPlot )
+{
+    struct CASE
+    {
+        const char* name;
+        double      thickness; // mm, 0 is automatic
+        bool        bold;
+    };
+
+    const CASE cases[] = {
+        { "normal", 0.1875, false },
+        { "automatic", 0.0, false },
+        { "bold", 0.1875, true },
+        { "automatic bold", 0.0, true },
+        { "thicker than allowed", 1.0, false },
+    };
+
+    const int maxError = pcbIUScale.mmToIU( 0.005 );
+    const int tolerance = 2 * maxError;
+
+    // Gerber coordinates are in 1e-6 inch
+    auto plotted =
+            []( BOARD& aBoard, PCB_LAYER_ID aLayer )
+            {
+                const BOX2I  box = plotSilkBBox( aBoard, aLayer );
+                const double scale = pcbIUScale.IU_PER_MILS / 1000.0;
+
+                return BOX2I( VECTOR2I( KiROUND( box.GetLeft() * scale ), KiROUND( box.GetTop() * scale ) ),
+                              VECTOR2I( KiROUND( box.GetWidth() * scale ), KiROUND( box.GetHeight() * scale ) ) );
+            };
+
+    // The plot has a different origin in Y, and the text is shifted mostly in X
+    auto checkX =
+            [&]( const wxString& aWhat, const BOX2I& aBox, int aMargin, const BOX2I& aPlotted )
+            {
+                BOOST_TEST_INFO( aWhat << ": left " << aBox.GetLeft() + aMargin << ", plotted "
+                                       << aPlotted.GetLeft() );
+                BOOST_CHECK_LE( std::abs( aBox.GetLeft() + aMargin - aPlotted.GetLeft() ), tolerance );
+                BOOST_TEST_INFO( aWhat << ": right " << aBox.GetRight() - aMargin << ", plotted "
+                                       << aPlotted.GetRight() );
+                BOOST_CHECK_LE( std::abs( aBox.GetRight() - aMargin - aPlotted.GetRight() ), tolerance );
+            };
+
+    for( PCB_LAYER_ID layer : { F_Cu, B_Cu } )
+    {
+        for( const CASE& c : cases )
+        {
+            BOOST_TEST_CONTEXT( c.name << ( layer == B_Cu ? ", mirrored" : "" ) )
+            {
+                auto configure =
+                        [&]( EDA_TEXT& aText )
+                        {
+                            aText.SetText( wxT( "BC" ) );
+                            aText.SetTextSize( VECTOR2I( pcbIUScale.mmToIU( 1.5 ), pcbIUScale.mmToIU( 1.5 ) ) );
+                            aText.SetTextThickness( pcbIUScale.mmToIU( c.thickness ) );
+                            aText.SetBold( c.bold );
+                            aText.SetMirrored( layer == B_Cu );
+                            aText.SetHorizJustify( GR_TEXT_H_ALIGN_LEFT );
+                        };
+
+                {
+                    BOARD     board;
+                    PCB_TEXT* text = new PCB_TEXT( &board );
+                    board.Add( text );
+                    text->SetLayer( layer );
+                    configure( *text );
+                    text->SetTextPos( VECTOR2I( pcbIUScale.mmToIU( 50.0 ), pcbIUScale.mmToIU( 50.0 ) ) );
+
+                    const int      halfPen = text->GetEffectiveTextPenWidth() / 2;
+                    const BOX2I    plainPlot = plotted( board, layer );
+                    SHAPE_POLY_SET poly;
+
+                    text->TransformTextToPolySet( poly, 0, maxError, ERROR_INSIDE );
+                    checkX( wxT( "text polygon" ), poly.BBox(), halfPen, plainPlot );
+                    checkX( wxT( "text shape" ), text->GetEffectiveTextShape()->BBox(), halfPen, plainPlot );
+
+                    text->SetIsKnockout( true );
+                    checkX( wxT( "knockout plot" ), plotted( board, layer ),
+                            halfPen + GetKnockoutTextMargin( text->GetTextSize(), 2 * halfPen ), plainPlot );
+                }
+
+                {
+                    BOARD        board;
+                    PCB_TEXTBOX* textbox = new PCB_TEXTBOX( &board );
+                    board.Add( textbox );
+                    textbox->SetLayer( layer );
+                    textbox->SetStart( VECTOR2I( pcbIUScale.mmToIU( 50.0 ), pcbIUScale.mmToIU( 50.0 ) ) );
+                    textbox->SetEnd( VECTOR2I( pcbIUScale.mmToIU( 70.0 ), pcbIUScale.mmToIU( 60.0 ) ) );
+                    textbox->SetBorderEnabled( false );
+                    configure( *textbox );
+
+                    const int      halfPen = textbox->GetEffectiveTextPenWidth() / 2;
+                    const BOX2I    plainPlot = plotted( board, layer );
+                    SHAPE_POLY_SET poly;
+
+                    textbox->TransformTextToPolySet( poly, 0, maxError, ERROR_INSIDE );
+                    checkX( wxT( "textbox polygon" ), poly.BBox(), halfPen, plainPlot );
+                    checkX( wxT( "textbox shape" ), textbox->GetEffectiveTextShape()->BBox(), halfPen, plainPlot );
+                }
+            }
+        }
+    }
 }
 
 
