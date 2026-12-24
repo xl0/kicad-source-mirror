@@ -46,8 +46,9 @@ POINT_INFO JUNCTION_HELPERS::AnalyzePoint( const EE_RTREE& aItems, const VECTOR2
     info.hasBusEntryToMultipleBuses = false;
     info.hasBusAtPoint = false;
 
+    // Not rounded: lines that leave in almost the same direction are still separate exits
     bool                         breakLines[2] = { false };
-    std::unordered_set<int>      exitAngles[2];
+    std::unordered_set<double>   exitAngles[2];
     std::vector<const SCH_LINE*> midPointLines[2];
 
     // Synthetic bus angles injected by entries, subtracted later to find genuine bus directions
@@ -111,8 +112,8 @@ POINT_INFO JUNCTION_HELPERS::AnalyzePoint( const EE_RTREE& aItems, const VECTOR2
     // Merging would turn an N-way stub junction (e.g. LTspice four-wire cross:
     // two opposite stubs on each axis) into an unmarked mid-segment crossing
     // and hide the needed junction.
-    std::unordered_set<int> preMergeWireExits;
-    std::unordered_set<int> preMergeBusExits;
+    std::unordered_set<double> preMergeWireExits;
+    std::unordered_set<double> preMergeBusExits;
 
     for( const auto& line : mergedLines )
     {
