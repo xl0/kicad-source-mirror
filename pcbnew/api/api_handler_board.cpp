@@ -923,7 +923,7 @@ HANDLER_RESULT<RunActionResponse> API_HANDLER_BOARD::handleRunAction(
     RunActionResponse response;
     MDW_SILENT_SAVE silent;
 
-    if( toolManager()->RunAction( aCtx.Request.action(), true ) )
+    if( toolManager()->RunAction( aCtx.Request.action() ) )
         response.set_status( RunActionStatus::RAS_OK );
     else
         response.set_status( RunActionStatus::RAS_INVALID );
