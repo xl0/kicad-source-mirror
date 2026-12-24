@@ -168,7 +168,7 @@ private:
     void PostProcessBusLabels();
     void EnsureSheetSymbolNames();
     wxFileName ResolveSheetFileName( const wxString& aParentPath, const wxString& aSheetFileName ) const;
-    void NormalizeRepeatedSheetInstances();
+    void NormalizeRepeatedSheetInstances( const std::map<std::string, UTF8>* aProperties );
 
     /**
      * Name power nets after their net labels, as Altium does unless Power Port Names Take

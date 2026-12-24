@@ -732,7 +732,7 @@ SCH_SHEET* SCH_IO_ALTIUM::LoadSchematicFile( const wxString& aFileName, SCHEMATI
     }
 
     if( !aAppendToMe )
-        NormalizeRepeatedSheetInstances();
+        NormalizeRepeatedSheetInstances( aProperties );
 
     if( m_reporter )
     {
@@ -1371,14 +1371,25 @@ wxFileName SCH_IO_ALTIUM::ResolveSheetFileName( const wxString& aParentPath,
 }
 
 
-void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
+void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances( const std::map<std::string, UTF8>* aProperties )
 {
     wxCHECK( m_schematic, /* void */ );
+
+    wxString                     suffixFormat = wxT( "_$RoomName" );
+    std::map<wxString, wxString> annotatedSuffixes;
+
+    if( aProperties && aProperties->count( "project_file" ) )
+    {
+        suffixFormat = ParseAltiumChannelSuffixFormat( aProperties->at( "project_file" ) );
+        annotatedSuffixes = ParseAltiumAnnotatedChannelSuffixes( aProperties->at( "project_file" ) );
+    }
 
     m_schematic->RefreshHierarchy();
 
     SCH_SHEET_LIST sheetList = m_schematic->Hierarchy();
-    std::map<wxString, std::vector<SCH_SHEET_PATH>> pathsByFile;
+
+    // By parent, in the order of the hierarchy, as Altium counts the channels of a file through all sheets
+    std::map<std::pair<const SCH_SHEET_PATH*, wxString>, std::vector<SCH_SHEET_PATH>> pathsByFile;
 
     for( const SCH_SHEET_PATH& sheetPath : sheetList )
     {
@@ -1393,13 +1404,13 @@ void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
         SCH_SHEET_PATH parentPath = sheetPath;
         parentPath.pop_back();
 
-        pathsByFile[parentPath.Path().AsString() + wxT( "|" ) + sheetFileName]
-                .push_back( sheetPath );
+        pathsByFile[{ sheetList.FindSheetForPath( &parentPath ), sheetFileName }].push_back( sheetPath );
     }
 
     // Channels of one file share a screen, where each suffix must be unique
-    std::map<wxString, std::set<wxString>> suffixesByFile;
-    bool                                   suffixed = false;
+    std::map<wxString, std::map<wxString, const SCH_SHEET*>> suffixesByFile;
+    std::map<const SCH_SHEET*, int>                          channelIndexes;
+    bool                                                     suffixed = false;
 
     for( auto& [groupKey, sheetPaths] : pathsByFile )
     {
@@ -1444,16 +1455,27 @@ void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
 
             sheetPath.SetPageNumber( wxString::Format( wxT( "%ld" ), basePage + (long) ii ) );
 
-            // Altium names a channel's parts after its sheet, as R1_CH2, so the channels share one base
-            wxString channel = wxT( "_" ) + sheet->GetName();
+            std::map<wxString, const SCH_SHEET*>& used = suffixesByFile[sheet->GetFileName().Lower()];
+
+            // A sheet within a repeated sheet comes up once for each parent, and keeps its index and suffix
+            int      index = channelIndexes.emplace( sheet, used.size() + 1 ).first->second;
+            wxString channel = annotatedSuffixes[sheet->GetName()];
+
+            if( channel.IsEmpty() )
+            {
+                channel = suffixFormat;
+                channel.Replace( wxT( "$ChannelIndex" ), wxString::Format( wxT( "%d" ), index ) );
+                channel.Replace( wxT( "$ChannelAlpha" ), LIB_SYMBOL::LetterSubReference( index, 'A' ) );
+                channel.Replace( wxT( "$ChannelPrefix" ), sheet->GetName() );
+                channel.Replace( wxT( "$RoomName" ), sheet->GetName() );
+            }
 
             for( const wxString reserved : { wxT( " " ), wxT( "?" ), wxT( "," ) } )
                 channel.Replace( reserved, wxT( "_" ) );
 
-            std::set<wxString>& used = suffixesByFile[sheet->GetFileName().Lower()];
-            wxString            suffix = channel;
+            wxString suffix = channel;
 
-            for( int n = 2; !used.insert( suffix ).second; ++n )
+            for( int n = 2; used.emplace( suffix, sheet ).first->second != sheet; ++n )
                 suffix = wxString::Format( wxT( "%s_%d" ), channel, n );
 
             SCH_FIELD* suffixField = sheet->GetField( FIELD_T::SHEET_REF_SUFFIX );
