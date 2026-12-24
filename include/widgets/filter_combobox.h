@@ -206,6 +206,14 @@ public:
 
     virtual void SetSelectedString( const wxString& aString );
 
+    /**
+     * Keep a read-only combobox focusable on GTK.
+     *
+     * wxWidgets counts the popup window as a focusable child, and makes parents of such children
+     * unfocusable.  The keyboard focus would then stay where it was when we are given the focus.
+     */
+    void SetCanFocus( bool aCanFocus ) override;
+
 protected:
     void setFilterPopup( FILTER_COMBOPOPUP* aPopup );
 
