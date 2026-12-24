@@ -3425,7 +3425,7 @@ int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
                 SCH_LABEL_BASE* label = static_cast<SCH_LABEL_BASE*>( item );
 
                 txt = UnescapeString( label->GetText() );
-                spinStyle = label->GetSpinStyle();
+                spinStyle = m_frame->GetScreen()->GetConvertedLabelOrientation( *label, convertTo );
                 shape = label->GetShape();
                 href = label->GetHyperlink();
                 break;
@@ -3529,25 +3529,6 @@ int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
                             return local_txt;
                     };
 
-            auto atPinPosition =
-                    [this]( const VECTOR2I& loc )
-                    {
-                        SCH_COLLECTOR collector;
-
-                        collector.Collect( m_frame->GetScreen(), { SCH_PIN_T, SCH_SHEET_PIN_T }, loc );
-
-                        for( EDA_ITEM* pin : collector )
-                        {
-                            for( const VECTOR2I& pt : static_cast<SCH_ITEM*>( pin )->GetConnectionPoints() )
-                            {
-                                if( pt == loc )
-                                    return true;
-                            }
-                        }
-
-                        return false;
-                    };
-
             switch( convertTo )
             {
             case SCH_LABEL_T:
@@ -3558,19 +3539,6 @@ int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
                 new_label->SetAttributes( *sourceText, false );
                 new_label->SetSpinStyle( spinStyle );
                 new_label->SetHyperlink( href );
-
-                if( ( item->Type() == SCH_GLOBAL_LABEL_T || item->Type() == SCH_HIER_LABEL_T )
-                    && !atPinPosition( item->GetPosition() ) )
-                {
-                    if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::UP )
-                        new_label->MirrorVertically( position.y );
-                    else if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::BOTTOM )
-                        new_label->MirrorVertically( position.y );
-                    else if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::LEFT )
-                        new_label->MirrorHorizontally( position.x );
-                    else if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::RIGHT )
-                        new_label->MirrorHorizontally( position.x );
-                }
 
                 newtext = new_label;
                 break;
@@ -3585,18 +3553,6 @@ int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
                 new_label->SetSpinStyle( spinStyle );
                 new_label->SetHyperlink( href );
 
-                if( item->Type() == SCH_LABEL_T && !atPinPosition( item->GetPosition() ) )
-                {
-                    if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::UP )
-                        new_label->MirrorVertically( position.y );
-                    else if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::BOTTOM )
-                        new_label->MirrorVertically( position.y );
-                    else if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::LEFT )
-                        new_label->MirrorHorizontally( position.x );
-                    else if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::RIGHT )
-                        new_label->MirrorHorizontally( position.x );
-                }
-
                 newtext = new_label;
                 break;
             }
@@ -3609,18 +3565,6 @@ int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
                 new_label->SetAttributes( *sourceText, false );
                 new_label->SetSpinStyle( spinStyle );
                 new_label->SetHyperlink( href );
-
-                if( item->Type() == SCH_LABEL_T && !atPinPosition( item->GetPosition() ) )
-                {
-                    if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::UP )
-                        new_label->MirrorVertically( position.y );
-                    else if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::BOTTOM )
-                        new_label->MirrorVertically( position.y );
-                    else if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::LEFT )
-                        new_label->MirrorHorizontally( position.x );
-                    else if( static_cast<SCH_LABEL_BASE*>( item )->GetSpinStyle() == SPIN_STYLE::SPIN::RIGHT )
-                        new_label->MirrorHorizontally( position.x );
-                }
 
                 newtext = new_label;
                 break;
