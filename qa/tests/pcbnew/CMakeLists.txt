@@ -192,6 +192,7 @@ set( QA_PCBNEW_SRCS
     test_pns_end_on_other_layer.cpp
     test_pns_via_on_via.cpp
     test_pns_diff_pair_gap.cpp
+    test_pns_diff_pair_finish.cpp
     test_pns_rule_sizes.cpp
     test_variant.cpp
     test_text_variable_resolution.cpp
