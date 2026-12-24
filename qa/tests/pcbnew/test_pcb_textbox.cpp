@@ -20,6 +20,8 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <qa_utils/pdf_test_utils.h>
 #include <board.h>
+#include <geometry/shape_compound.h>
+#include <pcb_text.h>
 #include <pcb_textbox.h>
 #include <pcbplot.h>
 #include <pcb_plot_params.h>
@@ -289,6 +291,36 @@ BOOST_AUTO_TEST_CASE( EmptyKnockoutPlotsTheBox )
     BOOST_CHECK_EQUAL( plotted.GetTop(), top );
     BOOST_CHECK_EQUAL( plotted.GetRight(), right );
     BOOST_CHECK_EQUAL( plotted.GetBottom(), bottom );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/20374
+// Text is plotted with the effective pen width, which must also place its polygons and shapes.
+BOOST_AUTO_TEST_CASE( StrokeTextPositionUsesEffectivePenWidth )
+{
+    PCB_TEXT text( &m_board );
+    text.SetText( wxT( "BC" ) );
+
+    auto polygonBox = []( const auto& aItem )
+    {
+        SHAPE_POLY_SET poly;
+        aItem.TransformTextToPolySet( poly, 0, pcbIUScale.mmToIU( 0.005 ), ERROR_INSIDE );
+        return poly.BBox();
+    };
+
+    text.SetTextThickness( 0 ); // automatic
+    m_textbox.SetTextThickness( 0 );
+
+    const BOX2I textPolygon = polygonBox( text );
+    const BOX2I textboxPolygon = polygonBox( m_textbox );
+    const BOX2I textShape = text.GetEffectiveTextShape()->BBox();
+
+    text.SetTextThickness( text.GetEffectiveTextPenWidth() );
+    m_textbox.SetTextThickness( m_textbox.GetEffectiveTextPenWidth() );
+
+    BOOST_CHECK( textPolygon == polygonBox( text ) );
+    BOOST_CHECK( textboxPolygon == polygonBox( m_textbox ) );
+    BOOST_CHECK( textShape == text.GetEffectiveTextShape()->BBox() );
 }
 
 
