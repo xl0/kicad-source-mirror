@@ -404,10 +404,11 @@ private:
 
     /// Search a way for the pair between two places, on a grid of aStep.
     /// @param aAvoid are places to keep away from if possible, and how far.
+    /// @param aEscapes is whether to try vias right at the pads, too.
     /// @param aViolation is set to a rule that ways were dropped for.
     PAIR_SEARCH::RESULT findPair( const PAIR& aPair, const PAIR_PLACE aEnds[2], const PAIR_RESULT& aLimits,
                                   const std::vector<std::pair<ROUTE_SEARCH::POINT, int>>& aAvoid, int aStep, int aMaxLeg,
-                                  wxString& aViolation );
+                                  bool aEscapes, wxString& aViolation );
 
     /// A branch of the router's world with the pair that was found
     PNS::NODE* branchWith( const PAIR_SEARCH::RESULT& aFound, NETINFO_ITEM* const aNets[2] );
