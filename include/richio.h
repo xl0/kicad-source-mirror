@@ -529,6 +529,14 @@ public:
     ~PRETTIFIED_FILE_OUTPUTFORMATTER();
 
     /**
+     * Does the first half of Finish(), which leaves the target alone: what is buffered goes to the sibling
+     * temp file. For files that must be replaced together: write all, then finish all.
+     *
+     * @throw IO_ERROR if prettification or the write fails.
+     */
+    void Write();
+
+    /**
      * Runs prettification over the buffered bytes, writes them to the sibling temp file,
      * fsyncs, and atomically renames the temp file over the final target. A crash or
      * power loss anywhere in this sequence leaves the final target byte-identical to its
@@ -553,6 +561,7 @@ private:
     std::unique_ptr<SIBLING_TEMP_FILE> m_tempFile;
     std::string                        m_buf;
     KICAD_FORMAT::FORMAT_MODE          m_mode;
+    bool                               m_unedited = false;  ///< Nothing to write, see TRACKED_FILES
 };
 
 
