@@ -122,7 +122,8 @@ private:
 
 static MARKUP_CACHE s_markupCache( 1024 );
 static std::mutex s_markupCacheMutex;
-static std::mutex s_defaultFontMutex;;
+static std::mutex s_defaultFontMutex;
+static std::mutex s_fontMapMutex;
 
 
 FONT::FONT()
@@ -150,6 +151,9 @@ FONT* FONT::GetFont( const wxString& aFontName, bool aBold, bool aItalic,
         return getDefaultFont();
 
     std::tuple<wxString, bool, bool, bool> key = { aFontName, aBold, aItalic, aForDrawingSheet };
+
+    // Held while loading too, so that a font is loaded only once
+    std::lock_guard lock( s_fontMapMutex );
 
     FONT* font = nullptr;
 
