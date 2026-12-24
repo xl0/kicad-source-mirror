@@ -96,7 +96,8 @@ void SCH_DRAG_NET_COLLISION_MONITOR::Initialize( const SCH_SELECTION& aSelection
 
 
 bool SCH_DRAG_NET_COLLISION_MONITOR::Update( const std::vector<SCH_JUNCTION*>& aJunctions,
-                                              const SCH_SELECTION& aSelection )
+                                              const SCH_SELECTION& aSelection,
+                                              const std::vector<SCH_ITEM*>& aDraggedItems )
 {
     std::vector<COLLISION_MARKER> markers;
 
@@ -106,7 +107,7 @@ bool SCH_DRAG_NET_COLLISION_MONITOR::Update( const std::vector<SCH_JUNCTION*>& a
             markers.push_back( *marker );
     }
 
-    const auto disconnections = collectDisconnectedMarkers( aSelection );
+    const auto disconnections = collectDisconnectedMarkers( aSelection, aDraggedItems );
 
     if( markers.empty() && disconnections.empty() )
     {
@@ -368,7 +369,8 @@ void SCH_DRAG_NET_COLLISION_MONITOR::recordOriginalConnections( const SCH_SELECT
 
 
 std::vector<SCH_DRAG_NET_COLLISION_MONITOR::DISCONNECTION_MARKER>
-SCH_DRAG_NET_COLLISION_MONITOR::collectDisconnectedMarkers( const SCH_SELECTION& aSelection ) const
+SCH_DRAG_NET_COLLISION_MONITOR::collectDisconnectedMarkers( const SCH_SELECTION& aSelection,
+                                                            const std::vector<SCH_ITEM*>& aDraggedItems ) const
 {
     std::vector<DISCONNECTION_MARKER> markers;
 
@@ -402,6 +404,10 @@ SCH_DRAG_NET_COLLISION_MONITOR::collectDisconnectedMarkers( const SCH_SELECTION&
         if( !stillConnected && itemA->IsType( { SCH_LINE_T } ) && itemA->HitTest( pointB, 0 ) )
             stillConnected = true;
 
+        // The drag adds lines to keep items connected that it pulls apart
+        if( !stillConnected && IsLinkedByLines( aDraggedItems, itemA, pointA, itemB, pointB ) )
+            stillConnected = true;
+
         if( stillConnected )
             continue;
 
@@ -429,6 +435,47 @@ SCH_DRAG_NET_COLLISION_MONITOR::collectDisconnectedMarkers( const SCH_SELECTION&
     }
 
     return markers;
+}
+
+
+bool SCH_DRAG_NET_COLLISION_MONITOR::IsLinkedByLines( const std::vector<SCH_ITEM*>& aItems, const SCH_ITEM* aItemA,
+                                                      const VECTOR2I& aPointA, const SCH_ITEM* aItemB,
+                                                      const VECTOR2I& aPointB )
+{
+    std::vector<const SCH_LINE*> lines;
+
+    for( const SCH_ITEM* item : aItems )
+    {
+        if( item->Type() == SCH_LINE_T && item->IsConnectable() && item->CanConnect( aItemA )
+            && item->CanConnect( aItemB ) )
+        {
+            lines.push_back( static_cast<const SCH_LINE*>( item ) );
+        }
+    }
+
+    std::vector<VECTOR2I> reached = { aPointA };
+
+    for( size_t ii = 0; ii < reached.size(); ++ii )
+    {
+        const VECTOR2I point = reached[ii];
+
+        if( point == aPointB )
+            return true;
+
+        // Each line is followed once, so this ends
+        std::erase_if( lines,
+                       [&]( const SCH_LINE* aLine )
+                       {
+                           if( !aLine->IsEndPoint( point ) )
+                               return false;
+
+                           reached.push_back( aLine->GetStartPoint() == point ? aLine->GetEndPoint()
+                                                                              : aLine->GetStartPoint() );
+                           return true;
+                       } );
+    }
+
+    return false;
 }
 
 
