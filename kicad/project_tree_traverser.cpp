@@ -218,12 +218,15 @@ wxDirTraverseResult PROJECT_TREE_TRAVERSER::OnDir( const wxString& aSrcDirPath )
 {
     wxUniChar pathSep = wxFileName::GetPathSeparator();
 
-    // Skip the local-history git repository.
+    // Skip the local-history git repository and the zip archives of the automatic backup.
     wxFileName    srcDir = wxFileName::DirName( aSrcDirPath );
     wxArrayString dirs = srcDir.GetDirs();
 
-    if( !dirs.IsEmpty() && dirs.Last() == wxS( ".history" ) )
+    if( !dirs.IsEmpty()
+        && ( dirs.Last() == wxS( ".history" ) || dirs.Last().EndsWith( PROJECT_BACKUPS_DIR_SUFFIX ) ) )
+    {
         return wxDIR_IGNORE;
+    }
 
     // Recursion guard for a Save As to a location inside the source project.
     if( ( aSrcDirPath + pathSep ).StartsWith( m_newProjectDirPrefix ) )
