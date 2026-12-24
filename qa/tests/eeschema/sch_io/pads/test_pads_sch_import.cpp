@@ -4200,4 +4200,74 @@ BOOST_AUTO_TEST_CASE( Issue25511_PulsonixUnquotedDecalFonts )
 }
 
 
+// Every PADS sheet carries its own copy of the decals it uses. Sheet 2 draws the same decal names
+// with another origin and other pin lengths than sheets 1 and 3. Sheet 3 also has a decal whose real
+// name is CAP_1, and the DU\xC4L part type name is not valid UTF-8.
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25259
+BOOST_AUTO_TEST_CASE( Issue25259_DecalsDifferBetweenSheets )
+{
+    SCH_IO_PADS plugin;
+    wxString    path = wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir() )
+                       + wxS( "/plugins/pads/issue25259_sheet_decals.txt" );
+
+    SCH_SHEET* root = plugin.LoadSchematicFile( path, &m_schematic );
+    BOOST_REQUIRE( root );
+
+    std::map<wxString, wxString> libNames;
+
+    for( SCH_ITEM* sheetItem : root->GetScreen()->Items().OfType( SCH_SHEET_T ) )
+    {
+        SCH_SHEET*     sheet = static_cast<SCH_SHEET*>( sheetItem );
+        const wxString sheetName = sheet->GetField( FIELD_T::SHEET_NAME )->GetText();
+        const int      pinLength = schIUScale.MilsToIU( sheetName == wxS( "SHIFTED" ) ? 50 : 100 );
+        SCH_SHEET_PATH sheetPath;
+
+        sheetPath.push_back( root );
+        sheetPath.push_back( sheet );
+
+        BOOST_CHECK_EQUAL( itemCount( sheet->GetScreen(), SCH_SYMBOL_T ), sheetName == wxS( "LIKE_FIRST" ) ? 4 : 3 );
+
+        std::set<VECTOR2I> wireEnds;
+
+        for( SCH_ITEM* item : sheet->GetScreen()->Items().OfType( SCH_LINE_T ) )
+        {
+            const SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+            if( line->IsWire() )
+            {
+                wireEnds.insert( line->GetStartPoint() );
+                wireEnds.insert( line->GetEndPoint() );
+            }
+        }
+
+        for( SCH_ITEM* item : sheet->GetScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            SCH_SYMBOL*           symbol = static_cast<SCH_SYMBOL*>( item );
+            const wxString        ref = symbol->GetRef( &sheetPath );
+            std::vector<SCH_PIN*> pins = symbol->GetPins( &sheetPath );
+
+            libNames[ref] = symbol->GetLibId().GetUniStringLibItemName();
+            BOOST_CHECK_EQUAL( pins.size(), 2 );
+
+            for( const SCH_PIN* pin : pins )
+            {
+                BOOST_CHECK_MESSAGE( wireEnds.contains( pin->GetPosition() ),
+                                     sheetName << ": no wire ends at " << ref << " pin " << pin->GetNumber() );
+                BOOST_CHECK_EQUAL( pin->GetLength(), pinLength );
+            }
+        }
+    }
+
+    // Symbols that differ need different library names, or updating them from the library moves pins
+    BOOST_CHECK_EQUAL( libNames[wxS( "C1" )], wxS( "CAP" ) );
+    BOOST_CHECK_EQUAL( libNames[wxS( "C2" )], wxS( "CAP_2" ) );
+    BOOST_CHECK_EQUAL( libNames[wxS( "C3" )], wxS( "CAP" ) );
+    BOOST_CHECK_EQUAL( libNames[wxS( "C4" )], wxS( "CAP_1" ) );
+    BOOST_CHECK_EQUAL( libNames[wxS( "U1" )], wxS( "DU\u00C4L" ) );
+    BOOST_CHECK_EQUAL( libNames[wxS( "U2" )], wxS( "DU\u00C4L_1" ) );
+    BOOST_CHECK_EQUAL( libNames[wxS( "U3" )], wxS( "DU\u00C4L" ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

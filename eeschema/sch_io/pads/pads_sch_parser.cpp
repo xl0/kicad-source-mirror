@@ -917,6 +917,8 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
         SYMBOL_DEF symbol;
         i = parseSymbolDef( aLines, i, symbol );
 
+        symbol.sheet_number = m_currentSheet;
+
         if( !symbol.name.empty() )
             m_symbolDefs.push_back( std::move( symbol ) );
 
@@ -951,7 +953,7 @@ size_t PADS_SCH_PARSER::parseSectionCAEDECAL( const std::vector<std::string>& aL
 
     for( auto& sym : m_symbolDefs )
     {
-        if( sym.is_pin_decal )
+        if( sym.is_pin_decal || sym.sheet_number != m_currentSheet )
             continue;
 
         for( auto& pin : sym.pins )
@@ -2638,6 +2640,25 @@ const SYMBOL_DEF* PADS_SCH_PARSER::GetSymbolDef( const std::string& aName ) cons
     }
 
     return nullptr;
+}
+
+
+std::vector<SYMBOL_DEF> PADS_SCH_PARSER::GetSymbolDefsForSheet( int aSheetNumber ) const
+{
+    std::vector<SYMBOL_DEF>       result;
+    std::map<std::string, size_t> indexByName;
+
+    for( const SYMBOL_DEF& sym : m_symbolDefs )
+    {
+        auto [it, inserted] = indexByName.emplace( sym.name, result.size() );
+
+        if( inserted )
+            result.push_back( sym );
+        else if( sym.sheet_number == aSheetNumber && result[it->second].sheet_number != aSheetNumber )
+            result[it->second] = sym;
+    }
+
+    return result;
 }
 
 

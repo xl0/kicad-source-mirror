@@ -52,6 +52,7 @@
 #include <reporter.h>
 #include <trace_helpers.h>
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <set>
@@ -429,7 +430,6 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
         m_progressReporter->BeginPhase( 1 );
 
     const PADS_SCH::PARAMETERS&          params = parser.GetParameters();
-    PADS_SCH::PADS_SCH_SYMBOL_BUILDER    symbolBuilder( params );
     PADS_SCH::PADS_SCH_SCHEMATIC_BUILDER schBuilder( params, aSchematic );
 
     // Detect gate suffix separator from multi-gate part references (e.g. U17-A → '-')
@@ -464,10 +464,6 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
 
     // PADS Y-up to KiCad Y-down: Y_kicad = pageHeight - Y_pads
     const int pageHeightIU = pageInfo.GetHeightIU( schIUScale.IU_PER_MILS );
-
-    // Build LIB_SYMBOL objects from all CAEDECAL definitions
-    for( const PADS_SCH::SYMBOL_DEF& symDef : parser.GetSymbolDefs() )
-        symbolBuilder.GetOrCreateSymbol( symDef );
 
     std::set<int> sheetNumbers = parser.GetSheetNumbers();
 
@@ -592,9 +588,31 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
             group.pinToUnit[group.pinNumbers[i]] = static_cast<int>( i + 1 );
     }
 
+    // Symbols are named after decals, part types or connectors
+    PADS_SCH::LIBRARY_SYMBOL_NAMER symbolNamer;
+
+    for( const PADS_SCH::SYMBOL_DEF& symDef : parser.GetSymbolDefs() )
+        symbolNamer.Reserve( PADS_COMMON::ConvertText( symDef.name ) );
+
+    for( const auto& [name, ptDef] : parser.GetPartTypes() )
+        symbolNamer.Reserve( PADS_COMMON::ConvertText( name ) );
+
+    for( const auto& [baseRef, group] : connectorGroups )
+        symbolNamer.Reserve( PADS_COMMON::ConvertText( group.partType + "_" + baseRef ) );
+
     // Place symbols on each sheet
     for( auto& [sheetNum, ctx] : sheetContexts )
     {
+        // The builder caches by decal name, which is only unique within one sheet
+        PADS_SCH::PADS_SCH_SYMBOL_BUILDER       symbolBuilder( params );
+        const std::vector<PADS_SCH::SYMBOL_DEF> symbolDefs = parser.GetSymbolDefsForSheet( sheetNum );
+
+        auto findSymbolDef = [&symbolDefs]( const std::string& aName ) -> const PADS_SCH::SYMBOL_DEF*
+        {
+            auto it = std::ranges::find( symbolDefs, aName, &PADS_SCH::SYMBOL_DEF::name );
+            return it == symbolDefs.end() ? nullptr : &*it;
+        };
+
         std::vector<PADS_SCH::PART_PLACEMENT> parts = parser.GetPartsOnSheet( sheetNum );
 
         for( const PADS_SCH::PART_PLACEMENT& part : parts )
@@ -615,7 +633,7 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                 if( ptDef.gates.size() > 1 )
                 {
                     // Multi-gate PARTTYPE: composite multi-unit symbol
-                    libSymbol = symbolBuilder.GetOrCreateMultiUnitSymbol( ptDef, parser.GetSymbolDefs() );
+                    libSymbol = symbolBuilder.GetOrCreateMultiUnitSymbol( ptDef, symbolDefs );
                     libItemName = ptDef.name;
                     isMultiGate = true;
                 }
@@ -630,7 +648,7 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                     else if( !gate.decal_names.empty() )
                         decalName = gate.decal_names[0];
 
-                    const PADS_SCH::SYMBOL_DEF* symDef = parser.GetSymbolDef( decalName );
+                    const PADS_SCH::SYMBOL_DEF* symDef = findSymbolDef( decalName );
 
                     connectorPinNumber = ptDef.is_connector ? extractConnectorPinNumber( part.reference )
                                                             : std::string();
@@ -669,7 +687,7 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
                     idx = std::min( idx, static_cast<int>( ptDef.special_variants.size() ) - 1 );
                     std::string decalName = ptDef.special_variants[idx].decal_name;
 
-                    const PADS_SCH::SYMBOL_DEF* symDef = parser.GetSymbolDef( decalName );
+                    const PADS_SCH::SYMBOL_DEF* symDef = findSymbolDef( decalName );
 
                     if( symDef )
                     {
@@ -685,7 +703,7 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
             // Fallback: resolve directly by CAEDECAL name
             if( !libSymbol )
             {
-                const PADS_SCH::SYMBOL_DEF* symDef = parser.GetSymbolDef( part.symbol_name );
+                const PADS_SCH::SYMBOL_DEF* symDef = findSymbolDef( part.symbol_name );
 
                 if( !symDef )
                 {
@@ -755,15 +773,20 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
             }
             else
             {
-                LIB_ID libId;
-                libId.SetLibNickname( LIB_ID::FixIllegalLibNicknameChars( wxT( "pads_import" ) ) );
-                libId.SetLibItemName( LIB_ID::FixIllegalLibItemChars( libItemName ) );
-                symbol->SetLibId( libId );
-
                 instanceSymbol = new LIB_SYMBOL( *libSymbol );
+                instanceSymbol->SetName( PADS_COMMON::ConvertText( libItemName ) );
 
                 if( isPower )
                     instanceSymbol->SetGlobalPower();
+
+                const wxString libraryName = symbolNamer.Resolve( *instanceSymbol );
+
+                instanceSymbol->SetName( libraryName );
+
+                LIB_ID libId;
+                libId.SetLibNickname( LIB_ID::FixIllegalLibNicknameChars( wxT( "pads_import" ) ) );
+                libId.SetLibItemName( libraryName );
+                symbol->SetLibId( libId );
             }
 
             symbol->SetLibSymbol( instanceSymbol );
@@ -1013,6 +1036,8 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
     // A per-sheet counter restarts at #PWR0001 on sheet two and collides
     int pwrIndex = aAppendToMe ? PADS_SCH::PADS_SCH_SYMBOL_BUILDER::NextFreePowerOrdinal( aAppendToMe ) : 1;
 
+    PADS_SCH::PADS_SCH_SYMBOL_BUILDER powerSymbolBuilder( params );
+
     // Create wires and connectivity on each sheet
     for( auto& [sheetNum, ctx] : sheetContexts )
     {
@@ -1164,7 +1189,7 @@ SCH_SHEET* SCH_IO_PADS::LoadSchematicFile( const wxString& aFileName, SCHEMATIC*
 
             if( !powerStyle.empty() )
             {
-                LIB_SYMBOL* pwrSym = symbolBuilder.BuildKiCadPowerSymbol( powerStyle );
+                LIB_SYMBOL* pwrSym = powerSymbolBuilder.BuildKiCadPowerSymbol( powerStyle );
 
                 if( pwrSym )
                 {
