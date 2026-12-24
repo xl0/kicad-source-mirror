@@ -44,6 +44,7 @@ wxString CLEANUP_ITEM::GetErrorText( int aCode, bool aTranslate ) const
     case CLEANUP_REDUNDANT_VIA:     msg = _HKI( "Remove redundant via" );                       break;
     case CLEANUP_DUPLICATE_TRACK:   msg = _HKI( "Remove duplicate track" );                     break;
     case CLEANUP_MERGE_TRACKS:      msg = _HKI( "Merge co-linear tracks" );                     break;
+    case CLEANUP_JOIN_TRACKS:       msg = _HKI( "Join overlapping track ends" );                break;
     case CLEANUP_DANGLING_TRACK:    msg = _HKI( "Remove track not connected at both ends" );    break;
     case CLEANUP_DANGLING_VIA:      msg = _HKI( "Remove via connected on less than 2 layers" ); break;
     case CLEANUP_ZERO_LENGTH_TRACK: msg = _HKI( "Remove zero-length track" );                   break;

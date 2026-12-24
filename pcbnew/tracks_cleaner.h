@@ -83,6 +83,12 @@ private:
                   bool aDeleteDuplicateSegments, bool aMergeSegments );
 
     /**
+     * Add a short segment between track ends which overlap but don't meet in one point.
+     * They are connected, but the router and the length tuner only follow common points.
+     */
+    void joinOverlappingEnds();
+
+    /**
      * Merge \a aSeg1 and \a aSeg2, when possible,
      * i.e. when they are colinear, same width, and obviously same layer
      * @return true if the segments are merged, false if not

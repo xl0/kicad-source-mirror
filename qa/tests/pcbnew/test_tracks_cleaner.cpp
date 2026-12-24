@@ -23,6 +23,7 @@
 #include <pcbnew_utils/board_test_utils.h>
 #include <board.h>
 #include <board_commit.h>
+#include <pcb_track.h>
 #include <board_design_settings.h>
 #include <drc/drc_engine.h>
 #include <connectivity/connectivity_data.h>
@@ -349,4 +350,72 @@ BOOST_DATA_TEST_CASE_F( TRACK_CLEANER_TEST_FIXTURE, RemoveEmptiedGenerators,
 
     BOOST_CHECK_EQUAL( m_board->Tracks().size(), 1u );
     BOOST_CHECK( m_board->Generators() == GENERATORS( { kept, stitch } ) );
+}
+
+
+/*
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/16309
+ *
+ * Track ends which overlap but don't meet in one point stop the length tuner.
+ */
+BOOST_FIXTURE_TEST_CASE( CleanupJoinsOverlappingEnds, TRACK_CLEANER_TEST_FIXTURE )
+{
+    m_board = std::make_unique<BOARD>();
+
+    auto addTrack =
+            [&]( const VECTOR2I& aStart, const VECTOR2I& aEnd )
+            {
+                PCB_TRACK* track = new PCB_TRACK( m_board.get() );
+                track->SetStart( aStart );
+                track->SetEnd( aEnd );
+                track->SetWidth( 200000 );
+                track->SetLayer( F_Cu );
+                m_board->Add( track );
+            };
+
+    // A corner with a gap which is to be joined
+    addTrack( { -2000000, 0 }, { 0, 0 } );
+    addTrack( { 40000, 40000 }, { 40000, 2000000 } );
+
+    // Too far apart
+    addTrack( { -2000000, 10000000 }, { 0, 10000000 } );
+    addTrack( { 90000, 10090000 }, { 90000, 12000000 } );
+
+    // One end is already continued by a third track
+    addTrack( { -2000000, 20000000 }, { 0, 20000000 } );
+    addTrack( { 40000, 20040000 }, { 40000, 22000000 } );
+    addTrack( { 0, 20000000 }, { 2000000, 19000000 } );
+
+    // A gap on each side of a tiny segment: the first is to be joined to its closer end
+    addTrack( { 120000, 30080000 }, { 120000, 32000000 } );
+    addTrack( { 70000, 30050000 }, { 10000, 30005000 } );
+    addTrack( { -2000000, 30000000 }, { 0, 30000000 } );
+
+    m_board->BuildConnectivity();
+
+    TOOL_MANAGER toolMgr;
+    toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, nullptr );
+
+    KI_TEST::DUMMY_TOOL* dummyTool = new KI_TEST::DUMMY_TOOL();
+    toolMgr.RegisterTool( dummyTool );
+
+    BOARD_COMMIT                               commit( dummyTool );
+    TRACKS_CLEANER                             cleaner( m_board.get(), commit );
+    std::vector<std::shared_ptr<CLEANUP_ITEM>> items;
+    const size_t                               trackCount = m_board->Tracks().size();
+
+    cleaner.CleanupBoard( true, &items, false, false, true, false, false, false );
+    BOOST_CHECK_EQUAL( items.size(), 3 );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), trackCount );
+
+    items.clear();
+    cleaner.CleanupBoard( false, &items, false, false, true, false, false, false );
+    BOOST_CHECK_EQUAL( items.size(), 3 );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), trackCount + 3 );
+
+    BOOST_CHECK( std::ranges::any_of( m_board->Tracks(),
+            []( PCB_TRACK* aTrack )
+            {
+                return aTrack->IsPointOnEnds( { 0, 0 } ) && aTrack->IsPointOnEnds( { 40000, 40000 } );
+            } ) );
 }
