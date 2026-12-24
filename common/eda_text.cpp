@@ -1152,6 +1152,7 @@ std::shared_ptr<SHAPE_COMPOUND> EDA_TEXT::GetEffectiveTextShape( bool aTriangula
     TEXT_ATTRIBUTES                 attrs = GetAttributes();
 
     attrs.m_Size = GetTextSize();
+    attrs.m_StrokeWidth = penWidth;     // stroke fonts are positioned depending on it
 
     std::vector<std::unique_ptr<KIFONT::GLYPH>>* cache = nullptr;
 
