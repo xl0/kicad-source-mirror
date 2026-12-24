@@ -471,6 +471,27 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
                 GetBoard()->GetComponentClassManager().RebuildRequiredCaches( footprint );
             };
 
+    // Stage emptied generators while they still have the members that undo has to restore
+    if( m_isBoardEditor )
+    {
+        for( PCB_GENERATOR* generator : board->Generators() )
+        {
+            if( generator->RequiresMembers() && !generator->HasFlag( IN_EDIT )
+                && std::ranges::all_of( generator->GetItems(),
+                                        [&]( EDA_ITEM* aMember )
+                                        {
+                                            return IsRemoved( aMember );
+                                        } ) )
+            {
+                // An image taken before the members left still has them
+                if( COMMIT_LINE* entry = findEntry( generator ); entry && entry->m_type == CHT_MODIFY )
+                    entry->m_type = CHT_REMOVE;
+                else
+                    Remove( generator );
+            }
+        }
+    }
+
     // We don't know that anything will be added to the entered group, but it does no harm to
     // add it to the commit anyway (well, as long as we're not trying to remove it).
     if( enteredGroup && GetStatus( enteredGroup ) == 0 )
@@ -768,31 +789,6 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     if( m_isBoardEditor )
     {
         size_t originalCount = m_entries.size();
-
-        std::vector<PCB_GENERATOR*> orphanedGenerators;
-
-        for( PCB_GENERATOR* generator : board->Generators() )
-        {
-            if( generator->RequiresMembers() && generator->GetItems().empty() && !generator->HasFlag( IN_EDIT ) )
-            {
-                orphanedGenerators.push_back( generator );
-            }
-        }
-
-        for( PCB_GENERATOR* generator : orphanedGenerators )
-        {
-            if( generator->IsSelected() )
-            {
-                if( selTool )
-                    selTool->RemoveItemFromSel( generator, true );
-
-                generator->SetFlags( SELECTED );
-                itemsDeselected = true;
-            }
-
-            board->Remove( generator );
-            Removed( generator );
-        }
 
         if( aCommitFlags & SKIP_CONNECTIVITY )
         {

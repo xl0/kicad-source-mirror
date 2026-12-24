@@ -28,7 +28,9 @@
 #include <connectivity/connectivity_data.h>
 #include <tracks_cleaner.h>
 #include <lset.h>
+#include <generators/pcb_tuning_pattern.h>
 #include <generators/pcb_via_stack.h>
+#include <generators/pcb_via_stitch.h>
 #include <cleanup_item.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_item.h>
@@ -265,4 +267,134 @@ BOOST_FIXTURE_TEST_CASE( CleanupKeepsAnUnlandedMicroviaStack, TRACK_CLEANER_TEST
     BOOST_CHECK_MESSAGE( stack->GetBoardItems().size() == hops,
                          "cleanup deleted hops of a stack nothing has been routed to yet" );
     BOOST_CHECK_EQUAL( m_board->Tracks().size(), hops );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25681
+// Tuning patterns which lose all their tracks go too, both by the cleaner, which takes the tracks off
+// the board at once, and by Global Deletions, which only stages their removal. Undo restores the members
+// in the image of the pattern.
+struct PATTERN_IMAGE_COMMIT : public BOARD_COMMIT
+{
+    using BOARD_COMMIT::BOARD_COMMIT;
+
+    EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override
+    {
+        if( PCB_TUNING_PATTERN* pattern = dynamic_cast<PCB_TUNING_PATTERN*>( aItem ) )
+            m_imageMembers = pattern->GetItems().size();
+
+        return BOARD_COMMIT::makeImage( aItem );
+    }
+
+    mutable size_t m_imageMembers = 0;
+};
+
+
+BOOST_DATA_TEST_CASE_F( TRACK_CLEANER_TEST_FIXTURE, RemoveEmptiedGenerators,
+                        boost::unit_test::data::make( { true, false } ), aUseCleaner )
+{
+    m_board = std::make_unique<BOARD>();
+
+    PCB_TUNING_PATTERN* emptied = new PCB_TUNING_PATTERN( m_board.get(), F_Cu );
+    PCB_TUNING_PATTERN* kept = new PCB_TUNING_PATTERN( m_board.get(), F_Cu );
+    PCB_VIA_STITCH*     stitch = new PCB_VIA_STITCH( m_board.get() );
+
+    auto addMember =
+            [&]( PCB_GENERATOR* aGenerator, PCB_TRACK* aTrack, const VECTOR2I& aStart, const VECTOR2I& aEnd )
+            {
+                aTrack->SetStart( aStart );
+                aTrack->SetEnd( aEnd );
+                m_board->Add( aTrack );
+                aGenerator->AddItem( aTrack );
+            };
+
+    for( PCB_GENERATOR* generator : std::initializer_list<PCB_GENERATOR*>{ emptied, kept, stitch } )
+        m_board->Add( generator );
+
+    PCB_TRACK* locked = new PCB_TRACK( m_board.get() );
+    locked->SetLocked( true );
+
+    // The cleaner leaves unconnected vias without a net alone
+    NETINFO_ITEM* net = new NETINFO_ITEM( m_board.get(), wxT( "GND" ), 1 );
+    m_board->Add( net );
+
+    PCB_VIA* via = new PCB_VIA( m_board.get() );
+    via->SetNet( net );
+
+    addMember( emptied, new PCB_TRACK( m_board.get() ), { 0, 0 }, { 1000000, 1000000 } );
+    addMember( emptied, new PCB_TRACK( m_board.get() ), { 1000000, 1000000 }, { 2000000, 0 } );
+    addMember( kept, new PCB_TRACK( m_board.get() ), { 0, 10000000 }, { 1000000, 11000000 } );
+    addMember( kept, locked, { 1000000, 11000000 }, { 2000000, 10000000 } );
+    addMember( stitch, via, { 0, 20000000 }, { 0, 20000000 } );
+
+    m_board->BuildConnectivity();
+
+    TOOL_MANAGER toolMgr;
+    toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, nullptr );
+
+    PATTERN_IMAGE_COMMIT commit( &toolMgr, true, false );
+
+    if( aUseCleaner )
+    {
+        std::vector<std::shared_ptr<CLEANUP_ITEM>> items;
+
+        TRACKS_CLEANER( m_board.get(), commit )
+                .CleanupBoard( false, &items, false, false, false, true, false, true );
+
+        // The zone refill regenerates the stitching before the push and must not see the removed via
+        BOOST_CHECK( stitch->GetItems().empty() );
+    }
+    else
+    {
+        for( PCB_TRACK* track : m_board->Tracks() )
+        {
+            if( !track->IsLocked() )
+                commit.Remove( track );
+        }
+    }
+
+    commit.Push( wxT( "Test" ), SKIP_TEARDROPS );
+
+    BOOST_CHECK_EQUAL( commit.m_imageMembers, 2u );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 1u );
+    BOOST_CHECK( m_board->Generators() == GENERATORS( { kept, stitch } ) );
+}
+
+
+// Grouping all tracks of a tuning pattern empties it, too. The pattern is staged as modified by then.
+BOOST_FIXTURE_TEST_CASE( RemoveRegroupedGenerator, TRACK_CLEANER_TEST_FIXTURE )
+{
+    m_board = std::make_unique<BOARD>();
+
+    PCB_TUNING_PATTERN* pattern = new PCB_TUNING_PATTERN( m_board.get(), F_Cu );
+    PCB_GROUP*          group = new PCB_GROUP( m_board.get() );
+    PCB_TRACK*          tracks[] = { new PCB_TRACK( m_board.get() ), new PCB_TRACK( m_board.get() ) };
+
+    m_board->Add( pattern );
+
+    for( PCB_TRACK* track : tracks )
+    {
+        m_board->Add( track );
+        pattern->AddItem( track );
+    }
+
+    TOOL_MANAGER toolMgr;
+    toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, nullptr );
+
+    PATTERN_IMAGE_COMMIT commit( &toolMgr, true, false );
+
+    commit.Modify( pattern );
+
+    for( PCB_TRACK* track : tracks )
+    {
+        commit.Modify( track );
+        group->AddItem( track );
+    }
+
+    commit.Add( group );
+    commit.Push( wxT( "Test" ), SKIP_TEARDROPS );
+
+    BOOST_CHECK_EQUAL( commit.m_imageMembers, 2u );
+    BOOST_CHECK( m_board->Generators().empty() );
+    BOOST_CHECK_EQUAL( group->GetItems().size(), 2u );
 }
