@@ -220,10 +220,11 @@ VECTOR2I PCB_TEXTBOX::GetMinSize() const
 
     int textHeight = std::abs( textBox.GetHeight() );
 
-    if( GetTextAngle().IsHorizontal() )
-        textHeight += GetMarginTop() + GetMarginBottom();
-    else
-        textHeight += GetMarginLeft() + GetMarginRight();
+    // Only the margin on the side the text is aligned to offsets the text (see GetDrawPos()).
+    if( GetVertJustify() == GR_TEXT_V_ALIGN_TOP )
+        textHeight += GetMarginTop();
+    else if( GetVertJustify() == GR_TEXT_V_ALIGN_BOTTOM )
+        textHeight += GetMarginBottom();
 
     // Only enforce minimum height. Width returns 0 so the user can freely shrink width
     // (text rewraps) while height is constrained to fit the wrapped text content.
