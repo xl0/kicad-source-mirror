@@ -684,6 +684,55 @@ SPIN_STYLE SCH_SCREEN::GetLabelOrientationForPoint( const VECTOR2I&       aPosit
 }
 
 
+SPIN_STYLE SCH_SCREEN::GetConvertedLabelOrientation( const SCH_LABEL_BASE& aLabel, KICAD_T aNewType ) const
+{
+    auto hangsOffWire =
+            []( KICAD_T aType )
+            {
+                return aType == SCH_GLOBAL_LABEL_T || aType == SCH_HIER_LABEL_T;
+            };
+
+    SPIN_STYLE spin = aLabel.GetSpinStyle();
+    VECTOR2I   pos = aLabel.GetPosition();
+    VECTOR2I   textDir;
+
+    switch( spin )
+    {
+    case SPIN_STYLE::LEFT:   textDir = VECTOR2I( -1, 0 ); break;
+    case SPIN_STYLE::UP:     textDir = VECTOR2I( 0, -1 ); break;
+    case SPIN_STYLE::RIGHT:  textDir = VECTOR2I( 1, 0 );  break;
+    case SPIN_STYLE::BOTTOM: textDir = VECTOR2I( 0, 1 );  break;
+    }
+
+    // How far wires extend from the label, along its text and away from it
+    VECTOR2I::extended_type alongText = 0;
+    VECTOR2I::extended_type behindText = 0;
+
+    for( SCH_ITEM* item : Items().Overlapping( SCH_LINE_T, pos ) )
+    {
+        SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+        if( ( !line->IsWire() && !line->IsBus() ) || !line->HitTest( pos ) )
+            continue;
+
+        for( const VECTOR2I& end : { line->GetStartPoint(), line->GetEndPoint() } )
+        {
+            alongText = std::max( alongText, ( end - pos ).Dot( textDir ) );
+            behindText = std::max( behindText, ( pos - end ).Dot( textDir ) );
+        }
+    }
+
+    bool reverse = false;
+
+    if( aLabel.Type() == SCH_LABEL_T && hangsOffWire( aNewType ) )
+        reverse = alongText > 0 && behindText == 0;
+    else if( hangsOffWire( aLabel.Type() ) && aNewType == SCH_LABEL_T )
+        reverse = alongText == 0 && behindText >= aLabel.GetTextBox( nullptr ).GetWidth();
+
+    return reverse ? spin.MirrorX().MirrorY() : spin;
+}
+
+
 bool SCH_SCREEN::IsTerminalPoint( const VECTOR2I& aPosition, int aLayer ) const
 {
     wxCHECK_MSG( aLayer == LAYER_NOTES || aLayer == LAYER_BUS || aLayer == LAYER_WIRE, false,
