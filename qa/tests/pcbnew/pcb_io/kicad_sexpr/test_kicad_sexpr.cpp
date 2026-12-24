@@ -768,6 +768,44 @@ BOOST_AUTO_TEST_CASE( FootprintSave_OmitsNetsOnAllBoardConnectedItems )
 
 
 /**
+ * Custom pad primitives given a board net must lose it in ClearAllNets(), as exploding the pad in
+ * the footprint editor turns them into footprint shapes that can outlive the board.
+ * https://gitlab.com/kicad/code/kicad/-/issues/24513
+ */
+BOOST_AUTO_TEST_CASE( ClearAllNets_CustomPadPrimitives )
+{
+    BOARD         board;
+    NETINFO_ITEM* net = new NETINFO_ITEM( &board, wxT( "TestNet" ), 1 );
+    board.Add( net );
+
+    FOOTPRINT* fp = new FOOTPRINT( &board );
+    board.Add( fp );
+
+    PAD* pad = new PAD( fp );
+    pad->SetLayerSet( PAD::SMDMask() );
+    pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CUSTOM );
+    pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( pcbIUScale.mmToIU( 1 ), pcbIUScale.mmToIU( 1 ) ) );
+    fp->Add( pad );
+
+    PCB_SHAPE* primitive = new PCB_SHAPE( nullptr, SHAPE_T::SEGMENT );
+    primitive->SetLayer( F_Cu );
+    primitive->SetEnd( VECTOR2I( pcbIUScale.mmToIU( 2 ), 0 ) );
+    primitive->SetNet( net );
+    pad->AddPrimitive( PADSTACK::ALL_LAYERS, primitive );
+
+    fp->ClearAllNets();
+
+    std::vector<PCB_SHAPE*> exploded = pad->Explode( ARC_HIGH_DEF );
+
+    BOOST_REQUIRE_EQUAL( exploded.size(), 1 );
+    BOOST_CHECK_EQUAL( exploded[0]->GetNet(), NETINFO_LIST::OrphanedItem() );
+
+    for( PCB_SHAPE* shape : exploded )
+        delete shape;
+}
+
+
+/**
  * Verify that a copper-thieving zone round-trips through the kicad_sexpr writer
  * and parser, preserving every THIEVING_SETTINGS field plus the netless invariant.
  *
