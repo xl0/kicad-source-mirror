@@ -72,6 +72,25 @@ DIALOG_GROUP_PROPERTIES::~DIALOG_GROUP_PROPERTIES()
 }
 
 
+bool DIALOG_GROUP_PROPERTIES::HoldsUnappliedInput() const
+{
+    if( m_nameCtrl->GetValue() != m_group->GetName() || m_locked->GetValue() != m_group->AsEdaItem()->IsLocked()
+        || m_libraryLink->GetValue() != m_group->GetDesignBlockLibId().Format().wx_str()
+        || m_membersList->GetCount() != m_group->GetItems().size() )
+    {
+        return true;
+    }
+
+    for( unsigned ii = 0; ii < m_membersList->GetCount(); ++ii )
+    {
+        if( !m_group->GetItems().contains( static_cast<EDA_ITEM*>( m_membersList->GetClientData( ii ) ) ) )
+            return true;
+    }
+
+    return false;
+}
+
+
 bool DIALOG_GROUP_PROPERTIES::TransferDataToWindow()
 {
     // Don't do anything here; it gets called every time we re-show the dialog after

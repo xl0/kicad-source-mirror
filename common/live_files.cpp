@@ -245,7 +245,10 @@ void LIVE_FILES::BeginLoading()
 
     // For the first load it was found out before the frame was made
     if( !m_tracked.empty() )
+    {
+        m_document->SyncProject();
         m_projectClean = IsProjectClean( m_frame.Prj() );
+    }
 }
 
 
@@ -258,13 +261,27 @@ bool LIVE_FILES::IsProjectClean( PROJECT& aProject )
 }
 
 
+void LIVE_FILES::ApplyProjectDefault( PROJECT& aProject, const std::function<void()>& aChange )
+{
+    const bool clean = IsProjectClean( aProject );
+
+    aChange();
+
+    if( clean && TRACKED_FILES::Instance().HasSerialized( aProject.GetProjectFullName() ) )
+    {
+        TRACKED_FILES::Instance().SetSerialized( aProject.GetProjectFullName(),
+                                                 aProject.GetProjectFile().SerializeToString() );
+    }
+}
+
+
 wxString LIVE_FILES::RefuseWindowlessSave( const PROJECT& aProject, const LOCAL_HISTORY* aHistory,
                                            const wxString& aExtension )
 {
     if( aProject.IsNullProject() )
         return wxEmptyString;
 
-    if( !aProject.IsReadOnly() || aProject.GetProjectLock() )
+    if( !aProject.IsReadOnly() || aProject.HoldsLock() )
         return aHistory ? aHistory->UndecidedAutosaves( aProject.GetProjectPath(), aExtension ) : wxString();
 
     return wxString::Format( _( "The project '%s' is read-only here, because it was open in another KiCad when it was "
@@ -287,6 +304,10 @@ wxString LIVE_FILES::ProjectSaveError( PROJECT& aProject )
     if( !failed && !aProject.IsReadOnly() )
         return wxEmptyString;
 
+    // A document that has no project, or is to have none
+    if( aProject.IsReadOnly() && aProject.HoldsLock() && !wxFileName::FileExists( path ) )
+        return wxEmptyString;
+
     // A file that can't be written doesn't matter as long as there is nothing to write
     if( tracked.HasSerialized( path )
                 ? tracked.IsUnedited( path, aProject.GetProjectFile().SerializeToString() )
@@ -300,7 +321,7 @@ wxString LIVE_FILES::ProjectSaveError( PROJECT& aProject )
 
     if( !failed )
     {
-        return aProject.GetProjectLock()
+        return aProject.HoldsLock()
                        ? wxString::Format( _( "'%s' has not been written: it is write-protected." ), path )
                        : wxString::Format( _( "'%s' has not been written: the project is open in another KiCad." ),
                                            path );
@@ -535,6 +556,15 @@ bool LIVE_FILES::OlderFormat( const std::vector<wxString>& aFiles, int aVersion 
 }
 
 
+void LIVE_FILES::syncEditors()
+{
+    m_document->SyncProject();
+
+    for( LIVE_EDITOR* editor : LIVE_EDITORS::Instance().Others( this ) )
+        editor->SyncProject();
+}
+
+
 void LIVE_FILES::ensureProjectBaseline()
 {
     PROJECT&       project = m_frame.Prj();
@@ -547,11 +577,7 @@ void LIVE_FILES::ensureProjectBaseline()
         return;
     }
 
-    m_document->SyncProject();
-
-    for( LIVE_EDITOR* editor : LIVE_EDITORS::Instance().Others( this ) )
-        editor->SyncProject();
-
+    syncEditors();
     tracked.SetSerialized( project.GetProjectFullName(), project.GetProjectFile().SerializeToString() );
 }
 
@@ -710,7 +736,7 @@ std::string LIVE_FILES::editedProject()
     if( project.IsNullProject() )
         return {};
 
-    m_document->SyncProject();
+    syncEditors();
 
     std::string content = project.GetProjectFile().SerializeToString();
 
@@ -1103,9 +1129,6 @@ wxString LIVE_FILES::preserve( const CONTENTS& aContents, const wxString& aTitle
 
 bool LIVE_FILES::keepOriginals()
 {
-    if( !m_frame.KeepUndecidedAutosaves() )
-        return false;
-
     std::vector<wxString> files = m_document->ModifiedFiles();
 
     if( projectEdited() )
@@ -1347,6 +1370,13 @@ void LIVE_FILES::loadFiles( const std::vector<wxString>& aChanged, const wxStrin
     else if( rulesChanged )
     {
         m_document->RulesChanged();
+    }
+
+    // Given up were the edits of the files loaded, not of a project file that nobody else changed
+    if( !aWhereEditsAre.IsEmpty() && projectEdited() )
+    {
+        m_owed = true;
+        m_frame.OnModify();
     }
 
     recordSaved( aChanged, _( "Loaded files changed by another program" ) );

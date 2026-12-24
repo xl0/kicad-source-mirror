@@ -43,6 +43,8 @@ public:
 
     void DoAddMember( EDA_ITEM* aItem );
 
+    bool HoldsUnappliedInput() const override;
+
 private:
     bool TransferDataToWindow() override;
     bool TransferDataFromWindow() override;

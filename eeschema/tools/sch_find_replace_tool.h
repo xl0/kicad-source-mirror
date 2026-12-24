@@ -39,6 +39,9 @@ public:
 
     ~SCH_FIND_REPLACE_TOOL() { }
 
+    /// @copydoc TOOL_BASE::Reset()
+    void Reset( RESET_REASON aReason ) override;
+
     int FindAndReplace( const TOOL_EVENT& aEvent );
 
     int FindNext( const TOOL_EVENT& aEvent );

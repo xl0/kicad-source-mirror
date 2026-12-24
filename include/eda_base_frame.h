@@ -764,7 +764,7 @@ protected:
     virtual bool canRunAutoSave() const { return true; }
 
     /**
-     * Check for autosave files newer than their source files for the given project.
+     * Check for autosave files that differ from their source files for the given project.
      * If found, present the user with the recovery dialog so they can pick what to
      * do with each file (restore, keep current, or keep both as a sibling copy).
      * Cancel leaves every autosave on disk so the dialog can offer it again next
@@ -781,16 +781,6 @@ protected:
      */
     void CheckForAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions, int aCtl );
 
-public:
-    /**
-     * Rename the autosave files that were found at opening and not decided on, so that saving doesn't
-     * delete or replace them: to "<name>.recovered.<time>" beside the document.
-     *
-     * @return false if that failed, and nothing may be saved.
-     */
-    bool KeepUndecidedAutosaves();
-
-protected:
     virtual bool canCloseWindow( wxCloseEvent& aCloseEvent ) { return true; }
     virtual void doCloseWindow() { }
 
@@ -935,9 +925,6 @@ private:
     bool                    m_autoSaveRequired;
     wxTimer*                m_autoSaveTimer;
     bool                    m_autoSavePermissionError;
-
-    /// Autosave file and document, for those found at opening that nobody has decided on
-    std::vector<std::pair<wxString, wxString>> m_undecidedAutosaves;
 
     // Wall-clock of the first autosave deferred by canRunAutoSave(), or an invalid time when no
     // deferral is outstanding.  Used to bound how long an interactive operation may starve the

@@ -20,6 +20,7 @@
 #ifndef DIALOG_DRILL_GROUPS_H
 #define DIALOG_DRILL_GROUPS_H
 
+#include <optional>
 #include <vector>
 
 #include <dialog_drill_groups_base.h>
@@ -47,6 +48,8 @@ public:
      * Rebuild from the board. Cheap enough to call whenever the drill model moves.
      */
     void Reload();
+
+    bool HoldsUnappliedInput() const override;
 
     void OnBoardItemAdded( BOARD& aBoard, BOARD_ITEM* aItem ) override { scheduleReload(); }
     void OnBoardItemsAdded( BOARD& aBoard, std::vector<BOARD_ITEM*>& aItems ) override
@@ -76,6 +79,13 @@ private:
     void onClose( wxCommandEvent& aEvent ) override;
 
     void onGridSelect( wxGridEvent& aEvent );
+
+    void onBoardChanged( wxCommandEvent& aEvent );
+
+    /**
+     * What the detail pane holds for the given row, if that isn't what it was filled with.
+     */
+    std::optional<DRILL_SYMBOL_ASSIGNMENT> editedDetail( int aRow ) const;
 
     /**
      * Push the detail pane back into the profile for the given row.

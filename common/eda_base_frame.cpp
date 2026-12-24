@@ -510,7 +510,8 @@ bool EDA_BASE_FRAME::ProcessEvent( wxEvent& aEvent )
     if( Pgm().m_Quitting )
         return true;
 
-    if( !m_isClosing && m_supportsAutoSave && IsShownOnScreen() && IsActive()
+    // Not only in the active window: edits can come through the API while the user is elsewhere
+    if( !m_isClosing && m_supportsAutoSave && IsShownOnScreen()
             && m_autoSavePending != isAutoSaveRequired()
             && GetAutoSaveInterval() > 0 )
     {
@@ -572,22 +573,6 @@ void EDA_BASE_FRAME::onAutoSaveTimer( wxTimerEvent& aEvent )
 }
 
 
-static wxString buildRecoveredFileName( const wxFileName& aSrcFn, const wxDateTime& aStamp )
-{
-    wxString stamp = aStamp.IsValid() ? aStamp.Format( wxS( "%Y-%m-%d_%H%M%S" ) ) : wxString( wxS( "unknown-time" ) );
-
-    wxFileName recovered( aSrcFn );
-    recovered.SetName( aSrcFn.GetName() + wxS( ".recovered." ) + stamp );
-
-    int seq = 1;
-
-    while( recovered.FileExists() )
-        recovered.SetName( aSrcFn.GetName() + wxS( ".recovered." ) + stamp + wxString::Format( wxS( ".%d" ), seq++ ) );
-
-    return recovered.GetFullPath();
-}
-
-
 void EDA_BASE_FRAME::CheckForAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions,
                                             int aCtl )
 {
@@ -597,8 +582,6 @@ void EDA_BASE_FRAME::CheckForAutosaveFiles( const wxString& aProjectPath, const 
 
     auto stale = Kiway().LocalHistory().FindStaleAutosaveFiles( aProjectPath, aExtensions );
 
-    m_undecidedAutosaves = stale;
-
     if( stale.empty() || ( aCtl & KICTL_UNATTENDED ) )
         return;
 
@@ -606,15 +589,6 @@ void EDA_BASE_FRAME::CheckForAutosaveFiles( const wxString& aProjectPath, const 
     dlg.ShowModal();
 
     auto selected = dlg.GetSelectedStale();
-
-    if( dlg.GetChoice() != AUTOSAVE_RECOVERY_CHOICE::CANCEL )
-    {
-        std::erase_if( m_undecidedAutosaves,
-                       [&]( const std::pair<wxString, wxString>& aPair )
-                       {
-                           return std::find( selected.begin(), selected.end(), aPair ) != selected.end();
-                       } );
-    }
 
     switch( dlg.GetChoice() )
     {
@@ -642,19 +616,8 @@ void EDA_BASE_FRAME::CheckForAutosaveFiles( const wxString& aProjectPath, const 
     case AUTOSAVE_RECOVERY_CHOICE::KEEP_BOTH:
         for( const auto& [autosavePath, srcPath] : selected )
         {
-            wxFileName autosaveFn( autosavePath );
-            wxFileName srcFn( srcPath );
-            wxDateTime stamp = autosaveFn.FileExists() ? autosaveFn.GetModificationTime() : wxDateTime::Now();
-
-            wxString target = buildRecoveredFileName( srcFn, stamp );
-
-            if( !wxCopyFile( autosavePath, target, true ) )
-            {
-                wxLogError( _( "Failed to write recovered file '%s'." ), target );
-                continue;
-            }
-
-            wxRemoveFile( autosavePath );
+            if( !LOCAL_HISTORY::KeepAutosave( autosavePath, srcPath ) )
+                wxLogError( _( "Failed to write recovered file '%s'." ), srcPath );
         }
         break;
 
@@ -662,27 +625,6 @@ void EDA_BASE_FRAME::CheckForAutosaveFiles( const wxString& aProjectPath, const 
         // Leave all autosaves on disk so the dialog can offer them again next open.
         break;
     }
-}
-
-
-bool EDA_BASE_FRAME::KeepUndecidedAutosaves()
-{
-    while( !m_undecidedAutosaves.empty() )
-    {
-        const auto& [autosavePath, srcPath] = m_undecidedAutosaves.back();
-        const wxFileName autosaveFn( autosavePath );
-
-        if( autosaveFn.FileExists()
-            && !wxRenameFile( autosavePath, buildRecoveredFileName( srcPath, autosaveFn.GetModificationTime() ),
-                              false ) )
-        {
-            return false;
-        }
-
-        m_undecidedAutosaves.pop_back();
-    }
-
-    return true;
 }
 
 
@@ -733,7 +675,7 @@ bool EDA_BASE_FRAME::doAutoSave()
 
     if( cs->AutosaveUsesLocalHistory() )
         Kiway().LocalHistory().RunRegisteredSaversAndCommit( Prj().GetProjectPath(), wxS( "Autosave" ) );
-    else if( KeepUndecidedAutosaves() )
+    else
         Kiway().LocalHistory().RunRegisteredSaversAsAutosaveFiles( Prj().GetProjectPath() );
 
     return true;

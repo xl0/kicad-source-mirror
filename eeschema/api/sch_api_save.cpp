@@ -239,7 +239,6 @@ bool SaveSchematicAs( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& 
 
     const wxString oldSheetFile = aSchematic.Root().GetFileName();
     const wxString oldScreenFile = aSchematic.RootScreen()->GetFileName();
-    const bool     readOnly = aProject.IsReadOnly();
 
     aSchematic.Root().SetFileName( schematicFileName.GetFullName() );
     aSchematic.RootScreen()->SetFileName( schematicFileName.GetFullPath() );
@@ -249,7 +248,6 @@ bool SaveSchematicAs( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& 
         return false;
 
     syncProjectFile( aSchematic, aProject, aSchematic.RootScreen() );
-    aProject.SetReadOnly( false );
 
     wxFileName projectFile( schematicFileName );
     projectFile.SetExt( FILEEXT::ProjectFileExtension );
@@ -257,7 +255,6 @@ bool SaveSchematicAs( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& 
     if( Pgm().GetSettingsManager().SaveProjectAs( projectFile.GetFullPath(), &aProject ) )
         return true;
 
-    aProject.SetReadOnly( readOnly );
     aSchematic.Root().SetFileName( oldSheetFile );
     aSchematic.RootScreen()->SetFileName( oldScreenFile );
     aSchematic.RootScreen()->SetContentModified();

@@ -117,6 +117,12 @@ void PCB_VERTEX_EDITOR_PANE::ClearItem()
 }
 
 
+bool PCB_VERTEX_EDITOR_PANE::IsTyping() const
+{
+    return m_grid->IsShownOnScreen() && m_grid->IsCellEditControlShown();
+}
+
+
 void PCB_VERTEX_EDITOR_PANE::OnSelectionChanged( BOARD_ITEM* aNewItem )
 {
     // Check if the new item is a polygon or zone

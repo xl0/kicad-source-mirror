@@ -39,10 +39,12 @@ DIALOG_AUTOSAVE_RECOVERY::DIALOG_AUTOSAVE_RECOVERY( wxWindow*                   
         m_stale( aStale )
 {
     m_fileList->AppendColumn( _( "File" ), wxLIST_FORMAT_LEFT, 260 );
-    m_fileList->AppendColumn( _( "Saved version" ), wxLIST_FORMAT_LEFT, 150 );
+    m_fileList->AppendColumn( _( "Saved version" ), wxLIST_FORMAT_LEFT, 200 );
     m_fileList->AppendColumn( _( "Auto-saved copy" ), wxLIST_FORMAT_LEFT, 150 );
 
     m_fileList->EnableCheckBoxes( true );
+
+    bool anySourceNewer = false;
 
     for( const auto& [autosavePath, srcPath] : m_stale )
     {
@@ -58,10 +60,24 @@ DIALOG_AUTOSAVE_RECOVERY::DIALOG_AUTOSAVE_RECOVERY( wxWindow*                   
         if( autosaveFn.FileExists() )
             autosaveTime = autosaveFn.GetModificationTime();
 
+        // Restoring gives up what is only in the saved version
+        const bool sourceNewer = srcTime.IsValid() && autosaveTime.IsValid() && srcTime.IsLaterThan( autosaveTime );
+
         long row = m_fileList->InsertItem( m_fileList->GetItemCount(), srcFn.GetFullName() );
-        m_fileList->SetItem( row, 1, formatStamp( srcTime ) );
+        m_fileList->SetItem( row, 1, formatStamp( srcTime ) + ( sourceNewer ? wxS( " " ) + _( "(newer)" ) : wxString() ) );
         m_fileList->SetItem( row, 2, formatStamp( autosaveTime ) );
         m_fileList->CheckItem( row, true );
+
+        anySourceNewer |= sourceNewer;
+    }
+
+    if( anySourceNewer )
+    {
+        m_explanation->SetLabel( m_explanation->GetLabel() + wxS( "\n\n" )
+                                 + _( "A saved version marked as newer was written after the auto-saved copy, for "
+                                      "example by another program. Restoring the copy discards that version." ) );
+        m_explanation->Wrap( 560 );
+        Layout();
     }
 
     m_fileList->Bind( wxEVT_LIST_ITEM_CHECKED, &DIALOG_AUTOSAVE_RECOVERY::onItemCheckChanged, this );

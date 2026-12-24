@@ -99,6 +99,7 @@ DIALOG_DRILL_GROUPS::DIALOG_DRILL_GROUPS( PCB_EDIT_FRAME* aFrame ) :
           } );
 
     m_frame->GetBoard()->AddListener( this );
+    m_frame->Bind( EDA_EVT_BOARD_CHANGED, &DIALOG_DRILL_GROUPS::onBoardChanged, this );
 
     Reload();
     finishDialogSettings();
@@ -107,8 +108,22 @@ DIALOG_DRILL_GROUPS::DIALOG_DRILL_GROUPS( PCB_EDIT_FRAME* aFrame ) :
 
 DIALOG_DRILL_GROUPS::~DIALOG_DRILL_GROUPS()
 {
-    if( m_frame && m_frame->GetBoard() )
+    m_frame->Unbind( EDA_EVT_BOARD_CHANGED, &DIALOG_DRILL_GROUPS::onBoardChanged, this );
+
+    if( m_frame->GetBoard() )
         m_frame->GetBoard()->RemoveListener( this );
+}
+
+
+void DIALOG_DRILL_GROUPS::onBoardChanged( wxCommandEvent& aEvent )
+{
+    if( m_frame->GetBoard() )
+    {
+        m_frame->GetBoard()->AddListener( this );
+        scheduleReload();
+    }
+
+    aEvent.Skip();
 }
 
 
@@ -277,12 +292,10 @@ void DIALOG_DRILL_GROUPS::showDetail( int aRow )
 }
 
 
-void DIALOG_DRILL_GROUPS::commitDetail( int aRow )
+std::optional<DRILL_SYMBOL_ASSIGNMENT> DIALOG_DRILL_GROUPS::editedDetail( int aRow ) const
 {
     if( m_loading || aRow < 0 || aRow >= static_cast<int>( m_groups.size() ) )
-        return;
-
-    DRILL_CHART_GROUP* group = &m_groups[aRow];
+        return std::nullopt;
 
     DRILL_SYMBOL_ASSIGNMENT assignment;
     assignment.m_MarkMode = static_cast<DRILL_MARK_MODE>( m_markCtrl->GetSelection() );
@@ -291,13 +304,35 @@ void DIALOG_DRILL_GROUPS::commitDetail( int aRow )
     assignment.m_Description = m_descriptionCtrl->GetValue();
 
     // A resolved symbol has no stored assignment, so writing it back unedited would add one
-    const DRILL_SYMBOL_ASSIGNMENT& shown = group->m_Symbol;
+    const DRILL_SYMBOL_ASSIGNMENT& shown = m_groups[aRow].m_Symbol;
 
     if( assignment.m_MarkMode == shown.m_MarkMode && assignment.m_ShapeIndex == shown.m_ShapeIndex
         && assignment.m_Letter == shown.m_Letter && assignment.m_Description == shown.m_Description )
     {
-        return;
+        return std::nullopt;
     }
+
+    return assignment;
+}
+
+
+bool DIALOG_DRILL_GROUPS::HoldsUnappliedInput() const
+{
+    // A tolerance is applied when its field is left
+    return editedDetail( m_detailRow ) || ( m_tolPlusCtrl->HasFocus() && m_tolPlusCtrl->IsModified() )
+           || ( m_tolMinusCtrl->HasFocus() && m_tolMinusCtrl->IsModified() );
+}
+
+
+void DIALOG_DRILL_GROUPS::commitDetail( int aRow )
+{
+    const std::optional<DRILL_SYMBOL_ASSIGNMENT> edited = editedDetail( aRow );
+
+    if( !edited )
+        return;
+
+    const DRILL_SYMBOL_ASSIGNMENT& assignment = *edited;
+    DRILL_CHART_GROUP*             group = &m_groups[aRow];
 
     group->m_Symbol = assignment;
 

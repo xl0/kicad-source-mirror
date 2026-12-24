@@ -396,14 +396,17 @@ public:
     /**
      * Set the currently loaded project path and saves it (pointers remain valid).
      *
-     * @note that this will not modify the read-only state of the project, so it will have no effect
-     * if the project is marked as read-only!
+     * That the project was read-only, because it is open in another KiCad, say, is about the old path.
+     * It is locked and writable under the new one.
      *
      * @param aFullPath is the full filename to set for the project.
      * @param aProject is the project to save, or nullptr to save the active project (Prj() return).
-     * @return false if the project file could not be written, and then the project keeps its path.
+     * @param aWriteFiles is false for a board or schematic that is to have no project files.  The project
+     *                    is read-only then.
+     * @return false if the project file was to be written but is not, because that failed or somebody has
+     *         the project of that name open.  The project then stays as it was.
      */
-    bool SaveProjectAs( const wxString& aFullPath, PROJECT* aProject = nullptr );
+    bool SaveProjectAs( const wxString& aFullPath, PROJECT* aProject = nullptr, bool aWriteFiles = true );
 
     /**
      * Save a copy of the current project under the given path.
