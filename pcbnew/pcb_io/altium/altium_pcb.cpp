@@ -2704,10 +2704,12 @@ void ALTIUM_PCB::ParseComponents6Data( const ALTIUM_PCB_COMPOUND_FILE& aAltiumPc
 
         footprint->SetReference( reference );
 
-        KIID id = AltiumUniqueIdToKiid( elem.sourceUniqueID );
+        // The unique id is a path too, from the sheet symbols down to the component
+        KIID id = AltiumUniqueIdToKiid( elem.sourceUniqueID.AfterLast( '\\' ) );
         KIID_PATH path;
 
-        for( const wxString& pathStep : wxSplit( elem.sourceHierachicalPath, '\\' ) )
+        // The first step is the top-level sheet, which is not part of a footprint's path
+        for( const wxString& pathStep : wxSplit( elem.sourceHierachicalPath.AfterFirst( '\\' ), '\\' ) )
         {
             if( m_schematicSheetNameMap.contains( pathStep ) )
             {
