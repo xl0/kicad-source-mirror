@@ -35,6 +35,7 @@ class DocumentSpecifier;
 }
 
 class EDA_DRAW_FRAME;
+class MARKER_BASE;
 class IDE_API_HANDLER;
 class RC_ITEM;
 class RC_ITEM_RESOLVER;
@@ -109,6 +110,9 @@ protected:
 
     /// True while the user moves the selected items
     virtual bool isMoving() = 0;
+
+    /// Leave the aLimit most severe markers, those first, and return how many went. Excluded ones do not count.
+    static size_t keepMostSevere( std::vector<const MARKER_BASE*>& aMarkers, size_t aLimit );
 
     /// @param aPlace says where it is, in our words
     IDE_DIAGNOSTICS::ENTRY describeViolation( const RC_ITEM& aItem, SEVERITY aSeverity, const wxString& aPlace,

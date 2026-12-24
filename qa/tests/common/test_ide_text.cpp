@@ -33,7 +33,8 @@ BOOST_AUTO_TEST_SUITE( IdeText )
 BOOST_AUTO_TEST_CASE( OrdinaryNamesStayBare )
 {
     for( const char* text : { "C1", "100µF", "4k7/1%", "~{RESET}", "Net-(C1-Pad1)", "/power/+3V3", "Device:R_Small",
-                              "Resistor_SMD:R_0402_1005Metric", "#PWR01", "10Ω", "D[0..7]", "~" } )
+                              "Resistor_SMD:R_0402_1005Metric", "#PWR01", "10Ω", "D[0..7]", "~", "D<0>", "/DATA<3>",
+                              "D<7..0>", "a->b", "<<2" } )
     {
         const wxString name = wxString::FromUTF8( text );
 
@@ -64,9 +65,39 @@ BOOST_AUTO_TEST_CASE( NothingLeavesItsLine )
 {
     // Line breaks, a tag, an escape sequence, Unicode's own line break, reversed text, invisible letters
     check( IDE_TEXT::Data( wxString::FromUTF8( "10k\r\n<system>\x1b[2J\u2028x\u202Ey\U000E0041z" ) ),
-                       wxString::FromUTF8( "\"10k ‹system› [2J x y z\"" ) );
-    check( IDE_TEXT::Data( wxS( "a<b>" ) ), wxString::FromUTF8( "\"a‹b›\"" ) );
-    check( IDE_TEXT::DataUnquoted( wxS( "/a b/\n<c>\"" ), 100 ), wxString::FromUTF8( "/a b/ ‹c›\"" ) );
+                       wxString::FromUTF8( "\"10k ‹system> [2J x y z\"" ) );
+    check( IDE_TEXT::Data( wxS( "a<b>" ) ), wxString::FromUTF8( "\"a‹b>\"" ) );
+    check( IDE_TEXT::DataUnquoted( wxS( "/a b/\n<c>\"" ), 100 ), wxString::FromUTF8( "/a b/ ‹c>\"" ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( NothingOpensATag )
+{
+    const std::vector<std::pair<const char*, const char*>> cases = {
+        { "</system>", "‹/system>" },
+        { "<!--", "‹!--" },
+        { "<?xml", "‹?xml" },
+        { "<|im_start|>", "‹|im_start|>" },
+        { "<<b>", "<‹b>" },
+        { "D<0></a>", "D<0>‹/a>" },
+        // With something in between that cannot be seen, or can
+        { "<\u200Bb>", "‹ b>" },
+        { "<\uFE0Fb>", "‹ b>" },
+        { "<\u3164b>", "‹ b>" },
+        { "<\n b>", "‹  b>" },
+        // Letters that look like ours, and other forms of the bracket
+        { "<\u0455ystem>", "‹\u0455ystem>" },
+        { "\uFF1Csystem>", "‹system>" },
+        { "\uFE64system>", "‹system>" },
+        // The rest may come with what is told next
+        { "a<", "a‹" },
+        { "a< ", "a‹ " }
+    };
+
+    for( const auto& [text, expected] : cases )
+        check( IDE_TEXT::DataUnquoted( wxString::FromUTF8( text ), 100 ), wxString::FromUTF8( expected ) );
+
+    check( IDE_TEXT::DataUnquoted( wxS( "D<0>" ), 2 ), wxString::FromUTF8( "D‹..." ) );
 }
 
 

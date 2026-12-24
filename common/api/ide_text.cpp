@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <map>
+#include <vector>
 
 #include <string_utils.h>
 
@@ -27,7 +28,11 @@
 /// Control and format characters, among them those that change the direction of text or cannot be seen
 static bool isInvisible( wxUint32 aChar )
 {
-    return aChar < 0x20 || ( aChar >= 0x7F && aChar < 0xA0 ) || aChar == 0xAD || aChar == 0x61C || aChar == 0x180E
+    return aChar < 0x20 || ( aChar >= 0x7F && aChar < 0xA0 ) || aChar == 0xAD || aChar == 0x61C
+           // Joiners, fillers and variation selectors, some of which count as letters
+           || aChar == 0x34F || aChar == 0x115F || aChar == 0x1160 || ( aChar >= 0x17B4 && aChar <= 0x17B5 )
+           || ( aChar >= 0x180B && aChar <= 0x180F ) || aChar == 0x2800 || aChar == 0x3164
+           || ( aChar >= 0xFE00 && aChar <= 0xFE0F ) || aChar == 0xFFA0
            || ( aChar >= 0x200B && aChar <= 0x200F ) || ( aChar >= 0x2028 && aChar <= 0x202E )
            || ( aChar >= 0x2060 && aChar <= 0x206F ) || aChar == 0xFEFF || ( aChar >= 0xFFF0 && aChar <= 0xFFFB )
            || aChar >= 0xE0000;
@@ -45,16 +50,50 @@ static bool isPlain( wxUint32 aChar )
 }
 
 
+/// Replace each < that may open a tag, whoever reads it, by ‹
+static wxString withoutTags( const wxString& aText )
+{
+    std::vector<wxUniChar> chars( aText.begin(), aText.end() );
+
+    // What follows the text is not known, nor whether it is by the same author
+    bool opens = true;
+
+    for( auto it = chars.rbegin(); it != chars.rend(); ++it )
+    {
+        const wxUint32 c = it->GetValue();
+
+        if( c == ' ' )
+            continue;
+
+        // Full-width and small forms too
+        if( opens && ( c == '<' || c == 0xFF1C || c == 0xFE64 ) )
+            *it = wxUniChar( 0x2039 );
+
+        // Not the digits of D<0>. Letters of other scripts can look like ours.
+        opens = ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || c == '/' || c == '!' || c == '?' || c == '|'
+                || c >= 0x80;
+    }
+
+    wxString text;
+
+    for( wxUniChar c : chars )
+        text << c;
+
+    return text;
+}
+
+
 wxString IDE_TEXT::DataUnquoted( const wxString& aText, size_t aLimit )
 {
     wxString text;
     size_t   length = 0;
+    bool     cut = false;
 
     for( wxUniChar c : aText )
     {
         if( length == aLimit )
         {
-            text << wxS( "..." );
+            cut = true;
             break;
         }
 
@@ -67,16 +106,14 @@ wxString IDE_TEXT::DataUnquoted( const wxString& aText, size_t aLimit )
             c = ' ';
         }
 
-        switch( c.GetValue() )
-        {
-        case '<': c = wxUniChar( 0x2039 ); break;
-        case '>': c = wxUniChar( 0x203A ); break;
-        default:  break;
-        }
-
         text << c;
         ++length;
     }
+
+    text = withoutTags( text );
+
+    if( cut )
+        text << wxS( "..." );
 
     return text;
 }
