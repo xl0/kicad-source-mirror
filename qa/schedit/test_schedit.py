@@ -472,6 +472,43 @@ def test_connect(s):
     assert s.content(sheet) == drawing
 
 
+def test_connect_pin_in_body(s):
+    """Of a symbol whose graphics reach past the end of a pin, as the arrows of an LED: a wire leaves it outwards."""
+    def in_body(p, body):
+        (x, y), (x0, y0) = at(p.position), at(body.position)
+        return x0 + .25 < x < x0 + body.size.x_nm / 1e6 - .25 and y0 + .25 < y < y0 + body.size.y_nm / 1e6 - .25
+
+    for sheet in (i.path for i in s.sheets()):
+        symbols = {i.id.value: i for i in s.symbols(sheet)}
+        found = [symbols[b.id.value] for b in s.bounds(sheet=sheet).values()
+                 if b.id.value in symbols and any(in_body(p, b.body) and not p.hidden for p in b.pins)]
+        if found:
+            break
+    else:
+        return 'has no such symbol'
+    sheet = s.sheets()[0].path
+    x, y = free_corner(s, sheet)
+    ends = [r.id.value for i in range(2) for r in s.create(copy_of(two_pin(s), x + 38.1 * i, y, f'U90{i}'), sheet=sheet)]
+    ends = [s.bounds(e, sheet=sheet)[e].pins[0].id.value for e in ends]
+    for angle, mirrored in itertools.product(ANGLES, (False, True)):
+        n = copy_of(found[0], x + 17.78, y + 20.32, 'U905')
+        n.transform.orientation, n.transform.mirror_x = ANGLES[angle], mirrored
+        r, = s.create(n, sheet=sheet)
+        bounds = s.bounds(r.id.value, sheet=sheet)[r.id.value]
+        assert any(in_body(p, bounds.body) for p in bounds.pins), (angle, mirrored)
+        for p in bounds.pins:
+            for end in ends:
+                begun = s.begin()
+                done = s.connect((p.id.value, end), sheet=sheet).pairs[0]
+                s.end(begun, None)
+                assert done.status == se.CS_OK, (angle, mirrored, p.number, done)
+                (ax, ay), (bx, by) = [at(q) for q in done.path[:2]]
+                if in_body(p, bounds.body):
+                    assert (bx - ax) * p.direction_x + (by - ay) * p.direction_y > 0, (angle, mirrored, p, done)
+        s.delete(r.id.value, sheet=sheet)
+    return found[0].definition.id.entry_name
+
+
 def test_redraw(s):
     """Every sheet's wires, drawn again: what is connected was connected before, and most is."""
     want = partition(s.pins())

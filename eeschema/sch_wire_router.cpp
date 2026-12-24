@@ -112,6 +112,56 @@ VECTOR2I SCH_WIRE_ROUTER::ExitOf( const SCH_SHEET_PIN& aPin )
 }
 
 
+/// Split the boxes that a pin ends in, so that the way from there outwards runs along an edge.  An LED's arrows reach
+/// past the end of its pin, for one.
+static void openWay( std::vector<BOX2I>& aBoxes, const VECTOR2I& aPin, const VECTOR2I& aExit )
+{
+    std::vector<BOX2I> boxes;
+
+    for( const BOX2I& box : aBoxes )
+    {
+        VECTOR2I start = box.GetOrigin();
+        VECTOR2I end = box.GetEnd();
+
+        if( aPin.x <= start.x || aPin.x >= end.x || aPin.y <= start.y || aPin.y >= end.y )
+        {
+            boxes.push_back( box );
+            continue;
+        }
+
+        // Beside the way
+        if( aExit.x )
+        {
+            boxes.emplace_back( start, VECTOR2I( end.x, aPin.y ) - start );
+            boxes.emplace_back( VECTOR2I( start.x, aPin.y ), end - VECTOR2I( start.x, aPin.y ) );
+            start.y = aPin.y - 2;
+            end.y = aPin.y + 2;
+        }
+        else
+        {
+            boxes.emplace_back( start, VECTOR2I( aPin.x, end.y ) - start );
+            boxes.emplace_back( VECTOR2I( aPin.x, start.y ), end - VECTOR2I( aPin.x, start.y ) );
+            start.x = aPin.x - 2;
+            end.x = aPin.x + 2;
+        }
+
+        // Behind the pin, a bit across the way, as the edge of a box is free
+        if( aExit.x > 0 )
+            end.x = aPin.x;
+        else if( aExit.x < 0 )
+            start.x = aPin.x;
+        else if( aExit.y > 0 )
+            end.y = aPin.y;
+        else
+            start.y = aPin.y;
+
+        boxes.emplace_back( start, end - start );
+    }
+
+    aBoxes = std::move( boxes );
+}
+
+
 SCH_WIRE_ROUTER::SCH_WIRE_ROUTER( SCH_SCREEN& aScreen, const SCH_SHEET_PATH& aSheet, int aGrid,
                                   const std::vector<SCH_LINE*>& aIgnored, bool aAtAnyCost ) :
         m_grid( aGrid ),
@@ -157,8 +207,11 @@ SCH_WIRE_ROUTER::SCH_WIRE_ROUTER( SCH_SCREEN& aScreen, const SCH_SHEET_PATH& aSh
 
             // Without the width of the lines, which may reach over the end of a pin
             BOX2I body = symbol->GetBodyBoundingBox();
-            m_bodies.push_back( body.Inflate( -schIUScale.mmToIU( 0.2 ) ) );
+            body.Inflate( -schIUScale.mmToIU( 0.2 ) );
+            m_bodies.push_back( body );
             addFields( symbol->GetFields() );
+
+            std::vector<BOX2I> parts = { body };
 
             for( const SCH_PIN* pin : symbol->GetPins( &aSheet ) )
             {
@@ -168,9 +221,13 @@ SCH_WIRE_ROUTER::SCH_WIRE_ROUTER( SCH_SCREEN& aScreen, const SCH_SHEET_PATH& aSh
                     m_pinLines.emplace_back( pin->GetPosition(), pin->GetPinRoot() );
 
                 if( pin->IsVisible() || symbol->IsPower() )
+                {
                     m_exits.emplace( pin->GetPosition(), ExitOf( *pin, *symbol ) );
+                    openWay( parts, pin->GetPosition(), ExitOf( *pin, *symbol ) );
+                }
             }
 
+            m_blocked.insert( m_blocked.end(), parts.begin(), parts.end() );
             break;
         }
 
@@ -180,6 +237,7 @@ SCH_WIRE_ROUTER::SCH_WIRE_ROUTER( SCH_SCREEN& aScreen, const SCH_SHEET_PATH& aSh
 
             // Without the width of the border, on which the pins are
             m_bodies.emplace_back( sheet->GetPosition(), sheet->GetSize() );
+            m_blocked.push_back( m_bodies.back() );
             addFields( sheet->GetFields() );
 
             for( const SCH_SHEET_PIN* pin : sheet->GetPins() )
@@ -199,6 +257,7 @@ SCH_WIRE_ROUTER::SCH_WIRE_ROUTER( SCH_SCREEN& aScreen, const SCH_SHEET_PATH& aSh
         case SCH_BITMAP_T:
         case SCH_TABLE_T:
             m_bodies.push_back( item->GetBoundingBox() );
+            m_blocked.push_back( m_bodies.back() );
             break;
 
         case SCH_TEXT_T:
@@ -421,11 +480,11 @@ SCH_WIRE_ROUTER::ROUTE SCH_WIRE_ROUTER::Route( const VECTOR2I& aFrom, const VECT
         }
     }
 
+    for( const BOX2I& blocked : m_blocked )
+        addCost( blocked, m_atAnyCost ? COST::OVER_BODY : BLOCKED );
+
     for( const BOX2I& body : m_bodies )
-    {
-        addCost( body, m_atAnyCost ? COST::OVER_BODY : BLOCKED );
         addCostAround( body );
-    }
 
     for( const BOX2I& text : m_texts )
         addCost( text, COST::OVER_TEXT );
