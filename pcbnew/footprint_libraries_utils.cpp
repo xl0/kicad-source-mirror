@@ -600,7 +600,8 @@ bool PCB_BASE_EDIT_FRAME::AddLibrary( const wxString& aDialogTitle, const wxStri
     libName = LIB_ID::FixIllegalLibNicknameChars( libName ).wx_str();
 
     // try to use path normalized to an environmental variable or project path
-    wxString normalizedPath = NormalizePath( libPath, &Pgm().GetLocalEnvVariables(), &Prj() );
+    // The global table is shared by all projects, so its paths must not depend on the current one.
+    wxString normalizedPath = NormalizePath( libPath, &Pgm().GetLocalEnvVariables(), isGlobal ? nullptr : &Prj() );
     bool     success = true;
 
     try
