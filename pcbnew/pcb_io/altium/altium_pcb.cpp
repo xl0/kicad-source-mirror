@@ -5617,11 +5617,28 @@ void ALTIUM_PCB::ConvertPads6ToFootprintItemOnCopper( FOOTPRINT* aFootprint, con
 
     PADSTACK& ps = pad->Padstack();
 
+    // Altium allows a hole without a land, which has a pad size of 0
+    auto isHoleWithoutLand =
+            [&]( const VECTOR2I& aSize )
+            {
+                return aElem.holesize != 0 && ( aSize.x <= 0 || aSize.y <= 0 );
+            };
+
     auto setCopperGeometry =
             [&]( PCB_LAYER_ID aLayer, int aAltiumIdx, ALTIUM_PAD_SHAPE aShape, const VECTOR2I& aSize )
             {
                 bool hasAltiumEntry = aElem.sizeAndShape && aAltiumIdx >= 0
                                       && aAltiumIdx < ALTIUM_PADSTACK_IDX_COUNT;
+
+                // KiCad pads must have a size; a pad exactly as large as its hole has no land
+                if( isHoleWithoutLand( aSize ) )
+                {
+                    VECTOR2I drill = pad->GetDrillSize();
+
+                    ps.SetSize( drill, aLayer );
+                    ps.SetShape( drill.x == drill.y ? PAD_SHAPE::CIRCLE : PAD_SHAPE::OVAL, aLayer );
+                    return;
+                }
 
                 ps.SetSize( aSize, aLayer );
 
@@ -5769,7 +5786,19 @@ void ALTIUM_PCB::ConvertPads6ToFootprintItemOnCopper( FOOTPRINT* aFootprint, con
         pad->SetLocalSolderPasteMargin( aElem.pastemaskexpansionmanual );
 
     if( aElem.soldermaskexpansionmode == ALTIUM_MODE::MANUAL )
-        pad->SetLocalSolderMaskMargin( aElem.soldermaskexpansionmanual );
+    {
+        int maskMargin = aElem.soldermaskexpansionmanual;
+
+        // Altium expands the mask from the pad size of 0, KiCad from the edge of the hole
+        if( isHoleWithoutLand( aElem.topsize )
+            && ( aElem.padmode == ALTIUM_PAD_MODE::SIMPLE || isHoleWithoutLand( aElem.botsize ) ) )
+        {
+            VECTOR2I drill = pad->GetDrillSize();
+            maskMargin = std::max( 0, maskMargin - std::min( drill.x, drill.y ) / 2 );
+        }
+
+        pad->SetLocalSolderMaskMargin( maskMargin );
+    }
 
     if( aElem.is_tent_top )
         pad->SetLayerSet( pad->GetLayerSet().reset( F_Mask ) );
