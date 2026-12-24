@@ -750,6 +750,9 @@ EDA_ITEM* SCH_COMMIT::makeImage( EDA_ITEM* aItem ) const
         }
     }
 
+    if( m_onNewEntry )
+        m_onNewEntry( aItem );
+
     EDA_ITEM* image = aItem->Clone();
 
     // Not every item's clone has it, and undo takes it from the image

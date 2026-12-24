@@ -265,6 +265,10 @@ def wire(a, b, kind=st.SLT_WIRE):
 HEAP_CHECKS = {'GLIBC_TUNABLES': 'glibc.malloc.check=3:glibc.malloc.perturb=165', 'LD_PRELOAD': 'libc_malloc_debug.so.0'}
 
 
+# With it SaveDocumentToString, so Sch.content(), fails if a group and its members don't agree
+GROUP_CHECKS = {'WXTRACE': 'KICAD_SCH_GROUPS'}
+
+
 @contextlib.contextmanager
 def server(project_file, client='test'):
     """kicad-cli api-server on a scratch copy of the project, in this build's file format. Yields its Sch.
@@ -276,7 +280,7 @@ def server(project_file, client='test'):
         e = {k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY')}
         for name in ('tmp', 'cfg', 'data'):
             os.mkdir(f'{d}/{name}')
-        e.update(TMPDIR=f'{d}/tmp', KICAD_CONFIG_HOME=f'{d}/cfg', XDG_DATA_HOME=f'{d}/data')
+        e.update(GROUP_CHECKS, TMPDIR=f'{d}/tmp', KICAD_CONFIG_HOME=f'{d}/cfg', XDG_DATA_HOME=f'{d}/data')
         shutil.copytree(os.path.dirname(os.path.abspath(project_file)), f'{d}/p',
                         ignore=shutil.ignore_patterns('*.lck', '*-backups', '.history', '.git', '3d*', '*.step'))
         sch = f'{d}/p/' + os.path.basename(project_file).replace('.kicad_pro', '.kicad_sch')
