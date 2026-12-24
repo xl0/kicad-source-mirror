@@ -158,7 +158,9 @@ BOOST_AUTO_TEST_CASE( CellAddrResolvesThroughCellFunction )
 }
 
 
-// Issue 24277: rows and columns added or deleted at merged cells left spans that did not match the table.
+// Regression tests for https://gitlab.com/kicad/code/kicad/-/issues/24277
+//
+// Rows and columns added or deleted at merged cells left spans that did not match the table.
 struct MERGED_CELLS_FIXTURE
 {
     using EDITOR = KI_TEST::TABLE_EDITOR<SCH_TABLE, SCH_TABLECELL>;
