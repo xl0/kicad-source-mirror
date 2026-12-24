@@ -702,7 +702,8 @@ public:
      */
     wxString GroupsSanityCheckInternal( bool repair );
 
-    std::set<wxString> GetVariantNames() const;
+    /// The variants of all instance data, or only of that belonging to the project of \a aOwner if given
+    std::set<wxString> GetVariantNames( const SCHEMATIC* aOwner = nullptr ) const;
 
     void DeleteVariant( const wxString& aVariantName, SCH_COMMIT* aCommit = nullptr );
 
@@ -970,7 +971,8 @@ public:
 
     bool HasSymbolFieldNamesWithWhiteSpace() const;
 
-    std::set<wxString> GetVariantNames() const;
+    /// The variants of all instance data, or only of that belonging to the project of \a aOwner if given
+    std::set<wxString> GetVariantNames( const SCHEMATIC* aOwner = nullptr ) const;
 
     void DeleteVariant( const wxString& aVariantName, SCH_COMMIT* aCommit = nullptr );
 
