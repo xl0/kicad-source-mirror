@@ -2992,18 +2992,21 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
         }
     }
 
-    // Bus entries divide the wires and buses they touch.  Only look at what is being edited, so that
-    // cleaning up a schematic nobody has changed (e.g. after loading it) doesn't modify it.
+    // Junctions and bus entries divide the wires and buses they touch.  Only look at what is being
+    // edited, so that cleaning up a schematic nobody has changed (e.g. after loading it) doesn't modify it.
     std::set<VECTOR2I> breakPoints;
 
-    for( SCH_ITEM* entry : aScreen->Items().OfType( SCH_BUS_WIRE_ENTRY_T ) )
+    for( KICAD_T type : { SCH_JUNCTION_T, SCH_BUS_WIRE_ENTRY_T } )
     {
-        for( const VECTOR2I& pt : entry->GetConnectionPoints() )
+        for( SCH_ITEM* item : aScreen->Items().OfType( type ) )
         {
-            for( SCH_LINE* line : aScreen->GetBusesAndWires( pt, true ) )
+            for( const VECTOR2I& pt : item->GetConnectionPoints() )
             {
-                if( aCommit->GetStatus( entry, aScreen ) || aCommit->GetStatus( line, aScreen ) )
-                    breakPoints.insert( pt );
+                for( SCH_LINE* line : aScreen->GetBusesAndWires( pt, true ) )
+                {
+                    if( aCommit->GetStatus( item, aScreen ) || aCommit->GetStatus( line, aScreen ) )
+                        breakPoints.insert( pt );
+                }
             }
         }
     }
