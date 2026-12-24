@@ -68,7 +68,7 @@ BOOST_AUTO_TEST_CASE( CrossingSegmentsKeepJunction )
     SCHEMATIC schematic( nullptr);
     schematic.CleanUp( &commit, &screen );
 
-    // The wires cross without being split at j1.
+    // The wires crossed without being split at j1.
     // Make sure it's still present
     BOOST_CHECK( screen.GetItem( VECTOR2I( 0, 0 ), 0, SCH_JUNCTION_T ) != nullptr );
 
@@ -95,6 +95,76 @@ BOOST_AUTO_TEST_CASE( CrossingSegmentsKeepJunction )
     // There should be four wires connected at the explicit junction j2, the two
     // original h1, v2 and the two new segments h2, v3 after break.
     BOOST_CHECK_EQUAL( screen.GetBusesAndWires( VECTOR2I( 20, 0 ), false ).size(), 4 );
+}
+
+/**
+ * A wire laid over split wires replaces them, but must be split at the same junctions again.
+ * See: https://gitlab.com/kicad/code/kicad/-/issues/25002
+ */
+BOOST_AUTO_TEST_CASE( JunctionsSplitOverlappingWire )
+{
+    SCH_SCREEN   screen;
+    TOOL_MANAGER mgr;
+    SCHEMATIC    schematic( nullptr );
+
+    auto addWire =
+            [&]( const VECTOR2I& aStart, const VECTOR2I& aEnd )
+            {
+                SCH_LINE* wire = new SCH_LINE( aStart, LAYER_WIRE );
+                wire->SetEndPoint( aEnd );
+                screen.Append( wire );
+                return wire;
+            };
+
+    auto checkWireEnds =
+            [&]( const std::multiset<int>& aExpected )
+            {
+                std::multiset<int> ends;
+
+                for( SCH_ITEM* item : screen.Items().OfType( SCH_LINE_T ) )
+                {
+                    SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+                    if( line->GetStartPoint().y == 0 && line->GetEndPoint().y == 0 )
+                    {
+                        ends.insert( line->GetStartPoint().x );
+                        ends.insert( line->GetEndPoint().x );
+                    }
+                }
+
+                BOOST_CHECK_EQUAL_COLLECTIONS( ends.begin(), ends.end(), aExpected.begin(), aExpected.end() );
+            };
+
+    // An unsplit wire with branches at x = 1000 and x = 2000
+    addWire( VECTOR2I( 0, 0 ), VECTOR2I( 3000, 0 ) );
+
+    for( int x : { 1000, 2000 } )
+    {
+        addWire( VECTOR2I( x, 0 ), VECTOR2I( x, 1000 ) );
+        screen.Append( new SCH_JUNCTION( VECTOR2I( x, 0 ) ) );
+    }
+
+    // Cleanup without an edit, e.g. after loading a file, must not modify the schematic
+    SCH_COMMIT noEdit( &mgr );
+    schematic.CleanUp( &noEdit, &screen );
+    BOOST_CHECK( noEdit.Empty() );
+    checkWireEnds( { 0, 3000 } );
+
+    SCH_COMMIT commit( &mgr );
+    commit.Added( addWire( VECTOR2I( 0, 0 ), VECTOR2I( 4000, 0 ) ), &screen );
+    schematic.CleanUp( &commit, &screen );
+    checkWireEnds( { 0, 1000, 1000, 2000, 2000, 4000 } );
+
+    // Now over wires that are split already
+    SCH_COMMIT commit1( &mgr );
+    commit1.Added( addWire( VECTOR2I( 0, 0 ), VECTOR2I( 4000, 0 ) ), &screen );
+    schematic.CleanUp( &commit1, &screen );
+    checkWireEnds( { 0, 1000, 1000, 2000, 2000, 4000 } );
+
+    // The result is stable
+    SCH_COMMIT commit2( &mgr );
+    schematic.CleanUp( &commit2, &screen );
+    BOOST_CHECK( commit2.Empty() );
 }
 
 /**
