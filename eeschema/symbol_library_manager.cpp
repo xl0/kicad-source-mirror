@@ -816,7 +816,9 @@ bool SYMBOL_LIBRARY_MANAGER::addLibrary( const wxString& aFilePath, bool aCreate
     wxCHECK( !LibraryExists( libName ), false );  // either create or add an existing one
 
     // try to use path normalized to an environmental variable or project path
-    wxString relPath = NormalizePath( aFilePath, &Pgm().GetLocalEnvVariables(), &m_frame.Prj() );
+    // The global table is shared by all projects, so its paths must not depend on the current one.
+    wxString relPath = NormalizePath( aFilePath, &Pgm().GetLocalEnvVariables(),
+                                      aScope == LIBRARY_TABLE_SCOPE::GLOBAL ? nullptr : &m_frame.Prj() );
 
     SCH_IO_MGR::SCH_FILE_T schFileType = SCH_IO_MGR::GuessPluginTypeFromLibPath( aFilePath, aCreate ? KICTL_CREATE
                                                                                                     : 0 );
