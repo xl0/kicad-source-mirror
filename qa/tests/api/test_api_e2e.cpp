@@ -1168,6 +1168,71 @@ BOOST_FIXTURE_TEST_CASE( SaveDocumentAsSwitchesProject, API_SERVER_E2E_FIXTURE )
 }
 
 
+BOOST_FIXTURE_TEST_CASE( SaveDocumentAsOfALockedProject, API_SERVER_E2E_FIXTURE )
+{
+    BOOST_REQUIRE_MESSAGE( Start(), LastError() );
+
+    auto test =
+            [&]( kiapi::common::types::DocumentType aType, const wxString& aSource )
+            {
+                KI_TEST::SCOPED_TEMP_DIR tempDir( "kicad_api_e2e_saveas_locked" );
+
+                wxFileName source( aSource );
+                BOOST_REQUIRE( wxCopyFile( aSource, tempDir.ChildPathStr( source.GetFullName().ToStdString() ) ) );
+                source.SetPath( tempDir.PathStr() );
+
+                auto projectOf = []( wxFileName aFile )
+                                 {
+                                     aFile.SetExt( FILEEXT::ProjectFileExtension );
+                                     return aFile.GetFullPath();
+                                 };
+
+                // This process is the other KiCad
+                LOCKFILE sourceLock( projectOf( source ) );
+                BOOST_REQUIRE( sourceLock.Valid() );
+
+                kiapi::common::types::DocumentSpecifier document;
+
+                BOOST_REQUIRE_MESSAGE( Client().OpenDocument( source.GetFullPath(), aType, &document ),
+                                       "OpenDocument failed: " + Client().LastError() );
+
+                kiapi::common::ApiResponse response;
+
+                auto saveAs = [&]( const wxFileName& aTarget )
+                              {
+                                  kiapi::common::commands::SaveDocumentAs command;
+                                  command.mutable_document()->CopyFrom( document );
+                                  command.set_path( aTarget.GetFullPath().ToStdString() );
+                                  BOOST_REQUIRE_MESSAGE( Client().SendCommand( command, &response ),
+                                                         "SaveDocumentAs failed to send: " + Client().LastError() );
+                                  return response.status().status() == kiapi::common::AS_OK;
+                              };
+
+                // Somebody has the project of that name open: not written, and not called OK
+                wxFileName taken( tempDir.CreateChildDirStr( "taken" ), wxS( "taken" ), source.GetExt() );
+                LOCKFILE   takenLock( projectOf( taken ) );
+                BOOST_REQUIRE( takenLock.Valid() );
+                BOOST_CHECK( !saveAs( taken ) );
+                BOOST_CHECK( !wxFileName::FileExists( projectOf( taken ) ) );
+
+                // Nobody has this one open but the server from now on
+                wxFileName moved( tempDir.CreateChildDirStr( "subdir" ), wxS( "moved" ), source.GetExt() );
+                BOOST_CHECK_MESSAGE( saveAs( moved ), response.status().error_message() );
+                BOOST_CHECK( moved.FileExists() );
+                BOOST_CHECK( wxFileName::FileExists( projectOf( moved ) ) );
+                BOOST_CHECK( !LOCKFILE::Inspect( projectOf( moved ) ).Valid() );
+                BOOST_CHECK( !wxFileName::FileExists( projectOf( source ) ) );
+
+                Client().CloseAllDocuments();
+            };
+
+    test( kiapi::common::types::DOCTYPE_PCB,
+          wxString::FromUTF8( KI_TEST::GetPcbnewTestDataDir() ) + wxS( "api_kitchen_sink.kicad_pcb" ) );
+    test( kiapi::common::types::DOCTYPE_SCHEMATIC,
+          wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir() ) + wxS( "api_kitchen_sink.kicad_sch" ) );
+}
+
+
 BOOST_FIXTURE_TEST_CASE( SaveKeepsWhatAnEarlierSessionLeft, API_SERVER_E2E_FIXTURE )
 {
     BOOST_REQUIRE_MESSAGE( Start(), LastError() );

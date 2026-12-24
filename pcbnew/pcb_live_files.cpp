@@ -45,6 +45,7 @@
 #include <trace_helpers.h>
 #include <view/view.h>
 #include <widgets/pcb_properties_panel.h>
+#include <widgets/vertex_editor_pane.h>
 #include <wildcards_and_files_ext.h>
 
 
@@ -112,7 +113,11 @@ public:
 
     wxString LoadBlocker() const override
     {
-        return m_frame.m_propertiesPanel->IsTyping() ? _( "the text you are typing is entered" ) : wxString();
+        const PCB_VERTEX_EDITOR_PANE* vertices = m_frame.m_vertexEditorPane;
+
+        return m_frame.m_propertiesPanel->IsTyping() || ( vertices && vertices->IsTyping() )
+                       ? _( "the text you are typing is entered" )
+                       : wxString();
     }
 
     bool CommitOpen() const override { return m_frame.m_apiHandler && m_frame.m_apiHandler->HasOpenCommit(); }
@@ -189,6 +194,7 @@ public:
         const wxString path = Files().front();
 
         m_frame.saveProjectSettings();
+        m_frame.syncProjectFile();
         board.SynchronizeProperties();
         board.SynchronizeNetsAndNetClasses( false );
         RefreshGeneratedTables( board );
@@ -228,6 +234,8 @@ public:
 
         return true;
     }
+
+    void SyncProject() override { m_frame.syncProjectFile(); }
 
     bool UsesRules() const override { return true; }
 

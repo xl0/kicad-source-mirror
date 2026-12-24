@@ -110,6 +110,13 @@ GROUP_TOOL::GROUP_TOOL() : TOOL_INTERACTIVE( "common.Groups" )
 
 void GROUP_TOOL::Reset( RESET_REASON aReason )
 {
+    // It holds the group and its members
+    if( m_propertiesDialog && ( aReason == MODEL_RELOAD || aReason == SUPERMODEL_RELOAD || aReason == SHUTDOWN ) )
+    {
+        m_propertiesDialog->Destroy();
+        m_propertiesDialog = nullptr;
+    }
+
     m_frame = getEditFrame<EDA_DRAW_FRAME>();
     m_commit = createCommit();
 }

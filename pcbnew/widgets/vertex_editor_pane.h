@@ -57,6 +57,11 @@ public:
      */
     void OnSelectionChanged( BOARD_ITEM* aNewItem );
 
+    /**
+     * @return true while a coordinate is being edited, which isn't in the item yet.
+     */
+    bool IsTyping() const;
+
 private:
     void refreshGrid();
     void updateRow( int aRow );

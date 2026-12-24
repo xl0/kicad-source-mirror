@@ -194,7 +194,14 @@ SIMULATOR_FRAME::SIMULATOR_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     std::shared_ptr<NGSPICE_SETTINGS> cfg = Prj().GetProjectFile().m_SchematicSettings->m_NgspiceSettings;
 
     if( cfg->GetWorkbookFilename().IsEmpty() )
-        cfg->SetCompatibilityMode( NGSPICE_COMPATIBILITY_MODE::LT_PSPICE );
+    {
+        LIVE_FILES::ApplyProjectDefault( Prj(),
+                [&]()
+                {
+                    cfg->SetCompatibilityMode( NGSPICE_COMPATIBILITY_MODE::LT_PSPICE );
+                    cfg->SaveToFile();  // into the project, which goes one level deep by itself
+                } );
+    }
 
     m_simulator->Init();
 

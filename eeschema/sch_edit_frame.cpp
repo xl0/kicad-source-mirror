@@ -1409,17 +1409,11 @@ void SCH_EDIT_FRAME::doCloseWindow()
 
         for( const SCH_SHEET_PATH& path : sheetlist )
         {
-            SCH_SCREEN* screen = path.LastScreen();
-
-            // Only sweep autosaves for sheets actually dirtied in this session.
-            // A clean sheet's autosave, if any, is a previous-session leftover the
-            // user explicitly deferred in the recovery dialog.
-            if( screen && screen->IsContentModified() )
+            if( SCH_SCREEN* screen = path.LastScreen() )
                 sheetSrcs.push_back( Prj().AbsolutePath( screen->GetFileName() ) );
         }
 
-        if( !sheetSrcs.empty() && KeepUndecidedAutosaves() )
-            Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), sheetSrcs );
+        Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), sheetSrcs );
     }
 
     // Close modeless dialogs.  They're trouble when they get destroyed after the frame.

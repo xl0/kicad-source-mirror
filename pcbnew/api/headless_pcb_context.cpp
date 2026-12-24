@@ -194,7 +194,8 @@ bool HEADLESS_PCB_CONTEXT::SaveBoard( wxString& aError )
     pro.SetExt( FILEEXT::ProjectFileExtension );
     pro.MakeAbsolute();
 
-    Pgm().GetSettingsManager().SaveProjectAs( pro.GetFullPath(), m_board->GetProject() );
+    Pgm().GetSettingsManager().SaveProjectAs( pro.GetFullPath(), m_board->GetProject(),
+                                                 !m_project->IsReadOnly() );
 
     if( const wxString reason = LIVE_FILES::ProjectSaveError( *m_project ); !reason.IsEmpty() )
     {
@@ -228,13 +229,8 @@ bool HEADLESS_PCB_CONTEXT::SaveBoardAs( const wxString& aFileName, wxString& aEr
     wxFileName pro( boardPath );
     pro.SetExt( FILEEXT::ProjectFileExtension );
 
-    // That the project we are leaving is open elsewhere doesn't matter for the new one
-    const bool readOnly = m_project->IsReadOnly();
-    m_project->SetReadOnly( false );
-
     if( !Pgm().GetSettingsManager().SaveProjectAs( pro.GetFullPath(), m_project ) )
     {
-        m_project->SetReadOnly( readOnly );
         aError = wxString::Format( _( "'%s' was written, but its project file '%s' could not be. The board that is "
                                       "open is still the one it was." ),
                                    outPath, pro.GetFullPath() );

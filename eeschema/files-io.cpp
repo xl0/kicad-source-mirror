@@ -160,9 +160,8 @@ bool SCH_EDIT_FRAME::ReloadFromDisk( int aCtl )
     if( !OpenProjectFiles( std::vector<wxString>( 1, file ), KICTL_REVERT | aCtl ) )
         return false;
 
-    // The user has given up the edits, but not what an earlier session left
-    if( !( aCtl & KICTL_UNATTENDED ) && KeepUndecidedAutosaves() )
-        Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), files );
+    // The edits are given up
+    Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), files );
 
     return true;
 }
@@ -969,7 +968,9 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     ShowTeamLibraryNotice( this, Prj() );
 
     // Else the keyboard may start on a toolbar, where hotkeys do nothing
-    if( !( aCtl & KICTL_UNATTENDED ) )
+    // wx may believe that the canvas has the focus though it lost it when the window was disabled for the
+    // load, and would never set it again
+    if( !( aCtl & KICTL_UNATTENDED ) || wxWindow::FindFocus() == GetCanvas() )
         GetCanvas()->SetFocus();
 
     if( GetLiveFiles() )
@@ -1933,9 +1934,7 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
 
     if( Prj().IsNullProject() || ( aSaveAs && !saveCopy ) )
     {
-        Prj().SetReadOnly( !createNewProject );
-
-        if( !GetSettingsManager()->SaveProjectAs( projectPath.GetFullPath() ) )
+        if( !GetSettingsManager()->SaveProjectAs( projectPath.GetFullPath(), nullptr, createNewProject ) )
         {
             DisplayError( this, wxString::Format( _( "The sheets were saved, but the project file '%s' could not be "
                                                      "written." ),

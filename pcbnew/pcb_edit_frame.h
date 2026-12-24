@@ -835,6 +835,9 @@ protected:
 
     void saveProjectSettings() override;
 
+    /// Bring what this frame holds of the project file's settings into the project file object.
+    void syncProjectFile();
+
     void onCloseModelessBookReporterDialogs( wxCommandEvent& aEvent );
     void onCloseFootprintFieldsTableDialog( wxCommandEvent& aEvent );
 
