@@ -625,6 +625,8 @@ ASCH_SHEET_SYMBOL::ASCH_SHEET_SYMBOL( const std::map<wxString, wxString>& aProps
 
     color     = ALTIUM_PROPS_UTILS::ReadInt( aProps, "COLOR", 0 );
     areacolor = ALTIUM_PROPS_UTILS::ReadInt( aProps, "AREACOLOR", 0 );
+
+    uniqueid = ALTIUM_PROPS_UTILS::ReadString( aProps, "UNIQUEID", "" );
 }
 
 

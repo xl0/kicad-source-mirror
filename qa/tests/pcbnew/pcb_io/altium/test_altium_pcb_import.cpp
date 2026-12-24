@@ -45,6 +45,7 @@
 #include <core/utf8.h>
 #include <eda_text.h>
 #include <embedded_files.h>
+#include <io/altium/altium_project_variants.h>
 #include <ki_exception.h>
 #include <netinfo.h>
 #include <netclass.h>
@@ -2340,6 +2341,34 @@ BOOST_AUTO_TEST_CASE( BodyTwoDRotationFollowsBoardSide )
             BOOST_CHECK_SMALL( footprint->Models().front().m_Rotation.z, 1e-9 );
         }
     }
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26132
+// Footprint paths are built from the Altium unique ids that the schematic importer uses for its uuids
+// (Issue26132_SymbolPathsFollowAltiumIds in the schematic importer's tests)
+BOOST_AUTO_TEST_CASE( Issue26132_FootprintPathsFollowSchematic )
+{
+    auto check = [&]( const std::string& aFile, const wxString& aRef, const std::vector<wxString>& aUniqueIds )
+    {
+        std::unique_ptr<BOARD> board =
+                m_altiumPlugin.LoadBoard( KI_TEST::GetPcbnewTestDataDir() + "plugins/altium/" + aFile, nullptr );
+        BOOST_REQUIRE( board );
+
+        FOOTPRINT* footprint = board->FindFootprintByReference( aRef );
+        BOOST_REQUIRE( footprint );
+
+        KIID_PATH expected;
+
+        for( const wxString& uniqueId : aUniqueIds )
+            expected.push_back( AltiumUniqueIdToKiid( uniqueId ) );
+
+        BOOST_CHECK_EQUAL( footprint->GetPath().AsString(), expected.AsString() );
+    };
+
+    // on a top-level sheet, and below a sheet symbol
+    check( "eDP_adapter_dvt1_source/eDP_adapter_dvt1.PcbDoc", wxT( "C13P" ), { wxT( "RKDRJMCU" ) } );
+    check( "wrs_low_jitter/mini_backplane.PcbDoc", wxT( "C73_SFP_DP0" ), { wxT( "PYBCEMXU" ), wxT( "BHYKMQUE" ) } );
 }
 
 

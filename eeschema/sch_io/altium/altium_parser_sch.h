@@ -607,6 +607,8 @@ struct ASCH_SHEET_SYMBOL : ASCH_OWNER_INTERFACE
     int color;
     int areacolor;
 
+    wxString uniqueid;
+
     explicit ASCH_SHEET_SYMBOL( const std::map<wxString, wxString>& aProps );
 };
 

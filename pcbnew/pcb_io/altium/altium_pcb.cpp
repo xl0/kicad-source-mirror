@@ -2704,27 +2704,46 @@ void ALTIUM_PCB::ParseComponents6Data( const ALTIUM_PCB_COMPOUND_FILE& aAltiumPc
 
         footprint->SetReference( reference );
 
-        KIID id = AltiumUniqueIdToKiid( elem.sourceUniqueID );
-        KIID_PATH path;
+        // The unique ids of the sheet symbols down to the component, then its own. The schematic
+        // importer derives the uuids of its sheets and symbols from the same ids.
+        const wxArrayString uniqueIds = wxSplit( elem.sourceUniqueID, '\\', '\0' );
+        const wxArrayString sheetNames = wxSplit( elem.sourceHierachicalPath, '\\', '\0' );
+        KIID_PATH           path;
 
-        for( const wxString& pathStep : wxSplit( elem.sourceHierachicalPath, '\\' ) )
+        for( size_t ii = 0; ii < uniqueIds.size(); ++ii )
         {
-            if( m_schematicSheetNameMap.contains( pathStep ) )
-            {
-                path.push_back( KIID( m_schematicSheetNameMap.at( pathStep ) ) );
-            }
-            else if( m_reporter && m_schematicSheetNameMap.size() > 1 && !m_reportedStalePath )
-            {
-                m_reportedStalePath = true;
-                m_reporter->Report( _( "Some Altium footprints contain stale 'source hierarchical path' data.  You "
-                                       "will probably need to use the 'Re-link footprints to schematic symbols based "
-                                       "on their reference designators' checkbox the first time you update the board "
-                                       "from the schematic." ),
-                                    RPT_SEVERITY_WARNING );
-            }
-        }
+            KIID   id = AltiumUniqueIdToKiid( uniqueIds[ii] );
+            size_t fromEnd = uniqueIds.size() - 1 - ii;
 
-        path.push_back( id );
+            // Channels share the unique id of their sheet symbol, so go by the name of an imported sheet first
+            if( fromEnd > 0 && !m_schematicSheetNameMap.empty() )
+            {
+                auto sheet = fromEnd <= sheetNames.size()
+                                     ? m_schematicSheetNameMap.find( sheetNames[sheetNames.size() - fromEnd] )
+                                     : m_schematicSheetNameMap.end();
+
+                if( sheet != m_schematicSheetNameMap.end() )
+                {
+                    id = KIID( sheet->second );
+                }
+                else if( m_reporter && !m_reportedStalePath
+                         && std::ranges::none_of( m_schematicSheetNameMap,
+                                                  [&]( const auto& aSheet )
+                                                  {
+                                                      return KIID( aSheet.second ) == id;
+                                                  } ) )
+                {
+                    m_reportedStalePath = true;
+                    m_reporter->Report( _( "Some Altium footprints contain stale 'source hierarchical path' data.  You "
+                                           "will probably need to use the 'Re-link footprints to schematic symbols based "
+                                           "on their reference designators' checkbox the first time you update the board "
+                                           "from the schematic." ),
+                                        RPT_SEVERITY_WARNING );
+                }
+            }
+
+            path.push_back( id );
+        }
 
         footprint->SetPath( path );
         footprint->SetSheetname( elem.sourceHierachicalPath );
