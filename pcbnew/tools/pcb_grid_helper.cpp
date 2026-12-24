@@ -915,29 +915,30 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
         }
     }
 
+    const auto eligibleSnapTarget = [&]( BOARD_ITEM* aItem )
+    {
+        if( !m_magneticSettings->allLayers && !( aLayers & aItem->GetLayerSet() ).any() )
+        {
+            return false;
+        }
+
+        switch( aItem->Type() )
+        {
+        case PCB_TRACE_T:
+        case PCB_ARC_T:
+        case PCB_VIA_T: return m_magneticSettings->tracks == MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
+
+        case PCB_PAD_T: return m_magneticSettings->pads == MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
+
+        default: return m_magneticSettings->graphics;
+        }
+    };
+
     if( inferenceEnabled )
     {
-        const auto eligibleInferenceTarget = [&]( BOARD_ITEM* aItem )
-        {
-            if( !m_magneticSettings->allLayers && !( aLayers & aItem->GetLayerSet() ).any() )
-            {
-                return false;
-            }
-
-            switch( aItem->Type() )
-            {
-            case PCB_TRACE_T:
-            case PCB_ARC_T: return m_magneticSettings->tracks == MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
-
-            case PCB_PAD_T: return m_magneticSettings->pads == MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
-
-            default: return m_magneticSettings->graphics;
-            }
-        };
-
         for( BOARD_ITEM* item : visibleItems )
         {
-            if( !eligibleInferenceTarget( item ) )
+            if( !eligibleSnapTarget( item ) )
                 continue;
 
             if( !geometryEnabled )
@@ -1007,7 +1008,7 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
             {
                 // Aligning to a container of the move would align the move to itself.  The
                 // container's other children remain valid targets.
-                if( !eligibleInferenceTarget( item ) || moving.count( item ) )
+                if( !eligibleSnapTarget( item ) || moving.count( item ) )
                     continue;
 
                 std::optional<SNAP_TARGET_ID> parent;
@@ -1025,7 +1026,7 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
 
             const auto addPadCenter = [&]( PAD* aPad )
             {
-                if( !eligibleInferenceTarget( aPad ) || moving.count( aPad ) )
+                if( !eligibleSnapTarget( aPad ) || moving.count( aPad ) )
                     return;
 
                 std::optional<SNAP_TARGET_ID> parent;
@@ -1171,7 +1172,7 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
 
             BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
 
-            if( m_magneticSettings->allLayers || ( ( aLayers & boardItem->GetLayerSet() ).any() ) )
+            if( eligibleSnapTarget( boardItem ) )
                 items.push_back( boardItem );
         }
 
@@ -1621,8 +1622,10 @@ void PCB_GRID_HELPER::computeAnchors( const std::vector<BOARD_ITEM*>& aItems, co
     // But when looking for drag points, we don't want construction geometry
     const bool computeIntersections = !aForDrag;
     const bool computePointsOnElements = !aForDrag;
-    const bool excludeGraphics = aSelectionFilter && !aSelectionFilter->graphics;
-    const bool excludeTracks = aSelectionFilter && !aSelectionFilter->tracks;
+    const bool excludeGraphics =
+            aFrom ? aSelectionFilter && !aSelectionFilter->graphics : !m_magneticSettings->graphics;
+    const bool excludeTracks = aFrom ? aSelectionFilter && !aSelectionFilter->tracks
+                                     : m_magneticSettings->tracks != MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
 
     const auto itemIsSnappable =
             [&]( const BOARD_ITEM& aItem )
@@ -2533,8 +2536,16 @@ void PCB_GRID_HELPER::computeAnchors( BOARD_ITEM* aItem, const VECTOR2I& aRefPos
         break;
 
     case PCB_REFERENCE_IMAGE_T:
-        if( aFrom && aSelectionFilter && !aSelectionFilter->graphics )
-            break;
+        if( aFrom )
+        {
+            if( aSelectionFilter && !aSelectionFilter->graphics )
+                break;
+        }
+        else
+        {
+            if( !m_magneticSettings->graphics )
+                break;
+        }
 
         if( checkVisibility( aItem ) )
         {
