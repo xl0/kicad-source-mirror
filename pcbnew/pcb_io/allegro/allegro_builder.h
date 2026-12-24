@@ -270,6 +270,10 @@ private:
     std::unique_ptr<PADSTACK::COPPER_LAYER_PROPS> propsFromComponent( const PADSTACK_COMPONENT& aComp,
                                                                       const wxString&           aContext );
 
+    /// Let KiCad remove the unused inner pads of a via or plated pad if Allegro suppresses them.
+    template <typename T>
+    void suppressUnusedInnerPads( const BLK_0x1C_PADSTACK& aPadstack, T& aItem );
+
     /**
      * Construct "pad" items for a given 0x1C PADSTACK block.
      *

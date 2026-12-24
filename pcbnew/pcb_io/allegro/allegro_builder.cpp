@@ -59,6 +59,7 @@
 #include <priority_thread_pool_task.h>
 #include <widgets/report_severity.h>
 #include <zone.h>
+#include <zone_filler.h>
 #include <zone_utils.h>
 
 
@@ -520,6 +521,9 @@ static PCB_LAYER_ID nthCopperLayerId( int aIndex, int aTotal )
 /// Layer list property bit of a negative plane layer
 static constexpr uint32_t LAYER_PROP_PLANE = 0x100;
 
+/// Layer list property bits of a copper layer whose unused pads are suppressed. They have only been seen together.
+static constexpr uint32_t LAYER_PROP_SUPPRESS_UNUSED_PADS = 0x600;
+
 /**
  * Class to handle the mapping for Allegro CLASS/SUBCLASS idiom to KiCad layers.
  */
@@ -960,6 +964,24 @@ public:
         }
 
         return ( etchIt->second->at( aLayerInfo.m_Subclass ).m_Properties & LAYER_PROP_PLANE ) != 0;
+    }
+
+    /**
+     * Return whether unused pads are suppressed on every inner layer. KiCad has one setting for all of them.
+     */
+    bool SuppressesUnusedInnerPads() const
+    {
+        const auto etchIt = m_ClassCustomLayerLists.find( LAYER_INFO::CLASS::ETCH );
+
+        if( etchIt == m_ClassCustomLayerLists.end() || etchIt->second->size() < 3 )
+            return false;
+
+        return std::all_of( etchIt->second->begin() + 1, etchIt->second->end() - 1,
+                            []( const CUSTOM_LAYER& aLayer )
+                            {
+                                return ( aLayer.m_Properties & LAYER_PROP_SUPPRESS_UNUSED_PADS )
+                                       == LAYER_PROP_SUPPRESS_UNUSED_PADS;
+                            } );
     }
 
     /**
@@ -3099,6 +3121,23 @@ std::unique_ptr<PADSTACK::COPPER_LAYER_PROPS> BOARD_BUILDER::propsFromComponent(
 }
 
 
+template <typename T>
+void BOARD_BUILDER::suppressUnusedInnerPads( const BLK_0x1C_PADSTACK& aPadstack, T& aItem )
+{
+    if( !m_layerMapper->SuppressesUnusedInnerPads() || aPadstack.HasFixedInternalLayers() )
+        return;
+
+    aItem.Padstack().SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::REMOVE_EXCEPT_START_AND_END );
+
+    // As in the zone filler: UnflashUnreachedItems() clears this again where no fill reaches the pad
+    for( PCB_LAYER_ID layer : LSET::AllCuMask( m_board.GetCopperLayerCount() ) )
+    {
+        if( aItem.IsOnLayer( layer ) && aItem.ConditionallyFlashed( layer ) )
+            aItem.SetZoneLayerOverride( layer, ZLO_FORCE_FLASHED );
+    }
+}
+
+
 std::vector<std::unique_ptr<BOARD_ITEM>> BOARD_BUILDER::buildPadItems( const BLK_0x1C_PADSTACK& aPadstack,
                                                                        FOOTPRINT& aFp, const wxString& aPadName,
                                                                        int aNetcode, bool aBackSide )
@@ -3372,6 +3411,7 @@ std::vector<std::unique_ptr<BOARD_ITEM>> BOARD_BUILDER::buildPadItems( const BLK
     {
         pad->SetAttribute( PAD_ATTRIB::PTH );
         pad->SetLayerSet( PAD::PTHMask() );
+        suppressUnusedInnerPads( aPadstack, *pad );
     }
     else
     {
@@ -4146,6 +4186,7 @@ std::unique_ptr<BOARD_ITEM> BOARD_BUILDER::buildVia( const BLK_0x33_VIA& aViaDat
 
     via->SetWidth( F_Cu, viaWidth );
     via->SetDrill( viaDrill );
+    suppressUnusedInnerPads( *viaPadstack, *via );
 
     return via;
 }
@@ -5642,6 +5683,11 @@ bool BOARD_BUILDER::BuildBoard()
 
     enablePadTeardrops();
     wxLogTrace( traceAllegroPerf, wxT( "  enablePadTeardrops: %.3f ms" ), buildTimer.msecs( true ) ); //format:allow
+
+    // This takes long on boards with large fills
+    if( m_layerMapper->SuppressesUnusedInnerPads() )
+        ZONE_FILLER::UnflashUnreachedItems( &m_board );
+
     wxLogTrace( traceAllegroPerf, wxT( "  Phase 2 total: %.3f ms" ), buildTimer.msecs() ); //format:allow
 
     wxLogTrace( traceAllegroBuilder, "Board construction completed successfully" );

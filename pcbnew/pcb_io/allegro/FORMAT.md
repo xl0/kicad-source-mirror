@@ -569,6 +569,13 @@ Multiple classes can share the same list. The subclass byte indexes
 into this list for low-valued subclass codes. Each entry provides a
 layer name string.
 
+Each entry also has a word of property bits. Known for the ETCH list:
+
+* `0x100`: plane layer
+* `0x600`: unused pads are suppressed on this layer, except those of
+  padstacks with fixed internal layers. Presumably one bit is for pins
+  and one for vias, but they have only been seen together.
+
 The map is indexed by class number and has 28 entries, covering
 class 0x00 up to class 0x1b. This appears to be a constant value.
 

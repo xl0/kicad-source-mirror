@@ -1103,7 +1103,7 @@ static std::unique_ptr<BLOCK_BASE> ParseBlock_0x1C_PADSTACK( FILE_STREAM& aStrea
         hdr.m_DrillMarkShape = aStream.ReadU8();
         hdr.m_Flags = aStream.ReadU8();
         hdr.m_DrillChar = aStream.ReadU8();
-        hdr.m_D = aStream.ReadU8();
+        hdr.m_InternalLayers = aStream.ReadU8();
         hdr.m_Unknown_1 = aStream.ReadU16();
 
         hdr.m_ArrayNX = aStream.ReadU16();
@@ -1138,7 +1138,7 @@ static std::unique_ptr<BLOCK_BASE> ParseBlock_0x1C_PADSTACK( FILE_STREAM& aStrea
         hdr.m_Flags = aStream.ReadU8();
         hdr.m_D = aStream.ReadU8();
 
-        hdr.m_unknown3 = aStream.ReadU32();
+        hdr.m_Options = aStream.ReadU32();
         hdr.m_Unknown4 = aStream.ReadU32();
         hdr.m_ArrayNX = aStream.ReadU16();
         hdr.m_ArrayNY = aStream.ReadU16();
