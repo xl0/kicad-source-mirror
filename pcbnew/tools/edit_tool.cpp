@@ -4098,6 +4098,31 @@ void EDIT_TOOL::FootprintFilter( const VECTOR2I&, GENERAL_COLLECTOR& aCollector,
 }
 
 
+VECTOR2I EDIT_TOOL::gridSnappedCenter( const PCB_SELECTION& aSelection, const PCB_GRID_HELPER& aGrid,
+                                       bool aIsFootprintEditor )
+{
+    VECTOR2I center = aSelection.GetCenter();
+
+    // Exclude text in the footprint editor if there's anything else selected
+    if( aIsFootprintEditor )
+    {
+        BOX2I nonFieldsBBox;
+
+        for( EDA_ITEM* item : aSelection.Items() )
+        {
+            if( !item->IsType( { PCB_TEXT_T, PCB_FIELD_T } ) )
+                nonFieldsBBox.Merge( item->GetBoundingBox() );
+        }
+
+        if( nonFieldsBBox.IsValid() )
+            center = nonFieldsBBox.GetCenter();
+    }
+
+    // Grid only: an object snap could put the point off the grid, and all the items with it
+    return aGrid.Align( center, aGrid.GetSelectionGrid( aSelection ) );
+}
+
+
 bool EDIT_TOOL::updateModificationPoint( PCB_SELECTION& aSelection )
 {
     // Can't modify an empty group
@@ -4120,24 +4145,7 @@ bool EDIT_TOOL::updateModificationPoint( PCB_SELECTION& aSelection )
     else
     {
         PCB_GRID_HELPER grid( m_toolMgr, frame()->GetMagneticItemsSettings() );
-        VECTOR2I        refPt = aSelection.GetCenter();
-
-        // Exclude text in the footprint editor if there's anything else selected
-        if( m_isFootprintEditor )
-        {
-            BOX2I nonFieldsBBox;
-
-            for( EDA_ITEM* item : aSelection.Items() )
-            {
-                if( !item->IsType( { PCB_TEXT_T, PCB_FIELD_T } ) )
-                    nonFieldsBBox.Merge( item->GetBoundingBox() );
-            }
-
-            if( nonFieldsBBox.IsValid() )
-                refPt = nonFieldsBBox.GetCenter();
-        }
-
-        aSelection.SetReferencePoint( grid.ResolveSnap( refPt, nullptr ).position );
+        aSelection.SetReferencePoint( gridSnappedCenter( aSelection, grid, m_isFootprintEditor ) );
     }
 
     return true;
