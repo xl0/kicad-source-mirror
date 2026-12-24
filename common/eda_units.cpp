@@ -19,6 +19,7 @@
 
 #include <eda_units.h>
 #include <fmt/format.h>
+#include <libeval/numeric_evaluator.h>
 #include <math/util.h>      // for KiROUND
 #include <macros.h>
 #include <charconv>
@@ -583,6 +584,8 @@ double EDA_UNIT_UTILS::UI::DoubleValueFromString( const wxString& aTextValue )
         ++brk_point;
     }
 
+    brk_point += NUMERIC_EVALUATOR::ExponentLength( buf.Mid( brk_point ).utf8_str() );
+
     // Extract the numeric part
     buf.Left( brk_point ).ToDouble( &dtmp );
 
@@ -617,6 +620,8 @@ double EDA_UNIT_UTILS::UI::DoubleValueFromString( const EDA_IU_SCALE& aIuScale, 
 
         ++brk_point;
     }
+
+    brk_point += NUMERIC_EVALUATOR::ExponentLength( buf.Mid( brk_point ).utf8_str() );
 
     // Extract the numeric part
     buf.Left( brk_point ).ToDouble( &dtmp );
@@ -741,6 +746,8 @@ bool EDA_UNIT_UTILS::UI::DoubleValueFromString( const EDA_IU_SCALE& aIuScale, co
 
     if( brk_point == 0 )
         return false;
+
+    brk_point += NUMERIC_EVALUATOR::ExponentLength( buf.Mid( brk_point ).utf8_str() );
 
     // Extract the numeric part
     buf.Left( brk_point ).ToDouble( &dtmp );
