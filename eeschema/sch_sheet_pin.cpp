@@ -101,7 +101,7 @@ bool SCH_SHEET_PIN::Deserialize( const kiapi::schematic::types::SheetPin& pin )
     SetPosition( kiapi::common::UnpackVector2( pin.position(), schIUScale ) );
     SetSide( FromProtoEnum<SHEET_SIDE, SheetSide>( pin.side() ) );
     SetSpinStyle( FromProtoEnum<SPIN_STYLE::SPIN, SchematicLabelSpinStyle>( pin.spin_style() ) );
-    SetShape( FromProtoEnum<LABEL_FLAG_SHAPE, SchematicLabelShape>( pin.shape() ) );
+    m_shape = FromProtoEnum<LABEL_FLAG_SHAPE, SchematicLabelShape>( pin.shape() );   // see SCH_HIERLABEL::Deserialize()
     SetLocked( pin.locked() == kiapi::common::types::LockedState::LS_LOCKED );
     kiapi::common::UnpackCustomProperties( pin.custom_properties(), *this );
     return true;
