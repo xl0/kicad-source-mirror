@@ -43,6 +43,45 @@
 namespace PADS_SCH
 {
 
+void LIBRARY_SYMBOL_NAMER::Reserve( const wxString& aName )
+{
+    m_usedNames.insert( LIB_ID::FixIllegalLibItemChars( aName ) );
+}
+
+
+wxString LIBRARY_SYMBOL_NAMER::Resolve( const LIB_SYMBOL& aSymbol )
+{
+    const int      compareFlags = ~( LIB_SYMBOL::COMPARE_FLAGS::UNIT | LIB_SYMBOL::COMPARE_FLAGS::UUID );
+    const wxString name = LIB_ID::FixIllegalLibItemChars( aSymbol.GetName() );
+    auto&          variants = m_variantsByName[name];
+
+    for( const auto& [candidate, resolvedName] : variants )
+    {
+        if( candidate->Compare( aSymbol, compareFlags ) == 0 )
+            return resolvedName;
+    }
+
+    wxString resolved = name;
+
+    if( variants.empty() )
+    {
+        m_usedNames.insert( name );
+    }
+    else
+    {
+        size_t suffix = variants.size();
+
+        do
+        {
+            resolved = wxString::Format( wxS( "%s_%zu" ), name, suffix++ );
+        } while( !m_usedNames.insert( resolved ).second );
+    }
+
+    variants.emplace_back( std::make_unique<LIB_SYMBOL>( aSymbol ), resolved );
+    return resolved;
+}
+
+
 PADS_SCH_SYMBOL_BUILDER::PADS_SCH_SYMBOL_BUILDER( const PARAMETERS& aParams ) :
         m_params( aParams )
 {

@@ -25,7 +25,10 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 class LIB_SYMBOL;
 class SCH_SHAPE;
@@ -36,6 +39,31 @@ class SCHEMATIC;
 
 namespace PADS_SCH
 {
+
+/**
+ * Hands out library names. A saved schematic keys its library on the LIB_ID, so two placements of
+ * one part type that build different symbols - a hidden pin number, a different gate's pins - have
+ * to be told apart.
+ */
+class LIBRARY_SYMBOL_NAMER
+{
+public:
+    /**
+     * Keep a name that the design itself uses from being generated for a variant of another symbol.
+     * Call this for every such name before the first Resolve().
+     */
+    void Reserve( const wxString& aName );
+
+    /**
+     * Return a legal library item name for the symbol that no symbol of different content shares.
+     */
+    wxString Resolve( const LIB_SYMBOL& aSymbol );
+
+private:
+    /// Keyed by symbol name, valued by the distinct symbols seen under it and the name each was given
+    std::map<wxString, std::vector<std::pair<std::unique_ptr<LIB_SYMBOL>, wxString>>> m_variantsByName;
+    std::set<wxString>                                                                m_usedNames;
+};
 
 /**
  * Builds KiCad LIB_SYMBOL objects from parsed PADS symbol definitions.
