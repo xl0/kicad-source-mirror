@@ -1915,6 +1915,7 @@ BOOST_AUTO_TEST_CASE( Issue24847_FootprintKeepoutPlacement )
     BOOST_REQUIRE_GT( board->Footprints().size(), 0 );
 
     BOOST_CHECK_EQUAL( board->GetDesignSettings().m_CopperEdgeClearance, pcbIUScale.mmToIU( 0.4 ) );
+    BOOST_CHECK( board->m_LegacyCopperEdgeClearanceLoaded );
 
     int keepoutZoneCount = 0;
 
