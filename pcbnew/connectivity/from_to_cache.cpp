@@ -141,8 +141,9 @@ static int64_t centrelineGap( const CN_ITEM* aItem, const CN_ITEM* aOther )
 static PATH_STATUS shortestPathBetweenNodes( CN_ITEM* u, CN_ITEM* v, std::vector<CN_ITEM*>& outPath )
 {
     // Track width bridges short tracks, which would then be missing from the measured length. A gap must cost
-    // more than the tracks that fill it, but not so much that a long way round is preferred to a sloppy joint.
-    constexpr int GAP_COST = 10;
+    // more than the tracks that fill it, but not so much that a track leading away from a pad or via is put on
+    // the path because it runs closer to the centre than the one that ends there.
+    constexpr int GAP_COST = 2;
 
     // Copper graphics count first because length DRC cannot measure them
     using COST = std::pair<int, int64_t>;

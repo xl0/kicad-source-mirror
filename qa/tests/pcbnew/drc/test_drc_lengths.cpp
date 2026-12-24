@@ -257,6 +257,7 @@ BOOST_FIXTURE_TEST_CASE( FromToPathIgnoresConnectivityOrder, DRC_REGRESSION_TEST
 
 
 // Short pieces of track are bridged by the width of their neighbours, but they are part of the routed length.
+// A track that leads on from a mid-line pad is not, even if it runs over the pad centre and the incoming one does not.
 // GitLab issue #24652
 BOOST_AUTO_TEST_CASE( FromToPathKeepsShortTracks )
 {
@@ -300,6 +301,7 @@ BOOST_AUTO_TEST_CASE( FromToPathKeepsShortTracks )
 
     addPad( wxT( "R1" ), mm( 0, 0 ) );
     addPad( wxT( "R2" ), mm( 5.05, 5 ) );
+    addPad( wxT( "R3" ), mm( 5.05, 10 ) );
 
     // A stub in the first pad, a short segment and a short arc between long tracks
     addTrack( new PCB_TRACK( &board ), mm( 0, 0 ), mm( 0.05, 0.05 ) );
@@ -310,7 +312,12 @@ BOOST_AUTO_TEST_CASE( FromToPathKeepsShortTracks )
     PCB_ARC* arc = new PCB_ARC( &board );
     arc->SetMid( mm( 5.035355, 0.094645 ) );
     addTrack( arc, mm( 5, 0.08 ), mm( 5.05, 0.13 ) );
-    addTrack( new PCB_TRACK( &board ), mm( 5.05, 0.13 ), mm( 5.05, 5 ) );
+    addTrack( new PCB_TRACK( &board ), mm( 5.05, 0.13 ), mm( 5.05, 4.75 ) );
+
+    // The way on to the third pad starts where the last track ends, short of the centre of the second pad
+    std::set<PCB_TRACK*> downstream = { new PCB_TRACK( &board ), new PCB_TRACK( &board ) };
+    addTrack( *downstream.begin(), mm( 5.05, 4.75 ), mm( 5.05, 5.45 ) );
+    addTrack( *downstream.rbegin(), mm( 5.05, 5.45 ), mm( 5.05, 10 ) );
 
     board.BuildListOfNets();
     board.BuildConnectivity();
@@ -320,7 +327,14 @@ BOOST_AUTO_TEST_CASE( FromToPathKeepsShortTracks )
 
     for( PCB_TRACK* track : board.Tracks() )
     {
-        BOOST_CHECK_MESSAGE( ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R2-1" ) ),
-                             "track of " << pcbIUScale.IUTomm( track->GetLength() ) << " mm is not on the path" );
+        const double length = pcbIUScale.IUTomm( track->GetLength() );
+        const bool   isDownstream = downstream.count( track );
+
+        BOOST_CHECK_MESSAGE( ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R2-1" ) ) == !isDownstream,
+                             "R1 to R2: wrong for the track of " << length << " mm" );
+        BOOST_CHECK_MESSAGE( ftCache->IsOnFromToPath( track, wxT( "R2-1" ), wxT( "R3-1" ) ) == isDownstream,
+                             "R2 to R3: wrong for the track of " << length << " mm" );
+        BOOST_CHECK_MESSAGE( ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R3-1" ) ),
+                             "R1 to R3: the track of " << length << " mm is missing" );
     }
 }
