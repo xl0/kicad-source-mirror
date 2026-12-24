@@ -2790,6 +2790,19 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
 
             SCH_LINE* line = static_cast<SCH_LINE*>( test );
 
+            // Align to grid takes a corner to the grid together with its label
+            if( m_inMoveTool && LineEndStaysInDrag( m_frame->GetScreen(), line, aPoint, aSelectedItem ) )
+            {
+                if( !newWire )
+                {
+                    newWire = makeNewWire( aCommit, line, aSelectedItem, aPoint, aPoint );
+                    newWire->SetFlags( SELECTED_BY_DRAG | STARTPOINT );
+                    aList.push_back( newWire );
+                }
+
+                break;
+            }
+
             // A line that is itself a member of a selected group is already moving with that
             // group; do not add it as a drag attachment or it will move twice.
             bool lineInSelectedGroup = line->HasSelectedAncestorGroup();
