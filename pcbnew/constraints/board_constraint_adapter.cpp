@@ -655,6 +655,10 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
     m_referenceConstraints.clear();
     m_unmapped.clear();
     m_angleConstrainedShapes.clear();
+    m_directionLinks.clear();
+    m_directionTags.clear();
+    m_coincidences.clear();
+    m_constraints = aConstraints;
     m_built = false;
 
     // The temporary-parameter pool aliases indices into the parameter store just cleared above.
@@ -1005,6 +1009,7 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
             if( members.size() == 2 && lineFor( members[0], l1 ) && lineFor( members[1], l2 ) )
             {
                 m_gcs->addConstraintParallel( l1, l2, tag );
+                m_directionLinks.push_back( { tag, members[0].m_item, members[1].m_item, 0.0, M_PI } );
                 mapped = true;
             }
 
@@ -1081,6 +1086,7 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
                 GCS::Point p1 = pointFor( a );
                 GCS::Point p2 = pointFor( b );
                 m_gcs->addConstraintP2PCoincident( p1, p2, tag );
+                m_coincidences[tag] = constraint;
                 mapped = true;
             }
 
@@ -1110,6 +1116,7 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
             if( members.size() == 2 && lineFor( members[0], l1 ) && lineFor( members[1], l2 ) )
             {
                 m_gcs->addConstraintPerpendicular( l1, l2, tag );
+                m_directionLinks.push_back( { tag, members[0].m_item, members[1].m_item, M_PI_2, M_PI } );
                 mapped = true;
             }
 
@@ -1184,6 +1191,7 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
             {
                 m_gcs->addConstraintPointOnLine( l2.p1, l1, tag );
                 m_gcs->addConstraintPointOnLine( l2.p2, l1, tag );
+                m_directionLinks.push_back( { tag, members[0].m_item, members[1].m_item, 0.0, M_PI } );
                 mapped = true;
             }
 
@@ -1340,6 +1348,7 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
                 fixedParams.insert( angle );
                 m_gcs->addConstraintL2LAngle( l1, l2, &m_params[angle], tag, constraint->IsDriving() );
                 recordReferenceValue( constraint );
+                m_directionLinks.push_back( { tag, members[0].m_item, members[1].m_item, m_params[angle], 2 * M_PI } );
                 mapped = true;
             }
 
@@ -1451,8 +1460,11 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
 
         case PCB_CONSTRAINT_TYPE::PARALLEL:
         case PCB_CONSTRAINT_TYPE::PERPENDICULAR:
-        case PCB_CONSTRAINT_TYPE::COLLINEAR:
         case PCB_CONSTRAINT_TYPE::ANGULAR_DIMENSION:
+            m_directionTags.insert( tag );
+            [[fallthrough]];
+
+        case PCB_CONSTRAINT_TYPE::COLLINEAR:
         case PCB_CONSTRAINT_TYPE::ARC_ANGLE:
             for( const CONSTRAINT_MEMBER& member : constraint->GetMembers() )
                 m_angleConstrainedShapes.insert( member.m_item );
@@ -1766,6 +1778,20 @@ bool BOARD_CONSTRAINT_ADAPTER::Solve( const CONSTRAINT_MEMBER& aDragged, const V
     m_params[m_dragTargetX] = targetX;
     m_params[m_dragTargetY] = targetY;
 
+    std::set<KIID> editedShapes = aEdited;
+    editedShapes.insert( aDragged.m_item );
+
+    std::set<KIID> neighbors;
+
+    if( !aStabilize )
+    {
+        const SNAPSHOT start = Snapshot();
+
+        m_params[params.x] = targetX;
+        m_params[params.y] = targetY;
+        neighbors = turnNeighbors( editedShapes, start );
+    }
+
     GCS::Point anchor = GCS::Point{ &m_params[params.x], &m_params[params.y] };
 
     // A temporary negatively tagged pin yields to the real constraints when over-constrained and
@@ -1813,9 +1839,6 @@ bool BOARD_CONSTRAINT_ADAPTER::Solve( const CONSTRAINT_MEMBER& aDragged, const V
 
     // Hold every other cluster shape where it sits so only edited shapes and whatever a hard
     // constraint forces actually move every genuinely edited shape is excluded here
-    std::set<KIID> editedShapes = aEdited;
-    editedShapes.insert( aDragged.m_item );
-
     if( coDragged )
         editedShapes.insert( coDragged->m_item );
 
@@ -1830,11 +1853,7 @@ bool BOARD_CONSTRAINT_ADAPTER::Solve( const CONSTRAINT_MEMBER& aDragged, const V
 
     holdPolygonVertices( heldPolygons, GCS::DefaultTemporaryConstraint );
 
-    m_gcs->initSolution();
-    int ret = m_gcs->solve();
-    m_gcs->applySolution();
-
-    bool solved = solveSucceeded( ret );
+    bool solved = solveHoldingLengths( neighbors );
 
     m_gcs->clearByTag( GCS::DefaultTemporaryConstraint );
 
@@ -2230,6 +2249,18 @@ BOARD_CONSTRAINT_ADAPTER::SolveBlockEdit( const std::vector<std::pair<CONSTRAINT
         commanded.insert( param );
     }
 
+    std::set<KIID> edited = aTranslatedShapes;
+
+    for( const auto& [member, target] : aPinnedAnchors )
+        edited.insert( member.m_item );
+
+    const SNAPSHOT       start = Snapshot();
+    const std::set<KIID> neighbors = turnNeighbors( edited, start );
+
+    // A carried dimension has been put back on the segment it is bound to
+    for( int param : commanded )
+        m_params[param] = start[param];
+
     // The anchors keep the default weight, far above the stay-put tier, and the whole
     // temporary subsystem is minimized inside the null space of the real constraints. A
     // constraint therefore always wins, and a contradiction turns up as an unreachable
@@ -2239,11 +2270,7 @@ BOARD_CONSTRAINT_ADAPTER::SolveBlockEdit( const std::vector<std::pair<CONSTRAINT
 
     pinUncommandedCoordinates( commanded, GCS::DefaultTemporaryConstraint );
 
-    m_gcs->initSolution();
-    int ret = m_gcs->solve();
-    m_gcs->applySolution();
-
-    bool solved = solveSucceeded( ret );
+    bool solved = solveHoldingLengths( neighbors );
 
     for( const auto& [param, target] : targetsX )
         solved = solved && KiROUND( denormalizeX( m_params[param] ) ) == target;
@@ -2841,6 +2868,174 @@ void BOARD_CONSTRAINT_ADAPTER::holdFreeSegmentLengths( int aTag, const std::set<
         double     dy = m_params[vars.endX + 1] - m_params[vars.startX + 1];
         int        len = temporaryParam( std::hypot( dx, dy ) );
         m_gcs->addConstraintP2PDistance( p1, p2, &m_params[len], aTag );
+    }
+}
+
+
+VECTOR2D BOARD_CONSTRAINT_ADAPTER::segmentSpan( const KIID& aSegment ) const
+{
+    const SHAPE_VARS& vars = m_shapeVars.at( aSegment );
+
+    return VECTOR2D( m_params[vars.endX] - m_params[vars.startX], m_params[vars.endX + 1] - m_params[vars.startX + 1] );
+}
+
+
+std::set<KIID> BOARD_CONSTRAINT_ADAPTER::turnNeighbors( const std::set<KIID>& aEdited, const SNAPSHOT& aStart )
+{
+    const auto isFixed = [&]( int aPointX )
+    {
+        return m_fixedParams.contains( aPointX );
+    };
+
+    std::set<KIID> neighbors;
+
+    for( const KIID& kiid : m_angleConstrainedShapes )
+    {
+        const SHAPE_VARS& vars = m_shapeVars.at( kiid );
+
+        if( vars.kind != SHAPE_KIND::SEGMENT || aEdited.contains( kiid ) || m_rigidMembers.contains( kiid )
+            || ( isFixed( vars.startX ) && isFixed( vars.endX ) ) || segmentSpan( kiid ) == VECTOR2D() )
+        {
+            continue;
+        }
+
+        neighbors.insert( kiid );
+    }
+
+    const auto moveEnds = [&]( const SHAPE_VARS& aVars, const VECTOR2D& aStartShift, const VECTOR2D& aEndShift )
+    {
+        m_params[aVars.startX] += aStartShift.x;
+        m_params[aVars.startX + 1] += aStartShift.y;
+        m_params[aVars.endX] += aEndShift.x;
+        m_params[aVars.endX + 1] += aEndShift.y;
+    };
+
+    // Give each neighbour its new direction, turning it about a fixed end or else its middle
+    std::set<KIID> placed = aEdited;
+
+    for( bool progress = true; progress; )
+    {
+        progress = false;
+
+        for( const DIRECTION_LINK& link : m_directionLinks )
+        {
+            if( m_droppedTags.contains( link.tag ) || m_nonDrivingTags.contains( link.tag )
+                || placed.contains( link.from ) == placed.contains( link.to ) )
+            {
+                continue;
+            }
+
+            const bool  forward = placed.contains( link.from );
+            const KIID& follower = forward ? link.to : link.from;
+
+            if( neighbors.contains( follower ) )
+            {
+                const SHAPE_VARS& vars = m_shapeVars.at( follower );
+                const VECTOR2D    from = segmentSpan( link.from );
+                const VECTOR2D    to = segmentSpan( link.to );
+                const double      angle = std::atan2( to.y, to.x ) - std::atan2( from.y, from.x );
+                const double      error = std::remainder( angle - link.angle, link.period );
+                const VECTOR2D    span = forward ? to : from;
+                const VECTOR2D    change = GetRotated( span, EDA_ANGLE( forward ? error : -error, RADIANS_T ) ) - span;
+                double            pivot = 0.5;
+
+                if( isFixed( vars.startX ) )
+                    pivot = 0.0;
+                else if( isFixed( vars.endX ) )
+                    pivot = 1.0;
+
+                moveEnds( vars, change * -pivot, change * ( 1.0 - pivot ) );
+            }
+
+            placed.insert( follower );
+            progress = true;
+        }
+    }
+
+    // The edited shape may not take its direction, as when it is tied to a horizontal segment
+    if( std::ranges::any_of( staleRelationTags(),
+                             [&]( int aTag )
+                             {
+                                 return m_directionTags.contains( aTag );
+                             } ) )
+    {
+        Restore( aStart );
+        return neighbors;
+    }
+
+    // Then bring them back to the points they were joined to
+    placed = aEdited;
+
+    for( bool progress = true; progress; )
+    {
+        progress = false;
+
+        for( const auto& [tag, link] : m_coincidences )
+        {
+            CONSTRAINT_MEMBER from = link->GetMembers()[0];
+            CONSTRAINT_MEMBER to = link->GetMembers()[1];
+
+            if( m_droppedTags.contains( tag ) || placed.contains( from.m_item ) == placed.contains( to.m_item ) )
+                continue;
+
+            if( placed.contains( to.m_item ) )
+                std::swap( from, to );
+
+            const SHAPE_VARS& vars = m_shapeVars.at( to.m_item );
+
+            if( neighbors.contains( to.m_item ) && !isFixed( vars.startX ) && !isFixed( vars.endX ) )
+            {
+                const ANCHOR_PARAMS target = anchorParams( from );
+                const ANCHOR_PARAMS point = anchorParams( to );
+                const VECTOR2D      shift( m_params[target.x] - m_params[point.x],
+                                           m_params[target.y] - m_params[point.y] );
+
+                moveEnds( vars, shift, shift );
+            }
+
+            placed.insert( to.m_item );
+            progress = true;
+        }
+    }
+
+    SeedBoundDimensions( m_constraints );
+
+    return neighbors;
+}
+
+
+bool BOARD_CONSTRAINT_ADAPTER::solveHoldingLengths( std::set<KIID> aSegments )
+{
+    // Negative as for any temporary constraint, but apart from the pins
+    constexpr int lengthTag = GCS::DefaultTemporaryConstraint - 1;
+
+    const SNAPSHOT         start = Snapshot();
+    std::map<KIID, double> lengths;
+
+    for( const KIID& kiid : aSegments )
+        lengths[kiid] = segmentSpan( kiid ).EuclideanNorm();
+
+    // A segment tied down at both ends has to stretch, so solve again without holding those that did
+    while( true )
+    {
+        holdFreeSegmentLengths( lengthTag, aSegments );
+
+        m_gcs->initSolution();
+        int ret = m_gcs->solve();
+        m_gcs->applySolution();
+        m_gcs->clearByTag( lengthTag );
+
+        const bool solved = solveSucceeded( ret );
+
+        const auto stretched = [&]( const KIID& aSegment )
+        {
+            return !solved || std::abs( segmentSpan( aSegment ).EuclideanNorm() - lengths[aSegment] ) > 1e-4;
+        };
+
+        if( std::erase_if( aSegments, stretched ) == 0 )
+            return solved;
+
+        Restore( start );
     }
 }
 

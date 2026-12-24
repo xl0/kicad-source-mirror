@@ -350,6 +350,16 @@ private:
         int        translationX = -1;
     };
 
+    /// The direction of segment @p to less that of @p from is @p angle, plus any number of @p period
+    struct DIRECTION_LINK
+    {
+        int    tag;
+        KIID   from;
+        KIID   to;
+        double angle;
+        double period;
+    };
+
     static BOARD_ITEM* itemOf( const SHAPE_VARS& aVars );
 
     /// Tie every mapped child of each footprint in @p aFootprints to one shared translation, or
@@ -378,6 +388,18 @@ private:
     /// Radius hold on the free arcs in @p aShapes tagged @p aTag so an angle change rotates an
     /// endpoint instead of collapsing the arc a real FIXED_RADIUS still wins
     void holdFreeArcRadii( int aTag, const std::set<KIID>& aShapes );
+
+    /// The vector from start to end of a mapped segment
+    VECTOR2D segmentSpan( const KIID& aSegment ) const;
+
+    /// Turn the segments tied to the direction of the shapes in @p aEdited to where those point now, at their
+    /// present length, as the solver by itself would rather shrink a segment than turn it.  Where a direction
+    /// cannot change, @p aStart is restored instead.
+    /// @return the direction-constrained segments beside the edited shapes, whose length a solve shall hold.
+    std::set<KIID> turnNeighbors( const std::set<KIID>& aEdited, const SNAPSHOT& aStart );
+
+    /// Solve with the pins set so far, holding the length of each of @p aSegments that need not stretch
+    bool solveHoldingLengths( std::set<KIID> aSegments );
 
     /// Hold the shapes in @p aShapes rigid, tagged @p aTag, so a shape the solve moves translates
     /// instead of stretching
@@ -466,6 +488,11 @@ private:
     /// Shapes a direction or angle constraint could collapse to a point only these get a
     /// stabilize length or radius hold
     std::set<KIID> m_angleConstrainedShapes;
+
+    std::vector<DIRECTION_LINK>    m_directionLinks;
+    std::set<int>                  m_directionTags; ///< Constraints on nothing but direction.
+    std::map<int, PCB_CONSTRAINT*> m_coincidences;  ///< By tag.
+    std::vector<PCB_CONSTRAINT*>   m_constraints;   ///< All that Build() was given.
 
     double m_scale = 1.0;    ///< IU per normalized unit.
     double m_invScale = 1.0; ///< 1 / m_scale.
