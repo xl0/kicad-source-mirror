@@ -2315,7 +2315,7 @@ void FOOTPRINT_EDIT_FRAME::LoadSettings( APP_SETTINGS_BASE* aCfg )
 
         GetDesignSettings() = cfg->m_DesignSettings;
 
-        m_displayOptions = cfg->m_Display;
+        SetDisplayOptions( cfg->m_Display, false );
         m_show_layer_manager_tools = cfg->m_AuiPanels.show_layer_manager;
 
         GetToolManager()->GetTool<PCB_SELECTION_TOOL>()->GetFilter() = cfg->m_SelectionFilter;
