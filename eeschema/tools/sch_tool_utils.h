@@ -26,10 +26,13 @@
 #include <tool/selection.h>
 
 class SCHEMATIC;
+class SCH_COMMIT;
 class SCH_REFERENCE;
 class SCH_REFERENCE_LIST;
 class SCH_SCREEN;
 class SCH_SHEET;
+class SCH_SHEET_LIST;
+class SCH_SHEET_PATH;
 class SCH_HIERLABEL;
 class SCH_SYMBOL;
 class SCH_PIN;
@@ -163,6 +166,23 @@ wxString UniqueGroupName( SCH_SCREEN* aScreen, const wxString& aBaseName );
  * @param aSchematic is the schematic the paste target belongs to.
  */
 void PrunePastedSymbolInstances( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSchematic );
+
+/**
+ * Give an item that moves into a sheet the references, units, page numbers and variants there that it had around it.
+ *
+ * Below a sheet that moves, all items get theirs for the new paths too.
+ *
+ * Where several placements of the target would get the same reference, only the one moved into keeps it. The others are
+ * left to be annotated, as after a paste.
+ *
+ * @param aItem      is the item or its copy, not on a screen, with the instances it had before.
+ * @param aTarget    is the sheet it moves into.
+ * @param aCurrent   is the path of the sheet it comes from, which contains \a aTarget.
+ * @param aHierarchy is the hierarchy before the move.
+ * @param aCommit    gets the items below \a aItem that change.
+ */
+void MoveInstancesIntoSheet( SCH_ITEM* aItem, const SCH_SHEET* aTarget, const SCH_SHEET_PATH& aCurrent,
+                             const SCH_SHEET_LIST& aHierarchy, SCH_COMMIT& aCommit );
 
 /**
  * Return true if a pasted power symbol has no number or its reference is in \a aUsedRefs.
