@@ -175,4 +175,42 @@ BOOST_AUTO_TEST_CASE( RetainedSnapKeepsTargetOfReplacedWire )
 }
 
 
+/**
+ * A line grabbed far from its ends must be dragged by the place where it was grabbed, not by an end that may
+ * be out of view.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22458
+ */
+BOOST_AUTO_TEST_CASE( DragOriginIsWhereLineIsGrabbed )
+{
+    SCH_SELECTION selection;
+    selection.Add( wire );
+
+    const VECTOR2I end = mm( 259.08, 157.48 );
+    const VECTOR2I middle = mm( 259.08, 138.43 );
+
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( middle + mm( 0.4, 0.4 ), GRID_WIRES, selection ), middle );
+
+    // Near an end that end is still preferred
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( end - VECTOR2I( 0, view.ToWorld( 40 ) ), GRID_WIRES, selection ), end );
+
+    // The origin on a sloped line has to be on the grid, or the drag would take the line off the grid
+    wire->SetStartPoint( mm( 50.8, 101.6 ) );
+    wire->SetEndPoint( mm( 228.6, 152.4 ) );
+    const VECTOR2I onSlope = wire->GetSeg().NearestPoint( mm( 127.3, 123.4 ) );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( onSlope, GRID_WIRES, selection ),
+                       helper->Align( onSlope, GRID_WIRES ) );
+
+    // The grid of wires counts, not the current one
+    GRID_SETTINGS& grid = settings.m_Window.grid;
+    grid.grids = { GRID{ wxEmptyString, wxS( "100 mil" ), wxS( "100 mil" ) } };
+    grid.overrides_enabled = true;
+    grid.override_wires = true;
+    grid.override_wires_idx = 0;
+
+    wire->SetEndPoint( mm( 228.6, 101.6 ) );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( mm( 128.1, 101.6 ), GRID_WIRES, selection ), mm( 127, 101.6 ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
