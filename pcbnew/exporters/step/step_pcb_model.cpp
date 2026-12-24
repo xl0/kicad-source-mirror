@@ -52,6 +52,7 @@
 #include <pad.h>
 #include <pcb_track.h>
 #include <kiplatform/io.h>
+#include <step_comments.h>
 #include <string_utils.h>
 #include <build_version.h>
 #include <geometry/shape_segment.h>
@@ -225,54 +226,37 @@ MODEL3D_FORMAT_TYPE fileType( const char* aFileName )
     if( ifile.fail() )
         return FMT_NONE;
 
-    char iline[82];
-    MODEL3D_FORMAT_TYPE format_type = FMT_NONE;
-
     // The expected header should be the first line.
-    // However some files can have a comment at the beginning of the file
-    // So read up to max_line_count lines to try to find the actual header
-    const int max_line_count = 3;
+    // However some files can have comments and blank lines at the beginning of the file
+    SkipStepComments( ifile );
 
-    for( int ii = 0; ii < max_line_count; ii++ )
-    {
-        memset( iline, 0, 82 );
-        ifile.getline( iline, 82 );
-
-        iline[81] = 0;  // ensure NULL termination when string is too long
-
-        // check for STEP in Part 21 format
-        // (this can give false positives since Part 21 is not exclusively STEP)
-        if( !strncmp( iline, "ISO-10303-21;", 13 ) )
-        {
-            format_type = FMT_STEP;
-            break;
-        }
-
-        std::string fstr = iline;
-
-        // check for STEP in XML format
-        // (this can give both false positive and false negatives)
-        if( fstr.find( "urn:oid:1.0.10303." ) != std::string::npos )
-        {
-            format_type = FMT_STEP;
-            break;
-        }
-
-        // Note: this is a very simple test which can yield false positives; the only
-        // sure method for determining if a file *not* an IGES model is to attempt
-        // to load it.
-        if( iline[72] == 'S' && ( iline[80] == 0 || iline[80] == 13 || iline[80] == 10 ) )
-        {
-            format_type = FMT_IGES;
-            break;
-        }
-
-        // Only a comment (starting by "/*") is allowed as header
-        if( strncmp( iline, "/*", 2 ) != 0 )    // not a comment
-             break;
-    }
+    char iline[82] = {};
+    ifile.getline( iline, 82 );
 
     CLOSE_STREAM( ifile );
+
+    MODEL3D_FORMAT_TYPE format_type = FMT_NONE;
+    std::string         fstr = iline;
+
+    // check for STEP in Part 21 format
+    // (this can give false positives since Part 21 is not exclusively STEP)
+    if( !strncmp( iline, "ISO-10303-21;", 13 ) )
+    {
+        format_type = FMT_STEP;
+    }
+    // check for STEP in XML format
+    // (this can give both false positive and false negatives)
+    else if( fstr.find( "urn:oid:1.0.10303." ) != std::string::npos )
+    {
+        format_type = FMT_STEP;
+    }
+    // Note: this is a very simple test which can yield false positives; the only
+    // sure method for determining if a file *not* an IGES model is to attempt
+    // to load it.
+    else if( iline[72] == 'S' && ( iline[80] == 0 || iline[80] == 13 || iline[80] == 10 ) )
+    {
+        format_type = FMT_IGES;
+    }
 
     return format_type;
 }
