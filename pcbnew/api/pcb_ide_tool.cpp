@@ -60,7 +60,7 @@ namespace
 struct NET_FACTS
 {
     std::vector<const PAD*>  pads;
-    std::vector<const ZONE*> zones;
+    std::vector<const ZONE*> zones; ///< Without teardrops, which belong to the tracks
     size_t                   tracks = 0;
     size_t                   vias = 0;
     double                   length = 0.0; ///< Of the tracks, in IU
@@ -92,6 +92,7 @@ class DESCRIBER
 public:
     DESCRIBER( BOARD* aBoard, UNITS_PROVIDER* aUnits, IDE_DETAIL aDetail ) :
             m_board( aBoard ),
+            m_variant( aBoard->GetCurrentVariant() ),
             m_units( aUnits ),
             m_detail( aDetail ),
             m_full( aDetail == IDE_DETAIL::FULL )
@@ -116,7 +117,12 @@ public:
 
         wxString& text = result.text;
 
-        text << wxS( "KiCad board editor, " ) << wxFileName( m_board->GetFileName() ).GetFullName() << wxS( ". " );
+        text << wxS( "KiCad board editor, " ) << Data( wxFileName( m_board->GetFileName() ).GetFullName() );
+
+        if( !m_variant.IsEmpty() )
+            text << wxS( ", variant " ) << Data( m_variant );
+
+        text << wxS( ". " );
 
         if( !aHighlighted.empty() )
         {
@@ -129,7 +135,7 @@ public:
             text << wxS( "Highlighted: " );
 
             if( !aChain.IsEmpty() )
-                text << wxS( "net chain " ) << UnescapeString( aChain ) << wxS( " with " );
+                text << wxS( "net chain " ) << Data( UnescapeString( aChain ) ) << wxS( " with " );
 
             text << ( names.size() == 1 ? wxS( "net " ) : wxS( "nets " ) ) << Join( names, m_full ? 200 : 8 )
                  << wxS( ". " );
@@ -141,8 +147,10 @@ public:
         if( m_detail == IDE_DETAIL::BRIEF )
             return result;
 
+        text << wxS( "\n" ) << DATA_NOTE;
+
         if( m_full )
-            text << wxS( "\nPositions and sizes are in mm, y points down." );
+            text << wxS( " Positions and sizes are in mm, y points down." );
 
         describeParts( text );
         describeLines( text, m_pads, m_full ? 200 : 8,
@@ -263,6 +271,9 @@ private:
 
         for( const ZONE* zone : m_board->Zones() )
         {
+            if( zone->IsTeardropArea() )
+                continue;
+
             if( NET_FACTS* facts = find( zone ) )
                 facts->zones.push_back( zone );
         }
@@ -294,7 +305,7 @@ private:
         return position( aAnchor.Pos() );
     }
 
-    /// The name of a pin without the number that the netlist may add to make it unique
+    /// The name of a pin, as the design has it, without the number that the netlist may add to make it unique
     static wxString pinFunction( const PAD* aPad )
     {
         wxString name = aPad->GetPinFunction();
@@ -307,16 +318,24 @@ private:
     {
         const FOOTPRINT* footprint = aPad->GetParentFootprint();
 
-        return ( footprint ? footprint->GetReference() : wxString( wxS( "?" ) ) ) + wxS( "." ) + aPad->GetNumber();
+        return Data( ( footprint ? footprint->GetReference() : wxString( wxS( "?" ) ) ) + wxS( "." )
+                     + aPad->GetNumber() );
     }
+
+    wxString valueOf( const FOOTPRINT* aPart ) const
+    {
+        return Data( aPart->Value().GetShownText( m_variant, FOR_GUI ) );
+    }
+
+    wxString layerName( PCB_LAYER_ID aLayer ) const { return Data( m_board->GetLayerName( aLayer ) ); }
 
     wxString netName( int aNet ) const
     {
         const NETINFO_ITEM* net = m_board->FindNet( aNet );
-        return net ? UnescapeString( net->GetNetname() ) : wxString( wxS( "?" ) );
+        return net ? Data( UnescapeString( net->GetNetname() ) ) : wxString( wxS( "?" ) );
     }
 
-    /// The net of a pin for a list of pins, empty when the schematic leaves it open
+    /// The net of a pin, as the design has it, empty when the schematic leaves it open
     static wxString pinNet( const PAD* aPad )
     {
         return aPad->IsNoConnectPad() ? wxString() : UnescapeString( aPad->GetNetname() );
@@ -331,7 +350,7 @@ private:
         std::vector<wxString> names;
 
         for( const FOOTPRINT* part : m_parts )
-            names.push_back( part->GetReference() );
+            names.push_back( Data( part->GetReference() ) );
 
         if( names.size() == 1 )
             pieces.push_back( wxS( "part " ) + names[0] );
@@ -415,8 +434,17 @@ private:
         if( unconnected )
             pieces.push_back( Count( unconnected, wxS( "routing item" ) ) + wxS( " without a net" ) );
 
-        if( !m_zones.empty() )
-            pieces.push_back( Count( m_zones.size(), wxS( "zone" ) ) );
+        const size_t teardrops = std::count_if( m_zones.begin(), m_zones.end(),
+                                                []( const ZONE* aZone )
+                                                {
+                                                    return aZone->IsTeardropArea();
+                                                } );
+
+        if( teardrops < m_zones.size() )
+            pieces.push_back( Count( m_zones.size() - teardrops, wxS( "zone" ) ) );
+
+        if( teardrops )
+            pieces.push_back( Count( teardrops, wxS( "teardrop" ) ) );
 
         std::map<wxString, size_t> kinds;
 
@@ -452,14 +480,14 @@ private:
         {
             const FOOTPRINT* part = m_parts[i];
 
-            aText << wxS( "\npart " ) << part->GetReference() << ' ' << part->GetValue() << wxS( ", " )
-                  << part->GetFPID().GetLibItemName().wx_str() << wxS( ", " )
-                  << m_board->GetLayerName( part->GetLayer() ) << wxS( " at " ) << position( part->GetPosition() );
+            aText << wxS( "\npart " ) << Data( part->GetReference() ) << ' ' << valueOf( part ) << wxS( ", " )
+                  << Data( part->GetFPID().GetLibItemName().wx_str() ) << wxS( ", " ) << layerName( part->GetLayer() )
+                  << wxS( " at " ) << position( part->GetPosition() );
 
             if( !part->GetOrientation().IsZero() )
                 aText << wxS( ", " ) << Mm( part->GetOrientation().AsDegrees() ) << wxS( " deg" );
 
-            if( part->IsDNP() )
+            if( part->GetDNPForVariant( m_variant ) )
                 aText << wxS( ", do not populate" );
 
             if( part->IsLocked() )
@@ -470,7 +498,7 @@ private:
                 continue;
 
             if( !part->GetSheetname().IsEmpty() )
-                aText << wxS( ", sheet " ) << part->GetSheetname();
+                aText << wxS( ", sheet " ) << Data( part->GetSheetname() );
 
             aText << id( part );
 
@@ -502,19 +530,28 @@ private:
         wxString         text = wxS( "pad " ) + pinName( aPad );
 
         if( !pinFunction( aPad ).IsEmpty() )
-            text << ' ' << pinFunction( aPad );
+            text << ' ' << Data( pinFunction( aPad ) );
 
         if( footprint )
-            text << wxS( " of " ) << footprint->GetValue();
+            text << wxS( " of " ) << valueOf( footprint );
 
         const wxString net = pinNet( aPad );
 
-        text << ( net.IsEmpty() ? wxString( wxS( ", not connected" ) ) : wxS( ", net " ) + net );
+        text << ( net.IsEmpty() ? wxString( wxS( ", not connected" ) ) : wxS( ", net " ) + Data( net ) );
 
         if( aPad->HasHole() )
-            text << wxS( ", drill " ) << mm( aPad->GetDrillSize().x );
+        {
+            const VECTOR2I drill = aPad->GetDrillSize();
+
+            text << wxS( ", drill " ) << mm( drill.x );
+
+            if( drill.x != drill.y )
+                text << 'x' << mm( drill.y );
+        }
         else
-            text << wxS( ", " ) << m_board->GetLayerName( aPad->GetPrincipalLayer() );
+        {
+            text << wxS( ", " ) << layerName( aPad->GetPrincipalLayer() );
+        }
 
         const VECTOR2I size = aPad->GetBoundingBox().GetSize();
 
@@ -531,14 +568,14 @@ private:
             const PCB_VIA* via = static_cast<const PCB_VIA*>( aTrack );
 
             text << wxS( "via " ) << mm( via->GetWidth( via->TopLayer() ) ) << wxS( " drill " )
-                 << mm( via->GetDrillValue() ) << wxS( ", " ) << m_board->GetLayerName( via->TopLayer() )
-                 << wxS( " to " ) << m_board->GetLayerName( via->BottomLayer() ) << wxS( ", at " )
+                 << mm( via->GetDrillValue() ) << wxS( ", " ) << layerName( via->TopLayer() )
+                 << wxS( " to " ) << layerName( via->BottomLayer() ) << wxS( ", at " )
                  << position( via->GetPosition() );
         }
         else
         {
             text << ( aTrack->Type() == PCB_ARC_T ? wxS( "arc track " ) : wxS( "track " ) )
-                 << m_board->GetLayerName( aTrack->GetLayer() ) << wxS( ", " ) << mm( aTrack->GetWidth() )
+                 << layerName( aTrack->GetLayer() ) << wxS( ", " ) << mm( aTrack->GetWidth() )
                  << wxS( " wide, " ) << mm( aTrack->GetLength() ) << wxS( " long, " )
                  << position( aTrack->GetStart() ) << wxS( " to " ) << position( aTrack->GetEnd() );
         }
@@ -558,17 +595,19 @@ private:
         std::vector<wxString> names;
 
         for( PCB_LAYER_ID layer : aLayers.UIOrder() )
-            names.push_back( m_board->GetLayerName( layer ) );
+            names.push_back( layerName( layer ) );
 
         return Join( names, m_full ? 60 : 8, wxS( " " ) );
     }
 
     wxString describeZone( const ZONE* aZone )
     {
-        wxString text = aZone->GetIsRuleArea() ? wxS( "rule area" ) : wxS( "zone" );
+        wxString text = aZone->GetIsRuleArea()    ? wxS( "rule area" )
+                        : aZone->IsTeardropArea() ? wxS( "teardrop" )
+                                                  : wxS( "zone" );
 
         if( !aZone->GetZoneName().IsEmpty() )
-            text << wxS( " \"" ) << aZone->GetZoneName() << wxS( "\"" );
+            text << ' ' << Data( aZone->GetZoneName() );
 
         if( !aZone->GetIsRuleArea() )
         {
@@ -588,7 +627,7 @@ private:
 
     wxString describeOther( const BOARD_ITEM* aItem )
     {
-        wxString text = aItem->GetItemDescription( m_units, true );
+        wxString text = Data( aItem->GetItemDescription( m_units, true ), 400 );
 
         if( aItem->Type() == PCB_GROUP_T )
         {
@@ -598,7 +637,7 @@ private:
             for( const EDA_ITEM* member : static_cast<const PCB_GROUP*>( aItem )->GetItems() )
             {
                 if( member->Type() == PCB_FOOTPRINT_T )
-                    refs.push_back( static_cast<const FOOTPRINT*>( member )->GetReference() );
+                    refs.push_back( Data( static_cast<const FOOTPRINT*>( member )->GetReference() ) );
                 else
                     others++;
             }
@@ -656,7 +695,7 @@ private:
         wxString            text = wxS( "\nnet " ) + netName( aNet );
 
         if( net && net->GetNetClass() )
-            text << wxS( " (class " ) << net->GetNetClass()->GetHumanReadableName() << wxS( ")" );
+            text << wxS( " (class " ) << Data( net->GetNetClass()->GetHumanReadableName() ) << wxS( ")" );
 
         return text;
     }
@@ -687,10 +726,10 @@ private:
             lastName = text;
 
             if( aWithNames && !pinFunction( pad ).IsEmpty() )
-                text << ' ' << pinFunction( pad );
+                text << ' ' << Data( pinFunction( pad ) );
 
             if( aWithNames && footprint && footprint != last )
-                text << wxS( " (" ) << footprint->GetValue() << wxS( ")" );
+                text << wxS( " (" ) << valueOf( footprint ) << wxS( ")" );
 
             last = footprint;
             pins.push_back( text );
@@ -726,7 +765,7 @@ private:
         aText << netHeading( aNet );
 
         if( const NETINFO_ITEM* pair = m_board->DpCoupledNet( m_board->FindNet( aNet ) ) )
-            aText << wxS( ", differential pair with " ) << UnescapeString( pair->GetNetname() );
+            aText << wxS( ", differential pair with " ) << Data( UnescapeString( pair->GetNetname() ) );
 
         aText << wxS( "\n  " ) << Count( pins.size(), wxS( "pin" ) );
 
@@ -755,16 +794,62 @@ private:
             }
         }
 
-        for( const ZONE* zone : facts.zones )
+        describeNetZones( aText, facts.zones );
+    }
+
+    /// A line for each layer, or set of layers: a net may have many zones on one
+    void describeNetZones( wxString& aText, const std::vector<const ZONE*>& aZones )
+    {
+        struct GROUP
         {
-            aText << wxS( "\n  zone" );
+            wxString              layers;
+            size_t                count = 0;
+            size_t                unfilled = 0;
+            std::vector<wxString> names;
+        };
+
+        std::vector<GROUP> groups;
+
+        for( const ZONE* zone : aZones )
+        {
+            const wxString on = layers( zone->GetLayerSet() );
+            auto           group = std::find_if( groups.begin(), groups.end(),
+                                                 [&]( const GROUP& aGroup )
+                                                 {
+                                                     return aGroup.layers == on;
+                                                 } );
+
+            if( group == groups.end() )
+                group = groups.insert( group, { on, 0, 0, {} } );
+
+            group->count++;
+
+            if( !zone->IsFilled() )
+                group->unfilled++;
 
             if( !zone->GetZoneName().IsEmpty() )
-                aText << wxS( " \"" ) << zone->GetZoneName() << wxS( "\"" );
-
-            aText << wxS( " on " ) << layers( zone->GetLayerSet() )
-                  << ( zone->IsFilled() ? wxS( "" ) : wxS( ", not filled" ) );
+                group->names.push_back( Data( zone->GetZoneName() ) );
         }
+
+        const size_t limit = m_full ? 60 : 6;
+
+        for( size_t i = 0; i < std::min( groups.size(), limit ); ++i )
+        {
+            GROUP& group = groups[i];
+
+            aText << wxS( "\n  " ) << Count( group.count, wxS( "zone" ) ) << wxS( " on " ) << group.layers;
+
+            if( group.unfilled )
+                aText << wxString::Format( wxS( ", %zu not filled" ), group.unfilled );
+
+            SortNatural( group.names );
+
+            if( !group.names.empty() )
+                aText << wxS( ": " ) << Join( group.names, m_full ? 40 : 4 );
+        }
+
+        if( groups.size() > limit )
+            aText << wxString::Format( wxS( "\n  zones on %zu more layers" ), groups.size() - limit );
     }
 
     void describeNetInLine( wxString& aText, int aNet )
@@ -779,6 +864,7 @@ private:
     }
 
     BOARD*          m_board;
+    const wxString  m_variant; ///< The one shown, empty for the default
     UNITS_PROVIDER* m_units;
     IDE_DETAIL      m_detail;
     bool            m_full;
@@ -869,7 +955,8 @@ wxString PCB_IDE_TOOL::HighlightedNetChain()
 size_t PCB_IDE_TOOL::fingerprint()
 {
     const KIGFX::RENDER_SETTINGS* settings = getView()->GetPainter()->GetSettings();
-    size_t                        hash = hash_val( frame()->GetBoard()->GetTimeStamp() );
+    size_t                        hash = hash_val( frame()->GetBoard()->GetTimeStamp(), HighlightedNetChain(),
+                                                   frame()->GetBoard()->GetCurrentVariant() );
 
     for( const EDA_ITEM* item : m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection() )
         hash_combine( hash, item );
@@ -965,33 +1052,18 @@ std::unique_ptr<KIGFX::PAINTER> PCB_IDE_TOOL::createPainter( KIGFX::GAL* aGal )
 std::vector<IDE_DIAGNOSTICS> PCB_IDE_TOOL::IdeDiagnostics()
 {
     BOARD*          board = frame()->GetBoard();
-    IDE_DIAGNOSTICS result{ board->GetFileName(), wxS( "DRC" ), {} };
+    IDE_DIAGNOSTICS result{ board->GetFileName(), wxS( "DRC" ), board->GetDrcState(), {} };
+
+    const BOARD_RC_ITEM_RESOLVER resolver( *board );
 
     for( const PCB_MARKER* marker : board->Markers() )
     {
         if( marker->IsExcluded() )
             continue;
 
-        const std::shared_ptr<RC_ITEM> item = marker->GetRCItem();
-        const SEVERITY                 severity = marker->GetSeverity();
-        wxString                       message = item->GetErrorMessage( false );
-
-        message << wxS( " at " ) << position( marker->GetPosition() ) << wxS( " mm" );
-
-        for( const KIID& id : { item->GetMainItemID(), item->GetAuxItemID() } )
-        {
-            if( id == niluuid )
-                continue;
-
-            if( const BOARD_ITEM* involved = board->ResolveItem( id, true ) )
-                message << wxS( "; " ) << involved->GetItemDescription( frame(), true ) << wxS( " " ) << id.AsString();
-        }
-
-        result.entries.push_back( { message,
-                                    severity == RPT_SEVERITY_ERROR     ? wxS( "Error" )
-                                    : severity == RPT_SEVERITY_WARNING ? wxS( "Warning" )
-                                                                       : wxS( "Info" ),
-                                    item->GetSettingsKey() } );
+        result.entries.push_back( describeViolation(
+                *marker->GetRCItem(), marker->GetSeverity(),
+                wxS( " at " ) + position( marker->GetPosition() ) + wxS( " mm" ), resolver ) );
     }
 
     return { result };

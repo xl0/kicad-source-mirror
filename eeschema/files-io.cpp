@@ -857,10 +857,17 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         progressReporter.Report( _( "Updating connections..." ) );
         progressReporter.KeepRefreshing();
 
-        RecalculateConnections( &dummy, GLOBAL_CLEANUP, &progressReporter );
+        // Merging wires deletes items, so the connectivity is built after it: it would answer for none of them
+        auto cleanUpAndConnect =
+                [&]()
+                {
+                    Schematic().CleanUpConnections( &dummy, GLOBAL_CLEANUP );
+                    dummy.Push( _( "Schematic Cleanup" ),
+                                SKIP_UNDO | SKIP_SET_DIRTY | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
+                    RecalculateConnections( &dummy, GLOBAL_CLEANUP, &progressReporter, true );
+                };
 
-        bool cleanedUp = !dummy.Empty();
-        dummy.Push( _( "Schematic Cleanup" ), SKIP_UNDO | SKIP_SET_DIRTY | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
+        cleanUpAndConnect();
 
         // Migrate conflicting bus definitions, but only for files old enough to store them.
         // The connection graph must be rebuilt first so GetBusesNeedingMigration() can see the
@@ -884,16 +891,8 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
             progressReporter.Show();
 
             // Relabeling the conflicting buses changes connectivity, so rebuild it.
-            RecalculateConnections( &dummy, GLOBAL_CLEANUP, &progressReporter );
-            cleanedUp |= !dummy.Empty();
-            dummy.Push( _( "Schematic Cleanup" ),
-                        SKIP_UNDO | SKIP_SET_DIRTY | SKIP_CONNECTIVITY | DELETE_REMOVED_ITEMS );
+            cleanUpAndConnect();
         }
-
-        // Merging wires deletes items that the connectivity was built with, after which it answers
-        // for none of them
-        if( cleanedUp )
-            Schematic().RebuildConnectivity( nullptr, &progressReporter, GetCanvas()->GetView() );
 
         if( schematic.HasSymbolFieldNamesWithWhiteSpace() )
         {

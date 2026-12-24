@@ -1509,6 +1509,9 @@ void SCH_EDIT_FRAME::OnModify()
 {
     EDA_BASE_FRAME::OnModify();
 
+    if( m_schematic && m_schematic->GetErcState() == RC_RUN_STATE::CURRENT )
+        m_schematic->SetErcState( RC_RUN_STATE::OUTDATED );
+
     if( GetScreen() )
     {
         GetScreen()->SetContentModified();
