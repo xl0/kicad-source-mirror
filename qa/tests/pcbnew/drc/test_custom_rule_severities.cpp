@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <qa_utils/file_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <pcbnew_utils/board_test_utils.h>
 #include <board.h>
@@ -25,7 +26,13 @@
 #include <pcb_marker.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_item.h>
+#include <drc/drc_report.h>
+#include <drc/drc_rule.h>
+#include <json_common.h>
 #include <settings/settings_manager.h>
+
+#include <fstream>
+#include <sstream>
 
 
 namespace
@@ -130,4 +137,51 @@ BOOST_FIXTURE_TEST_CASE( DRCMarkerKeepsRuleSeverityAcrossRecompile, DRC_REGRESSI
 
     BOOST_CHECK_EQUAL( marker->GetSeverity(), RPT_SEVERITY_EXCLUSION );
     BOOST_CHECK_EQUAL( removed->GetSeverity(), RPT_SEVERITY_EXCLUSION );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25796
+BOOST_AUTO_TEST_CASE( DRCExcludedMarkerKeepsRuleSeverity )
+{
+    KI_TEST::SCOPED_TEMP_DIR  tmpDir( wxS( "kicad_drc_exclusion_severity" ) );
+    BOARD                     board;
+    std::shared_ptr<DRC_RULE> rule = std::make_shared<DRC_RULE>( wxS( "wide" ) );
+    std::shared_ptr<DRC_ITEM> item = DRC_ITEM::Create( DRCE_TRACK_WIDTH );
+    PCB_MARKER*               marker = new PCB_MARKER( item, VECTOR2I() );
+
+    item->SetViolatingRule( rule.get() );
+    marker->SetExcluded( true );
+    board.Add( marker );
+
+    auto markers = std::make_shared<DRC_ITEMS_PROVIDER>( &board, MARKER_BASE::MARKER_DRC );
+    auto ratsnest = std::make_shared<DRC_ITEMS_PROVIDER>( &board, MARKER_BASE::MARKER_RATSNEST );
+    auto parity = std::make_shared<DRC_ITEMS_PROVIDER>( &board, MARKER_BASE::MARKER_PARITY );
+    markers->SetSeverities( RPT_SEVERITY_EXCLUSION );
+
+    auto checkReports = [&]( const std::string& aSeverity )
+    {
+        DRC_REPORT report( &board, EDA_UNITS::MM, markers, ratsnest, parity );
+
+        BOOST_REQUIRE( report.WriteJsonReport( tmpDir.ChildPathStr( wxS( "report.json" ) ) ) );
+        BOOST_REQUIRE( report.WriteTextReport( tmpDir.ChildPathStr( wxS( "report.txt" ) ) ) );
+
+        std::ifstream  jsonStream( tmpDir.Path() / "report.json" );
+        nlohmann::json json = nlohmann::json::parse( jsonStream );
+
+        BOOST_REQUIRE_EQUAL( json["violations"].size(), 1 );
+        BOOST_CHECK_EQUAL( json["violations"][0]["severity"].get<std::string>(), aSeverity );
+
+        std::stringstream text;
+        text << std::ifstream( tmpDir.Path() / "report.txt" ).rdbuf();
+
+        BOOST_CHECK_MESSAGE( text.str().find( "; " + aSeverity + " (excluded)" ) != std::string::npos, text.str() );
+    };
+
+    // The board has track width violations as errors
+    rule->m_Severity = RPT_SEVERITY_WARNING;
+    checkReports( "warning" );
+
+    // A rule of severity "exclusion" has no other severity, so the board's is used
+    rule->m_Severity = RPT_SEVERITY_EXCLUSION;
+    checkReports( "error" );
 }
