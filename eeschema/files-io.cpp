@@ -272,7 +272,8 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     LOAD_INFO_REPORTER_SCOPE loadReporterScope( &loadReporter );
 
     // A revert reloads the open project, whose first top-level sheet need not share its name
-    bool differentProject = !( aCtl & KICTL_REVERT ) && pro.GetFullPath() != Prj().GetProjectFullName();
+    bool differentProject = !( aCtl & KICTL_REVERT ) && pro.GetFullPath() != Prj().GetProjectFullName()
+                            && !Prj().IsTopLevelSheetFile( fullFileName );
 
     // This is for handling standalone mode schematic changes
     if( differentProject )
@@ -301,7 +302,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     // Crash-recovery: when zip-format autosave is active, look for autosave files newer
     // than the saved schematic and offer to recover them before any sheet is loaded.
     if( !is_new )
-        CheckForAutosaveFiles( wx_filename.GetPath(), { FILEEXT::KiCadSchematicFileExtension }, aCtl );
+        CheckForAutosaveFiles( Prj().GetProjectDirectory(), { FILEEXT::KiCadSchematicFileExtension }, aCtl );
 
     // Start a new schematic object now that we sorted out our project
     std::unique_ptr<SCHEMATIC> newSchematic = std::make_unique<SCHEMATIC>( &Prj() );
