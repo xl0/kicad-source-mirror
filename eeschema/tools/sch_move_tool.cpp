@@ -996,7 +996,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
                     JUNCTION_HELPERS::PreviewJunctions( m_frame->GetScreen(), previewItems );
 
             if( netCollisionMonitor )
-                netCollisionMonitor->Update( previewJunctions, selection );
+                netCollisionMonitor->Update( previewJunctions, selection, previewItems );
 
             for( SCH_JUNCTION* jct : previewJunctions )
                 m_view->AddToPreview( jct, true );
