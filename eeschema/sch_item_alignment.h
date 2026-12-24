@@ -27,6 +27,7 @@
 
 class EDA_ITEM;
 class SCH_ITEM;
+class SCH_LINE;
 class SCH_SCREEN;
 class EE_GRID_HELPER;
 
@@ -74,6 +75,34 @@ struct SCH_ALIGNMENT_CALLBACKS
  * @param aDelta The movement delta
  */
 void MoveSchematicItem( EDA_ITEM* aItem, const VECTOR2I& aDelta );
+
+
+/**
+ * A wire that a drag has bent by moving one end of it sideways.
+ */
+struct SCH_DRAG_BEND
+{
+    SCH_LINE* m_line;   ///< What is left of the wire at the dragged item, may have no length
+    SCH_LINE* m_bend;   ///< The new part at a right angle to it, from m_line to m_rest
+    SCH_LINE* m_rest;   ///< The new part where the wire was, from m_bend to the end that stays in place
+    VECTOR2I  m_joint;  ///< Where m_line and m_bend meet without PlaceDragBends()
+    VECTOR2I  m_corner; ///< Where m_bend and m_rest meet without PlaceDragBends()
+};
+
+
+/**
+ * Let bent wires go straight out of the pins they are connected to, if those are dragged away from the wires.
+ *
+ * A bend stays as it is if the wire would connect to something else that way, or come off one of its labels.
+ * Call RestoreDragBends() before the drag goes on: the next step has to start from the bends as the drag made them.
+ */
+void PlaceDragBends( SCH_SCREEN* aScreen, std::vector<SCH_DRAG_BEND>& aBends );
+
+
+/**
+ * Undo PlaceDragBends(). The dragged ends of the wires stay where they are now.
+ */
+void RestoreDragBends( const std::vector<SCH_DRAG_BEND>& aBends );
 
 
 /**

@@ -20,10 +20,13 @@
 #include "sch_item_alignment.h"
 
 #include <sch_item.h>
+#include <sch_label.h>
 #include <sch_line.h>
+#include <sch_pin.h>
 #include <sch_sheet.h>
 #include <sch_sheet_pin.h>
 #include <sch_screen.h>
+#include <sch_symbol.h>
 #include <tools/ee_grid_helper.h>
 
 #include <map>
@@ -59,6 +62,179 @@ void MoveSchematicItem( EDA_ITEM* aItem, const VECTOR2I& aDelta )
         static_cast<SCH_ITEM*>( aItem )->Move( aDelta );
         break;
     }
+}
+
+
+/**
+ * Whether a selected symbol or sheet has a pin at \a aPosition which leads into the direction \a aDirection.
+ */
+static bool hasPinTowards( SCH_SCREEN* aScreen, const VECTOR2I& aPosition, const VECTOR2I& aDirection )
+{
+    // Not a search by position: during a drag the RTree still has the dragged items at their old places
+    for( SCH_ITEM* item : aScreen->Items() )
+    {
+        if( !item->IsSelected() && !item->HasSelectedAncestorGroup() )
+            continue;
+
+        if( item->Type() == SCH_SYMBOL_T )
+        {
+            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+
+            for( const SCH_PIN* pin : symbol->GetPins( nullptr ) )
+            {
+                if( pin->GetPosition() != aPosition )
+                    continue;
+
+                // The orientation is the direction from the connection point to the body
+                switch( pin->PinDrawOrient( symbol->GetTransform() ) )
+                {
+                case PIN_ORIENTATION::PIN_RIGHT: return aDirection.x < 0;
+                case PIN_ORIENTATION::PIN_LEFT:  return aDirection.x > 0;
+                case PIN_ORIENTATION::PIN_UP:    return aDirection.y > 0;
+                case PIN_ORIENTATION::PIN_DOWN:  return aDirection.y < 0;
+                case PIN_ORIENTATION::INHERIT:   return false;
+                }
+            }
+        }
+        else if( item->Type() == SCH_SHEET_T )
+        {
+            for( const SCH_SHEET_PIN* pin : static_cast<SCH_SHEET*>( item )->GetPins() )
+            {
+                if( pin->GetPosition() != aPosition )
+                    continue;
+
+                switch( pin->GetSide() )
+                {
+                case SHEET_SIDE::LEFT:      return aDirection.x < 0;
+                case SHEET_SIDE::RIGHT:     return aDirection.x > 0;
+                case SHEET_SIDE::TOP:       return aDirection.y < 0;
+                case SHEET_SIDE::BOTTOM:    return aDirection.y > 0;
+                case SHEET_SIDE::UNDEFINED: return false;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+
+/**
+ * Whether a bend in line with a pin connects its wire to nothing else, and takes it off none of its labels.
+ */
+static bool isDragBendClear( SCH_SCREEN* aScreen, const SCH_DRAG_BEND& aBend )
+{
+    const VECTOR2I pin = aBend.m_bend->GetStartPoint();
+    const VECTOR2I corner = aBend.m_bend->GetEndPoint();
+    const VECTOR2I restEnd = aBend.m_rest->GetEndPoint();
+    const SEG      newSegs[] = { SEG( pin, corner ), SEG( corner, aBend.m_corner ) };
+
+    for( SCH_ITEM* item : aScreen->Items() )
+    {
+        if( !item->IsConnectable() || item == aBend.m_line || item == aBend.m_bend || item == aBend.m_rest )
+            continue;
+
+        if( dynamic_cast<SCH_LABEL_BASE*>( item ) )
+        {
+            const VECTOR2I pos = item->GetPosition();
+
+            // A label of this wire has to stay on it
+            if( SEG( pin, aBend.m_joint ).Contains( pos ) || SEG( aBend.m_joint, aBend.m_corner ).Contains( pos )
+                || SEG( aBend.m_corner, restEnd ).Contains( pos ) )
+            {
+                if( !newSegs[0].Contains( pos ) && !SEG( corner, restEnd ).Contains( pos ) )
+                    return false;
+
+                continue;
+            }
+        }
+
+        if( item->Type() == SCH_LINE_T )
+        {
+            SCH_LINE* other = static_cast<SCH_LINE*>( item );
+
+            if( SEG( other->GetStartPoint(), other->GetEndPoint() ).Contains( corner ) )
+                return false;
+        }
+
+        for( const VECTOR2I& pt : item->GetConnectionPoints() )
+        {
+            if( pt == pin || ( pt == corner && pt == restEnd ) )
+                continue;
+
+            if( newSegs[0].Contains( pt ) || newSegs[1].Contains( pt ) )
+                return false;
+        }
+    }
+
+    return true;
+}
+
+
+/**
+ * Set where the first two parts of a bent wire meet (\a aJoint) and where the last two do (\a aCorner).
+ */
+static void setDragBend( const SCH_DRAG_BEND& aBend, const VECTOR2I& aJoint, const VECTOR2I& aCorner )
+{
+    aBend.m_rest->SetStartPoint( aCorner );
+    aBend.m_bend->SetEndPoint( aCorner );
+    aBend.m_bend->SetStartPoint( aJoint );
+
+    if( aBend.m_line->HasFlag( STARTPOINT ) )
+        aBend.m_line->SetEndPoint( aJoint );
+    else
+        aBend.m_line->SetStartPoint( aJoint );
+}
+
+
+void PlaceDragBends( SCH_SCREEN* aScreen, std::vector<SCH_DRAG_BEND>& aBends )
+{
+    std::vector<const SCH_DRAG_BEND*> atPin;
+
+    for( SCH_DRAG_BEND& bend : aBends )
+    {
+        bend.m_joint = bend.m_bend->GetStartPoint();
+        bend.m_corner = bend.m_bend->GetEndPoint();
+
+        if( bend.m_bend->IsNull() )
+            continue;
+
+        const VECTOR2I pin = bend.m_line->HasFlag( STARTPOINT ) ? bend.m_line->GetStartPoint()
+                                                                : bend.m_line->GetEndPoint();
+        VECTOR2I       corner = bend.m_corner;
+
+        if( bend.m_joint.y == bend.m_corner.y )
+            corner.y = pin.y;
+        else
+            corner.x = pin.x;
+
+        if( hasPinTowards( aScreen, pin, corner - pin ) )
+        {
+            setDragBend( bend, pin, corner );
+            atPin.push_back( &bend );
+        }
+    }
+
+    // A bend that is put back can be in the way of another one, so start over then
+    for( auto it = atPin.begin(); it != atPin.end(); )
+    {
+        if( isDragBendClear( aScreen, **it ) )
+        {
+            ++it;
+            continue;
+        }
+
+        setDragBend( **it, ( *it )->m_joint, ( *it )->m_corner );
+        atPin.erase( it );
+        it = atPin.begin();
+    }
+}
+
+
+void RestoreDragBends( const std::vector<SCH_DRAG_BEND>& aBends )
+{
+    for( const SCH_DRAG_BEND& bend : aBends )
+        setDragBend( bend, bend.m_joint, bend.m_corner );
 }
 
 
