@@ -1380,6 +1380,8 @@ void LIB_SYMBOL::Plot( PLOTTER* aPlotter, bool aBackground, const SCH_PLOT_OPTS&
 
     aPlotter->SetColor( color );
 
+    std::vector<SCH_ITEM*> items;
+
     for( SCH_ITEM& item : m_drawings )
     {
         // Do not plot private items
@@ -1397,8 +1399,21 @@ void LIB_SYMBOL::Plot( PLOTTER* aPlotter, bool aBackground, const SCH_PLOT_OPTS&
         if( aBodyStyle && item.m_bodyStyle && ( item.m_bodyStyle != aBodyStyle ) )
             continue;
 
-        item.Plot( aPlotter, aBackground, aPlotOpts, aUnit, aBodyStyle, aOffset, aDimmed );
+        items.push_back( &item );
     }
+
+    // On screen the body fills are on a layer below all other fills
+    if( aBackground )
+    {
+        std::stable_partition( items.begin(), items.end(),
+                               []( const SCH_ITEM* aItem )
+                               {
+                                   return alg::contains( aItem->ViewGetLayers(), LAYER_DEVICE_BACKGROUND );
+                               } );
+    }
+
+    for( SCH_ITEM* item : items )
+        item->Plot( aPlotter, aBackground, aPlotOpts, aUnit, aBodyStyle, aOffset, aDimmed );
 }
 
 
