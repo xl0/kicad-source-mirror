@@ -27,6 +27,7 @@
 
 class EDA_ITEM;
 class SCH_ITEM;
+class SCH_LINE;
 class SCH_SCREEN;
 class EE_GRID_HELPER;
 
@@ -74,6 +75,16 @@ struct SCH_ALIGNMENT_CALLBACKS
  * @param aDelta The movement delta
  */
 void MoveSchematicItem( EDA_ITEM* aItem, const VECTOR2I& aDelta );
+
+
+/**
+ * Whether the end of \a aLine at \a aPoint stays in place when a label or bus entry is dragged off it.
+ *
+ * It does if another line, a pin or a bus entry holds it there, unless a line or pin at that point is dragged too.
+ * Wires always follow a bus entry.
+ */
+bool LineEndStaysInDrag( const SCH_SCREEN* aScreen, const SCH_LINE* aLine, const VECTOR2I& aPoint,
+                         const SCH_ITEM* aDraggedItem );
 
 
 /**
