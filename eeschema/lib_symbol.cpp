@@ -559,8 +559,15 @@ bool LIB_SYMBOL::Deserialize( const kiapi::schematic::types::SchematicSymbol& aI
         for( const SchematicBodyStyle& bodyStyle : def.body_style() )
             bodyStyleNames.emplace_back( wxString::FromUTF8( bodyStyle.name() ) );
 
-        SetBodyStyleNames( bodyStyleNames );
-        SetBodyStyleCount( static_cast<int>( bodyStyleNames.size() ), false, false );
+        if( bodyStyleNames == std::vector<wxString>{ wxS( "Standard" ), wxS( "Alternate" ) } )
+        {
+            SetHasDeMorganBodyStyles( true );
+        }
+        else
+        {
+            SetBodyStyleNames( bodyStyleNames );
+            SetBodyStyleCount( static_cast<int>( bodyStyleNames.size() ), false, false );
+        }
     }
 
     if( !def.keywords().empty() )

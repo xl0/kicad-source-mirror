@@ -405,7 +405,7 @@ message SchematicPin
 
   repeated kiapi.common.types.CustomProperty custom_properties = 14;
 
-  // Absent on pins that inherit the setting from their library pin
+  // KiCad always sends the setting in effect.  Absent means inherit it from the library pin
   optional SchematicPinNumberDisplay number_display = 15;
 
   // Draw the stack icon beside the pin name as well
