@@ -1080,7 +1080,6 @@ void ROUTER_TOOL::switchLayerOnViaPlacement()
         newLayer = m_router->Sizes().GetLayerTop();
 
     m_router->SwitchLayer( *newLayer );
-    m_lastTargetLayer = m_iface->GetBoardLayerFromPNSLayer( *newLayer );
 
     updateSizesAfterRouterEvent( *newLayer, m_endSnapPoint );
     UpdateMessagePanel();
@@ -1850,6 +1849,9 @@ void ROUTER_TOOL::performRouting( VECTOR2D aStartPosition )
                 PCB_EDIT_FRAME* editFrame = getEditFrame<PCB_EDIT_FRAME>();
 
                 editFrame->SetActiveLayer( pcbLayer );
+
+                // A rejected click leaves the via pending, but the frame returns to the router's layer.
+                m_lastTargetLayer = pcbLayer;
 
                 if( !getView()->IsLayerVisible( pcbLayer ) )
                 {
