@@ -1,0 +1,296 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/// Schematic edits through the API: junctions, moving and dragging, orientations.
+/// qa/schedit/test_schedit.py does the same and more on whole projects.
+
+#include <map>
+#include <memory>
+
+#include <boost/test/unit_test.hpp>
+
+#include <api/api_handler_sch.h>
+#include <api/api_sch_utils.h>
+#include <api/api_utils.h>
+#include <api/headless_sch_context.h>
+#include <api/schematic/schematic_editing.pb.h>
+#include <schematic_utils/schematic_file_util.h>
+#include <settings/settings_manager.h>
+
+#include <sch_junction.h>
+#include <sch_line.h>
+#include <sch_pin.h>
+#include <sch_screen.h>
+#include <sch_symbol.h>
+#include <schematic.h>
+
+namespace sch = kiapi::schematic::commands;
+
+
+namespace
+{
+
+struct API_EDITING_FIXTURE
+{
+    void Load( const wxString& aRelPath )
+    {
+        KI_TEST::LoadSchematic( m_settingsManager, aRelPath, m_schematic );
+        m_slot = m_schematic.get();
+        m_context = std::make_shared<HEADLESS_SCH_CONTEXT>( &m_slot, &m_settingsManager.Prj() );
+        m_handler = std::make_unique<API_HANDLER_SCH>( m_context );
+        m_schematic->RebuildConnectivity();
+    }
+
+    template <typename RESPONSE, typename REQUEST>
+    HANDLER_RESULT<RESPONSE> Send( REQUEST aRequest )
+    {
+        types::DocumentSpecifier* document = aRequest.mutable_header()->mutable_document();
+        document->set_type( types::DocumentType::DOCTYPE_SCHEMATIC );
+        PackProject( *document->mutable_project(), m_schematic->Project() );
+
+        ApiRequest request;
+        request.mutable_header()->set_client_name( "kicad.qa" );
+        BOOST_REQUIRE( request.mutable_message()->PackFrom( aRequest ) );
+
+        API_RESULT result = m_handler->Handle( request );
+
+        if( !result )
+            return tl::unexpected( result.error() );
+
+        RESPONSE response;
+        result->message().UnpackTo( &response );
+        return response;
+    }
+
+    HANDLER_RESULT<sch::MoveItemsResponse> Move( const SCH_ITEM* aItem, const VECTOR2I& aOffset )
+    {
+        sch::MoveItems request;
+        request.add_items()->set_value( aItem->m_Uuid.AsStdString() );
+        PackVector2( *request.mutable_offset(), aOffset, schIUScale );
+        return Send<sch::MoveItemsResponse>( request );
+    }
+
+    SCH_SCREEN* Screen() { return m_schematic->RootScreen(); }
+
+    std::vector<SCH_SYMBOL*> Symbols()
+    {
+        std::vector<SCH_SYMBOL*> symbols;
+
+        for( SCH_ITEM* item : Screen()->Items().OfType( SCH_SYMBOL_T ) )
+            symbols.push_back( static_cast<SCH_SYMBOL*>( item ) );
+
+        return symbols;
+    }
+
+    std::map<std::pair<wxString, wxString>, wxString> Nets()
+    {
+        std::map<std::pair<wxString, wxString>, wxString> nets;
+
+        m_schematic->RebuildConnectivity();
+
+        for( const SCH_SHEET_PATH& path : m_schematic->Hierarchy() )
+        {
+            for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+            {
+                for( const SCH_PIN* pin : static_cast<SCH_SYMBOL*>( item )->GetPins( &path ) )
+                {
+                    nets[{ path.PathHumanReadable(), pin->m_Uuid.AsString() }] =
+                            pin->GetConnectionName( &path ).value_or( wxS( "" ) );
+                }
+            }
+        }
+
+        return nets;
+    }
+
+    int JunctionsAt( const VECTOR2I& aPoint )
+    {
+        int count = 0;
+
+        for( SCH_ITEM* item : Screen()->Items().OfType( SCH_JUNCTION_T ) )
+            count += item->GetPosition() == aPoint;
+
+        return count;
+    }
+
+    SETTINGS_MANAGER                      m_settingsManager;
+    std::unique_ptr<SCHEMATIC>            m_schematic;
+    SCHEMATIC*                            m_slot = nullptr;
+    std::shared_ptr<HEADLESS_SCH_CONTEXT> m_context;
+    std::unique_ptr<API_HANDLER_SCH>      m_handler;
+};
+
+} // namespace
+
+
+BOOST_FIXTURE_TEST_SUITE( ApiSchEditing, API_EDITING_FIXTURE )
+
+
+BOOST_AUTO_TEST_CASE( JunctionsComeAndGoWithCommit )
+{
+    Load( wxS( "issue12505" ) );
+
+    // Off the sheet, where nothing else is
+    const int      mm = schIUScale.mmToIU( 1.27 );
+    const VECTOR2I start( 1000 * mm, 1000 * mm );
+    const VECTOR2I tee = start + VECTOR2I( 4 * mm, 0 );
+
+    commands::CreateItems create;
+    SCH_LINE              bar( start, LAYER_WIRE );
+    SCH_LINE              stub( tee, LAYER_WIRE );
+    bar.SetEndPoint( start + VECTOR2I( 8 * mm, 0 ) );
+    stub.SetEndPoint( tee + VECTOR2I( 0, 4 * mm ) );
+    bar.Serialize( *create.add_items() );
+    stub.Serialize( *create.add_items() );
+
+    BOOST_REQUIRE( Send<commands::CreateItemsResponse>( create ) );
+    BOOST_CHECK_EQUAL( JunctionsAt( tee ), 1 );
+
+    commands::DeleteItems remove;
+    remove.add_item_ids()->set_value( stub.m_Uuid.AsStdString() );
+
+    BOOST_REQUIRE( Send<commands::DeleteItemsResponse>( remove ) );
+    BOOST_CHECK_EQUAL( JunctionsAt( tee ), 0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( DragKeepsNets )
+{
+    for( const wxString file : { wxS( "issue12505" ), wxS( "issue13212" ), wxS( "issue13431" ) } )
+    {
+        BOOST_TEST_CONTEXT( file )
+        {
+            Load( file );
+
+            const auto nets = Nets();
+            int        dragged = 0;
+
+            for( SCH_SYMBOL* symbol : Symbols() )
+            {
+                const VECTOR2I offset( schIUScale.mmToIU( 2.54 ), schIUScale.mmToIU( -2.54 ) );
+                const VECTOR2I expected = symbol->GetPosition() + offset;
+
+                HANDLER_RESULT<sch::MoveItemsResponse> response = Move( symbol, offset );
+                BOOST_REQUIRE( response );
+
+                if( response->status() == sch::MS_OK )
+                {
+                    BOOST_CHECK( symbol->GetPosition() == expected );
+                    BOOST_CHECK_EQUAL( response->net_changes_size(), 0 );
+                    dragged++;
+                }
+
+                BOOST_CHECK( Nets() == nets );
+            }
+
+            BOOST_CHECK_GT( dragged, 0 );
+        }
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( RefusedMoveChangesNothing )
+{
+    Load( wxS( "issue12505" ) );
+
+    const auto   nets = Nets();
+    const size_t count = Screen()->Items().size();
+
+    BOOST_CHECK( !Send<sch::MoveItemsResponse>(
+            [&]
+            {
+                sch::MoveItems request;
+                request.add_items()->set_value( KIID().AsStdString() );
+                return request;
+            }() ) );
+
+    // Onto the pin of another symbol, which is in another net
+    SCH_SHEET_PATH root = m_schematic->Hierarchy()[0];
+    bool           refused = false;
+
+    for( SCH_SYMBOL* symbol : Symbols() )
+    {
+        SCH_PIN* pin = symbol->GetPins( &root ).front();
+
+        for( SCH_SYMBOL* other : Symbols() )
+        {
+            SCH_PIN* target = other->GetPins( &root ).front();
+
+            if( refused || other == symbol || pin->GetConnectionName( &root ) == target->GetConnectionName( &root ) )
+                continue;
+
+            const VECTOR2I position = symbol->GetPosition();
+            auto           response = Move( symbol, target->GetPosition() - pin->GetPosition() );
+
+            BOOST_REQUIRE( response );
+            BOOST_CHECK_EQUAL( response->status(), sch::MS_NETS_WOULD_CHANGE );
+            BOOST_CHECK_GT( response->net_changes_size(), 0 );
+            BOOST_CHECK( symbol->GetPosition() == position );
+            refused = true;
+        }
+    }
+
+    BOOST_CHECK( refused );
+    BOOST_CHECK( Nets() == nets );
+    BOOST_CHECK_EQUAL( Screen()->Items().size(), count );
+}
+
+
+// A symbol at 180 degrees and mirrored came back unturned, with its pins elsewhere than drawn
+BOOST_AUTO_TEST_CASE( OrientationsRoundTrip )
+{
+    Load( wxS( "issue12505" ) );
+
+    SCH_SHEET_PATH root = m_schematic->Hierarchy()[0];
+    SCH_SYMBOL*    symbol = Symbols().front();
+
+    for( int angle : { SYM_ORIENT_0, SYM_ORIENT_90, SYM_ORIENT_180, SYM_ORIENT_270 } )
+    {
+        for( int mirror : { 0, (int) SYM_MIRROR_X, (int) SYM_MIRROR_Y } )
+        {
+            BOOST_TEST_CONTEXT( angle << " " << mirror )
+            {
+                SCH_SYMBOL original( *symbol );
+                original.SetOrientation( angle );
+
+                if( mirror )
+                    original.SetOrientation( mirror );
+
+                schematic::types::SchematicSymbolInstance message;
+                BOOST_REQUIRE( PackSymbol( &message, &original, root, m_schematic.get() ) );
+
+                std::unique_ptr<EDA_ITEM> read = CreateItemForType( SCH_SYMBOL_T, Screen() );
+                SCH_SYMBOL*               copy = static_cast<SCH_SYMBOL*>( read.get() );
+                BOOST_REQUIRE( UnpackSymbol( copy, message ) );
+                BOOST_CHECK( copy->GetTransform() == original.GetTransform() );
+                BOOST_REQUIRE_EQUAL( copy->GetRawPins().size(), original.GetRawPins().size() );
+
+                for( const std::unique_ptr<SCH_PIN>& pin : original.GetRawPins() )
+                {
+                    const SCH_PIN* same = copy->GetPin( pin->GetNumber() );
+                    BOOST_REQUIRE( same );
+                    BOOST_CHECK( same->GetPosition() == pin->GetPosition() );
+                }
+            }
+        }
+    }
+}
+
+
+BOOST_AUTO_TEST_SUITE_END()

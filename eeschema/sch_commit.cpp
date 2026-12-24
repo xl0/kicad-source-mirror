@@ -37,6 +37,7 @@
 #include <sch_commit.h>
 #include <connection_graph.h>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <set>
@@ -325,7 +326,12 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
 
             // Cleanup can replace a MODIFY with REMOVE. Keep its staging separate from processed
             // entries while retaining their undo records, so both phases form one user action.
+            const std::vector<COMMIT_LINE> pushed = m_entries;
             clear();
+
+            if( aCommitFlags & FINISH_EDIT )
+                finishEdit( pushed );
+
             // Legacy cleanup stays schematic-wide; only the engine scopes it to the staged screens
             schematic->CleanUpConnections( this, connectivityCleanUp,
                                            ADVANCED_CFG::GetCfg().m_ConnectivityEngine ? connectivityScreens
@@ -892,6 +898,12 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
         if( itemsChanged.size() > 0 )
             schematic->OnItemsChanged( itemsChanged );
+
+        auto isSheet = []( const SCH_ITEM* aItem ) { return aItem->Type() == SCH_SHEET_T; };
+
+        // ApplyStaged() lets others see the hierarchy without a sheet that is back now, or with one that is gone
+        if( std::ranges::any_of( bulkAddedItems, isSheet ) || std::ranges::any_of( bulkRemovedItems, isSheet ) )
+            schematic->RefreshHierarchy();
     }
 
     if( selTool )
