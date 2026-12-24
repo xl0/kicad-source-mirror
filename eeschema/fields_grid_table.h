@@ -40,6 +40,19 @@ wxString BuildFootprintChooserSymbolNetlist( const std::vector<LIB_SYMBOL*>& aSy
 std::vector<SCH_FIELD> GetSheetFieldsForEditing( const SCH_SHEET& aSheet );
 
 
+/**
+ * Expand the text variables in a URL which is being edited in a field of a symbol, sheet or label.
+ *
+ * @param aFields are the edited copies of the item's fields.  They take precedence over the fields
+ *                stored in the item, which don't have the pending changes yet.
+ * @param aField is the field the URL belongs to.
+ * @param aUrl is the URL as entered.  A backslash in it is a path separator, not an escape.
+ * @return the URL; variables which are unknown to the item are left as they are.
+ */
+wxString ResolveFieldUrl( const std::vector<SCH_FIELD>& aFields, const SCH_FIELD& aField, const wxString& aUrl,
+                          int aDepth = 0 );
+
+
 class FIELDS_GRID_TRICKS : public GRID_TRICKS
 {
 public:
@@ -128,6 +141,11 @@ public:
 
     SCH_FIELD* GetField( FIELD_T aFieldId );
     int GetFieldRow( FIELD_T aFieldId );
+
+    /**
+     * Expand the text variables in \a aUrl, which is the (possibly uncommitted) value of \a aRow.
+     */
+    wxString ResolveUrl( int aRow, const wxString& aUrl ) { return ResolveFieldUrl( *this, getField( aRow ), aUrl ); }
 
     /**
      * Append a row for an ancestor field the symbol does not define.

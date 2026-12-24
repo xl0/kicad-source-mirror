@@ -340,7 +340,10 @@ protected:
         }
         else
         {
-            GetAssociatedDocument( m_dlg, GetValue(), &m_dlg->Prj(), m_searchStack, context.m_filesStack );
+            if( context.m_urlResolver )
+                filename = context.m_urlResolver( filename );
+
+            GetAssociatedDocument( m_dlg, filename, &m_dlg->Prj(), m_searchStack, context.m_filesStack );
         }
 
         m_dlg->CleanupAfterModalSubDialog();

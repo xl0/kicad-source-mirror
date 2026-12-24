@@ -51,6 +51,10 @@ struct GRID_CELL_URL_EDITOR_CONTEXT
     // you have a lib symbol table row with a collapsed bunch of symbols and you select a datasheet for
     // one of them, it should be embedded in all of them.
     std::vector<EMBEDDED_FILES*> m_embedTargets;
+
+    // Optional.  Expands the text variables of the item being edited (e.g. ${FIELD_NAME}) before the
+    // URL is opened.  Project text variables and environment variables are always expanded.
+    std::function<wxString( const wxString& )> m_urlResolver;
 };
 
 
