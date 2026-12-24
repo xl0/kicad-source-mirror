@@ -17,6 +17,7 @@
 
 set( KINNG_SRCS
     src/kinng.cpp
+    src/kinng_websocket.cpp
     )
 
 add_library( kinng STATIC
