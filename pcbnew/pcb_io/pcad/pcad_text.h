@@ -41,6 +41,8 @@ public:
     virtual void Parse( XNODE* aNode, int aLayer, const wxString& aDefaultUnits,
                         const wxString& aActualConversion );
 
+    virtual void Flip() override;
+
     void AddToBoard( FOOTPRINT* aFootprint = nullptr ) override;
 
 // virtual void    SetPosOffset( int aX_offs, int aY_offs );
