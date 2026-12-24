@@ -197,9 +197,9 @@ private:
     };
 
     /**
-     * Calculate the geometric average of the dielectric material properties. Note: This is a poor approximation as the
-     * electric field distribution is not equal across the dielectrics. However, it will do as an approximation before
-     * we have a field solver integrated.
+     * Calculate the average of the dielectric material properties, taking the dielectrics as capacitors in series.
+     * Note: This is a poor approximation as the electric field distribution is not equal across the dielectrics.
+     * However, it will do as an approximation before we have a field solver integrated.
      *
      * @returns #DIELECTRIC_INFO contining calculated values
      */
