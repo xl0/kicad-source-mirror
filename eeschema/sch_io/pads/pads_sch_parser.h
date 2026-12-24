@@ -229,6 +229,7 @@ struct SYMBOL_DEF
 {
     std::string                 name;
     std::string                 timestamp;
+    int                         sheet_number = 0;
     int                         gate_count = 1;
     int                         current_gate = 1;
     std::vector<SYMBOL_PIN>     pins;
@@ -529,6 +530,13 @@ public:
 
     const std::vector<SYMBOL_DEF>& GetSymbolDefs() const { return m_symbolDefs; }
     const SYMBOL_DEF* GetSymbolDef( const std::string& aName ) const;
+
+    /**
+     * Make lookups by name find the decals of this sheet before those of other sheets.
+     *
+     * Each sheet carries its own copy of the decals it uses, and copies of one name can differ.
+     */
+    void PreferSymbolDefsOfSheet( int aSheetNumber );
 
     const std::vector<PART_PLACEMENT>& GetPartPlacements() const { return m_partPlacements; }
     const PART_PLACEMENT* GetPartPlacement( const std::string& aReference ) const;
