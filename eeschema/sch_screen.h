@@ -430,6 +430,17 @@ public:
     SPIN_STYLE GetLabelOrientationForPoint( const VECTOR2I&       aPosition,
                                             SPIN_STYLE            aDefaultOrientation,
                                             const SCH_SHEET_PATH* aSheet ) const;
+
+    /**
+     * Return the orientation for the label that replaces \a aLabel when its type is changed.
+     *
+     * The text of a local label sits on top of its wire, while global and hierarchical labels hang
+     * off the wire's end.  The orientation is therefore reversed when a local label lying on its
+     * wire becomes a global or hierarchical one, and when one of those becomes a local label and
+     * the wire is long enough to carry the text.  In all other cases it is kept.
+     */
+    SPIN_STYLE GetConvertedLabelOrientation( const SCH_LABEL_BASE& aLabel, KICAD_T aNewType ) const;
+
     /**
      * Indicate that a junction dot may be placed at the given location.
      *
