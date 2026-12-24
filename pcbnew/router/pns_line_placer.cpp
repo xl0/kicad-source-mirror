@@ -1886,6 +1886,10 @@ bool PLACEMENT_ALGO::simplifyNewLine( NODE* aNode, LINKED_ITEM* aLatest )
     for( ITEM* seg : cleanup )
         aNode->Remove( seg );
 
+    // It ran back along another segment, and there is no line to assemble from it any more
+    if( cleanup.count( aLatest ) )
+        return false;
+
     // And now we can proceed with assembling the final line and optimizing it.
 
     LINE l_orig = aNode->AssembleLine( aLatest, nullptr, false, false, false );
