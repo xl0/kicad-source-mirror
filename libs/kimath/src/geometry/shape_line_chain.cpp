@@ -2156,14 +2156,15 @@ bool SHAPE_LINE_CHAIN::PointInside( const VECTOR2I& aPt, int aAccuracy, bool aUs
     {
         const VECTOR2I& p1 = pts[i++];
         const VECTOR2I& p2 = pts[i == pointCount ? 0 : i];
-        const VECTOR2I diff = p2 - p1;
 
-        if( diff.y == 0 )
+        if( ( p1.y >= aPt.y ) == ( p2.y >= aPt.y ) )
             continue;
 
-        const int d = rescale( diff.x, ( aPt.y - p1.y ), diff.y );
+        // The differences can be larger than an int
+        const VECTOR2L diff = VECTOR2L( p2 ) - VECTOR2L( p1 );
+        const VECTOR2L offset = VECTOR2L( aPt ) - VECTOR2L( p1 );
 
-        if( ( ( p1.y >= aPt.y ) != ( p2.y >= aPt.y ) ) && ( aPt.x - p1.x < d ) )
+        if( offset.x < rescale( diff.x, offset.y, diff.y ) )
             inside = !inside;
     }
 
@@ -2204,14 +2205,15 @@ bool SHAPE_LINE_CHAIN_BASE::PointInside( const VECTOR2I& aPt, int aAccuracy, boo
     {
         const VECTOR2I p1 = GetPoint( i++ );
         const VECTOR2I p2 = GetPoint( i == pointCount ? 0 : i );
-        const VECTOR2I diff = p2 - p1;
 
-        if( diff.y == 0 )
+        if( ( p1.y >= aPt.y ) == ( p2.y >= aPt.y ) )
             continue;
 
-        const int d = rescale( diff.x, ( aPt.y - p1.y ), diff.y );
+        // The differences can be larger than an int
+        const VECTOR2L diff = VECTOR2L( p2 ) - VECTOR2L( p1 );
+        const VECTOR2L offset = VECTOR2L( aPt ) - VECTOR2L( p1 );
 
-        if( ( ( p1.y >= aPt.y ) != ( p2.y >= aPt.y ) ) && ( aPt.x - p1.x < d ) )
+        if( offset.x < rescale( diff.x, offset.y, diff.y ) )
             inside = !inside;
     }
 
