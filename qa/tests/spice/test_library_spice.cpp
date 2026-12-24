@@ -1673,4 +1673,24 @@ BOOST_AUTO_TEST_CASE( CplModels )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/19516
+// The parser ended an expression at the first closing brace, and one such line made the whole library unusable.
+BOOST_AUTO_TEST_CASE( NestedBraces )
+{
+    LOCALE_IO toggle;
+
+    LoadLibrary( "nested_braces" );
+
+    const std::vector<SIM_LIBRARY::MODEL> models = m_library->GetModels();
+
+    BOOST_REQUIRE_EQUAL( models.size(), 2 );
+
+    BOOST_REQUIRE_EQUAL( models[0].model.GetParamCount(), 1 );
+    BOOST_CHECK_EQUAL( models[0].model.GetParam( 0 ).info.defaultValue, "{-3.6*{1+{0.5}}}" );
+
+    BOOST_CHECK_EQUAL( models[1].model.FindParam( "bv" )->value, "{150*{0.00075*TEMP+0.98125}}" );
+    BOOST_CHECK_EQUAL( models[1].model.FindParam( "m_" )->value, "0.48" );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
