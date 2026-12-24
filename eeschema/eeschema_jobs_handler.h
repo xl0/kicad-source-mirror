@@ -112,6 +112,13 @@ public:
 private:
     SCHEMATIC* getSchematic( const wxString& aPath, bool aRequireRoot = true );
 
+    /**
+     * Check that the schematic has the variants a job names, and report the first one it does not have.
+     *
+     * No name, the name shown for the default variant and "all" select the default variant. Case matters.
+     */
+    bool checkVariants( const SCHEMATIC& aSchematic, const std::vector<wxString>& aNames ) const;
+
     int doSymExportSvg( JOB_SYM_EXPORT_SVG* aSvgJob, SCH_RENDER_SETTINGS* aRenderSettings,
                         LIB_SYMBOL* symbol );
 

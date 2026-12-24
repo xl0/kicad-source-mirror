@@ -308,6 +308,28 @@ SCHEMATIC* EESCHEMA_JOBS_HANDLER::getSchematic( const wxString& aPath, bool aReq
     return sch;
 }
 
+
+bool EESCHEMA_JOBS_HANDLER::checkVariants( const SCHEMATIC& aSchematic, const std::vector<wxString>& aNames ) const
+{
+    const std::set<wxString>& existing = aSchematic.GetVariantNames();
+
+    for( const wxString& name : aNames )
+    {
+        if( name.IsEmpty() || name.CmpNoCase( GetDefaultVariantName() ) == 0 || name == wxS( "all" )
+            || existing.contains( name ) )
+        {
+            continue;
+        }
+
+        reportUnknownVariant( wxString::Format( _( "The schematic has no variant named '%s'.\n" ), name ),
+                              { existing.begin(), existing.end() } );
+        return false;
+    }
+
+    return true;
+}
+
+
 void EESCHEMA_JOBS_HANDLER::InitRenderSettings( SCH_RENDER_SETTINGS* aRenderSettings, const wxString& aTheme,
                                                 SCHEMATIC* aSch, const wxString& aDrawingSheetOverride )
 {
@@ -392,6 +414,9 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
         variantName = aPlotJob->m_variant;
     else if( !aPlotJob->m_variantNames.empty() )
         variantName = aPlotJob->m_variantNames.front();
+
+    if( !checkVariants( *sch, { variantName } ) )
+        return CLI::EXIT_CODES::ERR_ARGS;
 
     SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
 
@@ -532,6 +557,9 @@ int EESCHEMA_JOBS_HANDLER::JobExportNetlist( JOB* aJob )
     if( !sch )
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
 
+    if( !checkVariants( *sch, aNetJob->m_variantNames ) )
+        return CLI::EXIT_CODES::ERR_ARGS;
+
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
 
     SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
@@ -657,6 +685,9 @@ int EESCHEMA_JOBS_HANDLER::JobExportBom( JOB* aJob )
 
     if( !sch )
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+
+    if( !checkVariants( *sch, aBomJob->m_variantNames ) )
+        return CLI::EXIT_CODES::ERR_ARGS;
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
@@ -2109,8 +2140,9 @@ int EESCHEMA_JOBS_HANDLER::JobDowngrade( JOB* aJob )
 
         if( !sch->GetVariantNames().count( job->m_variant ) )
         {
-            m_reporter->Report( wxString::Format( _( "The schematic has no variant named '%s'.\n" ), job->m_variant ),
-                                RPT_SEVERITY_ERROR );
+            reportUnknownVariant(
+                    wxString::Format( _( "The schematic has no variant named '%s'.\n" ), job->m_variant ),
+                    { sch->GetVariantNames().begin(), sch->GetVariantNames().end() } );
             return CLI::EXIT_CODES::ERR_ARGS;
         }
 
