@@ -228,20 +228,16 @@ void PlotInteractiveLayer( BOARD* aBoard, PLOTTER* aPlotter, const PCB_PLOT_PARA
         properties.emplace_back( wxString::Format( wxT( "!%s = %s" ), _( "Keywords" ),
                                                    fp->GetKeywords() ) );
 #endif
-        // Draw items are plotted with a position offset. So we need to move
-        // our boxes (which are not plotted) by the same offset.
-        VECTOR2I offset = -aPlotter->GetPlotOffsetUserUnits();
+        // The boxes are in board coordinates: the plotter applies the plot offset and scale to them.
 
         // Use a footprint bbox without texts to create the hyperlink area
         BOX2I bbox = fp->GetBoundingBox( false );
-        bbox.Move( offset );
         aPlotter->HyperlinkMenu( bbox, properties );
 
         // Use a footprint bbox with visible texts only to create the bookmark area
         // which is the area to zoom on ft selection
         // However the bbox need to be inflated for a better look.
         bbox = fp->GetBoundingBox( true );
-        bbox.Move( offset );
         bbox.Inflate( bbox.GetWidth() / 2, bbox.GetHeight() / 2 );
         aPlotter->Bookmark( bbox, fp->GetReference(), _( "Footprints" ) );
     }
