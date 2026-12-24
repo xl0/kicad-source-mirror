@@ -27,6 +27,7 @@
 #include <random>
 #include <board_design_settings.h>
 #include <footprint.h>
+#include <generators/pcb_via_stitch.h>
 #include <netinfo.h>
 #include <netlist_reader/board_netlist_updater.h>
 #include <netlist_reader/pcb_netlist.h>
@@ -535,6 +536,70 @@ BOOST_FIXTURE_TEST_CASE( CopperWithoutANetIsReported, COPPER_NETS_FIXTURE )
     BOOST_CHECK_EQUAL( m_changed, PARTS + 1 );      // The gaps, the loose track and the via
     BOOST_CHECK_EQUAL( m_lost, PARTS + 1 );
     BOOST_CHECK( reported( wxS( "/OLD are left without a net" ) ) );
+}
+
+
+// In the smaller half of a net that was split, stitching goes with its vias, and with the copper it guards
+BOOST_FIXTURE_TEST_CASE( StitchingFollowsASplitNet, COPPER_NETS_FIXTURE )
+{
+    m_board->Delete( m_gaps[2] );       // It would short the two nets
+    addZone( 14, 20, m_old );
+    addTrack( { 17, -1 }, { 19, -1 }, m_old );
+
+    PCB_VIA* via = new PCB_VIA( m_board.get() );
+    via->SetPosition( VECTOR2I( mm( 17 ), mm( 1 ) ) );
+    via->SetWidth( PADSTACK::ALL_LAYERS, mm( 0.6 ) );
+    via->SetDrill( mm( 0.3 ) );
+    m_board->Add( via );
+    via->SetNet( m_old );
+
+    PCB_VIA_STITCH* stitch = new PCB_VIA_STITCH( m_board.get() );
+    stitch->SetNetName( wxS( "/OLD" ) );
+    m_board->Add( stitch );
+    stitch->AddItem( via );
+
+    SHAPE_POLY_SET outline;
+    outline.NewOutline();
+    outline.Append( mm( 16 ), mm( -2 ) );
+    outline.Append( mm( 20 ), mm( -2 ) );
+    outline.Append( mm( 20 ), mm( 2 ) );
+    outline.Append( mm( 16 ), mm( 2 ) );
+
+    PCB_VIA_STITCH* guard = new PCB_VIA_STITCH( m_board.get() );
+    guard->SetMode( PCB_VIA_STITCH_MODE::GUARD );
+    guard->SetOutline( outline );
+    guard->SetGuardedNetName( wxS( "/OLD" ) );
+    m_board->Add( guard );
+
+    KI_TEST::FillZones( m_board.get() );
+
+    update( { wxS( "/NEW" ), wxS( "/NEW" ), wxS( "/NEW" ), wxS( "/OTHER" ) } );
+
+    BOOST_CHECK_EQUAL( via->GetNetname(), wxS( "/OTHER" ) );
+    BOOST_CHECK_EQUAL( stitch->GetNetName(), wxS( "/OTHER" ) );
+    BOOST_CHECK_EQUAL( guard->GetGuardedNetName(), wxS( "/OTHER" ) );
+}
+
+
+// A zone stays on a net that other pads stay on.  That may be wrong, so it is reported.
+BOOST_FIXTURE_TEST_CASE( ZoneWhosePadsLeftIsReported, COPPER_NETS_FIXTURE )
+{
+    m_board->Delete( m_gaps[2] );
+
+    ZONE* left = addZone( 14, 20, m_old );
+    left->SetZoneName( wxS( "left behind" ) );
+    ZONE* kept = addZone( -2, 11, m_old );
+    kept->SetZoneName( wxS( "kept" ) );
+    KI_TEST::FillZones( m_board.get() );
+
+    for( bool dryRun : { true, false } )
+    {
+        update( { wxS( "/OLD" ), wxS( "/OLD" ), wxS( "/OTHER" ), wxS( "/OTHER" ) }, dryRun );
+
+        BOOST_CHECK_EQUAL( left->GetNetname(), wxS( "/OLD" ) );
+        BOOST_CHECK( reported( wxS( "'left behind' stays on net /OLD, but the pads connected to it moved to /OTHER" ) ) );
+        BOOST_CHECK( !reported( wxS( "'kept'" ) ) );
+    }
 }
 
 

@@ -767,9 +767,10 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
 
     // The listener thread may still be sending the response to QuitServer.  Other clients, such as one that
     // waits for a DRC, get time to ask once more: a request to a server that is gone waits for its timeout.
-    wxMilliSleep( 100 );
+    // The one that is left may be such a client, and kicad-python asks every 200 ms.
+    wxMilliSleep( 400 );
 
-    for( int ii = 0; ii < 9 && server->ConnectionCount() > 1; ii++ )
+    for( int ii = 0; ii < 6 && server->ConnectionCount() > 1; ii++ )
         wxMilliSleep( 100 );
 
     commands::CloseAllDocuments closeAllReq;

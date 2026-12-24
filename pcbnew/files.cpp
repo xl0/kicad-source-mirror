@@ -1064,6 +1064,7 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
 
     UpdateWorkspacePill();
     ShowTeamLibraryNotice( this, Prj() );
+    NoteFileOpened();
     return true;
 }
 

@@ -936,6 +936,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     RefreshGitCommitPane();
 
     ShowTeamLibraryNotice( this, Prj() );
+    NoteFileOpened();
     return true;
 }
 

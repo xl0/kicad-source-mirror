@@ -2077,6 +2077,7 @@ void EDA_BASE_FRAME::noteSavedState()
     m_savedCommand = last ? last->GetId() : niluuid;
     m_otherChangeByApi = false;
     m_otherChangeByUser = false;
+    m_otherChangeOnOpening = false;
 }
 
 
@@ -2084,6 +2085,21 @@ void EDA_BASE_FRAME::NoteChangesSoFar()
 {
     noteSavedState();
     m_otherChangeByUser = GetUnsavedChanges().otherByUser;
+}
+
+
+void EDA_BASE_FRAME::NoteFileOpened()
+{
+    const UNSAVED_CHANGES unsaved = GetUnsavedChanges();
+
+    m_savedCommand = niluuid;
+    m_newApiCommand = niluuid;
+    m_otherChangeOnOpening = unsaved.otherByApi || unsaved.otherByUser || unsaved.otherOnOpening;
+    m_otherChangeByApi = false;
+    m_otherChangeByUser = false;
+
+    for( PICKED_ITEMS_LIST* command : m_undoList.m_CommandsList )
+        command->SetMadeOnOpening();
 }
 
 
@@ -2104,7 +2120,9 @@ void EDA_BASE_FRAME::noteForgottenCommands( int aCount )
         }
         else if( std::find( oldest, end, command ) != end )
         {
-            ( command->IsMadeByApi() ? m_otherChangeByApi : m_otherChangeByUser ) = true;
+            ( command->IsMadeOnOpening() ? m_otherChangeOnOpening
+              : command->IsMadeByApi()   ? m_otherChangeByApi
+                                         : m_otherChangeByUser ) = true;
         }
     }
 }
@@ -2127,6 +2145,7 @@ EDA_BASE_FRAME::UNSAVED_CHANGES EDA_BASE_FRAME::GetUnsavedChanges() const
 
     changes.otherByApi = m_otherChangeByApi;
     changes.otherByUser = m_otherChangeByUser;
+    changes.otherOnOpening = m_otherChangeOnOpening;
 
     // The commands from the last one back to the saved state
     auto collect =
@@ -2159,8 +2178,11 @@ EDA_BASE_FRAME::UNSAVED_CHANGES EDA_BASE_FRAME::GetUnsavedChanges() const
 
     // Something marked the document modified and did not tell.  Better wrongly the user's than not at all.
     // With commands to redo, it may be back at the saved state.
-    if( changes.commands.empty() && !changes.otherByApi && m_redoList.m_CommandsList.empty() )
+    if( changes.commands.empty() && !changes.otherByApi && !changes.otherOnOpening
+        && m_redoList.m_CommandsList.empty() )
+    {
         changes.otherByUser = true;
+    }
 
     return changes;
 }
