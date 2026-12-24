@@ -1095,7 +1095,7 @@ void ZONE::CacheBoundingBox()
 
 int ZONE::GetThermalReliefGap( PAD* aPad, PCB_LAYER_ID aLayer, wxString* aSource ) const
 {
-    if( aPad->GetLocalThermalGapOverride( aLayer ) == 0 )
+    if( aPad->GetLocalThermalGapOverride( aLayer ).value_or( 0 ) == 0 )
     {
         if( aSource )
             *aSource = _( "zone" );
