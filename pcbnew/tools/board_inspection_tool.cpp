@@ -2491,6 +2491,7 @@ void BOARD_INSPECTION_TOOL::DiffFootprint( FOOTPRINT* aFootprint, wxTopLevelWind
 
         try
         {
+            adapter->RefreshLibraryIfChanged( libName );
             libFootprint.reset( adapter->LoadFootprint( libName, fpName, true ) );
         }
         catch( const IO_ERROR& )
