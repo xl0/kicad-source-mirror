@@ -553,6 +553,50 @@ double EDA_UNIT_UTILS::UI::FromUserUnit( const EDA_IU_SCALE& aIuScale, EDA_UNITS
 }
 
 
+/**
+ * Return the number of characters at the start of \a aText which make up its numeric part, including
+ * an exponent.
+ */
+static unsigned numericPartLength( const wxString& aText, wxChar aDecimalPoint )
+{
+    auto isDigit =
+            [&]( unsigned aPos )
+            {
+                return aPos < aText.Len() && aText[aPos] >= '0' && aText[aPos] <= '9';
+            };
+
+    auto isSign =
+            [&]( unsigned aPos )
+            {
+                return aPos < aText.Len() && ( aText[aPos] == '-' || aText[aPos] == '+' );
+            };
+
+    unsigned pos = 0;
+    bool     haveDigit = false;
+
+    while( isDigit( pos ) || isSign( pos ) || ( pos < aText.Len() && aText[pos] == aDecimalPoint ) )
+    {
+        haveDigit |= isDigit( pos );
+        ++pos;
+    }
+
+    if( haveDigit && pos < aText.Len() && ( aText[pos] == 'e' || aText[pos] == 'E' ) )
+    {
+        unsigned exponent = isSign( pos + 1 ) ? pos + 2 : pos + 1;
+
+        if( isDigit( exponent ) )
+        {
+            pos = exponent;
+
+            while( isDigit( pos ) )
+                ++pos;
+        }
+    }
+
+    return pos;
+}
+
+
 double EDA_UNIT_UTILS::UI::DoubleValueFromString( const wxString& aTextValue )
 {
     double dtmp = 0;
@@ -568,20 +612,7 @@ double EDA_UNIT_UTILS::UI::DoubleValueFromString( const wxString& aTextValue )
     buf.Replace( wxT( "," ), wxString( decimal_point, 1 ) );
 
     // Find the end of the numeric part
-    unsigned brk_point = 0;
-
-    while( brk_point < buf.Len() )
-    {
-        wxChar ch = buf[brk_point];
-
-        if( !( ( ch >= '0' && ch <= '9' ) || ( ch == decimal_point ) || ( ch == '-' )
-               || ( ch == '+' ) ) )
-        {
-            break;
-        }
-
-        ++brk_point;
-    }
+    unsigned brk_point = numericPartLength( buf, decimal_point );
 
     // Extract the numeric part
     buf.Left( brk_point ).ToDouble( &dtmp );
@@ -606,17 +637,7 @@ double EDA_UNIT_UTILS::UI::DoubleValueFromString( const EDA_IU_SCALE& aIuScale, 
     buf.Replace( wxT( "," ), wxString( decimal_point, 1 ) );
 
     // Find the end of the numeric part
-    unsigned brk_point = 0;
-
-    while( brk_point < buf.Len() )
-    {
-        wxChar ch = buf[brk_point];
-
-        if( !( (ch >= '0' && ch <= '9') || (ch == decimal_point) || (ch == '-') || (ch == '+') ) )
-            break;
-
-        ++brk_point;
-    }
+    unsigned brk_point = numericPartLength( buf, decimal_point );
 
     // Extract the numeric part
     buf.Left( brk_point ).ToDouble( &dtmp );
@@ -727,17 +748,7 @@ bool EDA_UNIT_UTILS::UI::DoubleValueFromString( const EDA_IU_SCALE& aIuScale, co
     buf.Replace( wxT( "," ), wxString( decimal_point, 1 ) );
 
     // Find the end of the numeric part
-    unsigned brk_point = 0;
-
-    while( brk_point < buf.Len() )
-    {
-        wxChar ch = buf[brk_point];
-
-        if( !( (ch >= '0' && ch <= '9') || (ch == decimal_point) || (ch == '-') || (ch == '+') ) )
-            break;
-
-        ++brk_point;
-    }
+    unsigned brk_point = numericPartLength( buf, decimal_point );
 
     if( brk_point == 0 )
         return false;

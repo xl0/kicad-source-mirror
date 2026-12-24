@@ -116,8 +116,11 @@ bool SIM_STRING_PROPERTY::OnEvent( wxPropertyGrid* propgrid, wxWindow* wnd_prima
             if( !strValue.IsEmpty() && m_eval.Process( strValue ) )
             {
                 double value = SIM_VALUE::ToDouble( m_eval.Result().ToStdString() );
+                double number;
 
-                if( std::isnan( value ) || SIM_VALUE::Equal( value, strValue.ToStdString() ) )
+                // The result is rounded, so a plain number (1.23456789012e5) can differ from it, too.
+                if( std::isnan( value ) || SIM_VALUE::Equal( value, strValue.ToStdString() )
+                    || strValue.ToCDouble( &number ) )
                 {
                     // Don't mess up user formatting if eval'ing didn't actually change the value.
                 }
@@ -196,8 +199,11 @@ bool SIM_STRING_PROPERTY::StringToValue( wxVariant& aVariant, const wxString& aT
         if( !aText.IsEmpty() )
         {
             double value = SIM_VALUE::ToDouble( m_eval.Result().ToStdString() );
+            double number;
 
-            if( std::isnan( value ) || SIM_VALUE::Equal( value, aText.ToStdString() ) )
+            // The result is rounded, so a plain number (1.23456789012e5) can differ from it, too.
+            if( std::isnan( value ) || SIM_VALUE::Equal( value, aText.ToStdString() )
+                || aText.ToCDouble( &number ) )
             {
                 // Don't mess up user formatting if eval'ing didn't actually change the value.
             }
