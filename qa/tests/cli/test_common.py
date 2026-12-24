@@ -130,3 +130,32 @@ def test_jobset_run_unknown_job_type(tmp_path):
     # negative returncode), and the unknown job reported by name.
     assert exitcode > 0
     assert "Unsupported job type 'special_from_the_future'" in stdout
+
+
+def test_jobset_run_malformed_file(tmp_path):
+    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23141
+
+    A jobset with a syntax error used to load as an empty one, which replaced the file on disk
+    and let the run succeed without doing anything.
+    """
+    source_dir = Path(__file__).resolve().parent.parent.parent / "data" / "cli" / "jobset_unknown_type"
+    work_dir = tmp_path / "jobset_malformed"
+    shutil.copytree(source_dir, work_dir)
+
+    jobset = work_dir / "jobset_unknown_type.kicad_jobset"
+    malformed = '{\n  "jobs": [\n    1,\n  ]\n}\n'
+    jobset.write_text(malformed)
+
+    command = [
+        utils.kicad_cli(),
+        "jobset", "run",
+        "--file", str(jobset),
+        "jobset_unknown_type.kicad_pro",
+    ]
+
+    stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
+
+    assert jobset.exists()
+    assert jobset.read_text() == malformed
+    assert exitcode == 3
+    assert "line 4" in stderr

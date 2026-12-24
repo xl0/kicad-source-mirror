@@ -173,6 +173,12 @@ public:
      */
     bool LastSaveFailed() const { return m_lastSaveFailed; }
 
+    /**
+     * @return why the last load found the file not to be valid JSON, with line and column; empty if it was.
+     *         Not for logs: the text can quote a piece of the file, which may be a password.
+     */
+    const wxString& GetParseError() const { return m_parseError; }
+
     /// @return true if the loaded file has a newer schema version than this build understands
     bool IsFutureFormat() const { return m_isFutureFormat; }
 
@@ -435,13 +441,15 @@ protected:
 private:
     /**
      * Parses a document into the store through \a aParse, then checks the schema version and migrates.
+     * Sets m_parseError when the document is not valid JSON.
      * @param aParse fills the store, and returns false if there was nothing to parse
      * @param aMigrated is set when a migration ran and succeeded
-     * @param aParseError is set when the document is not valid JSON
      * @return false if the document did not parse or its version could not be read
      */
-    bool parseAndMigrate( const std::function<bool( nlohmann::json& )>& aParse, bool& aMigrated,
-                          bool& aParseError );
+    bool parseAndMigrate( const std::function<bool( nlohmann::json& )>& aParse, bool& aMigrated );
+
+    /// @see GetParseError()
+    wxString m_parseError;
 };
 
 // Specializations to allow conversion between wxString and std::string via JSON_SETTINGS API

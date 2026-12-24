@@ -153,6 +153,35 @@ BOOST_AUTO_TEST_CASE( LoadDoesNotFlushNeverSyncedSettings )
 }
 
 
+// A file with a syntax error must be left alone, so that the user can repair it.
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23141
+BOOST_AUTO_TEST_CASE( MalformedFileNotOverwrittenOnLoad )
+{
+    // The QA environment suppresses the write that used to destroy the file
+    KI_TEST::SCOPED_PROCESS_ENV_VAR allowWrites( wxS( "KICAD_INHIBIT_SETTINGS_WRITES" ), std::nullopt );
+
+    const std::string malformed = "{\n  \"meta\": { \"version\": 1 },\n  \"test\": { \"value\": 42, }\n}\n";
+    const fs::path    path = m_tempDir / "malformed.json";
+
+    {
+        std::ofstream out( path, std::ios::binary );
+        out << malformed;
+    }
+
+    FLUSH_TEST_SETTINGS cfg( Path( "malformed" ) );
+
+    BOOST_CHECK( !cfg.LoadFromFile() );
+    BOOST_REQUIRE( fs::exists( path ) );
+
+    std::ifstream     in( path, std::ios::binary );
+    std::stringstream contents;
+    contents << in.rdbuf();
+
+    BOOST_CHECK_EQUAL( contents.str(), malformed );
+}
+
+
 // An incomplete color theme (missing keys added by a newer build) must not be rewritten merely
 // to inject default colors when the user made no change, mirroring the .kicad_pro guarantee.
 //
