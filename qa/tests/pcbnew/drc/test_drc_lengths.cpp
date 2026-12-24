@@ -258,7 +258,8 @@ BOOST_FIXTURE_TEST_CASE( FromToPathIgnoresConnectivityOrder, DRC_REGRESSION_TEST
 
 // Short pieces of track are bridged by the width of their neighbours, but they are part of the routed length.
 // A track that leads on from a mid-line pad is not, even if it runs over the pad centre and the incoming one does not.
-// GitLab issue #24652
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24652
 BOOST_AUTO_TEST_CASE( FromToPathKeepsShortTracks )
 {
     BOARD board;
