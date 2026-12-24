@@ -216,7 +216,7 @@ message UndoCommit
 
   oneof commit
   {
-    // As given by BeginCommit or GetUnsavedChanges
+    // As given by BeginCommit, GetUnsavedChanges or the response to an update of the board
     kiapi.common.types.KIID id = 2;
 
     // As given to EndCommit
@@ -276,6 +276,10 @@ message UnsavedChange
 
   // The change was saved and has been undone since, which is the unsaved change
   bool undone = 4;
+
+  // KiCad itself made the change when it opened the file, for example to replace outdated references.
+  // It is neither the user's nor made through the API, also if a client asked to open the file.
+  bool on_opening = 5;
 }
 
 message UnsavedChangesResponse
@@ -283,7 +287,7 @@ message UnsavedChangesResponse
   // The undo steps, the last one first
   repeated UnsavedChange changes = 1;
 
-  // How many of them have by_api set, and how many have not
+  // How many of them have by_api set, and how many have neither that nor on_opening
   uint32 api_change_count = 2;
   uint32 user_change_count = 3;
 
@@ -292,6 +296,10 @@ message UnsavedChangesResponse
   // other_api_changes is set there.
   bool other_api_changes = 4;
   bool other_user_changes = 5;
+
+  // Likewise, whether KiCad itself changed something when it opened the file, such as to repair it.
+  // Set for a new or an imported document as well.
+  bool other_opening_changes = 6;
 }
 
 // Creates new items on a given document

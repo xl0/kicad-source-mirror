@@ -297,6 +297,10 @@ public:
     bool IsMadeByApi() const            { return m_madeByApi; }
     void SetMadeByApi( bool aByApi )    { m_madeByApi = aByApi; }
 
+    /// Made by KiCad itself while it opened the file, neither through the API nor by the user
+    bool IsMadeOnOpening() const        { return m_madeOnOpening; }
+    void SetMadeOnOpening()             { m_madeOnOpening = true; m_madeByApi = false; }
+
     /// For a command in the redo list: undone through the API, not by the user
     bool IsUndoneByApi() const          { return m_undoneByApi; }
     void SetUndoneByApi( bool aByApi )  { m_undoneByApi = aByApi; }
@@ -304,6 +308,7 @@ public:
 private:
     KIID                     m_id = niluuid;
     bool                     m_madeByApi = false;
+    bool                     m_madeOnOpening = false;
     bool                     m_undoneByApi = false;
     wxString                 m_description;
     std::vector<ITEM_PICKER> m_ItemsList;

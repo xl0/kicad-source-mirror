@@ -76,8 +76,9 @@ API_HANDLER_EDITOR::undoRedoCommit( const types::ItemHeader& aHeader, const std:
         return tl::unexpected( errorStatus(
                 ApiStatusCode::AS_BAD_REQUEST,
                 fmt::format( "that commit is not the next to {}, which is '{}', made {}", verb, message.utf8_string(),
-                             command->IsMadeByApi() ? "through the API (" + id.AsStdString() + ")"
-                                                    : std::string( "by the user" ) ) ) );
+                             command->IsMadeByApi()       ? "through the API (" + id.AsStdString() + ")"
+                             : command->IsMadeOnOpening() ? std::string( "by KiCad on opening the file" )
+                                                          : std::string( "by the user" ) ) ) );
     }
 
     m_frame->GetToolManager()->RunAction( aUndo ? ACTIONS::undo : ACTIONS::redo );
@@ -90,6 +91,13 @@ API_HANDLER_EDITOR::undoRedoCommit( const types::ItemHeader& aHeader, const std:
                                             fmt::format( "the editor did not {} the commit now", verb ) ) );
 
     return std::make_pair( id, message );
+}
+
+
+bool API_HANDLER_EDITOR::isLastCommand( const KIID& aId ) const
+{
+    const PICKED_ITEMS_LIST* command = m_frame ? m_frame->GetLastCommand( EDA_BASE_FRAME::UNDO_LIST ) : nullptr;
+    return command && command->GetId() == aId;
 }
 
 
@@ -157,6 +165,7 @@ API_HANDLER_EDITOR::handleGetUnsavedChanges( const HANDLER_CONTEXT<GetUnsavedCha
 
     const EDA_BASE_FRAME::UNSAVED_CHANGES unsaved = m_frame->GetUnsavedChanges();
     uint32_t                              byApi = 0;
+    uint32_t                              byUser = 0;
 
     for( const PICKED_ITEMS_LIST* command : unsaved.commands )
     {
@@ -168,12 +177,15 @@ API_HANDLER_EDITOR::handleGetUnsavedChanges( const HANDLER_CONTEXT<GetUnsavedCha
         change->set_message( command->GetDescription().utf8_string() );
         change->set_by_api( unsaved.undone ? command->IsUndoneByApi() : command->IsMadeByApi() );
         change->set_undone( unsaved.undone );
+        change->set_on_opening( !unsaved.undone && command->IsMadeOnOpening() );
         byApi += change->by_api();
+        byUser += !change->by_api() && !change->on_opening();
     }
 
     response.set_api_change_count( byApi );
-    response.set_user_change_count( response.changes_size() - byApi );
+    response.set_user_change_count( byUser );
     response.set_other_api_changes( unsaved.otherByApi );
     response.set_other_user_changes( unsaved.otherByUser );
+    response.set_other_opening_changes( unsaved.otherOnOpening );
     return response;
 }

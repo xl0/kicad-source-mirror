@@ -103,7 +103,7 @@ protected:
 
     unsigned timesUnmodified() override;
 
-    void onSavedEditDropped() override;
+    void onEditSavedEarly() override;
 
     bool mayHaveUnsavedChanges() override;
 

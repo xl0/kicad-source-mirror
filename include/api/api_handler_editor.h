@@ -195,8 +195,15 @@ protected:
     /// See BASE_SCREEN::GetTimesUnmodified()
     virtual unsigned timesUnmodified();
 
-    /// Mark the document as modified: the file has an edit that was taken back since
-    virtual void onSavedEditDropped();
+    /// Mark the document as modified: the file has an edit whose commit was open when it was saved, so that
+    /// the document can lose the edit without a command that tells of it
+    virtual void onEditSavedEarly();
+
+    /// Call the above if there were edits and the document was saved since the client's BeginCommit
+    void noteSavedEdit( const std::string& aClientName, bool aEdited );
+
+    /// @return true if Undo would take the command with this ID next.  Never without a frame.
+    bool isLastCommand( const KIID& aId ) const;
 
     /// Take back what the client's open commit did so far, and forget the commit
     void dropCommit( const std::string& aClientName );
