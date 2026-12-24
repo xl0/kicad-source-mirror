@@ -36,6 +36,7 @@
 #include <geometry/shape_poly_set.h>
 #include <teardrop/teardrop.h>
 #include <tool/tool_manager.h>
+#include <trigo.h>
 #include <connectivity/connectivity_data.h>
 
 #include <algorithm>
@@ -109,6 +110,57 @@ BOOST_AUTO_TEST_CASE( NoTeardropOnZoneConnectedThermalPad )
     }
 
     BOOST_CHECK_EQUAL( teardropsOnPad, 0 );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25822
+ *
+ * A track that only grazes a pad or via gets no teardrop, whatever its direction.
+ */
+BOOST_AUTO_TEST_CASE( NoTeardropOnGrazingTrackAtAnyAngle )
+{
+    for( double angle : { 0.0, 30.0 } )
+    {
+        // Distance of the track's centerline from the center of the via
+        for( double offset : { 0.0, 0.35 } )
+        {
+            BOARD    board;
+            PCB_VIA* via = new PCB_VIA( &board );
+            via->SetWidth( PADSTACK::ALL_LAYERS, pcbIUScale.mmToIU( 1 ) );
+            via->SetDrill( pcbIUScale.mmToIU( 0.4 ) );
+            via->GetTeardropParams().m_Enabled = true;
+            board.Add( via );
+
+            VECTOR2I start( 0, pcbIUScale.mmToIU( offset ) );
+            VECTOR2I end( pcbIUScale.mmToIU( 2 ), pcbIUScale.mmToIU( offset ) );
+            RotatePoint( start, EDA_ANGLE( angle, DEGREES_T ) );
+            RotatePoint( end, EDA_ANGLE( angle, DEGREES_T ) );
+
+            PCB_TRACK* track = new PCB_TRACK( &board );
+            track->SetStart( start );
+            track->SetEnd( end );
+            track->SetWidth( pcbIUScale.mmToIU( 0.75 ) );
+            track->SetLayer( F_Cu );
+            board.Add( track );
+            board.BuildConnectivity();
+
+            TOOL_MANAGER toolMgr;
+            toolMgr.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+            BOARD_COMMIT     commit( &toolMgr, false, false );
+            TEARDROP_MANAGER teardropMgr( &board, &toolMgr );
+
+            teardropMgr.UpdateTeardrops( commit, nullptr, nullptr, true );
+            commit.Push( wxT( "Add teardrops" ), SKIP_UNDO | SKIP_SET_DIRTY );
+
+            // The chords are 1 and 0.71 mm long; one shorter than the track width is a graze
+            BOOST_TEST_CONTEXT( angle << " deg, offset " << offset )
+            {
+                BOOST_CHECK_EQUAL( board.Zones().size(), offset == 0.0 ? 1 : 0 );
+            }
+        }
+    }
 }
 
 
