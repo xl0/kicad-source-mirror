@@ -114,3 +114,50 @@ BOOST_FIXTURE_TEST_CASE( ERCBusMemberLabelLocalPins, ERC_BUS_MEMBER_LABEL_TEST_F
         }
     }
 }
+
+
+BOOST_FIXTURE_TEST_CASE( ERCBusMemberLabelJoinsBuses, ERC_BUS_MEMBER_LABEL_TEST_FIXTURE )
+{
+    LOCALE_IO dummy;
+
+    // Test case for https://gitlab.com/kicad/code/kicad/-/issues/26209
+    //
+    // All pins are in the child sheet. On the root sheet, labels that join members of two buses are
+    // connected: C0 with D1, F[0..1] split off F[0..3] through bus entries, and M0 with N0, whose buses
+    // only the sheet pins name. E0 joins nothing. J0 is joined to the K bus in the child sheet only.
+    auto& enabled = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() ).m_ConnectivityEngine;
+    SCOPED_SET_RESET restore( enabled, enabled );
+
+    for( bool useEngine : { false, true } )
+    {
+        BOOST_TEST_CONTEXT( "engine=" << useEngine )
+        {
+            enabled = useEngine;
+            KI_TEST::LoadSchematic( m_settingsManager, "issue26209/issue26209", m_schematic );
+
+            if( useEngine )
+                m_schematic->RebuildConnectivity();
+
+            m_schematic->ConnectionGraph()->RunERC();
+
+            SHEETLIST_ERC_ITEMS_PROVIDER errors( m_schematic.get() );
+            errors.SetSeverities( RPT_SEVERITY_ERROR | RPT_SEVERITY_WARNING );
+
+            std::set<wxString> flagged;
+
+            for( int i = 0; i < errors.GetCount(); i++ )
+            {
+                std::shared_ptr<RC_ITEM> item = errors.GetItem( i );
+
+                if( item->GetErrorCode() == ERCE_LABEL_NOT_CONNECTED )
+                {
+                    SCH_ITEM* label = m_schematic->ResolveItem( item->GetMainItemID() );
+                    flagged.insert( static_cast<SCH_LABEL_BASE*>( label )->GetText() );
+                }
+            }
+
+            const std::set<wxString> expected = { wxS( "E0" ), wxS( "J0" ) };
+            BOOST_CHECK_EQUAL_COLLECTIONS( flagged.begin(), flagged.end(), expected.begin(), expected.end() );
+        }
+    }
+}
