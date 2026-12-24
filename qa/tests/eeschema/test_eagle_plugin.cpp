@@ -29,6 +29,7 @@
 #include <pgm_base.h>
 #include <lib_symbol.h>
 #include <sch_io/sch_io.h>
+#include <sch_io/sch_io_wire_detour.h>
 #include <schematic.h>
 #include <sch_sheet.h>
 #include <sch_screen.h>
@@ -807,4 +808,46 @@ BOOST_AUTO_TEST_CASE( WireOverForeignPinKeepsNetsSeparate )
     BOOST_CHECK_EQUAL( eagleNetOf( sheets, wxS( "R5" ), wxS( "1" ) ), eagleNetOf( sheets, wxS( "R6" ), wxS( "2" ) ) );
     BOOST_CHECK_EQUAL( eagleNetOf( sheets, wxS( "R7" ), wxS( "1" ) ), eagleNetOf( sheets, wxS( "R8" ), wxS( "2" ) ) );
     BOOST_CHECK_NE( eagleNetOf( sheets, wxS( "R5" ), wxS( "1" ) ), eagleNetOf( sheets, wxS( "R7" ), wxS( "1" ) ) );
+}
+
+
+// a wire drawn over a wire of another net must be led around the whole shared stretch
+//
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26038
+BOOST_AUTO_TEST_CASE( OverlaidWiresKeepNetsSeparate )
+{
+    const auto wire = []( int aFromMils, int aToMils )
+    {
+        return SEG( VECTOR2I( schIUScale.MilsToIU( aFromMils ), 0 ), VECTOR2I( schIUScale.MilsToIU( aToMils ), 0 ) );
+    };
+
+    // The other net has a junction on the shared stretch
+    SCH_IO_WIRE_DETOUR detour;
+    detour.AddWire( wire( 0, 1000 ), 1 );
+    detour.AddWire( wire( 200, 500 ), 2 );
+    detour.AddWire( wire( 500, 800 ), 2 );
+    detour.AddContact( wire( 500, 800 ).A, 2 );
+
+    const SCH_IO_WIRE_DETOUR::RESULT result = detour.Route( wire( 0, 1000 ), 1 );
+
+    BOOST_CHECK( !result.Failed );
+    BOOST_REQUIRE_EQUAL( result.Pieces.size(), 5 );
+    BOOST_CHECK_EQUAL( result.Pieces.front().A, wire( 0, 1000 ).A );
+    BOOST_CHECK_EQUAL( result.Pieces.back().B, wire( 0, 1000 ).B );
+
+    for( const SEG& piece : result.Pieces )
+        BOOST_CHECK( !piece.Collide( wire( 200, 800 ), 1 ) );
+}
+
+
+// overlaid wires that also share an end cannot be separated, which has to be reported
+BOOST_AUTO_TEST_CASE( OverlaidWiresWithCommonEndFail )
+{
+    const SEG wire( VECTOR2I( 0, 0 ), VECTOR2I( schIUScale.MilsToIU( 1000 ), 0 ) );
+
+    SCH_IO_WIRE_DETOUR detour;
+    detour.AddWire( wire, 1 );
+    detour.AddWire( SEG( VECTOR2I( 0, 0 ), VECTOR2I( schIUScale.MilsToIU( 50 ), 0 ) ), 2 );
+
+    BOOST_CHECK( detour.Route( wire, 1 ).Failed );
 }
