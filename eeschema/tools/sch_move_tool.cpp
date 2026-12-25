@@ -1961,6 +1961,19 @@ void SCH_MOVE_TOOL::performItemMove( SCH_SELECTION& aSelection, const VECTOR2I& 
 
     spreadMovingSheetPinGroups( aSelection );
 
+    // Route the connectors after the bends, so that both keep clear of where the wires are in the end
+    for( SCH_DRAG_CONNECTOR& connector : m_dragConnectors )
+        connector.SetRoute( connector.m_wires[2]->GetEndPoint(), connector.m_wires[2]->GetEndPoint() );
+
+    for( auto& [line, bend] : m_dragBends )
+    {
+        bend.StraightenAtPin( m_frame->GetScreen() );
+
+        updateItem( bend.m_line, true );
+        updateItem( bend.m_bend, true );
+        updateItem( bend.m_rest, true );
+    }
+
     if( !m_dragConnectors.empty() )
     {
         EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
@@ -1970,26 +1983,12 @@ void SCH_MOVE_TOOL::performItemMove( SCH_SELECTION& aSelection, const VECTOR2I& 
             RouteDragConnectors( m_frame->GetScreen(), m_frame->GetCurrentSheet(), m_dragConnectors,
                                  KiROUND( aGrid.GetGridSize( GRID_WIRES ) ) );
         }
-        else
-        {
-            for( SCH_DRAG_CONNECTOR& connector : m_dragConnectors )
-                connector.SetRoute( connector.m_wires[2]->GetEndPoint(), connector.m_wires[2]->GetEndPoint() );
-        }
 
         for( const SCH_DRAG_CONNECTOR& connector : m_dragConnectors )
         {
             for( SCH_LINE* wire : connector.m_wires )
                 updateItem( wire, true );
         }
-    }
-
-    for( auto& [line, bend] : m_dragBends )
-    {
-        bend.StraightenAtPin( m_frame->GetScreen() );
-
-        updateItem( bend.m_line, true );
-        updateItem( bend.m_bend, true );
-        updateItem( bend.m_rest, true );
     }
 
     if( aSelection.HasReferencePoint() )
