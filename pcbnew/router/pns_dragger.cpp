@@ -149,6 +149,20 @@ bool DRAGGER::startDragSegment( const VECTOR2D& aP, SEGMENT* aSeg )
         m_mode = DM_SEGMENT;
     }
 
+    SHAPE_LINE_CHAIN& chain = m_draggedLine.Line();
+
+    // A closed track is assembled from the grabbed corner on. Start it one corner later, or only one
+    // end of it would be dragged and the loop torn open.
+    if( m_mode == DM_CORNER && m_draggedSegmentIndex == 0 && chain.CPoint( 0 ) == chain.CLastPoint()
+        && m_world->FindJoint( chain.CPoint( 0 ), aSeg )->IsLineCorner() )
+    {
+        const VECTOR2I start = chain.CPoint( 1 );
+
+        chain.Append( start );
+        chain.Remove( 0 );
+        m_draggedSegmentIndex = chain.PointCount() - 2;
+    }
+
     return true;
 }
 
