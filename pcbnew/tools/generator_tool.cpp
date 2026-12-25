@@ -355,7 +355,28 @@ int GENERATOR_TOOL::GenEditAction( const TOOL_EVENT& aEvent )
     }
     else if( aEvent.IsAction( &PCB_ACTIONS::genFinishEdit ) )
     {
-        gen->EditFinish( this, board(), commit );
+        auto* pattern = dynamic_cast<PCB_TUNING_PATTERN*>( gen );
+        auto* placer = pattern ? static_cast<PNS::MEANDER_PLACER_BASE*>( Router()->Placer() ) : nullptr;
+
+        if( placer && !placer->HasMeanders() )
+        {
+            // Without meanders the pattern would be removed on deselection, so undo the edit instead
+            PNS::MEANDER_PLACER_BASE::TUNING_STATUS status = placer->TuningStatus();
+
+            pattern->EditCancel( this, board(), commit );
+            commit->Revert();
+
+            if( auto* editFrame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_toolMgr->GetToolHolder() ) )
+            {
+                editFrame->ShowInfoBarWarning( wxString::Format( _( "Tuning pattern not changed: no meanders were "
+                                                                    "needed or would fit (%s)." ),
+                                                                 PCB_TUNING_PATTERN::StatusMessage( status ) ) );
+            }
+        }
+        else
+        {
+            gen->EditFinish( this, board(), commit );
+        }
     }
     else if( aEvent.IsAction( &PCB_ACTIONS::genCancelEdit ) )
     {
