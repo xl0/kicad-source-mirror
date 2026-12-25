@@ -79,7 +79,8 @@ API_ROUTER::API_ROUTER( BOARD* aBoard, BOARD_COMMIT* aCommit, const std::vector<
         m_settings( std::make_unique<PNS::ROUTING_SETTINGS>( nullptr, "" ) ),
         m_singleton( std::make_unique<SINGLETON>() ),
         m_router( std::make_unique<PNS::ROUTER>() ),
-        m_planes( aBoard, aCommit, m_iface.get() )
+        m_planes( std::make_shared<PLANE_CHECK>( aBoard, aCommit, m_iface.get() ) ),
+        m_others( aOthers )
 {
     m_iface->SetBoard( aBoard );
 
@@ -443,8 +444,29 @@ void API_ROUTER::addRemark( const wxString& aRemark, RESULT& aResult )
 
 void API_ROUTER::startClock( double aSeconds )
 {
-    m_router->SetDeadline( std::chrono::steady_clock::now()
-                           + std::chrono::milliseconds( static_cast<int64_t>( aSeconds * 1000 ) ) );
+    m_end = std::chrono::steady_clock::now() + std::chrono::milliseconds( static_cast<int64_t>( aSeconds * 1000 ) );
+    m_router->SetDeadline( m_end );
+}
+
+
+double API_ROUTER::secondsLeft() const
+{
+    return std::chrono::duration<double>( m_end - std::chrono::steady_clock::now() ).count();
+}
+
+
+std::optional<wxString> API_ROUTER::tooSlowToJudge() const
+{
+    const double least = m_planes->SecondsPerFill();
+    const double needed = m_planes->SecondsLastFill();
+
+    if( least == 0 || least <= secondsLeft() )
+        return std::nullopt;
+
+    return wxString::Format( _( "What this does to the filled zones is judged by filling them on trial. On this board "
+                                "that takes about %d seconds, at times twice that: allow max_seconds of %d or more. "
+                                "KiCad stands still meanwhile, so better do it on a copy without a window." ),
+                             (int) std::ceil( needed ), (int) std::ceil( 2 * needed ) + 5 );
 }
 
 
@@ -461,25 +483,6 @@ wxString API_ROUTER::timeRemark() const
         return wxString();
 
     return _( "A time limit was reached on the way; with less load on the machine the result may differ." );
-}
-
-
-wxString API_ROUTER::fillsRemark() const
-{
-    const bool unfilled = std::ranges::any_of( m_board->Zones(),
-                                               []( const ZONE* aZone )
-                                               {
-                                                   return !aZone->GetIsRuleArea() && !aZone->IsTeardropArea()
-                                                          && aZone->GetNetCode() > 0 && !aZone->IsFilled();
-                                               } );
-
-    if( unfilled )
-        return _( "There are zones that are not filled; whether this cuts them apart was not checked." );
-
-    if( m_outdated )
-        return _( "The zones here were filled before the last changes; how they will fill is estimated." );
-
-    return wxString();
 }
 
 
@@ -1538,8 +1541,7 @@ std::optional<API_ROUTER::CHANGES> API_ROUTER::follow( const std::vector<ROUTE_S
 
 wxString API_ROUTER::harmMessage( const PLANE_CHECK::HARM& aHarm ) const
 {
-    const bool sure = m_planes.CanRefill();
-    wxString   message;
+    wxString message;
 
     auto list =
             []( const std::set<wxString>& aNames )
@@ -1559,8 +1561,8 @@ wxString API_ROUTER::harmMessage( const PLANE_CHECK::HARM& aHarm ) const
         for( const NETINFO_ITEM* net : aHarm.parted )
             names.insert( net->GetNetname() );
 
-        message = wxString::Format( sure ? _( "This would cut the filled zones of %s apart: pads would lose their connection." )
-                                         : _( "This might cut the filled zones of %s apart." ),
+        message = wxString::Format( _( "This would cut the filled zones of %s apart: pads would lose their "
+                                       "connection." ),
                                     list( names ) );
     }
 
@@ -1575,9 +1577,18 @@ wxString API_ROUTER::harmMessage( const PLANE_CHECK::HARM& aHarm ) const
         }
 
         message += ( message.IsEmpty() ? wxS( "" ) : wxS( "  " ) )
-                   + wxString::Format( sure ? _( "This would leave too few thermal spokes to %s." )
-                                            : _( "This might leave too few thermal spokes to %s." ),
-                                       list( names ) );
+                   + wxString::Format( _( "This would leave too few thermal spokes to %s." ), list( names ) );
+    }
+
+    // What was suspected so far may have been so before
+    if( aHarm.unknown )
+    {
+        const int needed = std::ceil( m_planes->SecondsLastFill() );
+
+        message = wxString::Format( _( "There was no time left to judge what this does to the filled zones, by filling "
+                                       "them on trial: that takes about %d seconds, at times twice that. Allow "
+                                       "max_seconds of %d or more." ),
+                                    needed, 2 * needed + 5 );
     }
 
     return message;
@@ -1586,8 +1597,7 @@ wxString API_ROUTER::harmMessage( const PLANE_CHECK::HARM& aHarm ) const
 
 bool API_ROUTER::isForbidden( const PLANE_CHECK::HARM& aHarm ) const
 {
-    return m_settings->Mode() != PNS::RM_MarkObstacles
-           && ( !aHarm.parted.empty() || ( !aHarm.starved.empty() && m_planes.CanRefill() ) );
+    return m_settings->Mode() != PNS::RM_MarkObstacles && !aHarm.IsNone();
 }
 
 
@@ -1597,10 +1607,6 @@ API_ROUTER::RESULT API_ROUTER::refusal( const PLANE_CHECK::HARM& aHarm ) const
 
     result.status = RTS_BLOCKED;
     result.message = harmMessage( aHarm );
-
-    if( !m_planes.CanRefill() )
-        addRemark( _( "A cautious refusal: the board is too large to try it by filling the zones." ), result );
-
     return result;
 }
 
@@ -1847,10 +1853,11 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
 
             if( laid )
             {
-                harm = harmDone( m_router->Placer()->CurrentNode( true ) );
-
-                if( m_planes.CanRefill() )
+                if( !m_judgeLater )
+                {
+                    harm = harmDone( m_router->Placer()->CurrentNode( true ) );
                     trials--;
+                }
 
                 // Not worth another try for a mere improvement
                 if( !harm.IsNone() && aLimit != std::numeric_limits<double>::max() )
@@ -1868,7 +1875,7 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
                     blocked->reached = blocked->wanted = goal.pos;
                     blocked->reachedLayer = boardLayer( goal.layer );
 
-                    if( trials == 0 || isLate() )
+                    if( trials == 0 || harm.unknown || isLate() )
                         return *blocked;
 
                     // Some other way, then
@@ -1877,8 +1884,8 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
                         const int         layer = m_iface->GetPNSLayerFromBoardLayer( std::get<PCB_LAYER_ID>( thermal ) );
                         const BOARD_ITEM* pad = m_board->ResolveItem( std::get<0>( thermal ), true );
 
-                        // One the client has not pushed yet
-                        if( !pad )
+                        // One the client has not pushed yet, or its zone
+                        if( !pad || !m_board->ResolveItem( std::get<1>( thermal ), true ) )
                             continue;
 
                         // One on a layer the route doesn't use is starved by a via
@@ -1886,7 +1893,7 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
                         {
                             if( routed == layer || !m_sizes.count( layer ) )
                             {
-                                avoid( pad->GetPosition(), routed, m_planes.ReachOf( thermal, sizes.TrackWidth() ) );
+                                avoid( pad->GetPosition(), routed, m_planes->ReachOf( thermal, sizes.TrackWidth() ) );
                             }
                         }
                     }
@@ -1936,12 +1943,11 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
 PLANE_CHECK::HARM API_ROUTER::harmDone( PNS::NODE* aNode, const PLANE_CHECK::MOVE& aMove )
 {
     const std::unique_ptr<PNS::NODE> since( m_start ? sinceStart( aNode ) : nullptr );
-    PLANE_CHECK::VERDICT             verdict = m_planes.Judge( m_start ? m_start.get() : m_router->GetWorld(),
-                                                               since ? since.get() : aNode, aMove );
+    PLANE_CHECK::HARM                harm = m_planes->Judge( m_start ? m_start.get() : m_router->GetWorld(),
+                                                            since ? since.get() : aNode, aMove, m_end );
 
-    std::erase_if( verdict.harm.parted, [&]( NETINFO_ITEM* aNet ) { return m_debts.count( aNet ); } );
-    m_outdated |= verdict.outdated;
-    return verdict.harm;
+    std::erase_if( harm.parted, [&]( NETINFO_ITEM* aNet ) { return m_debts.count( aNet ); } );
+    return harm;
 }
 
 
@@ -1993,7 +1999,11 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
     const NET_COPPER before( m_router->GetWorld(), net );
     const double     length = before.Length();
     const int        vias = before.ViaCount();
-    RESULT           result = lay( *plan, aConnection.waypoints, aConnection.vias );
+
+    if( std::optional<wxString> error = m_settings->Mode() == PNS::RM_MarkObstacles ? std::nullopt : tooSlowToJudge() )
+        return tl::unexpected( *error );
+
+    RESULT result = lay( *plan, aConnection.waypoints, aConnection.vias );
 
     auto refuse =
             [&]( RESULT aResult )
@@ -2040,7 +2050,6 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
                                      net->GetNetname(), static_cast<NETINFO_ITEM*>( other )->GetNetname() ), result );
     }
 
-    addRemark( fillsRemark(), result );
     addRemark( timeRemark(), result );
 
     m_iface->Stage( *m_commit, result );
@@ -2049,8 +2058,10 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
 
 
 tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Drag( const std::vector<BOARD_ITEM*>& aItems,
-                                                             const VECTOR2I& aOffset )
+                                                             const VECTOR2I& aOffset, double aMaxSeconds )
 {
+    startClock( aMaxSeconds );
+
     if( std::optional<wxString> error = syncWorld() )
         return tl::unexpected( *error );
 
@@ -2109,6 +2120,9 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Drag( const std::vector<B
                 addItemsOf( shape );
         }
     }
+
+    if( std::optional<wxString> error = force ? std::nullopt : tooSlowToJudge() )
+        return tl::unexpected( *error );
 
     result.status = RTS_OK;
 
@@ -2292,6 +2306,7 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Drag( const std::vector<B
             m_router->StopRouting();
             result.status = RTS_COLLISION;
             result.message = _( "There is no room for this move." );
+            addRemark( timeRemark(), result );
             return result;
         }
 
@@ -2310,7 +2325,6 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Drag( const std::vector<B
     }
 
     addRemark( remarksOn( result.updated ), result );
-    addRemark( fillsRemark(), result );
     addRemark( timeRemark(), result );
 
     return result;
