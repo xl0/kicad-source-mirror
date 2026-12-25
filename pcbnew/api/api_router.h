@@ -338,7 +338,10 @@ private:
     double secondsLeft() const;
 
     /// What to tell the client if there is no time to judge what the request does to the zones
-    std::optional<wxString> tooSlowToJudge() const;
+    std::optional<wxString> tooSlowToJudge( int aFills = 1 ) const;
+
+    /// How much time the client should give instead.  Who does so gets an answer, after one or two repeats.
+    wxString timeAdvice() const;
 
     /// Whether the client's time is up; noted, as what isn't tried for that reason may change the result.
     bool isLate();
@@ -379,6 +382,7 @@ private:
                                                           ///< something is taken up; till then nothing is committed
     std::shared_ptr<PLANE_CHECK>             m_planes;    ///< shared by the tries of Shorten()
     std::vector<const BOARD_COMMIT*>         m_others;
+    double                                   m_maxSeconds = 0;
     std::chrono::steady_clock::time_point    m_end;       ///< when the client's time is up; the router's may be sooner
     bool                                     m_judgeLater = false;    ///< lay() leaves the zones to its caller
     int                                      m_followed = 0;       ///< how often the router was led along a path

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <thread>
 
 #include <api/api_router_iface.h>
 #include <api/net_copper.h>
@@ -70,6 +71,7 @@ class TIMEKEEPER : public PROGRESS_REPORTER_BASE
 public:
     TIMEKEEPER( PLANE_CHECK::TIME aEnd ) :
             PROGRESS_REPORTER_BASE( 1 ),
+            m_least( std::chrono::steady_clock::now() + PLANE_CHECK::s_leastPerFill ),
             m_end( aEnd )
     {
     }
@@ -77,8 +79,13 @@ public:
     bool IsCancelled() const override { return std::chrono::steady_clock::now() > m_end; }
 
 private:
-    bool updateUI() override { return true; }
+    bool updateUI() override
+    {
+        std::this_thread::sleep_until( std::min( m_least, m_end ) );
+        return true;
+    }
 
+    const PLANE_CHECK::TIME m_least;
     const PLANE_CHECK::TIME m_end;
 };
 
@@ -515,10 +522,27 @@ std::optional<PLANE_CHECK::FILLED> PLANE_CHECK::fillCopy( PNS::NODE* aWorld, PNS
 
     for( const auto& [item, change] : m_commit->StagedItems() )
     {
-        if( change == CHT_ADD
-            && ( item->Type() == PCB_FOOTPRINT_T || item->Type() == PCB_SHAPE_T || item->Type() == PCB_ZONE_T ) )
+        if( change != CHT_ADD || !item->IsBOARD_ITEM() )
+            continue;
+
+        switch( item->Type() )
         {
+        // The router has them
+        case PCB_TRACE_T:
+        case PCB_ARC_T:
+        case PCB_VIA_T:
+
+        // No copper of their own, and a copy would still point to what is on the original board
+        case PCB_NETINFO_T:
+        case PCB_GROUP_T:
+        case PCB_GENERATOR_T:
+        case PCB_MARKER_T:
+        case PCB_CONSTRAINT_T:
+            break;
+
+        default:
             add( static_cast<BOARD_ITEM*>( item ) );
+            break;
         }
     }
 
@@ -576,8 +600,7 @@ std::optional<PLANE_CHECK::FILLED> PLANE_CHECK::fillCopy( PNS::NODE* aWorld, PNS
 
     filler.SetProgressReporter( &timekeeper );
 
-    // Fill() may say yes although it was broken off, when it filled anew what islands had left free
-    if( !filler.Fill( zones ) || timekeeper.IsCancelled() )
+    if( !filler.Fill( zones ) )
     {
         double& known = s_secondsPerFill[m_board->m_Uuid];
 
