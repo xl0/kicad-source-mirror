@@ -34,12 +34,13 @@ static bool isYielding()
 }
 
 
-API_CHANGE_SCOPE::API_CHANGE_SCOPE( const KIID& aCommit ) :
+API_CHANGE_SCOPE::API_CHANGE_SCOPE( const KIID& aCommit, const std::string& aClient ) :
         m_outer( s_innermost ),
         m_outermost( this ),
         m_loop( wxEventLoopBase::GetActive() ),
         m_yielding( isYielding() ),
-        m_commit( aCommit )
+        m_commit( aCommit ),
+        m_client( aClient )
 {
     // Under a dialog, or served while other work yields, a request is a piece of work of its own
     if( m_outer && m_outer->m_loop == m_loop && m_outer->m_yielding == m_yielding )
@@ -59,6 +60,12 @@ bool API_CHANGE_SCOPE::IsActive()
 {
     return s_innermost && !s_innermost->m_outermost->m_handedToUser
            && s_innermost->m_loop == wxEventLoopBase::GetActive() && s_innermost->m_yielding == isYielding();
+}
+
+
+std::string API_CHANGE_SCOPE::GetClient()
+{
+    return IsActive() ? s_innermost->m_outermost->m_client : std::string();
 }
 
 

@@ -95,6 +95,7 @@ class ACTION_TOOLBAR_CONTROL;
 class TOOL_INTERACTIVE;
 class TOOLBAR_SETTINGS;
 class WX_INFOBAR;
+class DOCUMENT_CHANGES;
 class LIVE_FILES;
 
 using ACTION_TOOLBAR_CONTROL_FACTORY = std::function<void( ACTION_TOOLBAR* )>;
@@ -709,6 +710,9 @@ public:
     /// is neither the user's work nor the API's, whoever asked for the file
     void NoteFileOpened();
 
+    /// What happened to the document lately; nullptr in frames other than the board and the schematic editor
+    DOCUMENT_CHANGES* GetDocumentChanges() const { return m_documentChanges.get(); }
+
     int GetMaxUndoItems() const { return m_undoRedoCountMax; }
 
     /**
@@ -982,6 +986,8 @@ private:
     KIID                    m_seenUndoCommand = niluuid;    ///< Last undo command in the last OnModify()
     KIID                    m_seenRedoCommand = niluuid;    ///< Last redo command in the last OnModify()
     KIID                    m_newApiCommand = niluuid;      ///< OnModify() is yet to be called for it
+
+    std::unique_ptr<DOCUMENT_CHANGES> m_documentChanges;    ///< See GetDocumentChanges()
 
     wxString                m_mruPath;           // Most recently used path.
 

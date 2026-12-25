@@ -20,6 +20,8 @@
 #ifndef KICAD_API_CHANGE_SCOPE_H
 #define KICAD_API_CHANGE_SCOPE_H
 
+#include <string>
+
 #include <kicommon.h>
 #include <kiid.h>
 
@@ -33,14 +35,20 @@ class wxEventLoopBase;
 class KICOMMON_API API_CHANGE_SCOPE
 {
 public:
-    /// @param aCommit becomes the ID of the first undo command made in the scope
-    explicit API_CHANGE_SCOPE( const KIID& aCommit = niluuid );
+    /**
+     * @param aCommit becomes the ID of the first undo command made in the scope
+     * @param aClient is the name of the client that asked for the work.  Not needed in a scope within that of the request
+     */
+    explicit API_CHANGE_SCOPE( const KIID& aCommit = niluuid, const std::string& aClient = {} );
     ~API_CHANGE_SCOPE();
 
     API_CHANGE_SCOPE( const API_CHANGE_SCOPE& ) = delete;
     API_CHANGE_SCOPE& operator=( const API_CHANGE_SCOPE& ) = delete;
 
     static bool IsActive();
+
+    /// @return the name of the client whose work it is; empty if it is the user's, or if the client is not known
+    static std::string GetClient();
 
     /// Tell that a dialog waits for the user.  In a scope, all that is done after it is the user's
     /// work: many tools apply what was entered only when the dialog is closed.
@@ -71,6 +79,7 @@ private:
     bool              m_handedToUser = false;   ///< Kept in m_outermost
     wxString          m_problem;                ///< Kept in m_outermost
     KIID              m_commit;
+    std::string       m_client;                 ///< Kept in m_outermost
 };
 
 #endif // KICAD_API_CHANGE_SCOPE_H

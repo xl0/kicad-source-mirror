@@ -103,6 +103,7 @@ private:
         std::string               token;
         wxString                  description;
         std::shared_ptr<API_TASK> task;
+        std::string               client;       ///< The name of the one that started it
         bool                      finished = false;
         bool                      failed = false;
         std::string               failureMessage;
