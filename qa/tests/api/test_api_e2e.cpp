@@ -1225,8 +1225,9 @@ BOOST_FIXTURE_TEST_CASE( SaveDocumentAsOfALockedProject, API_SERVER_E2E_FIXTURE 
 
     test( kiapi::common::types::DOCTYPE_PCB,
           wxString::FromUTF8( KI_TEST::GetPcbnewTestDataDir() ) + wxS( "api_kitchen_sink.kicad_pcb" ) );
+    // One file: a schematic without one of its sheets does not open
     test( kiapi::common::types::DOCTYPE_SCHEMATIC,
-          wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir() ) + wxS( "api_kitchen_sink.kicad_sch" ) );
+          wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir() ) + wxS( "variants/pic_sockets.kicad_sch" ) );
 }
 
 

@@ -56,6 +56,9 @@ public:
     /// that its edits do not stay in the document and the next request does not push them
     void onRequestFailed( const std::string& aClientName ) override;
 
+    /// Drops the commits that were begun over the connection
+    bool onConnectionClosed( std::uint32_t aConnection ) override;
+
     /**
      * Prepares for an undo or redo by the person.  It must not meet a client's commit that is under way: what that has
      * put on the document or taken off belongs to the commit, and an undo step may be about the same items.
@@ -84,9 +87,6 @@ public:
     /// be called before that.
     void ForgetCommits();
 
-    /// Drops the commits that were begun over the connection
-    bool onConnectionClosed( std::uint32_t aConnection ) override;
-
 protected:
     /// The files a save of the open document writes, the main one first, for documents that can be
     /// read-only or in conflict with their files.
@@ -111,6 +111,9 @@ protected:
 
     /// The state to report for the document or the part of it in @p aFiles
     commands::DocumentModifiedState documentState( const std::vector<wxString>& aFiles, bool aModified ) const;
+
+    /// @return true if documentState() tells of changes that are not in the document's files
+    bool hasUnsavedChanges( bool aModified ) const;
 
     HANDLER_RESULT<google::protobuf::Empty> handleConvertDocument(
             const HANDLER_CONTEXT<commands::ConvertDocument>& aCtx );
@@ -360,18 +363,18 @@ protected:
 
     std::set<std::string> m_activeClients;
 
+    /// The connection over which each client began its last commit, 0 without a server
+    std::map<std::string, std::uint32_t> m_commitConnections;
+
+    /// timesUnmodified() when each client began its last commit
+    std::map<std::string, unsigned> m_commitTimesUnmodified;
+
     /// When each client last used its commit
     std::map<std::string, std::chrono::steady_clock::time_point> m_commitUsed;
 
     /// Clients whose commit has ended without them, the connections over which they began it, and why it ended.  Until they
     /// begin another over that connection or end it, too.
     std::map<std::pair<std::string, std::uint32_t>, std::string> m_endedCommits;
-
-    /// The connection over which each client began its last commit, 0 without a server
-    std::map<std::string, std::uint32_t> m_commitConnections;
-
-    /// timesUnmodified() when each client began its last commit
-    std::map<std::string, unsigned> m_commitTimesUnmodified;
 
     /// The last ApplyEdits that were carried out, with their responses.  Without one while it is still under way
     std::deque<std::pair<KIID, std::optional<commands::ApplyEditsResponse>>> m_appliedEdits;

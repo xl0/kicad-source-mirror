@@ -455,6 +455,7 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
     // All jobs share one schematic, which in the GUI is the one open in the editor
     wxON_BLOCK_EXIT_OBJ1( *sch, SCHEMATIC::SetCurrentVariant, sch->GetCurrentVariant() );
 
+    // No name means the default variant, not the one shown in the editor
     if( variantName != wxS( "all" ) )
     {
         if( !variantName.IsEmpty() )

@@ -270,6 +270,54 @@ void API_HANDLER_EDITOR::onRequestFailed( const std::string& aClientName )
 }
 
 
+void API_HANDLER_EDITOR::dropCommit( const std::string& aClientName )
+{
+    COMMIT*    commit = m_commits.at( aClientName ).second.get();
+    const bool edited = !commit->Empty();
+
+    commit->Revert();
+    m_commits.erase( aClientName );
+    onCommitReverted();
+    noteSavedEdit( aClientName, edited );
+}
+
+
+void API_HANDLER_EDITOR::noteSavedEdit( const std::string& aClientName, bool aEdited )
+{
+    // A commit for a single request has no entry; nobody can have saved in between
+    auto begun = m_commitTimesUnmodified.find( aClientName );
+
+    if( begun == m_commitTimesUnmodified.end() )
+        return;
+
+    const bool saved = begun->second != timesUnmodified();
+    m_commitTimesUnmodified.erase( begun );
+
+    if( aEdited && saved )
+    {
+        API_CHANGE_SCOPE changeScope;
+        onEditSavedEarly();
+    }
+}
+
+
+unsigned API_HANDLER_EDITOR::timesUnmodified()
+{
+    const EDA_DRAW_FRAME* frame = dynamic_cast<const EDA_DRAW_FRAME*>( m_frame );
+
+    return frame && frame->GetScreen() ? frame->GetScreen()->GetTimesUnmodified() : 0;
+}
+
+
+void API_HANDLER_EDITOR::onEditSavedEarly()
+{
+    if( m_frame )
+        m_frame->OnModify();
+    else
+        onModified();
+}
+
+
 bool API_HANDLER_EDITOR::ReadyForUndo()
 {
     const auto quietSince = std::chrono::steady_clock::now() - std::chrono::seconds( 10 );
@@ -362,54 +410,6 @@ void API_HANDLER_EDITOR::ForgetCommits()
     m_activeClients.clear();
     m_commitTimesUnmodified.clear();
     m_appliedEdits.clear();     // They may not be in the document that comes next
-}
-
-
-void API_HANDLER_EDITOR::dropCommit( const std::string& aClientName )
-{
-    COMMIT*    commit = m_commits.at( aClientName ).second.get();
-    const bool edited = !commit->Empty();
-
-    commit->Revert();
-    m_commits.erase( aClientName );
-    onCommitReverted();
-    noteSavedEdit( aClientName, edited );
-}
-
-
-void API_HANDLER_EDITOR::noteSavedEdit( const std::string& aClientName, bool aEdited )
-{
-    // A commit for a single request has no entry; nobody can have saved in between
-    auto begun = m_commitTimesUnmodified.find( aClientName );
-
-    if( begun == m_commitTimesUnmodified.end() )
-        return;
-
-    const bool saved = begun->second != timesUnmodified();
-    m_commitTimesUnmodified.erase( begun );
-
-    if( aEdited && saved )
-    {
-        API_CHANGE_SCOPE changeScope;
-        onEditSavedEarly();
-    }
-}
-
-
-unsigned API_HANDLER_EDITOR::timesUnmodified()
-{
-    const EDA_DRAW_FRAME* frame = dynamic_cast<const EDA_DRAW_FRAME*>( m_frame );
-
-    return frame && frame->GetScreen() ? frame->GetScreen()->GetTimesUnmodified() : 0;
-}
-
-
-void API_HANDLER_EDITOR::onEditSavedEarly()
-{
-    if( m_frame )
-        m_frame->OnModify();
-    else
-        onModified();
 }
 
 
@@ -545,8 +545,10 @@ std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkForBusy( bool aReadOnl
 
     // While a dialog waits in its loop the document is consistent: a read may go through, not while
     // an operation yields from inside its work. An enabled frame that refuses is in the middle of an
-    // operation (a drag, a route): no reads then either.
-    if( aReadOnly && dialog && loop && !loop->IsYielding() )
+    // operation (a drag, a route): no reads then either.  Nor is there a whole document during a load.
+    const bool loading = m_frame->GetLiveFiles() && m_frame->GetLiveFiles()->IsLoading();
+
+    if( aReadOnly && dialog && !loading && loop && !loop->IsYielding() )
         return std::nullopt;
 
     ApiResponseStatus e;
@@ -971,6 +973,14 @@ DocumentModifiedState API_HANDLER_EDITOR::documentState( const std::vector<wxStr
     case LIVE_FILES::CONDITION::FILE_CHANGED: return DocumentModifiedState::DMS_FILE_CHANGED;
     default:                                  return DocumentModifiedState::DMS_UNMODIFIED;
     }
+}
+
+
+bool API_HANDLER_EDITOR::hasUnsavedChanges( bool aModified ) const
+{
+    const DocumentModifiedState state = documentState( documentFiles(), aModified );
+
+    return state == DocumentModifiedState::DMS_MODIFIED || state == DocumentModifiedState::DMS_CONFLICT;
 }
 
 

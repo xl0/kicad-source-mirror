@@ -1057,9 +1057,6 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
         }
     }
 
-    if( frame && !addedItems.empty() )
-        frame->ForgetItems( addedItems );
-
     // Whatever the order of the entries, a member belongs to the group that lists it now
     for( const auto& [group, screen] : groups )
     {

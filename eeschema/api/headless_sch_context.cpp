@@ -230,6 +230,7 @@ bool HEADLESS_SCH_CONTEXT::RevertToSaved( wxString& aError )
     {
         // The failed one took the project's schematic settings away with it, and this one stays open
         schematic->SetProject( m_project );
+        aError = sheetErrors;
         return false;
     }
 
