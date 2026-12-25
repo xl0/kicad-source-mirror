@@ -217,8 +217,7 @@ bool DIALOG_PAGES_SETTINGS::TransferDataFromWindow()
     {
         m_screen->SetContentModified();
 
-        if( LocalPrjConfigChanged() )
-            m_parent->OnModify();
+        // OnModify() is left to the caller: a second one would count as a change that isn't on the undo list
 
         // Call the post processing (if any) after changes
         m_parent->OnPageSettingsChange();

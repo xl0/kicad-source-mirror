@@ -184,6 +184,55 @@ BOOST_AUTO_TEST_CASE( Replaced )
 }
 
 
+// A step that does several things to an item tells what came of it, also when it was undone: then the last comes first
+BOOST_AUTO_TEST_CASE( SeveralChangesOfAnItem )
+{
+    constexpr UNDO_REDO ADDED = UNDO_REDO::NEWITEM;
+    constexpr UNDO_REDO CHANGED = UNDO_REDO::CHANGED;
+    constexpr UNDO_REDO REMOVED = UNDO_REDO::DELETED;
+
+    struct CASE
+    {
+        std::vector<UNDO_REDO>   step;
+        std::optional<UNDO_REDO> told;
+    };
+
+    const std::vector<CASE> cases = {
+        { { ADDED, CHANGED }, ADDED },
+        { { CHANGED, REMOVED }, REMOVED },      // the first one undone, too
+        { { ADDED, CHANGED, REMOVED }, std::nullopt },
+        { { ADDED, REMOVED }, std::nullopt },
+        { { REMOVED, ADDED }, CHANGED },
+        { { REMOVED, ADDED, REMOVED }, REMOVED },
+        { { CHANGED, CHANGED }, CHANGED },
+    };
+
+    for( const CASE& test : cases )
+    {
+        DOCUMENT_CHANGES  changes( nullptr );
+        bool              complete = false;
+        const std::string start = changes.Now();
+        NAMED_ITEM        item( wxT( "item" ) );
+        STEP              step( wxT( "Several" ) );
+
+        for( UNDO_REDO change : test.step )
+            step.Append( item, change );
+
+        changes.StepMade( step );
+
+        std::vector<const DOCUMENT_CHANGES::ENTRY*> told = changes.Since( start, complete );
+        BOOST_REQUIRE_EQUAL( told.size(), 1 );
+        BOOST_CHECK_EQUAL( told[0]->added, test.told == ADDED );
+        BOOST_CHECK_EQUAL( told[0]->changed, test.told == CHANGED );
+        BOOST_CHECK_EQUAL( told[0]->removed, test.told == REMOVED );
+        BOOST_REQUIRE_EQUAL( told[0]->items.size(), test.told.has_value() );
+
+        if( test.told )
+            BOOST_CHECK( told[0]->items[0].change == *test.told );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( WithoutStep )
 {
     DOCUMENT_CHANGES  changes( nullptr );
