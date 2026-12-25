@@ -588,13 +588,16 @@ public:
     }
 
     /**
-     * Check if the given shape is intersecting with any other meander in the current line.
+     * Check if the given shape is intersecting with any other meander in the current line, or with
+     * the rest of the original track.
      *
      * @param aShape the shape to check.
-     * @param aClearance clearance value.
+     * @param aClearance clearance to the meanders on segments which are not parallel.
+     * @param aOrigin the track before tuning (both lines of a differential pair).
      * @return true, if the meander shape is not colliding.
      */
-    bool CheckSelfIntersections( MEANDER_SHAPE* aShape, int aClearance );
+    bool CheckSelfIntersections( MEANDER_SHAPE* aShape, int aClearance,
+                                 const std::vector<const SHAPE_LINE_CHAIN*>& aOrigin );
 
     /**
      * @return the current meandering settings.

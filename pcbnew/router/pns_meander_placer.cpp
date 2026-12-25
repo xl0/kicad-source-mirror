@@ -412,7 +412,7 @@ bool MEANDER_PLACER::CheckFit( MEANDER_SHAPE* aShape )
     int w = aShape->Width();
     int clearance = w + m_settings.m_spacing;
 
-    return m_result.CheckSelfIntersections( aShape, clearance );
+    return m_result.CheckSelfIntersections( aShape, clearance, { &m_originLine.CLine() } );
 }
 
 
