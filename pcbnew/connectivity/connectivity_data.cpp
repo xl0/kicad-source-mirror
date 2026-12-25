@@ -236,6 +236,7 @@ void CONNECTIVITY_DATA::RecalculateRatsnest( BOARD_COMMIT* aCommit  )
 void CONNECTIVITY_DATA::internalRecalculateRatsnest( BOARD_COMMIT* aCommit  )
 {
     m_connAlgo->PropagateNets( aCommit );
+    m_revision++;
 
     int lastNet = m_connAlgo->NetCount();
 

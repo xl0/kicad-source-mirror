@@ -38,6 +38,10 @@
 #include <tool/tool_action.h>
 #include <tool/tool_event.h>
 
+#ifdef __WXMSW__
+#include <wx/msw/wrapwin.h>
+#endif
+
 
 /*
  * class to handle the printable name and the keycode
@@ -162,6 +166,33 @@ static struct hotkey_name_descr hotkeyNameList[] =
 #define MODIFIER_ALTGR      wxT( "AltGr+" )
 
 
+static bool isLatin1KeyCode( int aKeycode )
+{
+    return aKeycode > 0xA0 && aKeycode <= 0xFF;
+}
+
+
+bool IsLetterKeyCode( int aKeycode )
+{
+    // 0xD7 is the multiplication sign
+    return ( aKeycode >= 'A' && aKeycode <= 'Z' ) || ( aKeycode >= 0xC0 && aKeycode <= 0xDE && aKeycode != 0xD7 );
+}
+
+
+int KeyCodeFromKeyEvent( const wxKeyEvent& aEvent )
+{
+    int key = aEvent.GetUnicodeKey();
+
+    if( !isLatin1KeyCode( key ) )
+        return aEvent.GetKeyCode();
+
+    if( key >= 0xE0 && IsLetterKeyCode( key - 0x20 ) )
+        key -= 0x20;
+
+    return key;
+}
+
+
 wxString KeyNameFromKeyCode( int aKeycode, bool* aIsFound )
 {
     wxString keyname, modifier, fullkeyname;
@@ -206,7 +237,7 @@ wxString KeyNameFromKeyCode( int aKeycode, bool* aIsFound )
 
     aKeycode &= ~MD_MODIFIER_MASK;
 
-    if( (aKeycode > ' ') && (aKeycode < 0x7F ) )
+    if( ( aKeycode > ' ' && aKeycode < 0x7F ) || isLatin1KeyCode( aKeycode ) )
     {
         found   = true;
         keyname.Append( (wxChar)aKeycode );
@@ -235,6 +266,40 @@ wxString KeyNameFromKeyCode( int aKeycode, bool* aIsFound )
 
     fullkeyname = modifier + keyname;
     return fullkeyname;
+}
+
+
+int ShiftedKeyCode( const wxKeyEvent& aEvent, int aKeycode )
+{
+    if( aEvent.GetEventType() != wxEVT_CHAR_HOOK || !aEvent.ShiftDown() )
+        return aKeycode;
+
+    // Only keys with two characters: neither letters nor special keys
+    if( aKeycode <= ' ' || aKeycode >= 0x7F || wxIsalpha( aKeycode ) )
+        return aKeycode;
+
+    int shifted = 0;
+
+#if defined( __WXGTK__ )
+    // The raw key code is the GDK key value, which is the character for Latin-1
+    shifted = aEvent.GetRawKeyCode();
+#elif defined( __WXMSW__ )
+    // The raw key code is the virtual key.  Translate it with only Shift down, as Ctrl gives control
+    // characters.  Flag 4 leaves the state of dead keys alone.
+    BYTE  keyState[256] = {};
+    WCHAR chars[4] = {};
+    UINT  scanCode = ( aEvent.GetRawKeyFlags() >> 16 ) & 0xFF;
+
+    keyState[VK_SHIFT] = 0x80;
+
+    if( ToUnicodeEx( aEvent.GetRawKeyCode(), scanCode, keyState, chars, 4, 4, GetKeyboardLayout( 0 ) ) == 1 )
+        shifted = chars[0];
+#endif
+
+    if( ( shifted > ' ' && shifted < 0x7F ) || ( shifted > 0xA0 && shifted <= 0xFF ) )
+        return shifted;
+
+    return aKeycode;
 }
 
 
@@ -339,7 +404,7 @@ int KeyCodeFromKeyName( const wxString& keyname )
             key.Remove( 0, prefix.Len() );
     }
 
-    if( (key.length() == 1) && (key[0] > ' ') && (key[0] < 0x7F) )
+    if( key.length() == 1 && ( ( key[0] > ' ' && key[0] < 0x7F ) || isLatin1KeyCode( key[0] ) ) )
     {
         keycode = key[0];
         keycode += modifier;

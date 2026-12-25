@@ -61,6 +61,16 @@ enum DocumentModifiedState
   DMS_UNKNOWN    = 0;
   DMS_UNMODIFIED = 1;
   DMS_MODIFIED   = 2;
+
+  // Unsaved changes, and another program changed or removed a file of the document since it was
+  // read or saved.  SaveDocument is refused until the user has chosen which version to keep, or
+  // until RevertDocument drops the unsaved changes.
+  // Since: 11.0
+  DMS_CONFLICT     = 3;
+
+  // No unsaved changes, but a file of the document on disk is newer than what is open
+  // Since: 11.0
+  DMS_FILE_CHANGED = 4;
 }
 
 // Checks whether a document currently open in an editor or headless context has unsaved changes
@@ -72,6 +82,27 @@ message GetDocumentModifiedState
 message GetDocumentModifiedStateResponse
 {
   DocumentModifiedState state = 1;
+
+  // The document is open read-only, because a file of it is in an older format than this version of
+  // KiCad writes.  Commands that change or save it are refused until ConvertDocument.
+  // Since: 11.0
+  bool read_only = 2;
+
+  // Boards only: another text after every change of an item, net, net class or rule, also by undo, and after the board was opened
+  // again.  At times it changes without that.  For ApplyEdits.unchanged_since; it has no other meaning.  Changes that another
+  // program makes to the file of the custom rules count once KiCad has read them.
+  // Since: 11.0
+  string revision = 3;
+}
+
+// Converts a read-only document to the current file format, all its files or none, after putting
+// them in the local history or in copies.  It can be changed and saved from then on, but stable
+// versions and older builds of KiCad may no longer be able to open it.  Does nothing if the document
+// is not read-only.
+// Since: 11.0
+message ConvertDocument
+{
+  kiapi.common.types.DocumentSpecifier document = 1;
 }
 
 // Saves the given document (and its project) to a new location and switches to the new project.
@@ -164,6 +195,9 @@ message RunActionResponse
  *
  * After any of these all edits of the client fail and say which it was, about what item, and the id of a step that stayed,
  * until the client ends the commit (which fails, too) or begins another one.
+ *
+ * Commits are kept by the client's name.  While one is open, only the connection it was begun over can edit under that name,
+ * and end or drop the commit.  Requests of others fail and change nothing, so programs that share a name can take turns.
  */
 message BeginCommit
 {
@@ -204,7 +238,8 @@ message EndCommit
   // Boards only: refill the zones that the changes touch, and any that are unfilled, whether or not
   // the user has automatic refilling on.  It is part of the commit's undo step and done before the
   // response is sent.  If the user cancels the filling, the commit stays and the zones are as they
-  // were.  Without a window all zones are refilled.  Has no effect with CMA_DROP or an empty commit.
+  // were, see EndCommitResponse.zones_stale.  Without a window all zones are refilled.  Has no effect
+  // with CMA_DROP or an empty commit.
   // Since: 11.0
   bool refill_zones = 5;
 }
@@ -212,6 +247,148 @@ message EndCommit
 
 message EndCommitResponse
 {
+  // With EndCommit.refill_zones: the changes are made, but zones are still filled as before, as the user has cancelled the filling
+  // or it failed.  The next refilling makes up for it, whatever it is asked for.
+  // Since: 11.0
+  bool zones_stale = 1;
+}
+
+// Makes several edits at once, all of them or none.  Nothing else happens in between: no edit of the person or of another
+// client, no save, no reload.  Together they are one undo step.  Returns ApplyEditsResponse
+//
+// With any status but AES_OK and AES_ALREADY_APPLIED, and with any error but one, the document is as it was before.  The exception
+// is AS_INTERNAL_ERROR with a message that a part of the changes may be in the document: KiCad failed while it put them there.
+//
+// Fails with AS_BUSY as single edits do, and while any client has a commit open: send the same request again later.
+// Fails with AS_BAD_REQUEST if the client itself has one open, or if the request makes no sense whatever the document holds.
+// Since: 11.0
+message ApplyEdits
+{
+  // The document.  Each edit has a header of its own, which tells the sheet
+  kiapi.common.types.ItemHeader header = 1;
+
+  // A new UUID, made by the client.  It becomes the ID of the undo step, see UndoCommit.  KiCad remembers the last ones: if no
+  // answer came, the same request can be sent again and is not carried out twice, also if it was undone in the meantime.  An ID
+  // is forgotten when the document is read from its files again, as the edits may be gone with that.
+  kiapi.common.types.KIID id = 2;
+
+  // The name of the undo step, as in EndCommit
+  string message = 3;
+
+  // What the edits rely on: the items they change or delete, and others, such as a part whose pin a new wire goes to.  Nothing
+  // is changed if one of them is different now or gone.  Items that are not listed are not checked.
+  repeated ItemsAsRead as_read = 4;
+
+  // The requests to carry out, in this order: CreateItems, UpdateItems, DeleteItems; in schematics MoveItems, ConnectPins,
+  // AutoplaceFields, PlaceSymbolFromLibrary; on boards FlipItems, PlaceFootprintFromLibrary.  Each finds the document as those
+  // before it left it.  Created items keep the IDs they are given here, so that later edits can name them, also the sheet path of
+  // a new sheet; for the pins of new symbols, see SymbolPin.
+  //
+  // Alone such a request may succeed in part.  Here an item that is refused fails them all.
+  //
+  // A tuning pattern that an edit has changed can't be deleted by a later one.
+  repeated google.protobuf.Any edits = 5;
+
+  // Boards only: as in EndCommit.  The edits are complete before the filling begins
+  bool refill_zones = 6;
+
+  // Boards only: allow items on nets that no pad, track, via or zone of the board is on yet.  A net that the board doesn't have is
+  // made.  Without this they are refused, as the net may have been renamed or deleted since the client read it.
+  bool allow_new_nets = 7;
+
+  // Boards only: GetDocumentModifiedStateResponse.revision, asked for before the client read the board.  Nothing is changed if it
+  // is another one now.  For edits that rely on everything around them, such as tracks that were laid where nothing was in the
+  // way: as_read doesn't tell of new items.  Any edit counts, wherever it is, so use as_read where the items can be named.
+  string unchanged_since = 8;
+}
+
+// Items of one document, or of one sheet, as GetItems, GetItemsById or the response to an edit gave them to the client
+message ItemsAsRead
+{
+  // As in GetItemsById: with the sheet that they were read from
+  kiapi.common.types.ItemHeader header = 1;
+
+  // Compared with what GetItemsById would return now; if several items share an ID, with each of them.  Differences that come
+  // without an edit don't count: the fills of zones, the parent, the order of members and fields, and in the library definition
+  // of a symbol the IDs, which are new at each load.
+  repeated google.protobuf.Any items = 2;
+}
+
+enum ApplyEditsStatus
+{
+  AES_UNKNOWN = 0;
+  AES_OK = 1;
+
+  // This ID was carried out before.  The response is the one of that time.
+  AES_ALREADY_APPLIED = 2;
+
+  // See changed_items
+  AES_ITEMS_CHANGED = 3;
+
+  // See failed_edit
+  AES_EDIT_FAILED = 4;
+
+  // See unknown_nets
+  AES_UNKNOWN_NETS = 5;
+
+  // The board isn't at the revision in unchanged_since
+  AES_DOCUMENT_CHANGED = 6;
+}
+
+// One difference between two states of an item
+message FieldChange
+{
+  // For a person, such as "position", "definition.items[Pad 3].net.name"
+  string field = 1;
+
+  // Shortened if long, empty if not set or not there
+  string as_read = 2;
+  string now = 3;
+}
+
+message ItemChange
+{
+  kiapi.common.types.KIID item = 1;
+
+  // For a person, such as "Symbol R1"
+  string description = 2;
+
+  // It is gone, or on another sheet
+  bool deleted = 3;
+
+  // The first ones, if there are many
+  repeated FieldChange fields = 4;
+
+  // The position in ApplyEdits.as_read of the ItemsAsRead it is in, from 0: a symbol on a sheet that is used twice has the same
+  // ID in both
+  uint32 as_read = 5;
+}
+
+message ApplyEditsResponse
+{
+  ApplyEditsStatus status = 1;
+
+  // For a person, empty if all went well.  With AES_EDIT_FAILED what the edit alone would have been refused with
+  string message = 2;
+
+  // The response to each edit, with AES_EDIT_FAILED up to the one that failed.  If that one has a response, it is the last.
+  // They tell what the items were after that edit; a later one may have changed them again.
+  repeated google.protobuf.Any responses = 3;
+
+  // False if the edits left everything as it was, such as updates to what the items are already.  Then there is no undo step
+  bool changed = 4;
+
+  // With AES_ITEMS_CHANGED: all that differ
+  repeated ItemChange changed_items = 5;
+
+  // With AES_EDIT_FAILED: its position in ApplyEdits.edits, from 0
+  uint32 failed_edit = 6;
+
+  // With AES_UNKNOWN_NETS: their names
+  repeated string unknown_nets = 7;
+
+  // With ApplyEdits.refill_zones, as in EndCommitResponse
+  bool zones_stale = 8;
 }
 
 // Undoes a commit made through the API, just as the user's Undo command does.  Only the last change

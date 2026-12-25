@@ -39,6 +39,7 @@
 #include <json_common.h>
 #include <kiplatform/io.h>
 #include <kiway.h>
+#include <local_history.h>
 #include <lockfile.h>
 #include <project.h>
 #include <project/project_file.h>
@@ -240,7 +241,10 @@ BOOST_AUTO_TEST_CASE( MalformedProjectNotOverwritten )
     BOOST_CHECK_EQUAL( ReadFile( prl ), conflict );
 
     // The local history must not get defaults to restore over the file either
-    BOOST_CHECK( project->GetProjectFile().SerializeToString().empty() );
+    std::vector<HISTORY_FILE_DATA> history;
+    project->SaveToHistory( project->GetProjectPath(), history );
+    BOOST_REQUIRE( !history.empty() );
+    BOOST_CHECK_EQUAL( history.front().content, conflict );
 
     mgr.SaveProjectAs( Path( "copy.kicad_pro" ) );
     BOOST_CHECK_EQUAL( ReadFile( pro ), conflict );

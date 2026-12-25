@@ -61,6 +61,90 @@ def place_fields(symbol, x, y):
         f.text.position.x_nm, f.text.position.y_nm = nm(x), nm(y)
 
 
+def new_sheet(s, on, name, file, x, y, size):
+    """A square sheet on the sheet `on`; its path below."""
+    n = st.SheetSymbol(id=kiid(new_id()))
+    for field, label, text in (n.name_field, 'Sheetname', name), (n.filename_field, 'Sheetfile', file):
+        field.name, field.text.text = label, text
+    n.position.x_nm, n.position.y_nm, n.size.x_nm, n.size.y_nm = nm(x), nm(y), nm(size), nm(size)
+    made, = s.create(n, sheet=on)
+    return next(i.path for i in s.sheets() if i.path.path[-1].value == made.id.value)
+
+
+def test_part_on_sheet_used_twice(s):
+    """A created part shows on both uses of the sheet, on the other one to be annotated by the client."""
+    root = s.sheets()[0].path
+    x, y = free_corner(s, root)
+    uses = [new_sheet(s, root, name, 'used-twice.kicad_sch', x + 50.8 * n, y, 25.4) for n, name in enumerate(('one', 'two'))]
+    source = next((p for i in s.sheets() for p in s.symbols(i.path) if p.unit.unit == 2), two_pin(s))
+    unit = source.unit.unit
+
+    def references(ident):
+        return [[(p.reference_field.text.text, p.unit.unit) for p in s.symbols(u) if p.id.value == ident] for u in uses]
+
+    for here, other in (0, 1), (1, 0):
+        made, = s.create(copy_of(source, 50.8, 50.8 + 25.4 * here, f'U80{here}'), sheet=uses[here])
+        ident, want = made.id.value, [None, None]
+        want[here], want[other] = [(f'U80{here}', unit)], [('U?', unit)]
+        assert references(ident) == want, (references(ident), want)
+        there, = s.by_id(ident, sheet=uses[other])
+        there.reference_field.text.text = f'U81{here}'
+        s.update(there, sheet=uses[other])
+        want[other] = [(f'U81{here}', unit)]
+        assert references(ident) == want, (references(ident), want)
+
+    lib = source.lib_id if source.HasField('lib_id') else source.definition.id
+    if not lib.library_nickname:
+        return f'unit {unit}, not from a library'
+    request = sc.PlaceSymbolFromLibrary(header=s.header(uses[0]), lib_id=lib, reference='U820')
+    request.position.x_nm = request.position.y_nm = nm(101.6)
+    s.send(library.LoadAllLibraries())
+    for left in reversed(range(50)):        # it answers before they are loaded
+        try:
+            placed = unpack(s.send(request).item)
+            break
+        except ApiError as e:
+            if 'not found' not in str(e) or not left:
+                raise
+            time.sleep(0.2)
+    assert references(placed.id.value) == [[('U820', 1)], [('U?', 1)]], references(placed.id.value)
+    return f'unit {unit}'
+
+
+def test_sheet_put_back(s):
+    """A sheet that is deleted and put back by the client, as it does without an undo list, has its references below again."""
+    root = s.sheets()[0].path
+    x, y = free_corner(s, root)
+    source = two_pin(s)
+    uses = [new_sheet(s, root, name, 'put-back.kicad_sch', x + 50.8 * n, y, 25.4) for n, name in enumerate(('one', 'two'))]
+    new_sheet(s, uses[0], 'inner', 'put-back-inner.kicad_sch', 101.6, 50.8, 25.4)
+    for n, path in enumerate(i.path for i in s.sheets() if i.path.path_human_readable.startswith(('/one/', '/two/'))):
+        ident = s.create(copy_of(source, 50.8, 50.8 + 5.08 * n, f'U8{n}0'), sheet=path)[0].id.value
+        for m, i in enumerate(s.sheets()):
+            for p in s.symbols(i.path):
+                if p.id.value == ident:
+                    p.reference_field.text.text = f'U8{n}{m}'
+                    s.update(p, sheet=i.path)
+
+    def references():
+        return {(i.path.path_human_readable, p.id.value): p.reference_field.text.text for i in s.sheets() for p in s.symbols(i.path)}
+
+    before = references()
+    assert sum(path.startswith(('/one/', '/two/')) for path, _ in before) == 8, before
+    ident = uses[1].path[-1].value
+    sheet, = s.by_id(ident, sheet=root)
+    begun = s.begin()
+    s.delete(ident, sheet=root)
+    s.end(begun, None)
+    assert references() == before, 'a dropped commit'
+    s.delete(ident, sheet=root)
+    assert references() == {k: v for k, v in before.items() if not k[0].startswith('/two/')}
+    s.save()
+    s.create(sheet, sheet=root)
+    after = references()
+    assert after == before, [(k[0], v, after.get(k)) for k, v in before.items() if after.get(k) != v]
+
+
 def test_junctions(s):
     sheet = s.sheets()[0].path
     x, y = free_corner(s, sheet)
@@ -472,6 +556,43 @@ def test_connect(s):
     assert s.content(sheet) == drawing
 
 
+def test_connect_pin_in_body(s):
+    """Of a symbol whose graphics reach past the end of a pin, as the arrows of an LED: a wire leaves it outwards."""
+    def in_body(p, body):
+        (x, y), (x0, y0) = at(p.position), at(body.position)
+        return x0 + .25 < x < x0 + body.size.x_nm / 1e6 - .25 and y0 + .25 < y < y0 + body.size.y_nm / 1e6 - .25
+
+    for sheet in (i.path for i in s.sheets()):
+        symbols = {i.id.value: i for i in s.symbols(sheet)}
+        found = [symbols[b.id.value] for b in s.bounds(sheet=sheet).values()
+                 if b.id.value in symbols and any(in_body(p, b.body) and not p.hidden for p in b.pins)]
+        if found:
+            break
+    else:
+        return 'has no such symbol'
+    sheet = s.sheets()[0].path
+    x, y = free_corner(s, sheet)
+    ends = [r.id.value for i in range(2) for r in s.create(copy_of(two_pin(s), x + 38.1 * i, y, f'U90{i}'), sheet=sheet)]
+    ends = [s.bounds(e, sheet=sheet)[e].pins[0].id.value for e in ends]
+    for angle, mirrored in itertools.product(ANGLES, (False, True)):
+        n = copy_of(found[0], x + 17.78, y + 20.32, 'U905')
+        n.transform.orientation, n.transform.mirror_x = ANGLES[angle], mirrored
+        r, = s.create(n, sheet=sheet)
+        bounds = s.bounds(r.id.value, sheet=sheet)[r.id.value]
+        assert any(in_body(p, bounds.body) for p in bounds.pins), (angle, mirrored)
+        for p in bounds.pins:
+            for end in ends:
+                begun = s.begin()
+                done = s.connect((p.id.value, end), sheet=sheet).pairs[0]
+                s.end(begun, None)
+                assert done.status == se.CS_OK, (angle, mirrored, p.number, done)
+                (ax, ay), (bx, by) = [at(q) for q in done.path[:2]]
+                if in_body(p, bounds.body):
+                    assert (bx - ax) * p.direction_x + (by - ay) * p.direction_y > 0, (angle, mirrored, p, done)
+        s.delete(r.id.value, sheet=sheet)
+    return found[0].definition.id.entry_name
+
+
 def test_redraw(s):
     """Every sheet's wires, drawn again: what is connected was connected before, and most is."""
     want = partition(s.pins())
@@ -703,6 +824,12 @@ def ended(s, sheet, begun):
     return 'stayed', text
 
 
+def set_value(client, sheet, ident, text):
+    part, = client.by_id(ident, sheet=sheet)
+    part.value_field.text.text = text
+    client.update(part, sheet=sheet)
+
+
 def test_two_clients(s):
     """A client takes an item that another's open commit has changed: the other's commit ends there, and that client is told.
     Commits about other items go on."""
@@ -714,32 +841,84 @@ def test_two_clients(s):
     else:
         return 'has no sheet with three parts'
 
-    def value(client, ident, text):
-        part, = client.by_id(ident, sheet=sheet)
-        part.value_field.text.text = text
-        client.update(part, sheet=sheet)
-
     def values():
         return [i.value_field.text.text for p in parts[:3] for i in s.by_id(p, sheet=sheet)]
 
     first, staged = s.begin(), wire((2.54, 2.54), (5.08, 2.54))        # not applied
-    value(s, parts[0], 'ONE')
+    set_value(s, sheet, parts[0], 'ONE')
     s.move([parts[2]], 0, 2.54, sheet=sheet)
     s.create(staged, sheet=sheet)
     second = other.begin()
-    value(other, parts[1], 'TWO')
-    value(other, parts[0], 'THREE')
+    set_value(other, sheet, parts[1], 'TWO')
+    set_value(other, sheet, parts[0], 'THREE')
     how, text = ended(s, sheet, first)
     assert how == 'stayed' and staged.id.value not in s.content(sheet), text
     assert values()[:2] == ['THREE', 'TWO']
 
     third = s.begin()
-    value(s, parts[2], 'FOUR')
+    set_value(s, sheet, parts[2], 'FOUR')
     other.end(second, None)
     assert values() == ['ONE', values()[1], 'FOUR'] and values()[1] != 'TWO'
     s.end(third)
     assert values()[2] == 'FOUR'
     s.move([parts[2]], 0, -2.54, sheet=sheet)
+
+
+def test_connections(s):
+    """Two programs of one name, each with a connection: none edits in the commit of the other or ends it, and each is told
+    of the end of its own only."""
+    same, other = Sch(s.socket, s.name).attach(), Sch(s.socket, 'another').attach()
+    sheet = s.sheets()[0].path
+    parts = [i.id.value for i in s.symbols(sheet) if not i.reference_field.text.text.startswith('#')][:2]
+    x, y = free_corner(s, sheet)
+
+    def refused(client, begun):
+        before = s.content(sheet)
+        for request in (lambda: client.create(wire((x, y), (x + 5.08, y)), sheet=sheet),
+                        lambda: client.delete(parts[1], sheet=sheet),
+                        lambda: client.update(*client.by_id(parts[1], sheet=sheet), sheet=sheet),
+                        lambda: client.move([parts[1]], 2.54, 0, sheet=sheet),
+                        lambda: client.autoplace(parts[1], sheet=sheet),
+                        lambda: client.end(begun), lambda: client.end(begun, None), client.begin):
+            try:
+                request()
+            except ApiError as error:
+                assert 'over another connection' in str(error) or 'already has a commit' in str(error), error
+            else:
+                raise AssertionError('another connection has changed something')
+        assert s.content(sheet) == before
+
+    begun = s.begin()
+    set_value(s, sheet, parts[0], 'V1')
+    refused(same, begun)
+    set_value(s, sheet, parts[0], 'V2')
+    s.end(begun)
+    made = s.content(sheet)
+
+    # The commit of the one is ended, and the other begins while the one doesn't know yet
+    begun = s.begin()
+    set_value(s, sheet, parts[0], 'V3')
+    set_value(other, sheet, parts[0], 'V4')
+    second = same.begin()
+    set_value(same, sheet, parts[1], 'V5')
+    how, text = ended(s, sheet, begun)
+    assert how == 'stayed', text
+    refused(s, second)
+    same.end(second)
+    set_value(s, sheet, parts[1], 'V6')
+    assert s.content(sheet) != made
+
+    # Nothing is left of a connection that is gone
+    before = s.content(sheet)
+    same.begin()
+    set_value(same, sheet, parts[1], 'V7')
+    same.conn.close()
+    for _ in range(50):
+        if s.content(sheet) == before:
+            break
+        time.sleep(0.1)
+    assert s.content(sheet) == before, 'the commit of a closed connection is still there'
+    s.end(s.begin(), None)
 
 
 def test_end_as_told(s):

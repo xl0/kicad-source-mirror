@@ -1043,6 +1043,9 @@ bool FOOTPRINT::FootprintNeedsUpdate( const FOOTPRINT* aLibFP, int aCompareFlags
 
     if( !( aCompareFlags & COMPARE_FLAGS::INSTANCE_TO_INSTANCE ) )
     {
+        // As when placing it
+        temp->ExpandInnerPadstackLayers( GetBoard() );
+
         if( IsFlipped() != temp->IsFlipped() )
             temp->Flip( { 0, 0 }, FLIP_DIRECTION::TOP_BOTTOM );
 
@@ -1348,6 +1351,8 @@ bool DRC_PROVIDER_LIBRARY_PARITY::Run()
     int           ii = 0;
     const int     progressDelta = 250;
 
+    adapter->RefreshChangedLibraries();
+
     if( !reportPhase( _( "Checking board footprints against library..." ) ) )
         return false;
 
@@ -1431,6 +1436,7 @@ bool DRC_PROVIDER_LIBRARY_PARITY::Run()
         {
             try
             {
+                adapter->RefreshLibraryIfChanged( libName );
                 libFootprint.reset( adapter->LoadFootprint( libName, fpName, true ) );
 
                 if( libFootprint )

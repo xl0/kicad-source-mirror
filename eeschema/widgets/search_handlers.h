@@ -21,6 +21,7 @@
 #define SEARCH_HANDLERS_H
 
 #include <functional>
+#include <kiid.h>
 #include <widgets/search_pane.h>
 
 class SCH_ITEM;
@@ -66,6 +67,7 @@ public:
 
     void FindAll( const std::function<bool( SCH_ITEM*, SCH_SHEET_PATH* )>& aCollector );
     void Sort( int aCol, bool aAscending, std::vector<long>* aSelection ) override;
+    bool SortFollowsItems() const override { return true; }
     void SelectItems( std::vector<long>& aItemRows ) override;
 
 protected:
@@ -74,6 +76,10 @@ protected:
 protected:
     SCH_EDIT_FRAME*             m_frame;
     std::vector<SCH_SEARCH_HIT> m_hitlist;
+
+    /// Sheet instance and item of each row, as of the last Sort().  Outlives m_hitlist when results are invalidated.
+    std::vector<std::pair<KIID_PATH, KIID>> m_rowIds;
+
     bool                       m_resultsValid = false;
 };
 

@@ -99,8 +99,10 @@ namespace SPICE_GRAMMAR
                             star<not_one<']'>>,
                             one<']'>> {};
 
+    // Braces may be nested, e.g. "{-3.6*{-0.00088*TEMP+1.022}}".
     struct bracedExpr : seq<one<'{'>,
-                            star<not_one<'}'>>,
+                            star<sor<not_one<'{', '}'>,
+                                     bracedExpr>>,
                             one<'}'>> {};
 
     // Ngspice has some heuristic logic to allow + and - in tokens. We replicate that here.

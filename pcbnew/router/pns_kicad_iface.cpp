@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_change_scope.h>
 #include <board.h>
 #include <board_connected_item.h>
 #include <board_design_settings.h>
@@ -1093,14 +1094,10 @@ bool PNS_KICAD_IFACE_BASE::inheritTrackWidthAndDpGap( PNS::ITEM* aItem, const VE
     {
         PNS::TOPOLOGY  topo( m_world );
         PNS::DIFF_PAIR dp;
-        if( topo.AssembleDiffPair( static_cast<PNS::SEGMENT*>( aItem ), dp ) )
-        {
+
+        // Without a coupled track, e.g. at a pad or via, there is still a width to inherit
+        if( topo.AssembleDiffPair( aItem, dp ) )
             *aInheritedGap = dp.GuessMostLikelyGap();
-        }
-        else
-        {
-            return false;
-        }
     }
 
     auto tryGetTrackWidth =
@@ -1354,6 +1351,9 @@ bool PNS_KICAD_IFACE_BASE::ImportSizes( PNS::SIZES_SETTINGS& aSizes, PNS::ITEM* 
     if( bds.m_UseConnectedTrackWidth && aStartItem )
     {
         found = inheritTrackWidthAndDpGap( aStartItem, aStartPosition, aLayer, &diffPairWidth, &diffPairGap );
+
+        if( found )
+            aSizes.SetDiffPairWidthSource( _( "existing track" ) );
     }
 
     // Next, pick up gap from netclass, and width also if we didn't get a starting width above
@@ -2076,9 +2076,14 @@ bool PNS_KICAD_IFACE_BASE::syncZone( PNS::NODE* aWorld, ZONE* aZone, SHAPE_POLY_
         UNITS_PROVIDER unitsProvider( pcbIUScale, GetUnits() );
         msg.Printf( _( "%s is malformed." ), aZone->GetItemDescription( &unitsProvider, true ) );
 
+        const wxString details = _( "This zone cannot be handled by the router.\n"
+                                    "Please verify it is not a self-intersecting polygon." );
+
+        if( API_CHANGE_SCOPE::NoteProblem( msg + wxS( "\n" ) + details ) )
+            return false;
+
         KIDIALOG dlg( nullptr, msg, KIDIALOG::KD_WARNING );
-        dlg.ShowDetailedText( _( "This zone cannot be handled by the router.\n"
-                                 "Please verify it is not a self-intersecting polygon." ) );
+        dlg.ShowDetailedText( details );
         dlg.DoNotShowCheckbox( __FILE__, __LINE__ );
         dlg.ShowModal();
 

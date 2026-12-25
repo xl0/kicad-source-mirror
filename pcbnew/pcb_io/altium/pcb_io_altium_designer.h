@@ -43,11 +43,14 @@ void ApplyAltiumProjectVariantsToBoard( BOARD* aBoard,
                                         const std::vector<ALTIUM_PROJECT_VARIANT>& aVariants );
 
 
-void LoadAltiumBoard( const wxString& aFileName, BOARD* aBoard,
-                      const std::map<ALTIUM_PCB_DIR, std::string>& aMapping,
-                      const std::map<std::string, UTF8>* aProperties, PROJECT* aProject,
-                      PROGRESS_REPORTER* aProgressReporter, LAYER_MAPPING_HANDLER& aLayerMappingHandler,
-                      REPORTER* aReporter );
+/**
+ * @return the custom design rules of the board, see PCB_IO::GetImportedDesignRules().
+ */
+wxString LoadAltiumBoard( const wxString& aFileName, BOARD* aBoard,
+                          const std::map<ALTIUM_PCB_DIR, std::string>& aMapping,
+                          const std::map<std::string, UTF8>* aProperties, PROJECT* aProject,
+                          PROGRESS_REPORTER* aProgressReporter, LAYER_MAPPING_HANDLER& aLayerMappingHandler,
+                          REPORTER* aReporter );
 
 
 class PCB_IO_ALTIUM_DESIGNER : public PCB_IO, public LAYER_MAPPABLE_PLUGIN
@@ -78,6 +81,8 @@ public:
                                               const std::map<std::string, UTF8>* aProperties = nullptr ) override;
 
     std::vector<FOOTPRINT*> GetImportedCachedLibraryFootprints() override;
+
+    wxString GetImportedDesignRules() const override { return m_importedDesignRules; }
 
     //bool FootprintExists( const wxString& aLibraryPath, const wxString& aFootprintName, const PROPERTIES* aProperties = nullptr );
 
@@ -111,6 +116,7 @@ private:
     };
 
     std::map<wxString, ALTIUM_FILE_CACHE> m_fplibFiles;
+    wxString                              m_importedDesignRules;
 
     void loadAltiumLibrary( const wxString& aLibraryPath );
 };

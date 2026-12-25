@@ -459,7 +459,11 @@ FOOTPRINT_EDIT_FRAME::FOOTPRINT_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
             {
                 // Ensure the controls on the toolbars all are correctly sized
                 UpdateToolbarControlSizes();
-                m_treePane->FocusSearchFieldIfExists();
+
+                // With a footprint already open (restored, or sent by the board editor) the keys
+                // belong to the canvas, which cannot take the focus back from a text field on hover.
+                if( !GetBoard()->GetFirstFootprint() )
+                    m_treePane->FocusSearchFieldIfExists();
 
                 // Update the angle snap mode toolbar button to reflect the current preference
                 GetToolManager()->RunAction( PCB_ACTIONS::angleSnapModeChanged );
@@ -2311,7 +2315,7 @@ void FOOTPRINT_EDIT_FRAME::LoadSettings( APP_SETTINGS_BASE* aCfg )
 
         GetDesignSettings() = cfg->m_DesignSettings;
 
-        m_displayOptions = cfg->m_Display;
+        SetDisplayOptions( cfg->m_Display, false );
         m_show_layer_manager_tools = cfg->m_AuiPanels.show_layer_manager;
 
         GetToolManager()->GetTool<PCB_SELECTION_TOOL>()->GetFilter() = cfg->m_SelectionFilter;

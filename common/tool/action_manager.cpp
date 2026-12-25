@@ -115,6 +115,42 @@ const ACTION_CONDITIONS* ACTION_MANAGER::GetCondition( const TOOL_ACTION& aActio
 }
 
 
+void ACTION_MANAGER::LimitActions( const std::vector<std::string>& aNames, const SELECTION_CONDITION& aCondition )
+{
+    auto both = [&]( const SELECTION_CONDITION& aFirst ) -> SELECTION_CONDITION
+                {
+                    return [aFirst, aCondition]( const SELECTION& aSelection )
+                           {
+                               return aCondition( aSelection ) && aFirst( aSelection );
+                           };
+                };
+
+    for( const auto& [name, action] : m_actionNameIndex )
+    {
+        bool matches = std::any_of( aNames.begin(), aNames.end(),
+                                    [&]( const std::string& aName )
+                                    {
+                                        return aName.ends_with( '.' ) ? name.starts_with( aName ) : name == aName;
+                                    } );
+
+        if( !matches )
+            continue;
+
+        if( const ACTION_CONDITIONS* existing = GetCondition( *action ) )
+        {
+            ACTION_CONDITIONS conditions = *existing;
+            conditions.HotkeyEnable( both( existing->GetHotkeyCondition() ) );
+            conditions.Enable( both( existing->enableCondition ) );
+            SetConditions( *action, conditions );
+        }
+        else
+        {
+            m_uiConditions[action->GetId()].HotkeyEnable( aCondition );
+        }
+    }
+}
+
+
 int ACTION_MANAGER::MakeActionId( const std::string& aActionName )
 {
     static int currentActionId = 1;
@@ -152,7 +188,7 @@ bool ACTION_MANAGER::RunHotKey( int aHotKey ) const
     // Hardcoding ? as Shift+/ is a bad idea, as on another layout you may need to press a
     // different combination.
     // This doesn't apply for letters, as we already handled case normalisation.
-    if( it == m_actionHotKeys.end() && !std::isalpha( key ) )
+    if( it == m_actionHotKeys.end() && !IsLetterKeyCode( key ) )
     {
         matchedHotKey = key | ( mod & ~MD_SHIFT );
 

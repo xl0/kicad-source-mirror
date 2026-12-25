@@ -94,9 +94,10 @@ private:
      * @param aRefPos The point for which to compute the anchors (if used by the symbol)
      * @param aFrom Is this for an anchor that is designating a source point (aFrom=true) or not
      * @param aIncludeText if true will compute anchors for text items
+     * @param aGrid The grid to which anchors along a line are aligned
      */
     void computeAnchors( SCH_ITEM* aItem, const VECTOR2I& aRefPos, bool aFrom = false,
-                         bool aIncludeText = false );
+                         bool aIncludeText = false, GRID_HELPER_GRIDS aGrid = GRID_CURRENT );
 };
 
 #endif

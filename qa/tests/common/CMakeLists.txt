@@ -50,6 +50,7 @@ set( QA_COMMON_SRCS
     test_design_block_io.cpp
     test_design_block_library_adapter.cpp
     test_desktop_app_id.cpp
+    test_dialog_kicad_diff.cpp
     test_dialog_kicad_merge_3way.cpp
     test_dialog_shim.cpp
     test_eda_item.cpp
@@ -68,10 +69,12 @@ set( QA_COMMON_SRCS
     test_save_dialog_extension.cpp
     test_expand_text_vars.cpp
     test_text_var_dependency.cpp
+    test_tracked_files.cpp
     test_drawing_sheet_reactive.cpp
     test_file_history.cpp
     test_filename_resolver.cpp
     test_font_cache.cpp
+    test_filter_combobox.cpp
     test_frame_close_block.cpp
     test_hashtables.cpp
     test_hotkey_store.cpp
@@ -103,13 +106,17 @@ set( QA_COMMON_SRCS
     test_lib_id.cpp
     test_lib_tree_model_adapter.cpp
     test_layer_range.cpp
+    test_issue24840_search_pane_highlight.cpp
     test_lset.cpp
     test_markup_parser.cpp
     test_notifications_manager.cpp
     test_paged_dialog.cpp
+    test_pg_editors.cpp
+    test_panel_color_settings.cpp
     test_project_archiver.cpp
     test_property.cpp
     test_svg_plotter.cpp
+    test_properties_panel.cpp
     test_property_holder.cpp
     test_reporting.cpp
     test_rhi_compute.cpp
@@ -117,6 +124,7 @@ set( QA_COMMON_SRCS
     test_rc_tree_model.cpp
     test_refdes_utils.cpp
     test_reset_print_to_file.cpp
+    test_scintilla_tricks.cpp
     test_scoped_temp_path.cpp
     test_wx_data_view_hyperlink_renderer.cpp
     test_grid_helper.cpp
@@ -127,6 +135,7 @@ set( QA_COMMON_SRCS
     test_base64.cpp
     test_target3001_arc.cpp
     test_target3001_fonts.cpp
+    test_prettify.cpp
     test_richio.cpp
     test_template_fieldnames.cpp
     test_text_attributes.cpp
@@ -136,6 +145,7 @@ set( QA_COMMON_SRCS
     git/test_libgit_backend.cpp
     git/test_git_clone_handler.cpp
     git/test_git_compare_handler.cpp
+    git/test_git_switch_project.cpp
     git/test_kigit_ignore.cpp
     git/test_text_diff.cpp
     git/test_kigit_failure.cpp
@@ -258,6 +268,7 @@ set( QA_COMMON_SRCS
     test_job_export_sch_bom.cpp
     test_job_export_sch_plot.cpp
     test_job_sch_erc.cpp
+    test_wx_check.cpp
     test_jobs_runner.cpp
     test_jobs_output_archive.cpp
     test_job_output_path.cpp

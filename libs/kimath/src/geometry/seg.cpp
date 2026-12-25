@@ -20,6 +20,8 @@
  */
 
 #include <algorithm>        // for min
+#include <limits>
+#include <type_traits>
 #include <geometry/seg.h>
 #include <math/util.h>      // for rescale
 #include <math/vector2d.h>  // for VECTOR2I, VECTOR2
@@ -31,6 +33,28 @@ int sgn( T aVal )
 {
     return ( T( 0 ) < aVal ) - ( aVal < T( 0 ) );
 }
+
+/**
+ * Dot and cross products of vectors up to about 1 m fit into 64 bits, those of vectors longer than
+ * about 3 m may not.  128 bit products are always right, but slower, and this is hot code.
+ */
+static bool productsFitEcoord( const VECTOR2L& aA, const VECTOR2L& aB )
+{
+    constexpr int64_t limit = 1 << 30;
+
+    // All components in [-limit, limit)
+    return ( static_cast<uint64_t>( aA.x + limit ) | static_cast<uint64_t>( aA.y + limit )
+             | static_cast<uint64_t>( aB.x + limit ) | static_cast<uint64_t>( aB.y + limit ) )
+           < 2 * static_cast<uint64_t>( limit );
+}
+
+
+/// Distance of a squared distance.  Points can be further apart than an int can hold; clamp then.
+static int distanceFromSquared( SEG::ecoord aSquared )
+{
+    return static_cast<int>( std::min<SEG::ecoord>( isqrt( aSquared ), std::numeric_limits<int>::max() ) );
+}
+
 
 SEG::ecoord SEG::SquaredDistance( const SEG& aSeg ) const
 {
@@ -292,14 +316,16 @@ bool SEG::intersects( const SEG& aSeg, bool aIgnoreEndpoints, bool aLines, VECTO
     const VECTOR2L dir1 = VECTOR2L( B ) - A;           // direction vector e
     const VECTOR2L dir2 = VECTOR2L( aSeg.B ) - aSeg.A; // direction vector f
     const VECTOR2L offset = VECTOR2L( aSeg.A ) - A;    // offset vector ac
-    const ecoord determinant = dir2.Cross( dir1 );
+
+    // Cross products of segments longer than about 3 m do not fit into 64 bits
+    const KI_INT128 determinant = CrossWide( dir2, dir1 );
 
     // Handle parallel/collinear case
     if( determinant == 0 )
     {
         // Check if lines are collinear (not just parallel) using cross product
         // Lines are collinear if offset vector is also parallel to direction vector
-        const ecoord collinear_test = dir1.Cross( offset );
+        const KI_INT128 collinear_test = CrossWide( dir1, offset );
 
         if( collinear_test != 0 )
             return false;  // Parallel but not collinear
@@ -336,8 +362,8 @@ bool SEG::intersects( const SEG& aSeg, bool aIgnoreEndpoints, bool aLines, VECTO
 
     // param2_num = f × ac (parameter for second segment: s = p/d)
     // param1_num = e × ac (parameter for first segment: t = q/d)
-    const ecoord param2_num = dir2.Cross( offset );
-    const ecoord param1_num = dir1.Cross( offset );
+    const KI_INT128 param2_num = CrossWide( dir2, offset );
+    const KI_INT128 param1_num = CrossWide( dir1, offset );
 
     // For segments (not infinite lines), check if intersection is within both segments
     if( !aLines )
@@ -371,21 +397,31 @@ bool SEG::intersects( const SEG& aSeg, bool aIgnoreEndpoints, bool aLines, VECTO
     if( aPt )
     {
         // Use parametric equation: intersection = aSeg.A + (q/d) * f
-        const VECTOR2L scaled_dir2( rescale( param1_num, dir2.x, determinant ),
-                                   rescale( param1_num, dir2.y, determinant ) );
-        const VECTOR2L result = VECTOR2L( aSeg.A ) + scaled_dir2;
+        auto pointOnSeg = [&]( ecoord aStart, ecoord aDir ) -> KI_INT128
+        {
+            const KI_INT128 numerator = param1_num * aDir;
+            const KI_INT128 half = determinant / 2;
+
+            // round to nearest
+            if( ( numerator < 0 ) != ( determinant < 0 ) )
+                return ( numerator - half ) / determinant + aStart;
+            else
+                return ( numerator + half ) / determinant + aStart;
+        };
+
+        const KI_INT128 x = pointOnSeg( aSeg.A.x, dir2.x );
+        const KI_INT128 y = pointOnSeg( aSeg.A.y, dir2.y );
 
         // Verify result fits in coordinate type range
         constexpr ecoord max_coord = std::numeric_limits<VECTOR2I::coord_type>::max();
         constexpr ecoord min_coord = std::numeric_limits<VECTOR2I::coord_type>::min();
 
-        if( result.x > max_coord || result.x < min_coord ||
-            result.y > max_coord || result.y < min_coord )
+        if( x > max_coord || x < min_coord || y > max_coord || y < min_coord )
         {
             return false;  // Intersection exists but coordinates overflow
         }
 
-        *aPt = VECTOR2I( static_cast<int>( result.x ), static_cast<int>( result.y ) );
+        *aPt = VECTOR2I( static_cast<int>( x ), static_cast<int>( y ) );
     }
 
     return true;
@@ -567,13 +603,13 @@ bool SEG::Collide( const SEG& aSeg, int aClearance, int* aActual ) const
     if( min_dist_sq < clearance_sq )
     {
         if( aActual )
-            *aActual = static_cast<int>( isqrt( min_dist_sq ) );
+            *aActual = distanceFromSquared( min_dist_sq );
 
         return true;
     }
 
     if( aActual )
-        *aActual = static_cast<int>( isqrt( min_dist_sq ) );
+        *aActual = distanceFromSquared( min_dist_sq );
 
     return false;
 }
@@ -667,43 +703,64 @@ VECTOR2I SEG::LineProject( const VECTOR2I& aP ) const
 
 int SEG::Distance( const SEG& aSeg ) const
 {
-    return int( isqrt( SquaredDistance( aSeg ) ) );
+    return distanceFromSquared( SquaredDistance( aSeg ) );
 }
 
 
 int SEG::Distance( const VECTOR2I& aP ) const
 {
-    return int( isqrt( SquaredDistance( aP ) ) );
+    return distanceFromSquared( SquaredDistance( aP ) );
+}
+
+
+/**
+ * Squared distance of a point to a segment, both relative to the start of the segment.
+ *
+ * @tparam T is an integer type which can hold the dot and cross products of the arguments.
+ */
+template <typename T>
+static SEG::ecoord squaredDistance( const VECTOR2L& aSegEnd, const VECTOR2L& aPoint )
+{
+    const T e = T( aPoint.x ) * aSegEnd.x + T( aPoint.y ) * aSegEnd.y;
+
+    if( e <= 0 )
+        return aPoint.SquaredEuclideanNorm();
+
+    const T f = T( aSegEnd.x ) * aSegEnd.x + T( aSegEnd.y ) * aSegEnd.y;
+
+    if( e >= f )
+        return ( aPoint - aSegEnd ).SquaredEuclideanNorm();
+
+    // Converting 128 bits to double is a function call, 64 bits an instruction
+    auto toDouble = []( const T& aValue )
+    {
+        if constexpr( std::is_same_v<T, KI_INT128> )
+            return ToDouble( aValue );
+        else
+            return static_cast<double>( aValue );
+    };
+
+    // Lagrange identity keeps the small result free of cancellation
+    const double cross = toDouble( T( aSegEnd.x ) * aPoint.y - T( aSegEnd.y ) * aPoint.x );
+    const double g = cross * cross / toDouble( f );
+
+    // Too far for the return type: clamp, as SquaredEuclideanNorm() does.  0 would be a collision.
+    if( g >= static_cast<double>( VECTOR2I::ECOORD_MAX ) )
+        return VECTOR2I::ECOORD_MAX;
+
+    return KiROUND<double, SEG::ecoord>( g );
 }
 
 
 SEG::ecoord SEG::SquaredDistance( const VECTOR2I& aP ) const
 {
-    VECTOR2<ecoord> ab( ecoord( B.x ) - A.x, ecoord( B.y ) - A.y );
-    VECTOR2<ecoord> ap( ecoord( aP.x ) - A.x, ecoord( aP.y ) - A.y );
+    const VECTOR2L ab( ecoord( B.x ) - A.x, ecoord( B.y ) - A.y );
+    const VECTOR2L ap( ecoord( aP.x ) - A.x, ecoord( aP.y ) - A.y );
 
-    ecoord e = ap.Dot( ab );
+    if( productsFitEcoord( ab, ap ) )
+        return squaredDistance<ecoord>( ab, ap );
 
-    if( e <= 0 )
-        return ap.SquaredEuclideanNorm();
-
-    ecoord f = ab.SquaredEuclideanNorm();
-
-    if( e >= f )
-    {
-        VECTOR2<ecoord> bp( ecoord( aP.x ) - B.x, ecoord( aP.y ) - B.y );
-
-        return bp.Dot( bp );
-    }
-
-    // Lagrange identity keeps the small result free of cancellation
-    const double cross = ToDouble( CrossWide( ab, ap ) );
-    const double g = cross * cross / double( f );
-
-    if( !( g >= 0 ) || g > static_cast<double>( std::numeric_limits<ecoord>::max() ) )
-        return 0;
-
-    return KiROUND<double, ecoord>( g );
+    return squaredDistance<KI_INT128>( ab, ap );
 }
 
 

@@ -28,6 +28,7 @@
 #include <pgm_base.h>
 #include <thread_pool.h>
 #include <trace_helpers.h>
+#include <tracked_files.h>
 #include <project.h>
 #include <wildcards_and_files_ext.h>
 #include <confirm.h>
@@ -48,7 +49,6 @@
 #include <wx/msgdlg.h>
 #include <wx/utils.h>
 
-#include <fstream>
 #include <iterator>
 #include <vector>
 #include <string>
@@ -58,6 +58,7 @@
 #include <map>
 #include <functional>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 
 // Resolve the local-history storage directory for @p aProjectPath, honoring the
@@ -102,15 +103,14 @@ static const size_t UNLIMITED_HISTORY_LOOSE_BYTES = 25 * 1024 * 1024;
 
 static bool readFileContent( const wxString& aPath, std::string& aContent )
 {
-    // Not wxFFile, which shows an error dialog for a file that was never saved
-    std::ifstream file( aPath.fn_str(), std::ios::binary );
+    // Shows no error dialog for a file that was never saved
+    std::optional<std::string> content = TRACKED_FILES::ReadFile( aPath );
 
-    if( !file )
+    if( !content )
         return false;
 
-    aContent.assign( std::istreambuf_iterator<char>( file ), std::istreambuf_iterator<char>() );
-
-    return !file.bad();
+    aContent = std::move( *content );
+    return true;
 }
 
 
@@ -222,6 +222,39 @@ static bool filesContentEqual( const wxString& aPathA, const wxString& aPathB )
     }
 
     return true;
+}
+
+
+// The version of the format of a KiCad document, or 0
+static long fileFormatVersion( const wxString& aPath )
+{
+    wxFFile     file( aPath, wxS( "rb" ) );
+    std::string head( 512, '\0' );
+
+    if( !file.IsOpened() )
+        return 0;
+
+    head.resize( file.Read( head.data(), head.size() ) );
+
+    const std::string token = "(version ";
+    const size_t      at = head.find( token );
+
+    return at == std::string::npos ? 0 : std::strtol( head.c_str() + at + token.size(), nullptr, 10 );
+}
+
+
+// True for an autosave file from long before what the document is now.  Files that are copied or cloned have new times,
+// but the document may have been saved by a newer KiCad since.
+static bool isOutdatedAutosave( const wxString& aAutosavePath, const wxString& aSourcePath )
+{
+    if( !wxFileExists( aSourcePath ) )
+        return false;
+
+    const wxDateTime saved = wxFileName( aSourcePath ).GetModificationTime();
+    const wxDateTime autosaved = wxFileName( aAutosavePath ).GetModificationTime();
+
+    return ( saved.IsValid() && autosaved.IsValid() && saved - autosaved > wxTimeSpan::Days( 30 ) )
+           || fileFormatVersion( aAutosavePath ) < fileFormatVersion( aSourcePath );
 }
 
 
@@ -437,6 +470,41 @@ void LOCAL_HISTORY::ClearAllSavers()
 }
 
 
+static bool tagHead( git_repository* repo, const wxString& aFileType );
+static bool moveLastSaveToHead( git_repository* repo, const wxString& aFileType );
+static bool documentsMatchDisk( const wxString& aHistoryPath, const wxString& aProjectPath );
+
+
+/// Read back from the newest snapshot what was put there
+static bool headHolds( git_repository* aRepo, const std::vector<HISTORY_FILE_DATA>& aFiles )
+{
+    return std::all_of( aFiles.begin(), aFiles.end(),
+                        [&]( const HISTORY_FILE_DATA& aFile )
+                        {
+                            if( aFile.content.empty() )
+                                return true;
+
+                            wxString path = aFile.relativePath;
+                            path.Replace( wxS( "\\" ), wxS( "/" ) );
+
+                            git_object* object = nullptr;
+                            bool        same = false;
+
+                            if( git_revparse_single( &object, aRepo, ( "HEAD:" + path.utf8_string() ).c_str() ) == 0
+                                && git_object_type( object ) == GIT_OBJECT_BLOB )
+                            {
+                                const git_blob*        blob = reinterpret_cast<const git_blob*>( object );
+                                const std::string_view stored( static_cast<const char*>( git_blob_rawcontent( blob ) ),
+                                                               git_blob_rawsize( blob ) );
+                                same = stored == aFile.content;
+                            }
+
+                            git_object_free( object );
+                            return same;
+                        } );
+}
+
+
 bool LOCAL_HISTORY::RunRegisteredSaversAndCommit( const wxString& aProjectPath, const wxString& aTitle,
                                                   const wxString& aTagFileType )
 {
@@ -449,7 +517,12 @@ bool LOCAL_HISTORY::RunRegisteredSaversAndCommit( const wxString& aProjectPath, 
     if( !isProjectDirectory( aProjectPath ) )
         return false;
 
-    Init( aProjectPath );
+    if( !Init( aProjectPath ) )
+    {
+        wxLogTrace( traceAutoSave, wxS( "[history] cannot be created for '%s'" ), aProjectPath );
+        m_lastCommitFailed = true;
+        return false;
+    }
 
     wxLogTrace( traceAutoSave,
                 wxS( "[history] RunRegisteredSaversAndCommit start project='%s' title='%s' savers=%zu tag='%s'" ),
@@ -521,6 +594,7 @@ bool LOCAL_HISTORY::RunRegisteredSaversAndCommit( const wxString& aProjectPath, 
                 if( !tagFileType.IsEmpty() && result != SNAPSHOT_COMMIT_RESULT::Error )
                     TagSave( projectPath, tagFileType );
 
+                m_lastCommitFailed = result == SNAPSHOT_COMMIT_RESULT::Error;
                 m_saveInProgress.store( false, std::memory_order_release );
                 return result == SNAPSHOT_COMMIT_RESULT::Committed;
             } );
@@ -529,6 +603,7 @@ bool LOCAL_HISTORY::RunRegisteredSaversAndCommit( const wxString& aProjectPath, 
     if( !aTagFileType.IsEmpty() )
     {
         WaitForPendingSave();
+        return !m_lastCommitFailed;
     }
     else
     {
@@ -538,6 +613,77 @@ bool LOCAL_HISTORY::RunRegisteredSaversAndCommit( const wxString& aProjectPath, 
     }
 
     return true;
+}
+
+
+bool LOCAL_HISTORY::CommitContents( const wxString& aProjectPath, const std::vector<HISTORY_FILE_DATA>& aFiles,
+                                    const wxString& aTitle, bool aKeep )
+{
+    if( !localHistoryEnabled() || !isProjectDirectory( aProjectPath ) || !Init( aProjectPath ) )
+        return false;
+
+    WaitForPendingSave();
+
+    // These are versions put away, which are not to be offered as unsaved work after a crash
+    const bool hasUnsavedWork = HeadNewerThanLastSave( aProjectPath );
+
+    if( commitInBackground( aProjectPath, aTitle, aFiles, true ) == SNAPSHOT_COMMIT_RESULT::Error )
+        return false;
+
+    HISTORY_LOCK_MANAGER lock( aProjectPath );
+
+    if( !lock.IsLocked() || !headHolds( lock.GetRepository(), aFiles ) )
+        return false;
+
+    if( !hasUnsavedWork )
+        moveLastSaveToHead( lock.GetRepository(), wxS( "kept" ) );
+
+    return !aKeep || tagHead( lock.GetRepository(), wxS( "kept" ) );
+}
+
+
+void LOCAL_HISTORY::CommitSavedContents( const wxString& aProjectPath, std::vector<HISTORY_FILE_DATA> aFiles,
+                                         const wxString& aTitle, const wxString& aTagFileType )
+{
+    if( aFiles.empty() || !localHistoryEnabled() || !isProjectDirectory( aProjectPath ) )
+        return;
+
+    if( !Init( aProjectPath ) )
+    {
+        m_lastCommitFailed = true;
+        return;
+    }
+
+    // Unlike a snapshot of unsaved work this one can't be dropped, or the tag stays behind
+    WaitForPendingSave();
+    m_saveInProgress.store( true, std::memory_order_release );
+
+    m_pendingFuture = GetKiCadThreadPool().submit_task(
+            [this, projectPath = aProjectPath, title = aTitle, type = aTagFileType, data = std::move( aFiles )]() -> bool
+            {
+                // What is saved adds no unsaved work, but may leave some of another document there.  The
+                // files can't tell alone: one may have been saved again already.
+                const bool             hadUnsavedWork = HeadNewerThanLastSave( projectPath );
+                SNAPSHOT_COMMIT_RESULT result = commitInBackground( projectPath, title, data, true );
+
+                if( result != SNAPSHOT_COMMIT_RESULT::Error )
+                {
+                    HISTORY_LOCK_MANAGER lock( projectPath );
+
+                    if( lock.IsLocked()
+                        && ( !hadUnsavedWork || documentsMatchDisk( historyPath( projectPath ), projectPath ) ) )
+                    {
+                        moveLastSaveToHead( lock.GetRepository(), type );
+                    }
+                }
+
+                m_lastCommitFailed = result == SNAPSHOT_COMMIT_RESULT::Error;
+                m_saveInProgress.store( false, std::memory_order_release );
+                return result == SNAPSHOT_COMMIT_RESULT::Committed;
+            } );
+
+    unsigned long long limit = Pgm().GetCommonSettings()->m_Backup.limit_total_size;
+    scheduleCompaction( aProjectPath, limit > 0 ? (size_t) ( limit / 4 ) : UNLIMITED_HISTORY_LOOSE_BYTES );
 }
 
 
@@ -593,6 +739,25 @@ bool LOCAL_HISTORY::RunRegisteredSaversAsAutosaveFiles( const wxString& aProject
 
             if( entry.prettify )
                 KICAD_FORMAT::Prettify( buf, entry.formatMode );
+
+            const wxString document = sourceForAutosaveFile( dst, aProjectPath, autosaveRoot, location );
+
+            // It would pass for unsaved work later.  Edits may have been undone since the last one.
+            if( TRACKED_FILES::Instance().IsUnedited( document, buf ) )
+            {
+                if( m_ownAutosaves.erase( dst ) )
+                    wxRemoveFile( dst );
+
+                continue;
+            }
+
+            // What an earlier session left may be all there is of its edits
+            if( !m_ownAutosaves.contains( dst ) && wxFileExists( dst ) && !filesContentEqual( dst, document )
+                && !KeepAutosave( dst, document ) )
+            {
+                wxLogTrace( traceAutoSave, wxS( "[autosave] cannot keep the existing '%s'" ), dst );
+                continue;
+            }
         }
         else if( !entry.sourcePath.IsEmpty() )
         {
@@ -624,6 +789,7 @@ bool LOCAL_HISTORY::RunRegisteredSaversAsAutosaveFiles( const wxString& aProject
         if( KIPLATFORM::IO::AtomicWriteFile( dst, buf.data(), buf.size(), &err ) )
         {
             anyWritten = true;
+            m_ownAutosaves.insert( dst );
             wxLogTrace( traceAutoSave, wxS( "[autosave] wrote %zu bytes to '%s'" ), buf.size(), dst );
         }
         else
@@ -637,10 +803,8 @@ bool LOCAL_HISTORY::RunRegisteredSaversAsAutosaveFiles( const wxString& aProject
 
 
 // Enumerate every (autosave, source) pair under the per-project autosave root, without
-// any modification-time filter.  Callers that want only files newer than their source
-// (the recovery-prompt path) apply that filter themselves; cleanup callers want the
-// full list so they can remove leftover autosave files even when the source has been
-// re-saved and is newer.
+// any filter.  Callers that want only files that differ from their source (the
+// recovery-prompt path) apply that filter themselves; cleanup callers want the full list.
 std::vector<std::pair<wxString, wxString>>
 LOCAL_HISTORY::CollectAutosaveFilePairs( const wxString& aAutosaveRoot, const wxString& aProjectPath,
                                          BACKUP_LOCATION aLocation )
@@ -707,14 +871,41 @@ findAutosaveFilePairs( const wxString& aProjectPath )
 {
     SETTINGS_MANAGER& mgr = Pgm().GetSettingsManager();
     BACKUP_LOCATION   location = mgr.GetCommonSettings()->m_Backup.location;
-    wxString          autosaveRoot = mgr.GetAutosaveRootForProject( mgr.GetProjectForPath( aProjectPath ) );
+
+    // The project need not be the open one
+    wxString autosaveRoot = location == BACKUP_LOCATION::PROJECT_DIR
+                                    ? aProjectPath
+                                    : mgr.GetAutosaveRootForProject( mgr.GetProjectForPath( aProjectPath ) );
 
     return LOCAL_HISTORY::CollectAutosaveFilePairs( autosaveRoot, aProjectPath, location );
 }
 
 
+wxString LOCAL_HISTORY::UndecidedAutosaves( const wxString& aProjectPath, const wxString& aExtension )
+{
+    SETTINGS_MANAGER& mgr = Pgm().GetSettingsManager();
+
+    // The folder for a project that isn't open is not known then
+    if( mgr.GetCommonSettings()->m_Backup.location != BACKUP_LOCATION::PROJECT_DIR
+        && !mgr.GetProjectForPath( aProjectPath ) )
+    {
+        return wxEmptyString;
+    }
+
+    const auto stale = FindStaleAutosaveFiles( aProjectPath, { aExtension } );
+
+    if( stale.empty() )
+        return wxEmptyString;
+
+    return wxString::Format( _( "An earlier session of KiCad left unsaved changes to '%s' in '%s', and nobody has "
+                                "decided yet whether to restore them. Open the document in KiCad's window and choose "
+                                "there." ),
+                             stale.front().second, stale.front().first );
+}
+
+
 std::vector<std::pair<wxString, wxString>>
-LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions ) const
+LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions )
 {
     std::vector<std::pair<wxString, wxString>> results;
 
@@ -738,20 +929,12 @@ LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::
         if( !match )
             continue;
 
-        wxDateTime srcTime;
-
-        if( srcFn.FileExists() )
-            srcTime = srcFn.GetModificationTime();
-
-        wxDateTime autosaveTime = wxFileName( pair.first ).GetModificationTime();
-
-        // mtime is only a pre-filter; cloud-sync clients bump the byte-identical autosave's
-        // mtime past the source, so confirm the content actually diverges (issue 24126).
-        bool stale = !srcTime.IsValid()
-                     || ( autosaveTime.IsLaterThan( srcTime )
-                          && !filesContentEqual( pair.first, pair.second ) );
-
-        if( stale )
+        // Which one is newer tells nothing: cloud-sync clients touch either file (issue 24126), and
+        // another program may have written the source after the crash.  One that holds nothing else
+        // is removed with the next save, after which it would differ.
+        if( filesContentEqual( pair.first, pair.second ) )
+            m_ownAutosaves.insert( pair.first );
+        else if( !isOutdatedAutosave( pair.first, pair.second ) )
             results.emplace_back( std::move( pair ) );
     }
 
@@ -759,48 +942,7 @@ LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::
 }
 
 
-std::vector<std::pair<wxString, wxString>>
-LOCAL_HISTORY::ResolveAutosavesForLoad( const wxString& aProjectPath, const std::vector<wxString>& aExtensions,
-                                        bool aReverting ) const
-{
-    if( !aReverting )
-        return FindStaleAutosaveFiles( aProjectPath, aExtensions );
-
-    std::vector<wxString> sources;
-
-    for( const auto& [autosavePath, srcPath] : findAutosaveFilePairs( aProjectPath ) )
-    {
-        wxString ext = wxFileName( srcPath ).GetExt();
-
-        auto matches = [&]( const wxString& aExt )
-        {
-            return ext.IsSameAs( aExt, false );
-        };
-
-        if( std::any_of( aExtensions.begin(), aExtensions.end(), matches ) )
-            sources.push_back( srcPath );
-    }
-
-    RemoveAutosaveFiles( aProjectPath, sources );
-    return {};
-}
-
-
-void LOCAL_HISTORY::RemoveAutosaveFiles( const wxString& aProjectPath ) const
-{
-    // After a successful manual save the source typically has a newer mtime than its
-    // autosave, so we cannot rely on FindStaleAutosaveFiles() here -- we need to remove
-    // every autosave file associated with the project regardless of mtime.
-    for( const auto& [autosavePath, srcPath] : findAutosaveFilePairs( aProjectPath ) )
-    {
-        if( wxFileExists( autosavePath ) )
-            wxRemoveFile( autosavePath );
-    }
-}
-
-
-void LOCAL_HISTORY::RemoveAutosaveFiles( const wxString& aProjectPath,
-                                         const std::vector<wxString>& aSourcePaths ) const
+void LOCAL_HISTORY::RemoveAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aSourcePaths )
 {
     if( aSourcePaths.empty() )
         return;
@@ -831,9 +973,25 @@ void LOCAL_HISTORY::RemoveAutosaveFiles( const wxString& aProjectPath,
             }
         }
 
-        if( match && wxFileExists( autosavePath ) )
+        if( match && m_ownAutosaves.erase( autosavePath ) )
             wxRemoveFile( autosavePath );
     }
+}
+
+
+bool LOCAL_HISTORY::KeepAutosave( const wxString& aAutosavePath, const wxString& aSourcePath )
+{
+    const wxFileName  source( aSourcePath );
+    const wxString    name = source.GetName() + wxS( ".recovered." )
+                             + wxFileName( aAutosavePath ).GetModificationTime().Format( wxS( "%Y-%m-%d_%H%M%S" ) );
+    wxFileName        recovered( source );
+
+    recovered.SetName( name );
+
+    for( int seq = 1; recovered.FileExists(); seq++ )
+        recovered.SetName( name + wxString::Format( wxS( ".%d" ), seq ) );
+
+    return wxRenameFile( aAutosavePath, recovered.GetFullPath(), false );
 }
 
 
@@ -876,7 +1034,17 @@ SNAPSHOT_COMMIT_RESULT LOCAL_HISTORY::commitInBackground( const wxString& aProje
             file.content = entry.content;
 
             if( entry.prettify )
+            {
                 KICAD_FORMAT::Prettify( file.content, entry.formatMode );
+
+                // Loading can normalize a document.  One without edits is what its file holds, or it
+                // would pass for unsaved work, and restoring it would rewrite the file.
+                wxFileName fn( entry.relativePath );
+                fn.MakeAbsolute( aProjectPath );
+
+                if( TRACKED_FILES::Instance().IsUnedited( fn.GetFullPath(), file.content ) )
+                    file.content = TRACKED_FILES::Instance().KnownContent( fn.GetFullPath() );
+            }
         }
         else if( entry.sourcePath.IsEmpty() )
         {
@@ -1472,6 +1640,12 @@ bool LOCAL_HISTORY::HistoryExists( const wxString& aProjectPath )
 // cannot go through TagSave (which would try to re-acquire it).
 static bool tagSaveAtHead( git_repository* repo, const wxString& aFileType )
 {
+    return tagHead( repo, aFileType ) && moveLastSaveToHead( repo, aFileType );
+}
+
+
+static bool tagHead( git_repository* repo, const wxString& aFileType )
+{
     if( !repo )
         return false;
 
@@ -1490,10 +1664,22 @@ static bool tagSaveAtHead( git_repository* repo, const wxString& aFileType )
     git_oid tag_oid;
     git_object* head_obj = nullptr;
     git_object_lookup( &head_obj, repo, &head, GIT_OBJECT_COMMIT );
-    git_tag_create_lightweight( &tag_oid, repo, tagName.mb_str().data(), head_obj, 0 );
+    const bool tagged = git_tag_create_lightweight( &tag_oid, repo, tagName.mb_str().data(), head_obj, 0 ) == 0;
     git_object_free( head_obj );
 
-    wxString lastName;
+    return tagged;
+}
+
+
+static bool moveLastSaveToHead( git_repository* repo, const wxString& aFileType )
+{
+    git_oid head;
+
+    if( !repo || git_reference_name_to_id( &head, repo, "HEAD" ) != 0 )
+        return false;
+
+    git_reference* ref = nullptr;
+    wxString       lastName;
     lastName.Printf( wxS( "Last_Save_%s" ), aFileType );
     if( git_reference_lookup( &ref, repo, ( wxS( "refs/tags/" ) + lastName ).mb_str().data() ) == 0 )
     {
@@ -1530,6 +1716,62 @@ bool LOCAL_HISTORY::TagSave( const wxString& aProjectPath, const wxString& aFile
     return tagSaveAtHead( lock.GetRepository(), aFileType );
 }
 
+// True if every schematic, board and project file in the newest snapshot is on disk as it is there
+static bool documentsMatchDisk( const wxString& aHistoryPath, const wxString& aProjectPath )
+{
+    git_repository* repo = nullptr;
+    git_object*     tree = nullptr;
+
+    if( git_repository_open( &repo, aHistoryPath.mb_str().data() ) != 0 )
+        return false;
+
+    struct WALK
+    {
+        wxString projectPath;
+        bool     same = true;
+    } walk{ aProjectPath };
+
+    auto compare =
+            []( const char* aRoot, const git_tree_entry* aEntry, void* aPayload ) -> int
+            {
+                WALK*          data = static_cast<WALK*>( aPayload );
+                const wxString name = wxString::FromUTF8( aRoot ) + wxString::FromUTF8( git_tree_entry_name( aEntry ) );
+                const wxString ext = wxFileName( name ).GetExt();
+                git_oid        onDisk;
+
+                if( git_tree_entry_type( aEntry ) != GIT_OBJECT_BLOB
+                    || ( ext != wxS( "kicad_sch" ) && ext != wxS( "kicad_pcb" ) && ext != wxS( "kicad_pro" ) ) )
+                {
+                    return 0;
+                }
+
+                wxFileName fn( name );
+                fn.MakeAbsolute( data->projectPath );
+
+                if( git_odb_hashfile( &onDisk, fn.GetFullPath().utf8_string().c_str(), GIT_OBJECT_BLOB ) != 0
+                    || !git_oid_equal( &onDisk, git_tree_entry_id( aEntry ) ) )
+                {
+                    data->same = false;
+                    return -1;
+                }
+
+                return 0;
+            };
+
+    bool same = false;
+
+    if( git_revparse_single( &tree, repo, "HEAD^{tree}" ) == 0 )
+    {
+        git_tree_walk( reinterpret_cast<git_tree*>( tree ), GIT_TREEWALK_PRE, compare, &walk );
+        same = walk.same;
+        git_object_free( tree );
+    }
+
+    git_repository_free( repo );
+    return same;
+}
+
+
 bool LOCAL_HISTORY::HeadNewerThanLastSave( const wxString& aProjectPath )
 {
     wxString hist = historyPath( aProjectPath );
@@ -1552,6 +1794,7 @@ bool LOCAL_HISTORY::HeadNewerThanLastSave( const wxString& aProjectPath )
     git_strarray tags;
     git_tag_list_match( &tags, "Last_Save_*", repo );
     git_time_t save_time = 0;
+    bool       headIsSaved = false;
 
     for( size_t i = 0; i < tags.count; ++i )
     {
@@ -1567,6 +1810,7 @@ bool LOCAL_HISTORY::HeadNewerThanLastSave( const wxString& aProjectPath )
                 git_time_t t = git_commit_time( c );
                 if( t > save_time )
                     save_time = t;
+                headIsSaved |= git_oid_equal( oid, &head_oid ) != 0;
                 git_commit_free( c );
             }
             git_reference_free( ref );
@@ -1577,12 +1821,13 @@ bool LOCAL_HISTORY::HeadNewerThanLastSave( const wxString& aProjectPath )
     git_commit_free( head_commit );
     git_repository_free( repo );
 
-    // If there are no Last_Save tags but there IS a HEAD commit, we have autosaved
-    // data that was never explicitly saved - offer to restore
-    if( save_time == 0 )
-        return true;
+    // The times go in seconds.  If there are no Last_Save tags but there IS a HEAD commit, we have
+    // autosaved data that was never explicitly saved - offer to restore
+    if( headIsSaved || head_time < save_time )
+        return false;
 
-    return head_time > save_time;
+    // With the files saved automatically a session that ended abruptly usually left nothing unsaved
+    return !documentsMatchDisk( hist, aProjectPath );
 }
 
 bool LOCAL_HISTORY::CommitDuplicateOfLastSave( const wxString& aProjectPath, const wxString& aFileType,

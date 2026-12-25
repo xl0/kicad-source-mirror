@@ -156,6 +156,46 @@ PANEL_COMMON_SETTINGS::PANEL_COMMON_SETTINGS( wxWindow* aParent ) :
 
     m_scalingSizer->Add( m_zoomCorrectionCtrl, 1, wxEXPAND );
 
+    wxBoxSizer*   filesSizer = new wxBoxSizer( wxVERTICAL );
+    wxBoxSizer*   autosaveSizer = new wxBoxSizer( wxHORIZONTAL );
+    wxArrayString autosaveChoices;
+
+    autosaveChoices.Add( _( "Off" ) );
+    autosaveChoices.Add( _( "After a delay" ) );
+    autosaveChoices.Add( _( "When KiCad loses focus" ) );
+
+    m_cbFileAutoReload = new wxCheckBox( this, wxID_ANY, _( "Automatically load files changed by other programs" ) );
+    m_cbFileAutoReload->SetToolTip( _( "Loads a changed schematic, board or project as soon as it is complete, "
+                                       "unless it has unsaved edits here. This clears the undo history." ) );
+
+    m_choiceFileAutosave = new wxChoice( this, wxID_ANY, wxDefaultPosition, wxDefaultSize, autosaveChoices );
+    m_choiceFileAutosave->SetToolTip( _( "Saves edited schematics and boards to their own files. Earlier states stay "
+                                         "in the local history if automatic backup is on." ) );
+
+    m_fileAutosaveDelay = new wxSpinCtrlDouble( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+                                                wxSP_ARROW_KEYS, 0.1, 3600.0, 1.0, 0.5 );
+    m_fileAutosaveDelay->SetDigits( 1 );
+
+    m_choiceFileAutosave->Bind( wxEVT_CHOICE,
+                                [this]( wxCommandEvent& )
+                                {
+                                    m_fileAutosaveDelay->Enable( m_choiceFileAutosave->GetSelection()
+                                                                 == static_cast<int>( FILE_AUTOSAVE::AFTER_DELAY ) );
+                                } );
+
+    autosaveSizer->Add( new wxStaticText( this, wxID_ANY, _( "Save edits to file:" ) ), 0,
+                        wxALIGN_CENTER_VERTICAL | wxRIGHT, 5 );
+    autosaveSizer->Add( m_choiceFileAutosave, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 5 );
+    autosaveSizer->Add( m_fileAutosaveDelay, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3 );
+    autosaveSizer->Add( new wxStaticText( this, wxID_ANY, _( "seconds" ) ), 0, wxALIGN_CENTER_VERTICAL );
+
+    filesSizer->Add( m_cbFileAutoReload, 0, wxBOTTOM, 5 );
+    filesSizer->Add( autosaveSizer, 0, wxBOTTOM, 5 );
+
+    // Below the backup options, whose last row is 3
+    static_cast<wxGridBagSizer*>( m_cbBackupEnabled->GetContainingSizer() )
+            ->Add( filesSizer, wxGBPosition( 4, 0 ), wxGBSpan( 1, 3 ), wxTOP, 5 );
+
     // Hide the option of icons in menus for platforms that do not support them
     m_checkBoxIconsInMenus->Show( KIPLATFORM::UI::AllowIconsInMenus() );
 
@@ -288,6 +328,10 @@ bool PANEL_COMMON_SETTINGS::TransferDataFromWindow()
                                                 ? BACKUP_LOCATION::PROJECT_DIR
                                                 : BACKUP_LOCATION::USER_DIR;
 
+    commonSettings->m_System.file_auto_reload = m_cbFileAutoReload->GetValue();
+    commonSettings->m_System.file_autosave = static_cast<FILE_AUTOSAVE>( m_choiceFileAutosave->GetSelection() );
+    commonSettings->m_System.file_autosave_delay = m_fileAutosaveDelay->GetValue();
+
     commonSettings->m_Session.remember_open_files = m_cbRememberOpenFiles->GetValue();
 
     Pgm().SetTextEditor( m_textEditorPath->GetValue());
@@ -379,6 +423,11 @@ void PANEL_COMMON_SETTINGS::applySettingsToPanel( COMMON_SETTINGS& aSettings )
     m_NonImmediateActions->SetValue( !aSettings.m_Input.immediate_actions );
 
     m_cbRememberOpenFiles->SetValue( aSettings.m_Session.remember_open_files );
+
+    m_cbFileAutoReload->SetValue( aSettings.m_System.file_auto_reload );
+    m_choiceFileAutosave->SetSelection( static_cast<int>( aSettings.m_System.file_autosave ) );
+    m_fileAutosaveDelay->SetValue( aSettings.m_System.file_autosave_delay );
+    m_fileAutosaveDelay->Enable( aSettings.m_System.file_autosave == FILE_AUTOSAVE::AFTER_DELAY );
 
     m_cbBackupEnabled->SetValue( aSettings.m_Backup.enabled );
     m_backupLimitTotalSize->SetValue( aSettings.m_Backup.limit_total_size / ( 1024 * 1024 ) );

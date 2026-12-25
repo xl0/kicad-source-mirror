@@ -25,6 +25,7 @@
 #include <kiplatform/io.h>
 #include <core/ignore.h>
 #include <richio.h>
+#include <tracked_files.h>
 #include <errno.h>
 #include <string.h>
 #include <advanced_config.h>
@@ -590,6 +591,9 @@ public:
     /// The temp file's path on disk.
     const wxString& Path() const { return m_tempPath; }
 
+    /// The file Commit() replaces.
+    const wxString& TargetPath() const { return m_targetPath; }
+
     /**
      * Abandons the in-progress save: closes the temp file handle without committing,
      * leaving the file on disk for the destructor to discard. Commit() must not be
@@ -658,10 +662,11 @@ public:
      * succeeded or failed) is a programming error, because the temp file is already
      * gone in that case.
      *
+     * @param aContent is what was written, if the caller has it.
      * @return true on a successful commit.
      * @throw IO_ERROR if fsync, close, rename, or the directory flush fails.
      */
-    bool Commit()
+    bool Commit( const std::string* aContent = nullptr )
     {
         wxCHECK_MSG( !m_committed && ( m_fp || m_closed ), false,
                      wxT( "Commit() called on an already-used temp file (committed or abandoned)" ) );
@@ -674,7 +679,21 @@ public:
 
         wxString commitError;
 
-        if( !KIPLATFORM::IO::CommitTempFile( m_tempPath, m_targetPath, &commitError ) )
+        // An open document's file is only replaced if it still is what we last read or wrote
+        TRACKED_FILES& tracked = TRACKED_FILES::Instance();
+        std::string    readBack;
+
+        if( !aContent && tracked.IsTracked( m_targetPath ) )
+        {
+            std::optional<std::string> written = TRACKED_FILES::ReadFile( m_tempPath );
+
+            if( !written )
+                THROW_IO_ERRORF( _( "Cannot read back '%s'" ), m_tempPath );
+
+            readBack = std::move( *written );
+        }
+
+        if( !tracked.Replace( m_tempPath, m_targetPath, aContent ? *aContent : readBack, commitError ) )
             THROW_IO_ERROR( commitError );
 
         m_committed = true;
@@ -734,6 +753,15 @@ void PRETTIFIED_FILE_OUTPUTFORMATTER::Write()
     {
         KICAD_FORMAT::Prettify( m_buf, m_mode );
 
+        // Loading may normalize a file, so an unedited document can differ from its file.  That is
+        // no reason to write a file nobody edited.  The temp file is discarded with this object.
+        if( TRACKED_FILES::Instance().IsUnedited( m_tempFile->TargetPath(), m_buf ) )
+        {
+            m_tempFile->Abandon();
+            m_unedited = true;
+            return;
+        }
+
         if( fwrite( m_buf.c_str(), m_buf.length(), 1, m_tempFile->File() ) != 1
             || fflush( m_tempFile->File() ) != 0 )
         {
@@ -747,7 +775,6 @@ void PRETTIFIED_FILE_OUTPUTFORMATTER::Write()
                              wxString::FromUTF8( strerror( err ) ) );
         }
 
-        m_buf.clear();
         m_tempFile->Close();
     }
 }
@@ -756,7 +783,16 @@ void PRETTIFIED_FILE_OUTPUTFORMATTER::Write()
 bool PRETTIFIED_FILE_OUTPUTFORMATTER::Finish()
 {
     Write();
+
+    if( m_unedited )
+        return true;
+
+#ifdef _WIN32
+    // In text mode the file differs from the buffer
     return m_tempFile->Commit();
+#else
+    return m_tempFile->Commit( &m_buf );
+#endif
 }
 
 

@@ -28,6 +28,7 @@
 #include <locale_io.h>
 #include <gal/color4d.h>
 #include <settings/json_settings.h>
+#include <tracked_files.h>
 #include <settings/json_settings_internals.h>
 #include <settings/nested_settings.h>
 #include <settings/parameters.h>
@@ -280,17 +281,15 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
         bool parsed = parseAndMigrate(
                 [&]( nlohmann::json& aDoc )
                 {
-                    wxFFileInputStream fp( path.GetFullPath(), wxT( "rt" ) );
-                    wxStdInputStream   fstream( fp );
-
                     std::string contents;
 
-                    if( fp.IsOk() )
-                        contents.assign( std::istreambuf_iterator<char>( fstream ), {} );
-
-                    // The file may be intact.  Ask it directly, as the stream does not report a read error.
-                    if( !fp.GetFile()->IsOpened() || fp.GetFile()->Error() )
+                    try
                     {
+                        contents = TRACKED_FILES::ReadForLoading( path.GetFullPath() );
+                    }
+                    catch( const std::exception& )
+                    {
+                        // The file may be intact
                         m_parseError = wxString::Format( _( "Cannot read file '%s'." ), path.GetFullPath() );
                         return false;
                     }
@@ -541,6 +540,19 @@ bool JSON_SETTINGS::SaveToFile( const wxString& aDirectory, bool aForce )
         std::string  payload = formatFileContents();
         wxString     writeError;
 
+        TRACKED_FILES& tracked = TRACKED_FILES::Instance();
+
+        // Loading a project adds what its version of KiCad did not know, which is no edit
+        if( tracked.IsUnedited( path.GetFullPath(), payload ) )
+        {
+            m_modified = false;
+            return false;
+        }
+
+        // No failure: the user chose not to have the project's files written
+        if( tracked.IsReadOnly( path.GetFullPath() ) )
+            return false;
+
         // Last-chance skip for the case where the dirty heuristic fired but the serialized payload
         // still equals the on-disk bytes (e.g. key reordering or normalization). Avoids bumping the
         // project file timestamps for a no-op rewrite; see #24402. A genuine change yields a
@@ -582,8 +594,7 @@ bool JSON_SETTINGS::SaveToFile( const wxString& aDirectory, bool aForce )
             wxLogTrace( traceSettings, wxT( "File for %s is read-only; not saving" ), GetFullFilename() );
             success = false;
         }
-        else if( !KIPLATFORM::IO::AtomicWriteFile( path.GetFullPath(), payload.data(), payload.size(),
-                                                   &writeError ) )
+        else if( !tracked.Write( path.GetFullPath(), payload, writeError ) )
         {
             wxLogTrace( traceSettings, wxT( "Warning: could not save %s: %s" ), GetFullFilename(), writeError );
             success = false;

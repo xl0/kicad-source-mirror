@@ -23,6 +23,7 @@
 #include <project/component_class_settings.h>
 #include <project/net_settings.h>
 #include <project/tuning_profiles.h>
+#include <tracked_files.h>
 #include <settings/json_settings_internals.h>
 #include <project/project_file.h>
 #include <mdw/client/mdw_file_lock.h>
@@ -911,7 +912,22 @@ bool PROJECT_FILE::MigrateFromLegacy( wxConfigBase* aCfg )
 bool PROJECT_FILE::LoadFromFile( const wxString& aDirectory )
 {
     std::vector<TOP_LEVEL_SHEET_INFO> previousSheets = m_topLevelSheets;
+
+    TRACKED_FILES&       tracked = TRACKED_FILES::Instance();
+    TRACKED_FILES::READS reads;
+    const wxString       path = m_project && !m_project->IsNullProject() ? m_project->GetProjectFullName()
+                                                                         : wxString();
+
+    // Not what may be left of an earlier load
+    if( !path.IsEmpty() )
+        tracked.TakeRead( path );
+
     bool success = JSON_SETTINGS::LoadFromFile( aDirectory );
+
+    // Just what the settings were made from.  Without it these are defaults, which must not get into
+    // a file that exists.
+    if( !path.IsEmpty() )
+        tracked.Track( path, tracked.TakeRead( path ) );
 
     m_topLevelSheetsChanged = false;
 
@@ -1018,10 +1034,6 @@ bool PROJECT_FILE::SaveToFile( const wxString& aDirectory, bool aForce )
 std::string PROJECT_FILE::SerializeToString()
 {
     wxCHECK( m_project, "" );
-
-    // These are defaults, which restored from the local history would replace the file to be repaired
-    if( !GetParseError().IsEmpty() )
-        return std::string();
 
     Set( "meta.filename", m_project->GetProjectName() + "." + FILEEXT::ProjectFileExtension );
 

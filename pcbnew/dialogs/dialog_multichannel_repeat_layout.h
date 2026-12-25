@@ -40,6 +40,8 @@ public:
         MULTICHANNEL_TOOL* aParentTool );
     ~DIALOG_MULTICHANNEL_REPEAT_LAYOUT();
 
+    bool HoldsUnappliedInput() const override { return true; }
+
     bool TransferDataFromWindow() override;
     bool TransferDataToWindow() override;
 

@@ -24,6 +24,7 @@
 using namespace std::placeholders;
 
 #include <confirm.h>
+#include <connectivity/connectivity_data.h>
 #include <drc/drc_engine.h>
 #include <kiway.h>
 #include <pcb_edit_frame.h>
@@ -134,13 +135,30 @@ void PCB_EDIT_FRAME::OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bool* aD
                 return 0;
             } );
 
-    // Spread new footprints.
     std::vector<FOOTPRINT*> newFootprints = aUpdater.GetAddedFootprints();
 
+    // Spread new footprints.
     if( aInteractive )
+    {
         GetToolManager()->RunAction( ACTIONS::selectionClear );
 
-    SpreadFootprints( &newFootprints, { 0, 0 }, true );
+        // Spreading is not placing, so keep the flag that moving them clears
+        std::vector<FOOTPRINT*> unplacedFootprints;
+
+        for( FOOTPRINT* footprint : newFootprints )
+        {
+            if( footprint->GetAttributes() & FP_JUST_ADDED )
+                unplacedFootprints.push_back( footprint );
+        }
+
+        SpreadFootprints( &newFootprints, { 0, 0 }, true );
+
+        for( FOOTPRINT* footprint : unplacedFootprints )
+        {
+            footprint->SetAttributes( footprint->GetAttributes() | FP_JUST_ADDED );
+            board->GetConnectivity()->Update( footprint );
+        }
+    }
 
     // Start drag command for new footprints
     if( aInteractive && !newFootprints.empty() )

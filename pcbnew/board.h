@@ -434,6 +434,13 @@ public:
 
     int GetTimeStamp() const { return m_timeStamp.load( std::memory_order_acquire ); }
 
+    /**
+     * Differs whenever an item, net, net class or rule was changed in between, also by undo.  It may differ without that.
+     * The time stamp above doesn't tell of all changes, as it is about the caches; listeners aren't told of new clearances.
+     */
+    uint64_t GetChangeCount() const { return m_changeCount.load( std::memory_order_acquire ); }
+    void     NoteChange() { m_changeCount++; }
+
     /// What the DRC markers are worth
     RC_RUN_STATE GetDrcState() const { return m_drcState; }
     void         SetDrcState( RC_RUN_STATE aState ) { m_drcState = aState; }
@@ -472,6 +479,13 @@ public:
     const DRAWINGS& Drawings() const { return m_drawings; }
 
     const ZONES& Zones() const { return m_zones; }
+
+    /**
+     * Exchange the lists of items for others and nothing else: no listener, view, connectivity or group is told.
+     *
+     * For a look at the board as it will be.  The caller exchanges them back before anyone else sees it.
+     */
+    void SwapItemLists( TRACKS& aTracks, FOOTPRINTS& aFootprints, DRAWINGS& aDrawings, ZONES& aZones );
 
     /**
      * Return a name based on aBaseName that is not used by any other zone or rule area on
@@ -1083,11 +1097,14 @@ public:
      * @param aIncludeNPTHAsOutlines = an optional option to include NPTH pad holes
      * in board outlines. These holes can be seen like holes created by closed shapes
      * drawn on edge cut layer inside the board main outline.
+     * @param aOpenShapes if given, shapes which form no closed contour are left out of the outlines
+     *                    and returned here, instead of making the build fail.
      * @return true if success, false if a contour is not valid
      */
     bool GetBoardPolygonOutlines( SHAPE_POLY_SET& aOutlines, bool aInferOutlineIfNecessary,
                                   OUTLINE_ERROR_HANDLER* aErrorHandler = nullptr,
-                                  bool aAllowUseArcsInPolygons = false, bool aIncludeNPTHAsOutlines = false );
+                                  bool aAllowUseArcsInPolygons = false, bool aIncludeNPTHAsOutlines = false,
+                                  std::set<const BOARD_ITEM*>* aOpenShapes = nullptr );
 
     /**
      * @return a epsilon value that is the max distance between 2 points to see them
@@ -1899,6 +1916,7 @@ private:
     /// What is this board being used for
     BOARD_USE           m_boardUse;
     std::atomic<int>    m_timeStamp;                // actually a modification counter
+    std::atomic<uint64_t> m_changeCount = 0;        // see GetChangeCount()
     RC_RUN_STATE        m_drcState = RC_RUN_STATE::NOT_RUN;
 
     wxString            m_fileName;
@@ -2035,12 +2053,8 @@ public:
 
     ~SCOPED_BOARD_VARIANT() { m_board.SetCurrentVariant( m_previous ); }
 
-    /// An empty name keeps the variant the board shows
-    void Select( const wxString& aVariant )
-    {
-        if( !aVariant.IsEmpty() )
-            m_board.SetCurrentVariant( aVariant );
-    }
+    /// An empty name selects the default variant, whatever variant the editor shows
+    void Select( const wxString& aVariant ) { m_board.SetCurrentVariant( aVariant ); }
 
     SCOPED_BOARD_VARIANT( const SCOPED_BOARD_VARIANT& ) = delete;
     SCOPED_BOARD_VARIANT& operator=( const SCOPED_BOARD_VARIANT& ) = delete;

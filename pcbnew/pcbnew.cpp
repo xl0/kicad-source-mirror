@@ -73,10 +73,13 @@
 #include <panel_3D_display_options.h>
 #include <panel_3D_opengl_options.h>
 #include <panel_3D_raytracing_options.h>
+#include <live_files.h>
+#include <project/project_file.h>
 #include <project_pcb.h>
 #include <string_utils.h>
 #include <thread_pool.h>
 #include <trace_helpers.h>
+#include <tracked_files.h>
 #include <widgets/kistatusbar.h>
 
 #include <wx/tokenzr.h>
@@ -738,7 +741,7 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
 
     bool HandleApiRequest( const std::string& aRequest, std::string& aResponse ) override;
 
-    bool handleOpenPcb( const wxString& aPath, KICAD_API_SERVER* aServer, wxString* aError );
+    bool handleOpenPcb( const wxString& aPath, bool aConvertFormat, KICAD_API_SERVER* aServer, wxString* aError );
 
     bool handleCreatePcb( const wxString& aPath, KICAD_API_SERVER* aServer, wxString* aError );
 
@@ -1090,7 +1093,7 @@ bool IFACE::HandleApiOpenDocument( const DOCUMENT_SPEC& aSpec, KICAD_API_SERVER*
         return false;
     }
 
-    return handleOpenPcb( aSpec.path, aServer, aError );
+    return handleOpenPcb( aSpec.path, aSpec.convertFormat, aServer, aError );
 }
 
 
@@ -1191,7 +1194,7 @@ bool IFACE::handleOpenFootprint( const wxString& aProjectPath, const wxString& a
 }
 
 
-bool IFACE::handleOpenPcb( const wxString& aPath, KICAD_API_SERVER* aServer, wxString* aError )
+bool IFACE::handleOpenPcb( const wxString& aPath, bool aConvertFormat, KICAD_API_SERVER* aServer, wxString* aError )
 {
     wxFileName projectPath( aPath );
 
@@ -1250,9 +1253,11 @@ bool IFACE::handleOpenPcb( const wxString& aPath, KICAD_API_SERVER* aServer, wxS
     }
 
     std::shared_ptr<HEADLESS_PCB_CONTEXT> newContext;
+    const bool                            projectClean = LIVE_FILES::IsProjectClean( *project );
 
     try
     {
+        TRACKED_FILES::READS   reads;
         std::unique_ptr<BOARD> loadedBoard = BOARD_LOADER::Load( boardPath.GetFullPath(), pluginType, project );
 
         if( !loadedBoard )
@@ -1265,6 +1270,13 @@ bool IFACE::handleOpenPcb( const wxString& aPath, KICAD_API_SERVER* aServer, wxS
 
         newContext = std::make_shared<HEADLESS_PCB_CONTEXT>( std::move( loadedBoard ), project,
                                                              GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ), m_kiway );
+
+        // What loading adds to the project's settings is no edit
+        if( projectClean )
+        {
+            TRACKED_FILES::Instance().SetSerialized( project->GetProjectFullName(),
+                                                     project->GetProjectFile().SerializeToString() );
+        }
     }
     catch( const IO_ERROR& ioe )
     {
@@ -1277,6 +1289,18 @@ bool IFACE::handleOpenPcb( const wxString& aPath, KICAD_API_SERVER* aServer, wxS
     {
         if( aError )
             *aError = wxS( "Failed to load board" );
+
+        return false;
+    }
+
+    wxString convertError;
+
+    newContext->RefuseOlderFormat();
+
+    if( aConvertFormat && !newContext->Convert( convertError ) )
+    {
+        if( aError )
+            *aError = wxString::Format( wxS( "Failed to convert board: %s" ), convertError );
 
         return false;
     }

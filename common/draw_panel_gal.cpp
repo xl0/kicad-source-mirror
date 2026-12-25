@@ -59,6 +59,7 @@
 #include <tool/tool_dispatcher.h>
 #include <tool/tool_manager.h>
 
+#include <widgets/kistatusbar.h>
 #include <widgets/wx_infobar.h>
 
 #include <kiplatform/touchpad.h>
@@ -590,7 +591,14 @@ void EDA_DRAW_PANEL_GAL::showMessageLater( const wxString& aTitle, const wxStrin
     CallAfter(
             [parent, aTitle, aDetail, aError]()
             {
-                if( aError )
+                KIWAY_PLAYER* player = dynamic_cast<KIWAY_PLAYER*>( wxGetTopLevelParent( parent ) );
+
+                if( player && player->IsOpeningUnattended() )
+                {
+                    if( KISTATUSBAR* statusBar = dynamic_cast<KISTATUSBAR*>( player->GetStatusBar() ) )
+                        statusBar->AddWarningMessages( "canvas", aTitle + wxS( " " ) + aDetail );
+                }
+                else if( aError )
                     DisplayErrorMessage( parent, aTitle, aDetail );
                 else
                     DisplayInfoMessage( parent, aTitle, aDetail );
@@ -667,6 +675,19 @@ bool EDA_DRAW_PANEL_GAL::DoRePaint( bool aAllowSkip )
         abandonRhiCanvas( _( "The graphics device was lost and could not be restored." ) );
         StartDrawing();
         return false;
+    }
+
+    // An earlier frame was drawn, so the graphics work
+    if( m_edaFrame && m_edaFrame->IsOpeningUnattended()
+        && ( m_backend == GAL_TYPE_MODERN ? m_renderThread && m_renderThread->HasPresented( m_windowId )
+                                          : m_lastRepaintEnd != std::chrono::steady_clock::time_point() ) )
+    {
+        // After what showMessageLater() still has to show
+        CallAfter(
+                [frame = m_edaFrame]()
+                {
+                    frame->EndOpeningUnattended();
+                } );
     }
 
     if( !m_gal->IsInitialized() || !m_gal->IsVisible() || m_gal->IsContextLocked() )

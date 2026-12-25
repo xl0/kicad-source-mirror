@@ -22,6 +22,7 @@
 #define KICAD_API_HANDLER_EDITOR_H
 
 #include <chrono>
+#include <deque>
 
 #include <api/api_handler.h>
 #include <api/common/commands/editor_commands.pb.h>
@@ -47,6 +48,9 @@ class API_HANDLER_EDITOR : public API_HANDLER
 {
 public:
     API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame = nullptr );
+
+    /// @return true while any client has begun a commit and neither pushed nor dropped it
+    bool HasOpenCommit() const;
 
     /// A failed request's own commit (one the client did not begin) is reverted and dropped, so
     /// that its edits do not stay in the document and the next request does not push them
@@ -79,10 +83,41 @@ public:
      */
     bool ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped = nullptr );
 
-    /// Forgets all commits, whose items are about to be freed with the document.  To be called before that.
+    /// Forgets all commits, whose items are about to be freed with the document, and which ApplyEdits were carried out in it.  To
+    /// be called before that.
     void ForgetCommits();
 
 protected:
+    /// The files a save of the open document writes, the main one first, for documents that can be
+    /// read-only or in conflict with their files.
+    virtual std::vector<wxString> documentFiles() const { return {}; }
+
+    /// Convert the files of a read-only document, see LIVE_FILES::Convert().
+    virtual bool convertDocument( wxString& aError ) { return true; }
+
+    /// @return true while the document is in an older file format and open read-only
+    bool isReadOnly() const;
+
+    /// Refuse to change a read-only document.
+    std::optional<ApiResponseStatus> checkRequest( const std::string& aTypeName, const ApiRequest& aRequest ) override;
+
+    /**
+     * Check that the document can be saved: it isn't read-only, no commit is open, whose half-done
+     * changes would be written, and none of its files was changed by another program.
+     *
+     * @return an error naming the situation, or std::nullopt.
+     */
+    std::optional<ApiResponseStatus> checkForSave() const;
+
+    /// The state to report for the document or the part of it in @p aFiles
+    commands::DocumentModifiedState documentState( const std::vector<wxString>& aFiles, bool aModified ) const;
+
+    /// @return true if documentState() tells of changes that are not in the document's files
+    bool hasUnsavedChanges( bool aModified ) const;
+
+    HANDLER_RESULT<google::protobuf::Empty> handleConvertDocument(
+            const HANDLER_CONTEXT<commands::ConvertDocument>& aCtx );
+
     /// If the header is valid, returns the item container
     HANDLER_RESULT<std::optional<KIID>> validateItemHeaderDocument(
             const kiapi::common::types::ItemHeader& aHeader );
@@ -102,6 +137,37 @@ protected:
     HANDLER_RESULT<commands::EndCommitResponse> handleEndCommit(
         const HANDLER_CONTEXT<commands::EndCommit>& aCtx );
 
+    /// Opens a commit for a client that has none
+    void beginCommit( const std::string& aClientName, const KIID& aId );
+
+    HANDLER_RESULT<commands::ApplyEditsResponse> handleApplyEdits(
+        const HANDLER_CONTEXT<commands::ApplyEdits>& aCtx );
+
+    /// @return those of the items that are different now or gone
+    HANDLER_RESULT<std::vector<commands::ItemChange>> changedSince(
+        const commands::ItemsAsRead& aAsRead, const HANDLER_CONTEXT<commands::ApplyEdits>& aCtx );
+
+    /// @return the responses to the edits if these only update items to what they are already; otherwise empty
+    std::vector<google::protobuf::Any> responsesIfUnchanged( const HANDLER_CONTEXT<commands::ApplyEdits>& aCtx );
+
+    /**
+     * To be known for each request that ApplyEdits allows, as some succeed in part.
+     *
+     * @return why the response to an edit is not a full success, empty if it is
+     */
+    virtual std::string problemIn( const google::protobuf::Any& aResponse ) const;
+
+    /// @return what differs after every change of the document, see ApplyEdits.unchanged_since; empty if the editor has no such
+    virtual std::string documentRevision() const { return {}; }
+
+    /// @return the names of the nets that these edits would add to the document by naming them; with aAlsoUnused also of those
+    ///         that it has, but that no item is on
+    virtual std::set<std::string> unknownNets(
+        const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits, bool aAlsoUnused ) const { return {}; }
+
+    /// Remove the nets of these names, as far as they exist.  Nothing uses them any more
+    virtual void removeNets( const std::set<std::string>& aNames ) {}
+
     /// Throws if the client's commit has ended without them, until they begin another or end it, too, so that the rest
     /// of it isn't taken for edits of their own.
     virtual COMMIT* getCurrentCommit( const std::string& aClientName );
@@ -118,9 +184,13 @@ protected:
 
     /**
      * Push the client's commit and refill the zones that its changes touch, in the same undo command.
-     * @return false, and leave the commit open, in an editor without zones to fill
+     * @return true if they are filled, false if not, such as when the person has cancelled that.  Nothing, with the commit
+     *         left open, in an editor without zones.
      */
-    virtual bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) { return false; }
+    virtual std::optional<bool> pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
+    {
+        return std::nullopt;
+    }
 
     HANDLER_RESULT<commands::UndoCommitResponse> handleUndoCommit(
         const HANDLER_CONTEXT<commands::UndoCommit>& aCtx );
@@ -257,7 +327,7 @@ protected:
     virtual unsigned timesUnmodified();
 
     /// Mark the document as modified: the file has an edit whose commit was open when it was saved, so that
-    /// the document can lose the edit without a command that tells of it
+    /// the document can lose the edit without a command that tells of it.  Also after a push that broke off
     virtual void onEditSavedEarly();
 
     /// Call the above if there were edits and the document was saved since the client's BeginCommit
@@ -267,14 +337,27 @@ protected:
     bool isLastCommand( const KIID& aId ) const;
 
     /// Take back what the client's open commit did so far, and forget the commit
-    void dropCommit( const std::string& aClientName );
+    virtual void dropCommit( const std::string& aClientName );
+
+    /// The connection of the request being handled, 0 without a server
+    std::uint32_t connection() const;
+
+    /// Keep for the client why its last commit has ended, see m_endedCommits
+    void noteEnded( const std::string& aClientName, const std::string& aReason );
+
+    /**
+     * Several programs may use one name, to wait for each other's commits.  None may edit in that of another.
+     *
+     * @return why the client can neither edit nor end a commit over this connection, std::nullopt if they can
+     */
+    std::optional<std::string> refusal( const std::string& aClientName ) const;
 
 protected:
     std::map<std::string, std::pair<KIID, std::unique_ptr<COMMIT>>> m_commits;
 
     std::set<std::string> m_activeClients;
 
-    /// The connection over which each client began its last commit
+    /// The connection over which each client began its last commit, 0 without a server
     std::map<std::string, std::uint32_t> m_commitConnections;
 
     /// timesUnmodified() when each client began its last commit
@@ -283,8 +366,12 @@ protected:
     /// When each client last used its commit
     std::map<std::string, std::chrono::steady_clock::time_point> m_commitUsed;
 
-    /// Clients whose commit has ended without them, and why.  Until they begin another or end it, too.
-    std::map<std::string, std::string> m_endedCommits;
+    /// Clients whose commit has ended without them, the connections over which they began it, and why it ended.  Until they
+    /// begin another over that connection or end it, too.
+    std::map<std::pair<std::string, std::uint32_t>, std::string> m_endedCommits;
+
+    /// The last ApplyEdits that were carried out, with their responses.  Without one while it is still under way
+    std::deque<std::pair<KIID, std::optional<commands::ApplyEditsResponse>>> m_appliedEdits;
 
     EDA_BASE_FRAME* m_frame;
 };

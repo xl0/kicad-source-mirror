@@ -173,7 +173,7 @@ DIALOG_SCHEMATIC_SETUP::DIALOG_SCHEMATIC_SETUP( SCH_EDIT_FRAME* aFrame ) :
 
     finishDialogSettings();
 
-    if( Prj().IsReadOnly() )
+    if( Prj().IsReadOnly() || m_frame->IsContentReadOnly() )
     {
         m_infoBar->ShowMessage( _( "Project is missing or read-only. Settings will not be editable." ),
                                 wxICON_WARNING );
@@ -253,7 +253,7 @@ void DIALOG_SCHEMATIC_SETUP::onPageChanged( wxBookCtrlEvent& aEvent )
 
     int page = aEvent.GetSelection();
 
-    if( Prj().IsReadOnly() )
+    if( Prj().IsReadOnly() || m_frame->IsContentReadOnly() )
         KIUI::Disable( m_treebook->GetPage( page ) );
 }
 

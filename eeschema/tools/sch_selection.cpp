@@ -24,6 +24,7 @@
 #include <sch_sheet_path.h>
 #include <sch_symbol.h>
 #include <sch_sheet.h>
+#include <sch_view.h>
 
 
 SCH_SELECTION::SCH_SELECTION( SCH_SCREEN* aScreen ) :
@@ -113,17 +114,29 @@ BOX2I SCH_SELECTION::GetBoundingBox() const
 
 const std::vector<KIGFX::VIEW_ITEM*> SCH_SELECTION::updateDrawList() const
 {
-    std::vector<VIEW_ITEM*> items;
+    std::vector<EDA_ITEM*> items( m_items.begin(), m_items.end() );
 
-    auto addItem =
-            [&]( EDA_ITEM* item )
+    // Items which are only selected as part of their parent, or not placed yet, are not in the view
+    auto priority =
+            []( const EDA_ITEM* aItem )
             {
-                items.push_back( item );
+                const int viewPriority = KIGFX::VIEW::GetDrawPriority( aItem );
+
+                return viewPriority >= 0 ? viewPriority : KIGFX::SCH_VIEW::DrawPriority( aItem );
             };
 
-    // m_items is ordered by address, which would make the draw order vary from run to run
-    for( EDA_ITEM* item : GetItemsSortedBySelectionOrder() )
-        addItem( item );
+    // Stack the items as the view does when they are not selected
+    std::sort( items.begin(), items.end(),
+               [&]( const EDA_ITEM* a, const EDA_ITEM* b )
+               {
+                   const int priorityA = priority( a );
+                   const int priorityB = priority( b );
 
-    return items;
+                   if( priorityA != priorityB )
+                       return priorityA < priorityB;
+
+                   return a->m_Uuid < b->m_Uuid;
+               } );
+
+    return std::vector<VIEW_ITEM*>( items.begin(), items.end() );
 }

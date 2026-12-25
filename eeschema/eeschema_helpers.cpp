@@ -222,7 +222,10 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
                 sheetFn.MakeAbsolute( projectDir );
 
                 if( !sheetFn.FileExists() )
+                {
+                    schematic->AddMissingTopLevelSheet( &info - projectSheets.data(), info );
                     continue;
+                }
 
                 std::unique_ptr<SCH_SHEET> sheet = loadSheet( sheetFn.GetFullPath(), true );
 

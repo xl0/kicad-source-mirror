@@ -23,7 +23,11 @@
 
 #include <board.h>
 #include <board_commit.h>
+#include <constraints/constraint_builder.h>
 #include <constraints/pcb_constraint.h>
+#include <footprint.h>
+#include <pad.h>
+#include <pcb_shape.h>
 
 
 BOOST_AUTO_TEST_SUITE( ConstraintSolverCommit )
@@ -95,6 +99,89 @@ BOOST_FIXTURE_TEST_CASE( ModifyRevertRestoresValue, COMMIT_FIXTURE )
 
     BOOST_REQUIRE( c->HasValue() );
     BOOST_CHECK_CLOSE( *c->GetValue(), 1.0, 1e-9 );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25627
+//
+// Deleting items left constraints behind that no longer had any member.  A constraint that keeps a
+// member stays, see DeleteShapeLeavesConstraintInErrorState.
+BOOST_FIXTURE_TEST_CASE( Issue25627_DeletionTakesOrphanedConstraints, COMMIT_FIXTURE )
+{
+    auto addShape = [&]()
+    {
+        PCB_SHAPE* shape = new PCB_SHAPE( &board, SHAPE_T::SEGMENT );
+        board.Add( shape );
+        return shape;
+    };
+
+    auto addConstraint = [&]( PCB_CONSTRAINT_TYPE aType, const std::vector<BOARD_ITEM*>& aMembers )
+    {
+        PCB_CONSTRAINT* constraint = new PCB_CONSTRAINT( &board, aType );
+
+        for( BOARD_ITEM* member : aMembers )
+            constraint->AddMember( member->m_Uuid );
+
+        board.Add( constraint );
+        return constraint;
+    };
+
+    auto isOnBoard = [&]( const KIID& aId )
+    {
+        return board.ResolveItem( aId, true ) != nullptr;
+    };
+
+    PCB_SHAPE* a = addShape();
+    PCB_SHAPE* b = addShape();
+    PCB_SHAPE* c = addShape();
+    FOOTPRINT* footprint = new FOOTPRINT( &board );
+    PAD*       pad = new PAD( footprint );
+
+    footprint->Add( pad );
+    board.Add( footprint );
+
+    const KIID onA = addConstraint( PCB_CONSTRAINT_TYPE::HORIZONTAL, { a } )->m_Uuid;
+    const KIID onAB = addConstraint( PCB_CONSTRAINT_TYPE::PARALLEL, { a, b } )->m_Uuid;
+    const KIID onBC = addConstraint( PCB_CONSTRAINT_TYPE::PARALLEL, { b, c } )->m_Uuid;
+    const KIID onC = addConstraint( PCB_CONSTRAINT_TYPE::HORIZONTAL, { c } )->m_Uuid;
+    const KIID onPad = addConstraint( PCB_CONSTRAINT_TYPE::FIXED_POSITION, { pad } )->m_Uuid;
+
+    auto deleteItem = [&]( BOARD_ITEM* aItem )
+    {
+        BOARD_COMMIT commit( tool );
+        commit.Remove( aItem );
+        RemoveOrphanedConstraints( &board, commit );
+        commit.Push( wxT( "delete" ) );
+    };
+
+    deleteItem( a );
+
+    BOOST_CHECK( !isOnBoard( onA ) );
+    BOOST_CHECK( isOnBoard( onAB ) );
+    BOOST_CHECK( isOnBoard( onBC ) );
+
+    // The other member of onAB went in the deletion before
+    deleteItem( b );
+
+    BOOST_CHECK( !isOnBoard( onAB ) );
+    BOOST_CHECK( isOnBoard( onBC ) );
+    BOOST_CHECK( isOnBoard( onPad ) );
+
+    // The pad goes with its footprint
+    deleteItem( footprint );
+
+    BOOST_CHECK( !isOnBoard( onPad ) );
+    BOOST_CHECK( isOnBoard( onC ) );
+
+    // The removal belongs to the commit of the deletion, so it is taken back with it
+    BOARD_COMMIT commit( tool );
+    commit.Remove( c );
+    RemoveOrphanedConstraints( &board, commit );
+    BOOST_CHECK_EQUAL( commit.StagedItems().size(), 3 );
+    commit.Revert();
+
+    BOOST_CHECK( isOnBoard( onBC ) );
+    BOOST_CHECK( isOnBoard( onC ) );
 }
 
 

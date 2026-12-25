@@ -296,6 +296,34 @@ std::vector<long> SEARCH_PANE_LISTVIEW::Sort()
 }
 
 
+void SEARCH_PANE_LISTVIEW::UpdateResults( int aCount )
+{
+    if( m_handler->SortFollowsItems() )
+    {
+        // Moving the highlight along with its items is not a new pick by the user
+        bool              selectionDirty = m_selectionDirty;
+        std::vector<long> selection = Sort();
+
+        for( long row = GetFirstSelected(); row >= 0; row = GetNextSelected( row ) )
+            Select( row, false );
+
+        SetItemCount( aCount );
+
+        for( long row : selection )
+            Select( row );
+
+        m_selectionDirty = selectionDirty;
+    }
+    else
+    {
+        SetItemCount( aCount );
+        Sort();
+    }
+
+    Refresh();
+}
+
+
 void SEARCH_PANE_LISTVIEW::RefreshColumnNames()
 {
     wxWindowUpdateLocker updateLock( this );
@@ -340,9 +368,7 @@ SEARCH_PANE_TAB::SEARCH_PANE_TAB( const std::shared_ptr<SEARCH_HANDLER>& aHandle
 void SEARCH_PANE_TAB::Search( wxString& query )
 {
     int results = m_handler->Search( query );
-    m_listView->SetItemCount( results );
-    m_listView->Sort();
-    m_listView->Refresh();
+    m_listView->UpdateResults( results );
 }
 
 

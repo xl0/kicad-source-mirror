@@ -21,8 +21,10 @@
 #define FROM_TO_CACHE_H
 
 #include <list>
+#include <map>
 #include <mutex>
 #include <set>
+#include <utility>
 
 class PAD;
 class BOARD_CONNECTED_ITEM;
@@ -70,6 +72,9 @@ private:
     std::vector<FT_ENDPOINT> m_ftEndpoints;
     std::list<FT_PATH>       m_ftPaths;
     std::recursive_mutex     m_mutex;
+
+    /// From/to wildcards which match no path, with the connectivity revision that was searched.
+    std::map<std::pair<wxString, wxString>, int> m_unmatched;
 
     BOARD*                   m_board;
 };

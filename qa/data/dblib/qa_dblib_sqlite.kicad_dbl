@@ -1,0 +1,31 @@
+{
+    "meta": {
+        "version": 0,
+        "filename": "qa_dblib_sqlite.kicad_dbl"
+    },
+    "name": "QA Database (SQLite)",
+    "description": "Reads the database file without a driver",
+    "source": {
+        "type": "sqlite",
+        "path": "${CWD}/database.sqlite",
+        "timeout_seconds": 2
+    },
+    "libraries": [
+        {
+            "name": "Resistors",
+            "table": "Resistors",
+            "key": "Part ID",
+            "symbols": "Symbols",
+            "footprints": "Footprints",
+            "fields": [
+                {
+                    "column": "Value",
+                    "name": "Value",
+                    "visible_on_add": true,
+                    "visible_in_chooser": true,
+                    "show_name": false
+                }
+            ]
+        }
+    ]
+}

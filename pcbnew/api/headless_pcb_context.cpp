@@ -27,17 +27,21 @@
 #include <drc/drc_engine.h>
 #include <footprint.h>
 #include <gestfich.h>
+#include <kiway.h>
+#include <local_history.h>
 #include <netlist_reader/board_netlist_updater.h>
 #include <netlist_reader/netlist_reader.h>
 #include <netlist_reader/pcb_netlist_utils.h>
+#include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
+#include <pcb_live_files.h>
 #include <pcbnew_settings.h>
 #include <pgm_base.h>
 #include <project.h>
 #include <reporter.h>
 #include <settings/settings_manager.h>
-#include <spread_footprints.h>
 #include <tool/tool_manager.h>
 #include <tools/drc_tool.h>
+#include <tracked_files.h>
 #include <wx/debug.h>
 
 
@@ -54,11 +58,73 @@ HEADLESS_PCB_CONTEXT::HEADLESS_PCB_CONTEXT( std::unique_ptr<BOARD> aBoard, PROJE
 
     m_board->SetProject( m_project );
     m_toolManager->SetEnvironment( m_board.get(), nullptr, nullptr, aSettings, nullptr );
+    trackFile();
+}
+
+
+void HEADLESS_PCB_CONTEXT::trackFile()
+{
+    if( !m_trackedFile.IsEmpty() )
+        TRACKED_FILES::Instance().Untrack( m_trackedFile );
+
+    std::vector<wxString> files = PcbDocumentFiles( *m_board, *m_project );
+
+    m_trackedFile = files.empty() ? wxString() : files.front();
+
+    if( !files.empty() )
+        LIVE_FILES::TrackLoaded( { { m_trackedFile, SerializeBoardFile( *m_board ) } } );
+
+    if( m_refuseOlder )
+        RefuseOlderFormat();
+}
+
+
+void HEADLESS_PCB_CONTEXT::noteReadOnly( bool aReadOnly )
+{
+    TRACKED_FILES::Instance().NoteDocument( this, { m_trackedFile }, m_project->GetProjectFullName(), aReadOnly );
+}
+
+
+void HEADLESS_PCB_CONTEXT::RefuseOlderFormat()
+{
+    m_refuseOlder = true;
+    noteReadOnly( LIVE_FILES::OlderFormat( { m_trackedFile }, SEXPR_BOARD_FILE_VERSION ) );
+}
+
+
+bool HEADLESS_PCB_CONTEXT::Convert( wxString& aError )
+{
+    if( !TRACKED_FILES::Instance().IsReadOnly( m_trackedFile ) )
+        return true;
+
+    if( aError = LIVE_FILES::RefuseWindowlessSave( *m_project, m_kiway ? &m_kiway->LocalHistory() : nullptr,
+                                                         FILEEXT::KiCadPcbFileExtension );
+         !aError.IsEmpty() )
+        return false;
+
+    noteReadOnly( false );
+
+    const wxString where = LIVE_FILES::ConvertFiles( *m_project, m_kiway ? &m_kiway->LocalHistory() : nullptr,
+                                                     { m_trackedFile },
+                                                     [&]()
+                                                     {
+                                                         return SaveBoard( aError );
+                                                     },
+                                                     aError );
+
+    // Read-only again if the file is still what it was
+    RefuseOlderFormat();
+    return !where.IsEmpty();
 }
 
 
 HEADLESS_PCB_CONTEXT::~HEADLESS_PCB_CONTEXT()
 {
+    TRACKED_FILES::Instance().DropDocument( this );
+
+    if( !m_trackedFile.IsEmpty() )
+        TRACKED_FILES::Instance().Untrack( m_trackedFile );
+
     // Sever the board↔project linkage before destruction. The PROJECT holds a raw pointer
     // (m_BoardSettings) to the board's design settings. If the board is destroyed while the
     // project still exists, that pointer becomes dangling.
@@ -107,34 +173,44 @@ void HEADLESS_PCB_CONTEXT::SetContentModified( bool aModified )
 }
 
 
-bool HEADLESS_PCB_CONTEXT::SaveBoard()
+bool HEADLESS_PCB_CONTEXT::SaveBoard( wxString& aError )
 {
     if( !m_board )
         return false;
 
-    wxString fileName = m_board->GetFileName();
-
-    if( fileName.IsEmpty() )
+    if( aError = LIVE_FILES::RefuseWindowlessSave( *m_project, m_kiway ? &m_kiway->LocalHistory() : nullptr,
+                                                         FILEEXT::KiCadPcbFileExtension );
+         !aError.IsEmpty() )
         return false;
 
-    bool success = BOARD_LOADER::SaveBoard( fileName, *m_board );
+    wxString fileName = m_board->GetFileName();
 
-    if( success )
+    if( fileName.IsEmpty() || !BOARD_LOADER::SaveBoard( fileName, *m_board ) )
+        return false;
+
+    SetContentModified( false );
+
+    if( m_kiway )
+        m_kiway->LocalHistory().RemoveAutosaveFiles( m_project->GetProjectPath(), { fileName } );
+
+    wxFileName pro = fileName;
+    pro.SetExt( FILEEXT::ProjectFileExtension );
+    pro.MakeAbsolute();
+
+    Pgm().GetSettingsManager().SaveProjectAs( pro.GetFullPath(), m_board->GetProject(),
+                                                 !m_project->IsReadOnly() );
+
+    if( const wxString reason = LIVE_FILES::ProjectSaveError( *m_project ); !reason.IsEmpty() )
     {
-        SetContentModified( false );
-
-        wxFileName pro = fileName;
-        pro.SetExt( FILEEXT::ProjectFileExtension );
-        pro.MakeAbsolute();
-
-        Pgm().GetSettingsManager().SaveProjectAs( pro.GetFullPath(), m_board->GetProject() );
+        aError = _( "The board was saved, but the changed project settings were not." ) + wxS( " " ) + reason;
+        return false;
     }
 
-    return success;
+    return true;
 }
 
 
-bool HEADLESS_PCB_CONTEXT::SaveBoardAs( const wxString& aFileName )
+bool HEADLESS_PCB_CONTEXT::SaveBoardAs( const wxString& aFileName, wxString& aError )
 {
     if( !m_board || aFileName.IsEmpty() )
         return false;
@@ -150,16 +226,32 @@ bool HEADLESS_PCB_CONTEXT::SaveBoardAs( const wxString& aFileName )
 
     wxString outPath = boardPath.GetFullPath();
 
-    if( !BOARD_LOADER::SaveBoard( outPath, *m_board ) )
-        return false;
-
-    m_board->SetFileName( outPath );
-    SetContentModified( false );
-
     wxFileName pro( boardPath );
     pro.SetExt( FILEEXT::ProjectFileExtension );
 
-    Pgm().GetSettingsManager().SaveProjectAs( pro.GetFullPath(), m_board->GetProject() );
+    // First, because nothing is to be written if somebody has that project open, or its file can't be written
+    if( !Pgm().GetSettingsManager().SaveProjectAs( pro.GetFullPath(), m_project ) )
+    {
+        aError = wxString::Format( _( "The board was not saved, because its project file '%s' could not be written." ),
+                                   pro.GetFullPath() );
+        return false;
+    }
+
+    m_board->SetFileName( outPath );
+
+    if( !BOARD_LOADER::SaveBoard( outPath, *m_board ) )
+    {
+        SetContentModified();
+        aError = wxString::Format( _( "The project file '%s' was written, but the board could not be. What is open is "
+                                      "'%s' now, with unsaved changes." ),
+                                   pro.GetFullPath(), outPath );
+        return false;
+    }
+
+    Pgm().GetSettingsManager().SaveProject( pro.GetFullPath(), m_project );
+    SetContentModified( false );
+
+    trackFile();
 
     return true;
 }
@@ -265,16 +357,13 @@ void HEADLESS_PCB_CONTEXT::OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bo
         }
     }
 
-    std::vector<FOOTPRINT*> newFootprints = aUpdater.GetAddedFootprints();
-    SpreadFootprints( &newFootprints, { 0, 0 }, true );
-
     board->CompileRatsnest();
 
     SetContentModified();
 }
 
 
-bool HEADLESS_PCB_CONTEXT::RevertToSaved()
+bool HEADLESS_PCB_CONTEXT::RevertToSaved( wxString& aError )
 {
     wxCHECK( m_board && m_project, false );
 
@@ -288,6 +377,7 @@ bool HEADLESS_PCB_CONTEXT::RevertToSaved()
     if( pluginType == PCB_IO_MGR::FILE_TYPE_NONE )
         return false;
 
+    TRACKED_FILES::READS   reads;
     std::unique_ptr<BOARD> reloaded;
 
     try
@@ -312,6 +402,7 @@ bool HEADLESS_PCB_CONTEXT::RevertToSaved()
     reloaded.reset();
     m_board->SetProject( m_project );
     SetContentModified( false );
+    trackFile();
 
     return true;
 }

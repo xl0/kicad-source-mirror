@@ -549,9 +549,13 @@ public:
      * Reload the schematic and all its sheets from disk.
      * The caller handles confirmation before unsaved edits are discarded.
      *
+     * @param aCtl is added to the KICTL_* flags of the load.
      * @return false when there is no filename or the reload fails.
      */
-    bool ReloadFromDisk();
+    bool ReloadFromDisk( int aCtl = 0 );
+
+    /// True while the schematic is in an older file format and open read-only, see LIVE_FILES.
+    bool IsContentReadOnly() const;
 
     /**
      * Ask whether to reload when that would discard unsaved edits.
@@ -1207,15 +1211,6 @@ private:
                             const std::map<std::string, UTF8>* aProperties = nullptr );
 
     /**
-     * Show the older-format infobar.
-     *
-     * @param aOfferUpgrade adds an "Upgrade Format Now" link in a Git-tracked project, which saves every
-     *                      sheet unchanged in the current format so the upgrade can be committed apart
-     *                      from any edit.
-     */
-    void showOutdatedFormatInfo( bool aOfferUpgrade );
-
-    /**
      * Fill a map of uuid -> reference from the currently loaded schematic.
      *
      * @param aMap is a map to fill
@@ -1244,6 +1239,7 @@ private:
     // The schematic editor control class should be able to access some internal
     // functions of the editor frame.
     friend class SCH_EDITOR_CONTROL;
+    friend class SCH_LIVE_DOCUMENT;
 
     enum
     {

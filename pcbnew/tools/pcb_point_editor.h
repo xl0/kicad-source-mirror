@@ -99,6 +99,16 @@ public:
      */
     bool CanRemoveCorner( const SELECTION& aSelection );
 
+    /**
+     * Find the corner meant by a command that has no position of its own.
+     *
+     * A toolbar button or a menu bar entry can only be reached by moving the mouse away from the
+     * corner, so such a command works on the last clicked corner, which is drawn highlighted.
+     *
+     * @return nullptr when \a aEvent has a position or no corner is highlighted.
+     */
+    static EDIT_POINT* ActiveCorner( const TOOL_EVENT& aEvent, EDIT_POINTS& aPoints );
+
 private:
     /// Set up handlers for various events.
     void setTransitions() override;

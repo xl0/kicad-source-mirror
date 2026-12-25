@@ -590,6 +590,14 @@ bool DIALOG_FOOTPRINT_PROPERTIES_FP_EDITOR::Validate()
     wxString footprintName = m_FootprintNameCtrl->GetValue();
     LIB_ID   overwrite;
 
+    // Symbols can't reference a name with outer whitespace: SCH_FIELD strips it from the footprint field.
+    // Leave an unedited name alone: a rename nobody asked for could overwrite another footprint.
+    if( footprintName != m_footprint->GetFPID().GetUniStringLibItemName() )
+    {
+        footprintName.Trim( true ).Trim( false );
+        m_FootprintNameCtrl->ChangeValue( footprintName );
+    }
+
     if( !checkFootprintName( footprintName, &overwrite ) )
     {
         if( m_NoteBook->GetSelection() != 0 )

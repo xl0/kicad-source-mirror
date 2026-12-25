@@ -67,7 +67,8 @@ struct KICOMMON_API DATABASE_FIELD_MAPPING
 {
     std::string column;             ///< Database column name
     std::string name;               ///< KiCad field name
-    wxString    name_wx;            ///< KiCad field name (converted)
+    wxString    name_wx;            ///< KiCad field name (converted); a mandatory field, in whatever case it is
+                                    ///< written, has its canonical name, as when a schematic is read
     bool        visible_on_add;     ///< Whether to show the field when placing the symbol
     bool        visible_in_chooser; ///< Whether the column is shown by default in the chooser
     bool        show_name;   ///< Whether or not to show the field name as well as its value

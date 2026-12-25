@@ -82,7 +82,12 @@ bool SYMBOL_EDIT_FRAME::saveCurrentSymbol()
             }
             else
             {
-                schframe->SaveSymbolToSchematic( *m_symbol, m_schematicSymbolUUID );
+                if( !schframe->SaveSymbolToSchematic( *m_symbol, m_schematicSymbolUUID ) )
+                {
+                    DisplayErrorMessage( this, _( "Unable to find the symbol in the schematic. Cannot save." ) );
+                    return false;
+                }
+
                 GetScreen()->SetContentModified( false );
 
                 if( int idx = m_activeTab ? m_tabsPanel->FindTab( m_activeTab->GetTabKey() ) : -1; idx >= 0 )

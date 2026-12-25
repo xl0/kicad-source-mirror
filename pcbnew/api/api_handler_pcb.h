@@ -66,6 +66,9 @@ protected:
     virtual bool processApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest,
                                     std::string& aResponse );
 
+    std::vector<wxString> documentFiles() const override;
+    bool                  convertDocument( wxString& aError ) override;
+
 private:
     typedef std::map<std::string, PROPERTY_BASE*> PROTO_PROPERTY_MAP;
 
@@ -278,7 +281,15 @@ protected:
 
     unsigned timesUnmodified() override { return pcbContext()->GetTimesUnmodified(); }
 
-    bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
+    std::optional<bool> pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
+
+    std::string documentRevision() const override;
+
+    std::set<std::string>
+    unknownNets( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits,
+                 bool aAlsoUnused ) const override;
+
+    void removeNets( const std::set<std::string>& aNames ) override;
 
     void onNetSettingsChanged() override;
 

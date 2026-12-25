@@ -60,6 +60,7 @@
 #include <bezier_curves.h>
 #include <compoundfilereader.h>
 #include <font/fontconfig.h>
+#include <font/outline_font.h>
 #include <reporter.h>
 #include <geometry/ellipse.h>
 #include <geometry/shape_utils.h>
@@ -717,6 +718,7 @@ SCH_SHEET* SCH_IO_ALTIUM::LoadSchematicFile( const wxString& aFileName, SCHEMATI
                 SCH_GLOBALLABEL* globalLabel = new SCH_GLOBALLABEL( hierLabel->GetPosition(),
                                                                      hierLabel->GetText() );
                 globalLabel->SetShape( hierLabel->GetShape() );
+                globalLabel->SetAttributes( *hierLabel, false );
                 globalLabel->SetSpinStyle( hierLabel->GetSpinStyle() );
                 globalLabel->GetField( FIELD_T::INTERSHEET_REFS )->SetVisible( false );
 
@@ -730,7 +732,18 @@ SCH_SHEET* SCH_IO_ALTIUM::LoadSchematicFile( const wxString& aFileName, SCHEMATI
     }
 
     if( !aAppendToMe )
-        NormalizeRepeatedSheetInstances();
+    {
+        wxString                     designatorFormat = wxT( "$Component_$RoomName" );
+        std::map<wxString, wxString> annotatedSuffixes;
+
+        if( aProperties && aProperties->count( "project_file" ) )
+        {
+            designatorFormat = ParseAltiumChannelDesignatorFormat( aProperties->at( "project_file" ) );
+            annotatedSuffixes = ParseAltiumAnnotatedChannelSuffixes( aProperties->at( "project_file" ) );
+        }
+
+        NormalizeRepeatedSheetInstances( designatorFormat, annotatedSuffixes );
+    }
 
     if( m_reporter )
     {
@@ -1369,14 +1382,18 @@ wxFileName SCH_IO_ALTIUM::ResolveSheetFileName( const wxString& aParentPath,
 }
 
 
-void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
+void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances( const wxString& aDesignatorFormat,
+                                                     const std::map<wxString, wxString>& aAnnotatedSuffixes )
 {
     wxCHECK( m_schematic, /* void */ );
 
     m_schematic->RefreshHierarchy();
 
     SCH_SHEET_LIST sheetList = m_schematic->Hierarchy();
-    std::map<wxString, std::vector<SCH_SHEET_PATH>> pathsByFile;
+
+    // In the order of the hierarchy, as Altium counts the channels of a file through all sheets
+    std::vector<std::vector<SCH_SHEET_PATH>> channelGroups;
+    std::map<wxString, size_t>               groupByFile;
 
     for( const SCH_SHEET_PATH& sheetPath : sheetList )
     {
@@ -1391,15 +1408,29 @@ void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
         SCH_SHEET_PATH parentPath = sheetPath;
         parentPath.pop_back();
 
-        pathsByFile[parentPath.Path().AsString() + wxT( "|" ) + sheetFileName]
-                .push_back( sheetPath );
+        wxString groupKey = parentPath.Path().AsString() + wxT( "|" ) + sheetFileName;
+        auto [group, isNew] = groupByFile.emplace( groupKey, channelGroups.size() );
+
+        if( isNew )
+            channelGroups.emplace_back();
+
+        channelGroups[group->second].push_back( sheetPath );
+    }
+
+    // A suffix cannot express a format which puts something before or into the component's designator
+    wxString suffixFormat;
+
+    if( !aDesignatorFormat.StartsWith( wxT( "$Component" ), &suffixFormat )
+        || suffixFormat.Contains( wxT( "$Component" ) ) )
+    {
+        suffixFormat = wxT( "_$RoomName" );
     }
 
     // Channels of one file share a screen, where each suffix must be unique
     std::map<wxString, std::set<wxString>> suffixesByFile;
-    bool                                   suffixed = false;
+    std::set<const SCH_SHEET*>             suffixedSheets;
 
-    for( auto& [groupKey, sheetPaths] : pathsByFile )
+    for( std::vector<SCH_SHEET_PATH>& sheetPaths : channelGroups )
     {
         if( sheetPaths.size() < 2 )
             continue;
@@ -1442,26 +1473,41 @@ void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
 
             sheetPath.SetPageNumber( wxString::Format( wxT( "%ld" ), basePage + (long) ii ) );
 
-            // Altium names a channel's parts after its sheet, as R1_CH2, so the channels share one base
-            wxString channel = wxT( "_" ) + sheet->GetName();
+            // A sheet within a repeated sheet comes up once for each of its parents
+            if( suffixedSheets.insert( sheet ).second )
+            {
+                std::set<wxString>& used = suffixesByFile[sheet->GetFileName().Lower()];
+                const int           index = static_cast<int>( used.size() ) + 1;
+                wxString            channel = suffixFormat;
 
-            for( const wxString reserved : { wxT( " " ), wxT( "?" ), wxT( "," ) } )
-                channel.Replace( reserved, wxT( "_" ) );
+                if( auto it = aAnnotatedSuffixes.find( sheet->GetName() ); it != aAnnotatedSuffixes.end() )
+                {
+                    channel = it->second;
+                }
+                else
+                {
+                    channel.Replace( wxT( "$ChannelIndex" ), wxString::Format( wxT( "%d" ), index ) );
+                    channel.Replace( wxT( "$ChannelAlpha" ), LIB_SYMBOL::LetterSubReference( index, 'A' ) );
+                    channel.Replace( wxT( "$ChannelPrefix" ), sheet->GetName() );
+                    channel.Replace( wxT( "$RoomName" ), sheet->GetName() );
+                }
 
-            std::set<wxString>& used = suffixesByFile[sheet->GetFileName().Lower()];
-            wxString            suffix = channel;
+                for( const wxString reserved : { wxT( " " ), wxT( "?" ), wxT( "," ) } )
+                    channel.Replace( reserved, wxT( "_" ) );
 
-            for( int n = 2; !used.insert( suffix ).second; ++n )
-                suffix = wxString::Format( wxT( "%s_%d" ), channel, n );
+                wxString suffix = channel;
 
-            SCH_FIELD* suffixField = sheet->GetField( FIELD_T::SHEET_REF_SUFFIX );
+                for( int n = 2; !used.insert( suffix ).second; ++n )
+                    suffix = wxString::Format( wxT( "%s_%d" ), channel, n );
 
-            if( !suffixField )
-                suffixField = sheet->AddField( SCH_FIELD( sheet, FIELD_T::SHEET_REF_SUFFIX ) );
+                SCH_FIELD* suffixField = sheet->GetField( FIELD_T::SHEET_REF_SUFFIX );
 
-            suffixField->SetText( suffix );
-            suffixField->SetVisible( false );
-            suffixed = true;
+                if( !suffixField )
+                    suffixField = sheet->AddField( SCH_FIELD( sheet, FIELD_T::SHEET_REF_SUFFIX ) );
+
+                suffixField->SetText( suffix );
+                suffixField->SetVisible( false );
+            }
 
             for( SCH_ITEM* item : sheetPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
             {
@@ -1483,7 +1529,7 @@ void SCH_IO_ALTIUM::NormalizeRepeatedSheetInstances()
     m_schematic->RefreshHierarchy();
 
     // Suffix annotation stops at any other reused sheet whose instances share a suffix
-    if( suffixed )
+    if( !suffixedSheets.empty() )
     {
         // The collision scan reads suffixes through the suffix numbering gate, so turn it on first
         m_schematic->Settings().m_AnnotateReusedSheetSuffixes = true;
@@ -2116,6 +2162,7 @@ void SCH_IO_ALTIUM::pruneCyclicSheets( const std::vector<SCH_SHEET*>& aCyclicShe
             SCH_HIERLABEL* label = new SCH_HIERLABEL( pin->GetPosition(), pin->GetText() );
 
             label->SetShape( pin->GetShape() );
+            label->SetAttributes( *pin, false );
             label->SetSpinStyle( pin->GetSpinStyle() );
             aScreen->Append( label );
         }
@@ -3181,6 +3228,42 @@ void AdjustTextForSymbolOrientation( SCH_TEXT* aText, const ASCH_SYMBOL& aSymbol
 }
 
 
+void SCH_IO_ALTIUM::applyFont( EDA_TEXT* aText, int aFontId ) const
+{
+    if( !m_altiumSheet )
+        return;
+
+    if( aFontId == 0 )
+        aFontId = m_altiumSheet->systemFont;
+
+    if( aFontId <= 0 || aFontId > static_cast<int>( m_altiumSheet->fonts.size() ) )
+        return;
+
+    const ASCH_SHEET_FONT& altiumFont = m_altiumSheet->fonts.at( aFontId - 1 );
+    KIFONT::FONT*          font = KIFONT::FONT::GetFont( altiumFont.FontName, altiumFont.Bold, altiumFont.Italic );
+    double                 size = altiumFont.Size / 2.0;
+
+    if( font->IsOutline() )
+    {
+        KIFONT::OUTLINE_FONT* outlineFont = static_cast<KIFONT::OUTLINE_FONT*>( font );
+        const FT_Face         face = outlineFont->GetFace();
+        const double          cellUnits = face->ascender - face->descender;
+
+        // Altium's font size is the height of the face's text cell (hhea ascent + descent), ours scales its em
+        if( cellUnits > 0 )
+            size = altiumFont.Size * face->units_per_EM / ( cellUnits * outlineFont->GetEmSize( 1.0 ) );
+
+        aText->SetFont( font );
+    }
+
+    aText->SetTextSize( VECTOR2I( KiROUND( size ), KiROUND( size ) ) );
+
+    // The face is already the bold or italic one
+    aText->SetBoldFlag( altiumFont.Bold );
+    aText->SetItalicFlag( altiumFont.Italic );
+}
+
+
 bool SCH_IO_ALTIUM::ShouldPutItemOnSheet( int aOwnerindex )
 {
     // No component assigned -> Put on sheet
@@ -3236,18 +3319,7 @@ void SCH_IO_ALTIUM::ParseLabel( const std::map<wxString, wxString>& aProperties,
 
         SetTextPositioning( textItem, elem.justification, elem.orientation );
 
-        size_t fontId = static_cast<int>( elem.fontId );
-
-        if( m_altiumSheet && fontId > 0 && fontId <= m_altiumSheet->fonts.size() )
-        {
-            const ASCH_SHEET_FONT& font = m_altiumSheet->fonts.at( fontId - 1 );
-            textItem->SetTextSize( { font.Size / 2, font.Size / 2 } );
-
-            // Must come after SetTextSize()
-            textItem->SetBold( font.Bold );
-            textItem->SetItalic( font.Italic );
-        }
-
+        applyFont( textItem, elem.fontId );
         textItem->SetFlags( IS_NEW );
 
         SCH_SCREEN* screen = getCurrentScreen();
@@ -3313,14 +3385,9 @@ void SCH_IO_ALTIUM::ParseLabel( const std::map<wxString, wxString>& aProperties,
 
         size_t fontId = elem.fontId;
 
-        if( m_altiumSheet && fontId > 0 && fontId <= m_altiumSheet->fonts.size() )
+        if( schsym )
         {
-            const ASCH_SHEET_FONT& font = m_altiumSheet->fonts.at( fontId - 1 );
-            textItem->SetTextSize( { font.Size / 2, font.Size / 2 } );
-
-            // Must come after SetTextSize()
-            textItem->SetBold( font.Bold );
-            textItem->SetItalic( font.Italic );
+            applyFont( textItem, elem.fontId );
         }
         else if( fontId > 0 && fontId <= aFontSizes.size() )
         {
@@ -3390,19 +3457,7 @@ void SCH_IO_ALTIUM::AddTextBox( const ASCH_TEXT_FRAME *aElem )
         break;
     }
 
-    size_t fontId = static_cast<int>( aElem->FontID );
-
-    if( m_altiumSheet && fontId > 0 && fontId <= m_altiumSheet->fonts.size() )
-    {
-        const ASCH_SHEET_FONT& font = m_altiumSheet->fonts.at( fontId - 1 );
-        textBox->SetTextSize( { font.Size / 2, font.Size / 2 } );
-
-        // Must come after SetTextSize()
-        textBox->SetBold( font.Bold );
-        textBox->SetItalic( font.Italic );
-        //textBox->SetFont(  //how to set font, we have a font name here: ( font.fontname );
-    }
-
+    applyFont( textBox, aElem->FontID );
     textBox->SetFlags( IS_NEW );
 
     SCH_SCREEN* screen = getCurrentScreen();
@@ -3494,7 +3549,11 @@ void SCH_IO_ALTIUM::AddLibTextBox( const ASCH_TEXT_FRAME *aElem, std::vector<LIB
         break;
     }
 
-    if( aElem->FontID > 0 && aElem->FontID <= static_cast<int>( aFontSizes.size() ) )
+    if( schsym )
+    {
+        applyFont( textBox, aElem->FontID );
+    }
+    else if( aElem->FontID > 0 && aElem->FontID <= static_cast<int>( aFontSizes.size() ) )
     {
         int size = aFontSizes[aElem->FontID - 1];
         textBox->SetTextSize( { size, size } );
@@ -4932,6 +4991,7 @@ void SCH_IO_ALTIUM::ParseSheetEntry( const std::map<wxString, wxString>& aProper
         pinName += wxT( "{" ) + elem.harnessType + wxT( "}" );
 
     sheetPin->SetText( pinName );
+    applyFont( sheetPin, elem.textFontId );
     sheetPin->SetShape( LABEL_FLAG_SHAPE::L_UNSPECIFIED );
     //sheetPin->SetSpinStyle( getSpinStyle( term.OrientAngle, false ) );
     //sheetPin->SetPosition( getKiCadPoint( term.Position ) );
@@ -5267,6 +5327,7 @@ void SCH_IO_ALTIUM::ParsePowerPort( const std::map<wxString, wxString>& aPropert
     SCH_FIELD* valueField = symbol->GetField( FIELD_T::VALUE );
     valueField->SetVisible( elem.showNetName );
     valueField->SetPosition( libSymbol->GetValueField().GetPosition() );
+    applyFont( valueField, elem.fontId );
 
     symbol->SetPosition( elem.location + m_sheetOffset );
 
@@ -5454,6 +5515,7 @@ void SCH_IO_ALTIUM::ParsePortHelper( const ASCH_PORT& aElem )
         break;
     }
 
+    applyFont( label, aElem.FontID );
     label->AutoplaceFields( screen, AUTOPLACE_AUTO );
     label->SetFlags( IS_NEW );
 
@@ -5513,6 +5575,7 @@ void SCH_IO_ALTIUM::ParseNetLabel( const std::map<wxString, wxString>& aProperti
     wxCHECK( screen, /* void */ );
 
     SetTextPositioning( label, elem.justification, elem.orientation );
+    applyFont( label, elem.fontId );
 
     label->SetFlags( IS_NEW );
     screen->Append( label );
@@ -5790,6 +5853,7 @@ void SCH_IO_ALTIUM::ParseSheetName( const std::map<wxString, wxString>& aPropert
     sheetNameField->SetText( sheetName );
     sheetNameField->SetVisible( !elem.isHidden );
     SetTextPositioning( sheetNameField, ASCH_LABEL_JUSTIFICATION::BOTTOM_LEFT, elem.orientation );
+    applyFont( sheetNameField, elem.fontId );
 }
 
 
@@ -5814,6 +5878,7 @@ void SCH_IO_ALTIUM::ParseFileName( const std::map<wxString, wxString>& aProperti
     filenameField->SetText( elem.text );
     filenameField->SetVisible( !elem.isHidden );
     SetTextPositioning( filenameField, ASCH_LABEL_JUSTIFICATION::BOTTOM_LEFT, elem.orientation );
+    applyFont( filenameField, elem.fontId );
 }
 
 
@@ -5853,6 +5918,7 @@ void SCH_IO_ALTIUM::ParseDesignator( const std::map<wxString, wxString>& aProper
     field->SetVisible( visible );
     field->SetPosition( elem.location + m_sheetOffset );
     PlaceFieldText( field, elem.justification, elem.orientation, symbol->GetTransform() );
+    applyFont( field, elem.fontId );
 }
 
 
@@ -5985,6 +6051,7 @@ void SCH_IO_ALTIUM::ParseParameter( const std::map<wxString, wxString>& aPropert
         field.SetVisible( !elem.isHidden );
         field.SetNameShown( elem.isShowName );
         PlaceFieldText( &field, elem.justification, elem.orientation, TRANSFORM() );
+        applyFont( &field, elem.fontId );
         label->AddField( field );
 
         if( field.IsVisible() )
@@ -6050,6 +6117,7 @@ void SCH_IO_ALTIUM::ParseParameter( const std::map<wxString, wxString>& aPropert
         field->SetVisible( !elem.isHidden );
         field->SetNameShown( elem.isShowName );
         PlaceFieldText( field, elem.justification, elem.orientation, symbol->GetTransform() );
+        applyFont( field, elem.fontId );
     }
 }
 

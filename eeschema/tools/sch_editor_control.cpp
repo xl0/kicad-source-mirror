@@ -288,7 +288,7 @@ wxImage renderSelectionToBitmap( SCH_EDIT_FRAME* aFrame, const SCH_SELECTION& aS
 
             SCH_ITEM* clone = static_cast<SCH_ITEM*>( schItem->Clone() );
             clonedItems.emplace_back( clone );
-            view->Add( clone );
+            view->Add( clone, KIGFX::SCH_VIEW::DrawPriority( clone ) );
         }
 
         SCH_RENDER_SETTINGS* dstSettings = painter->GetSettings();
@@ -2687,6 +2687,17 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
             loadedItems.push_back( item );
     }
 
+    // Items on a sheet are stacked by UUID, so the new UUIDs must come in the same order as the old ones
+    std::sort( loadedItems.begin(), loadedItems.end(),
+               []( const EDA_ITEM* a, const EDA_ITEM* b )
+               {
+                   return a->m_Uuid < b->m_Uuid;
+               } );
+
+    std::vector<KIID> newKiids( loadedItems.size() );
+    std::sort( newKiids.begin(), newKiids.end() );
+    auto newKiid = newKiids.begin();
+
     sort( sortedLoadedItems.begin(), sortedLoadedItems.end(),
           []( SCH_ITEM* firstItem, SCH_ITEM* secondItem )
           {
@@ -2965,7 +2976,7 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
             SCH_ITEM* destItem = dynamic_cast<SCH_ITEM*>( item );
 
             // Everything gets a new KIID
-            const_cast<KIID&>( item->m_Uuid ) = KIID();
+            const_cast<KIID&>( item->m_Uuid ) = *newKiid++;
 
             if( srcItem && destItem )
             {
@@ -3019,11 +3030,15 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
         getView()->Hide( item, true );
     }
 
+    // The full schematic hierarchy need to be update before assigning new annotation and page numbers.
     if( sheetsPasted )
-    {
-        // The full schematic hierarchy need to be update before assigning new annotation and page numbers.
         m_frame->Schematic().RefreshHierarchy();
 
+    // The instances of deleted sheets are pruned below, but undo can bring these sheets back.
+    m_frame->Schematic().PutAsideDeletedSheetInstances();
+
+    if( sheetsPasted )
+    {
         // Update sheet instance page and virtual page numbers to ensure annotation works correctly.
         for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
         {

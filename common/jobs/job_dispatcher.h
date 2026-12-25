@@ -25,6 +25,7 @@
 #include <functional>
 #include <string>
 #include <map>
+#include <vector>
 #include <jobs/job.h>
 
 
@@ -45,6 +46,14 @@ public:
     void SetProgressReporter( PROGRESS_REPORTER* aReporter );
 
 protected:
+    /**
+     * Report an error about a variant name that a document does not know, and the names it does know.
+     *
+     * @param aMessage says which name is unknown to which document
+     * @param aExisting are the variants of the document, without the default one
+     */
+    void reportUnknownVariant( const wxString& aMessage, const std::vector<wxString>& aExisting ) const;
+
     KIWAY*             m_kiway;             // non-owning
     REPORTER*          m_reporter;          // non-owning
     PROGRESS_REPORTER* m_progressReporter;  // non-owning

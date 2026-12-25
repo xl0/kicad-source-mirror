@@ -422,8 +422,9 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
         return;
 
     // Dialogs and the properties panel edit past the tools' checks, so a locked part is put back here. A tool
-    // still holds what it added, so a commit adding anything goes through and the save refuses it instead
-    if( frame && frame->IsContentReadOnly()
+    // still holds what it added, so a commit adding anything goes through and the save refuses it instead.
+    // Markers and the like are no edit.
+    if( frame && frame->IsContentReadOnly() && !( aCommitFlags & SKIP_SET_DIRTY )
         && std::none_of( m_entries.begin(), m_entries.end(),
                          []( const COMMIT_LINE& aEntry )
                          {
@@ -997,9 +998,13 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
 
             wxCHECK2( boardItem, continue );
 
-            // Listeners such as the net inspector must see a net the ratsnest update changed
+            // Listeners such as the net inspector must see a net the ratsnest update changed, and the zones around it
+            // must keep away from it or connect to it now
             if( ( entry.m_type & CHT_TYPE ) == CHT_MODIFY )
+            {
                 itemsChanged.push_back( boardItem );
+                propagateDamage( boardItem, staleZones, staleRuleAreas );
+            }
 
             if( !( aCommitFlags & SKIP_UNDO ) )
             {

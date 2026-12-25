@@ -20,6 +20,7 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <boost/test/unit_test.hpp>
 
+#include <base_units.h>
 #include <pcb_shape.h>
 #include <fix_board_shape.h>
 
@@ -125,6 +126,66 @@ BOOST_AUTO_TEST_CASE( WeldCapBoundary )
         BOOST_CHECK_EQUAL( a.GetEnd().x, 1000000 );
         BOOST_CHECK_EQUAL( b.GetStart().x, 1011000 );
     }
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/19437
+// An open zigzag whose last segment is shorter than the chaining distance: its free end is near a
+// corner, but that corner is already joined and must not be pulled over to the free end.
+BOOST_AUTO_TEST_CASE( FreeEndDoesNotBreakJoinedCorner )
+{
+    // The last corners of the zigzag in the report, at the 1 mm default of the import dialog
+    const std::vector<VECTOR2I> points = { { 396306, 5236704 }, { 4630649, 5007961 }, { 528629, 5808853 },
+                                           { 4762973, 5465614 }, { 5424589, 4779134 } };
+    const size_t                count = points.size() - 1;
+
+    // The walk starts from the shape with the lowest address, so try each segment there
+    for( size_t first = 0; first < count; ++first )
+    {
+        std::vector<PCB_SHAPE>  segments( count, PCB_SHAPE( nullptr, SHAPE_T::SEGMENT ) );
+        std::vector<PCB_SHAPE*> shapes;
+
+        for( size_t i = 0; i < count; ++i )
+        {
+            segments[i].SetStart( points[( first + i ) % count] );
+            segments[i].SetEnd( points[( first + i ) % count + 1] );
+            shapes.push_back( &segments[i] );
+        }
+
+        ConnectBoardShapes( shapes, pcbIUScale.mmToIU( 1 ) );
+
+        BOOST_TEST_CONTEXT( "Starting from segment " << first )
+        {
+            for( size_t i = 0; i < count; ++i )
+            {
+                BOOST_CHECK_EQUAL( segments[i].GetStart(), points[( first + i ) % count] );
+                BOOST_CHECK_EQUAL( segments[i].GetEnd(), points[( first + i ) % count + 1] );
+            }
+        }
+    }
+}
+
+
+// A gap is closed even if the segment behind it is shorter than the gap, so that the next segment
+// is near the gap too.
+BOOST_AUTO_TEST_CASE( GapBeforeShortSegmentCloses )
+{
+    std::vector<PCB_SHAPE> segments( 3, PCB_SHAPE( nullptr, SHAPE_T::SEGMENT ) );
+
+    segments[0].SetStart( VECTOR2I( 0, 0 ) );
+    segments[0].SetEnd( VECTOR2I( 1000000, 0 ) );
+    segments[1].SetStart( VECTOR2I( 1300000, 300000 ) );
+    segments[1].SetEnd( VECTOR2I( 1300000, 400000 ) );
+    segments[2].SetStart( VECTOR2I( 1300000, 400000 ) );
+    segments[2].SetEnd( VECTOR2I( 0, 1000000 ) );
+
+    std::vector<PCB_SHAPE*> shapes{ &segments[0], &segments[1], &segments[2] };
+    ConnectBoardShapes( shapes, pcbIUScale.mmToIU( 1 ) );
+
+    BOOST_CHECK_EQUAL( segments[0].GetEnd(), VECTOR2I( 1300000, 0 ) );
+    BOOST_CHECK_EQUAL( segments[1].GetStart(), VECTOR2I( 1300000, 0 ) );
+    BOOST_CHECK_EQUAL( segments[1].GetEnd(), VECTOR2I( 1300000, 400000 ) );
+    BOOST_CHECK_EQUAL( segments[2].GetStart(), VECTOR2I( 1300000, 400000 ) );
 }
 
 

@@ -153,13 +153,30 @@ void PCB_EDIT_FRAME::SaveProjectLocalSettings()
     if( !fn.IsDirWritable() )
         return;
 
-    PROJECT_FILE& project = Prj().GetProjectFile();
-
     // save some local settings like appearance control settings
     saveProjectSettings();
+    syncProjectFile();
 
-    // TODO: Can this be pulled out of BASE_SCREEN?
-    project.m_BoardDrawingSheetFile = BASE_SCREEN::m_DrawingSheetFileName;
+    /**
+     * The below automatically saves the project on exit, which is what we want to do if the project
+     * already exists.  If the project doesn't already exist, we don't want to create it through
+     * this function call, because this will happen automatically when the user exits even if they
+     * didn't save a new board with a valid filename (usually an imported board).
+     *
+     * The explicit save action in PCB_EDIT_FRAME::SavePcbFile will call SaveProject directly,
+     * so if the user does choose to save the board, the project file will get created then.
+     */
+    if( !Prj().IsNullProject() && fn.Exists() )
+        GetSettingsManager()->SaveProject();
+}
+
+
+void PCB_EDIT_FRAME::syncProjectFile()
+{
+    PROJECT_FILE& project = Prj().GetProjectFile();
+
+    // The drawing sheet is not taken from BASE_SCREEN: that has the one of a job that was run with
+    // another, or of a board loaded to compare with
 
     project.m_LayerPresets = m_appearancePanel->GetUserLayerPresets();
     project.m_Viewports = m_appearancePanel->GetUserViewports();
@@ -173,25 +190,22 @@ void PCB_EDIT_FRAME::SaveProjectLocalSettings()
     KIGFX::RENDER_SETTINGS*        rs = GetCanvas()->GetView()->GetPainter()->GetSettings();
     KIGFX::PCB_RENDER_SETTINGS*    renderSettings = static_cast<KIGFX::PCB_RENDER_SETTINGS*>( rs );
 
+    const std::map<wxString, KIGFX::COLOR4D> assignments = netSettings->GetNetColorAssignments();
+
     netSettings->ClearNetColorAssignments();
+
+    // The board may be without a net only until the next update from the schematic
+    for( const auto& [ netname, color ] : assignments )
+    {
+        if( !nets.GetNetItem( netname ) )
+            netSettings->SetNetColorAssignment( netname, color );
+    }
 
     for( const auto& [ netcode, color ] : renderSettings->GetNetColorMap() )
     {
         if( NETINFO_ITEM* net = nets.GetNetItem( netcode ) )
             netSettings->SetNetColorAssignment( net->GetNetname(), color );
     }
-
-    /**
-     * The below automatically saves the project on exit, which is what we want to do if the project
-     * already exists.  If the project doesn't already exist, we don't want to create it through
-     * this function call, because this will happen automatically when the user exits even if they
-     * didn't save a new board with a valid filename (usually an imported board).
-     *
-     * The explicit save action in PCB_EDIT_FRAME::SavePcbFile will call SaveProject directly,
-     * so if the user does choose to save the board, the project file will get created then.
-     */
-    if( !Prj().IsNullProject() && fn.Exists() )
-        GetSettingsManager()->SaveProject();
 }
 
 

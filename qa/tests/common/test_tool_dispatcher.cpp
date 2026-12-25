@@ -28,6 +28,10 @@
 #include <wx/display.h>
 #include <wx/evtloop.h>
 
+#ifdef __WXGTK__
+#include <gdk/gdk.h>
+#endif
+
 /**
  * Tests for TOOL_DISPATCHER::ShouldDropAutoRepeat, the pure decision that discards backlogged
  * OS key auto-repeat events delivered after a hotkey was released (issue 24540).
@@ -149,7 +153,86 @@ private:
 
     ACTION_MENU m_menu;
 };
+
+
+class KEY_RECORDER_TOOL : public TOOL_INTERACTIVE
+{
+public:
+    KEY_RECORDER_TOOL() :
+            TOOL_INTERACTIVE( "test.keyRecorder" )
+    {
+    }
+
+    void Reset( RESET_REASON aReason ) override {}
+
+    int RecordKey( const TOOL_EVENT& aEvent )
+    {
+        m_keys.push_back( aEvent.KeyCode() );
+
+        return 0;
+    }
+
+    std::vector<int> m_keys;
+
+private:
+    void setTransitions() override
+    {
+        Go( &KEY_RECORDER_TOOL::RecordKey, TOOL_EVENT( TC_KEYBOARD, TA_KEY_PRESSED ) );
+    }
+};
 } // namespace
+
+
+BOOST_AUTO_TEST_SUITE( ToolDispatcherKeys )
+
+/**
+ * Quick presses of different non-ASCII hotkeys must not be taken for auto-repeats of one key: their
+ * wxEVT_CHAR events all have the key code WXK_NONE in UTF-8 locales.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26302
+ */
+BOOST_AUTO_TEST_CASE( QuickLatin1KeysAllRun )
+{
+#ifdef __WXGTK__
+    // The state of the keys is only known with a display, and wxInitialize() opens none.  Close it
+    // again at the end, as other tests check for it.
+    std::unique_ptr<GdkDisplay, decltype( &gdk_display_close )> display( nullptr, &gdk_display_close );
+
+    if( !KI_TEST::CanDoDisplayTests() )
+        display.reset( gdk_display_open( nullptr ) );
+#endif
+
+    if( !KI_TEST::CanDoDisplayTests() )
+    {
+        BOOST_TEST_MESSAGE( "Skipping test - no display available" );
+        return;
+    }
+
+    TOOL_MANAGER       mgr;
+    KEY_RECORDER_TOOL* tool = new KEY_RECORDER_TOOL();
+
+    mgr.SetEnvironment( nullptr, nullptr, nullptr, nullptr, nullptr );
+    mgr.RegisterTool( tool );
+    mgr.ResetTools( TOOL_BASE::RUN );
+
+    TOOL_DISPATCHER dispatcher( &mgr );
+
+    // section sign twice, O with stroke, percent sign
+    for( int character : { 0xA7, 0xA7, 0xD8, 0x25 } )
+    {
+        wxKeyEvent event( wxEVT_CHAR );
+        event.m_keyCode = character < 0x80 ? character : static_cast<int>( WXK_NONE );
+        event.m_uniChar = character;
+        event.SetShiftDown( true );
+
+        dispatcher.DispatchWxEvent( event );
+    }
+
+    const std::vector<int> expected = { 0xA7, 0xA7, 0xD8, 0x25 };
+
+    BOOST_CHECK_EQUAL_COLLECTIONS( tool->m_keys.begin(), tool->m_keys.end(), expected.begin(), expected.end() );
+}
+
+BOOST_AUTO_TEST_SUITE_END()
 
 
 BOOST_AUTO_TEST_SUITE( ToolManagerContextMenu )

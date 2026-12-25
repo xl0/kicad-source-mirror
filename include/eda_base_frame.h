@@ -95,6 +95,7 @@ class ACTION_TOOLBAR_CONTROL;
 class TOOL_INTERACTIVE;
 class TOOLBAR_SETTINGS;
 class WX_INFOBAR;
+class LIVE_FILES;
 
 using ACTION_TOOLBAR_CONTROL_FACTORY = std::function<void( ACTION_TOOLBAR* )>;
 
@@ -298,6 +299,12 @@ public:
      * @return the #WX_INFOBAR that can be displayed on the top of the canvas.
      */
     WX_INFOBAR* GetInfoBar() { return m_infoBar; }
+
+    /**
+     * @return what keeps the open document and its files the same, or nullptr in a frame that
+     *         doesn't do so.
+     */
+    LIVE_FILES* GetLiveFiles() const { return m_liveFiles.get(); }
 
     /**
      * Show the #WX_INFOBAR displayed on the top of the canvas with a message and an error
@@ -733,7 +740,7 @@ public:
      * A frame might not accept commands if a long-running process is underway, a dialog is open,
      * the user is interacting with a tool, etc.
      */
-    virtual bool CanAcceptApiCommands() { return IsEnabled(); }
+    virtual bool CanAcceptApiCommands();
 
 protected:
     /// Default style flags used for wxAUI toolbars.
@@ -789,7 +796,7 @@ protected:
     virtual bool canRunAutoSave() const { return true; }
 
     /**
-     * Check for autosave files newer than their source files for the given project.
+     * Check for autosave files that differ from their source files for the given project.
      * If found, present the user with the recovery dialog so they can pick what to
      * do with each file (restore, keep current, or keep both as a sibling copy).
      * Cancel leaves every autosave on disk so the dialog can offer it again next
@@ -937,6 +944,7 @@ private:
     wxString                m_perspective;       // wxAuiManager perspective.
     std::unique_ptr<nlohmann::json> m_auiLayoutState;
     WX_INFOBAR*             m_infoBar;           // Infobar for the frame
+    std::unique_ptr<LIVE_FILES> m_liveFiles;
     APPEARANCE_CONTROLS_3D* m_appearancePanel;
     wxString                m_configName;        // Prefix used to identify some params (frame
                                                  // size) and to name some config files (legacy
