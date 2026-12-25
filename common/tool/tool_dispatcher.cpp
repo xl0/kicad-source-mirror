@@ -441,7 +441,7 @@ std::optional<TOOL_EVENT> TOOL_DISPATCHER::GetToolEvent( wxKeyEvent* aKeyEvent, 
     *keyIsSpecial = isKeySpecialCode( key );
 
     if( aKeyEvent->GetEventType() == wxEVT_CHAR_HOOK )
-        key = translateSpecialCode( key );
+        key = ShiftedKeyCode( *aKeyEvent, translateSpecialCode( key ) );
 
     int mods = decodeModifiers( aKeyEvent );
 

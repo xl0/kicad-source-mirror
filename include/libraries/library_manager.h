@@ -500,8 +500,8 @@ public:
     /// (Re)loads the global library tables in the given list, or all tables if no list is given
     void LoadGlobalTables( std::initializer_list<LIBRARY_TABLE_TYPE> aTablesToLoad = {} );
 
-    /// Held by LoadGlobalTables() from cancelling the loads until the new rows are in place, so a load started
-    /// meanwhile cannot queue rows about to be freed. Recursive, so the reloading thread can restart its own loads.
+    /// Held by LoadGlobalTables() and LoadProjectTables() from cancelling the loads until the new rows are in place,
+    /// so no load can queue rows about to be freed. Recursive, so the reloading thread can restart its own loads.
     std::unique_lock<std::recursive_mutex> LockGlobalTables() const
     {
         return std::unique_lock( m_globalTablesMutex );

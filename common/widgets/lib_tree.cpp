@@ -1064,6 +1064,8 @@ void LIB_TREE::onTreeCharHook( wxKeyEvent& aKeyStroke )
 
             int mods = aKeyStroke.GetModifiers();
 
+            hotkey = ShiftedKeyCode( aKeyStroke, hotkey );
+
             // Canvas delete hotkeys act on the item under the cursor, not on the tree selection
             if( ( hotkey == WXK_DELETE || hotkey == WXK_BACK )
                 && ( mods == wxMOD_NONE || mods == wxMOD_SHIFT ) )
@@ -1135,7 +1137,9 @@ void LIB_TREE::onDetailsLink( wxHtmlLinkEvent& aEvent )
     wxString docname = info.GetHref();
     PROJECT& prj = Pgm().GetSettingsManager().Prj();
 
-    GetAssociatedDocument( this, docname, &prj );
+    EMBEDDED_FILES files = m_adapter->GetEmbeddedFiles( GetSelectedLibId() );
+
+    GetAssociatedDocument( this, docname, &prj, nullptr, { &files } );
 }
 
 

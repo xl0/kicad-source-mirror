@@ -174,6 +174,9 @@ public:
     /// Special strings in the parsed text that KiCad has no variable for.
     const std::set<wxString>& GetSpecialStrings() const { return m_specialStrings; }
 
+    /// Custom rules, in the format of a .kicad_dru file, for limits the board settings cannot hold.
+    const wxString& GetCustomRules() const { return m_customRules; }
+
 private:
     void checkpoint();
 
@@ -183,6 +186,18 @@ private:
     const ARULE6* GetRule( ALTIUM_RULE_KIND aKind, const wxString& aName ) const;
     const ARULE6* GetRuleDefault( ALTIUM_RULE_KIND aKind ) const;
     const ARULE6* GetRuleForPolygon( ALTIUM_RULE_KIND aKind ) const;
+
+    /**
+     * Fill m_customRules from the width, hole size and routing via rules.
+     *
+     * @return the Altium rules it could express.
+     */
+    std::set<const ARULE6*> buildCustomRules();
+
+    /**
+     * Tell the user about every rule in force that is not in @p aImported.
+     */
+    void reportSkippedRules( const std::set<const ARULE6*>& aImported );
 
     void ParseFileHeader( const ALTIUM_PCB_COMPOUND_FILE&     aAltiumPcbFile,
                           const CFB::COMPOUND_FILE_ENTRY* aEntry );
@@ -470,6 +485,7 @@ private:
 
     std::map<wxString, ALTIUM_EMBEDDED_MODEL_DATA>  m_EmbeddedModels;
     std::map<ALTIUM_RULE_KIND, std::vector<ARULE6>> m_rules;
+    wxString                                        m_customRules;
     std::map<ALTIUM_RECORD, std::multimap<int, const AEXTENDED_PRIMITIVE_INFORMATION>>
             m_extendedPrimitiveInformationMaps;
 

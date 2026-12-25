@@ -35,6 +35,7 @@
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
 #include <sch_symbol.h>
+#include <symbol_fields_data_model.h>
 #include <project.h>
 #include <lib_id.h>
 #include <settings/settings_manager.h>
@@ -380,6 +381,54 @@ BOOST_AUTO_TEST_CASE( AddEmbeddedFileToPlacedSymbolSurvivesSave )
     }
 
     BOOST_CHECK( foundSymbol );
+}
+
+
+/**
+ * The symbol fields table must find a datasheet which is embedded in the symbol, not in the schematic.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/18896
+ */
+BOOST_AUTO_TEST_CASE( FieldsTableFindsFilesEmbeddedInSymbols )
+{
+    SCHEMATIC schematic( nullptr );
+    schematic.Reset();
+    schematic.AddFile( CreateTestEmbeddedFile( wxS( "common.pdf" ), "In the schematic" ) );
+
+    SCH_SHEET_PATH rootPath;
+    rootPath.push_back( &schematic.Root() );
+    rootPath.push_back( schematic.GetTopLevelSheet( 0 ) );
+
+    SCH_REFERENCE_LIST refs;
+
+    for( const wxString& name : { wxS( "A" ), wxS( "B" ) } )
+    {
+        LIB_SYMBOL libSymbol( name );
+        libSymbol.GetReferenceField().SetText( wxS( "U" ) );
+        libSymbol.GetValueField().SetText( name );
+        libSymbol.AddFile( CreateTestEmbeddedFile( name + wxS( ".pdf" ), "In the symbol" ) );
+
+        SCH_SYMBOL* symbol = new SCH_SYMBOL( libSymbol, LIB_ID( wxS( "test_lib" ), name ), &rootPath, 0 );
+        symbol->SetRef( &rootPath, wxS( "U1" ) + name );
+        rootPath.LastScreen()->Append( symbol );
+        refs.AddItem( SCH_REFERENCE( symbol, rootPath ) );
+    }
+
+    SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL model( refs );
+    model.AddColumn( wxS( "Value" ), wxS( "Value" ), false );
+    model.RebuildRows();
+    BOOST_REQUIRE_EQUAL( model.GetNumberRows(), 2 );
+
+    for( int row = 0; row < 2; row++ )
+    {
+        wxString                     name = model.GetValue( row, model.GetFieldNameCol( wxS( "Value" ) ) );
+        std::vector<EMBEDDED_FILES*> stack = model.GetEmbeddedFilesStack( row );
+
+        // Searched from the back, so the symbol's own files come last
+        BOOST_REQUIRE_EQUAL( stack.size(), 2 );
+        BOOST_CHECK( stack.front()->HasFile( wxS( "common.pdf" ) ) );
+        BOOST_CHECK( stack.back()->HasFile( name + wxS( ".pdf" ) ) );
+    }
 }
 
 

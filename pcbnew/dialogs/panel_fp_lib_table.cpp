@@ -1037,10 +1037,7 @@ void InvokePcbLibTableEditor( KIWAY* aKiway, wxWindow* aCaller )
         Pgm().GetLibraryManager().LoadGlobalTables( { LIBRARY_TABLE_TYPE::FOOTPRINT } );
 
     if( dlg.m_ProjectTableChanged )
-    {
-        // Trigger a reload of the table and cancel an in-progress background load
-        Pgm().GetLibraryManager().ProjectChanged();
-    }
+        Pgm().GetLibraryManager().LoadProjectTables( { LIBRARY_TABLE_TYPE::FOOTPRINT } );
 
     ReloadFootprintLibraries( aKiway );
 }

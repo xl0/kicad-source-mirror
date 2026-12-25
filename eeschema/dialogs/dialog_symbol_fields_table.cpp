@@ -114,12 +114,11 @@ class SYMBOL_FIELDS_EDITOR_GRID_TRICKS : public FIELDS_TABLE_GRID_TRICKS
 public:
     SYMBOL_FIELDS_EDITOR_GRID_TRICKS( DIALOG_SYMBOL_FIELDS_TABLE* aParent, WX_GRID* aGrid,
                                       VIEW_CONTROLS_GRID_DATA_MODEL*        aViewFieldsData,
-                                      SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL* aDataModel, EMBEDDED_FILES* aFiles ) :
+                                      SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL* aDataModel ) :
             FIELDS_TABLE_GRID_TRICKS( aParent, aGrid, aDataModel ),
             m_dlg( aParent ),
             m_viewControlsDataModel( aViewFieldsData ),
-            m_dataModel( aDataModel ),
-            m_files( aFiles )
+            m_dataModel( aDataModel )
     {}
 
 protected:
@@ -193,7 +192,7 @@ protected:
         {
             wxString datasheetUri = m_grid->GetCellValue( row, col );
             GetAssociatedDocument( m_dlg, datasheetUri, &m_dlg->Prj(), PROJECT_SCH::SchSearchS( &m_dlg->Prj() ),
-                                   { m_files } );
+                                   m_dataModel->GetEmbeddedFilesStack( row ) );
         }
         else if( aEvent.GetId() == MYID_SET_VARIANT_SYMBOL
                  || aEvent.GetId() == MYID_CLEAR_VARIANT_SYMBOL )
@@ -250,7 +249,6 @@ private:
     DIALOG_SYMBOL_FIELDS_TABLE*           m_dlg;
     VIEW_CONTROLS_GRID_DATA_MODEL*        m_viewControlsDataModel;
     SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL* m_dataModel;
-    EMBEDDED_FILES*                       m_files;
 };
 
 
@@ -290,8 +288,8 @@ DIALOG_SYMBOL_FIELDS_TABLE::DIALOG_SYMBOL_FIELDS_TABLE( SCH_EDIT_FRAME* aParent,
     m_grid->SetSelectionMode( wxGrid::wxGridSelectCells );
 
     // add Cut, Copy, and Paste to wxGrid
-    m_grid->PushEventHandler( new SYMBOL_FIELDS_EDITOR_GRID_TRICKS( this, m_grid, m_viewControlsDataModel, m_dataModel,
-                                                                    &m_parent->Schematic() ) );
+    m_grid->PushEventHandler( new SYMBOL_FIELDS_EDITOR_GRID_TRICKS( this, m_grid, m_viewControlsDataModel,
+                                                                    m_dataModel ) );
 
     m_variantListBox->Set( m_parent->Schematic().GetVariantNamesForUI() );
 
@@ -397,7 +395,15 @@ DIALOG_SYMBOL_FIELDS_TABLE::~DIALOG_SYMBOL_FIELDS_TABLE()
 
 wxGridCellEditor* DIALOG_SYMBOL_FIELDS_TABLE::createDatasheetEditor()
 {
-    return new GRID_CELL_URL_EDITOR( this, PROJECT_SCH::SchSearchS( &Prj() ), { &m_parent->Schematic() } );
+    return new GRID_CELL_URL_EDITOR(
+            this, PROJECT_SCH::SchSearchS( &Prj() ),
+            [this]( int aRow )
+            {
+                GRID_CELL_URL_EDITOR_CONTEXT context;
+                context.m_filesStack = m_dataModel->GetEmbeddedFilesStack( aRow );
+                context.m_embedTargets = { &m_parent->Schematic() };
+                return context;
+            } );
 }
 
 

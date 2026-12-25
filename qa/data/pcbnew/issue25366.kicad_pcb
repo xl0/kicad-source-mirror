@@ -1,0 +1,140 @@
+(kicad_pcb
+	(version 20261031)
+	(generator "pcbnew")
+	(generator_version "10.99")
+	(general
+		(thickness 1.6)
+		(legacy_teardrops no)
+	)
+	(paper "A4")
+	(layers
+		(0 "F.Cu" signal)
+		(2 "B.Cu" signal)
+		(25 "Edge.Cuts" user)
+	)
+	(setup
+		(pad_to_mask_clearance 0)
+	)
+	(footprint "SameNet"
+		(layer "F.Cu")
+		(uuid "25366000-0000-4000-8000-000000000001")
+		(at 60 60)
+		(attr smd)
+		(pad "1" smd rect
+			(at 0 0)
+			(size 1 1)
+			(layers "F.Cu")
+			(net "A")
+			(uuid "25366000-0000-4000-8000-000000000002")
+		)
+	)
+	(footprint "OtherNet"
+		(layer "F.Cu")
+		(uuid "25366000-0000-4000-8000-000000000003")
+		(at 80 60)
+		(attr smd)
+		(pad "1" smd rect
+			(at 0 0)
+			(size 1 1)
+			(layers "F.Cu")
+			(net "B")
+			(uuid "25366000-0000-4000-8000-000000000004")
+		)
+	)
+	(footprint "OtherNetSmall"
+		(layer "F.Cu")
+		(uuid "25366000-0000-4000-8000-000000000005")
+		(at 95 60)
+		(attr smd)
+		(pad "1" smd rect
+			(at 0 0)
+			(size 1 1)
+			(layers "F.Cu")
+			(net "B")
+			(uuid "25366000-0000-4000-8000-000000000006")
+		)
+	)
+	(zone
+		(net "A")
+		(layer "F.Cu")
+		(uuid "25366000-0000-4000-8000-000000000007")
+		(name "Lower")
+		(hatch edge 0.5)
+		(connect_pads yes
+			(clearance 0.2)
+		)
+		(min_thickness 0.25)
+		(fill yes
+			(thermal_gap 0.2)
+			(thermal_bridge_width 0.5)
+		)
+		(polygon
+			(pts
+				(xy 50 50) (xy 100 50) (xy 100 70) (xy 50 70)
+			)
+		)
+	)
+	(zone
+		(net "A")
+		(layer "F.Cu")
+		(uuid "25366000-0000-4000-8000-000000000008")
+		(name "Thermal")
+		(hatch edge 0.5)
+		(priority 1)
+		(connect_pads
+			(clearance 0.2)
+		)
+		(min_thickness 0.25)
+		(fill yes
+			(thermal_gap 2)
+			(thermal_bridge_width 0.5)
+		)
+		(polygon
+			(pts
+				(xy 52 52) (xy 68 52) (xy 68 68) (xy 52 68)
+			)
+		)
+	)
+	(zone
+		(net "A")
+		(layer "F.Cu")
+		(uuid "25366000-0000-4000-8000-000000000009")
+		(name "Clearance")
+		(hatch edge 0.5)
+		(priority 1)
+		(connect_pads
+			(clearance 3)
+		)
+		(min_thickness 0.25)
+		(fill yes
+			(thermal_gap 0.2)
+			(thermal_bridge_width 0.5)
+		)
+		(polygon
+			(pts
+				(xy 72 52) (xy 88 52) (xy 88 68) (xy 72 68)
+			)
+		)
+	)
+	(zone
+		(net "A")
+		(layer "F.Cu")
+		(uuid "25366000-0000-4000-8000-000000000010")
+		(name "No room")
+		(hatch edge 0.5)
+		(priority 1)
+		(connect_pads
+			(clearance 3)
+		)
+		(min_thickness 0.25)
+		(fill yes
+			(thermal_gap 0.2)
+			(thermal_bridge_width 0.5)
+		)
+		(polygon
+			(pts
+				(xy 93 58) (xy 97 58) (xy 97 62) (xy 93 62)
+			)
+		)
+	)
+)

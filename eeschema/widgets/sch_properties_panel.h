@@ -22,6 +22,7 @@
 #pragma once
 
 #include <widgets/properties_panel.h>
+#include <sch_sheet_path.h>
 
 class wxButton;
 class wxCommandEvent;
@@ -81,11 +82,25 @@ protected:
     /**
      * Get the current selection from the selection tool.
      * If the selection is empty and we're in the symbol editor, returns the current symbol instead.
+     * In the schematic editor, returns the items picked in the search pane on several sheets, if any.
      *
      * @param aFallbackSelection [out] local SELECTION object for fallback symbol selection
      * @return const SELECTION& reference to the selection (either real selection or fallback)
      */
     const SELECTION& getSelection( SELECTION& aFallbackSelection );
+
+    /**
+     * Get the items to edit, each with the sheet to edit it on.
+     *
+     * The sheet is only given for items picked in the search pane on several sheets, where an item can come up
+     * once for each instance of its sheet.  It is empty for selected items, which are on the displayed sheet.
+     *
+     * @param aSelection the result of getSelection()
+     */
+    std::multimap<EDA_ITEM*, SCH_SHEET_PATH> getTargets( const SELECTION& aSelection ) const;
+
+    /// Get the value a property has on the schematic's current sheet.
+    bool getCurrentSheetValue( EDA_ITEM* aItem, PROPERTY_BASE* aProperty, wxVariant& aValue );
 
     /**
      * Get the front item of the current selection.
@@ -117,5 +132,8 @@ protected:
     static bool               m_selContainsWiresOrBuses;
 
     wxPGChoices               m_nets;
+
+    /// Items picked in the search pane on several sheets, as of the last getSelection(). Empty if there are none.
+    std::multimap<EDA_ITEM*, SCH_SHEET_PATH> m_searchTargets;
 
 };
