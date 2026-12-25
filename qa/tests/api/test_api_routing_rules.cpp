@@ -47,9 +47,12 @@
 #include <drc/drc_engine.h>
 #include <drc/drc_rule.h>
 #include <footprint.h>
+#include <netclass.h>
 #include <pad.h>
 #include <pcb_field.h>
+#include <pcb_shape.h>
 #include <pcb_track.h>
+#include <project/net_settings.h>
 #include <settings/settings_manager.h>
 #include <zone.h>
 
@@ -63,13 +66,15 @@ struct ROUTING_RULES_FIXTURE
     SETTINGS_MANAGER                                                   m_settingsManager;
     std::unique_ptr<BOARD>                                             m_loaded;
     std::shared_ptr<HEADLESS_PCB_CONTEXT>                              m_context;
+    std::unique_ptr<API_HANDLER_PCB>                                   m_handler;
+    double                                                             m_seconds = 0;
     BOARD*                                                             m_board = nullptr;
     std::shared_ptr<DRC_ENGINE>                                        m_engine;
     RoutingRules                                                       m_rules;
     std::map<std::string, int>                                         m_groupOf;
     std::map<std::string, int>                                         m_itemGroupOf;
     std::set<std::string>                                              m_unresolved;
-    std::set<std::pair<std::string, int>>                              m_unresolvedTypes;
+    std::map<std::pair<std::string, int>, int>                         m_unresolvedTypes;    ///< And what they demand at least
 
     using ROW_KEY = std::tuple<int, int, int, int, int>;    ///< Kind, group and region of a, kind and region of b
     std::map<ROW_KEY, std::map<std::pair<int, int>, std::vector<const RoutingClearance*>>> m_rows;
@@ -83,11 +88,21 @@ struct ROUTING_RULES_FIXTURE
         KI_TEST::LoadBoard( m_settingsManager, wxS( "../../../demos/" ) + aDemo, m_loaded );
         m_board = m_loaded.get();
         m_context = std::make_shared<HEADLESS_PCB_CONTEXT>( std::move( m_loaded ), &m_settingsManager.Prj(), nullptr );
+        m_handler = std::make_unique<API_HANDLER_PCB>( m_context );
         m_engine = m_board->GetDesignSettings().m_DRCEngine;
     }
 
     void ask()
     {
+        m_rules.Clear();
+        m_groupOf.clear();
+        m_itemGroupOf.clear();
+        m_unresolved.clear();
+        m_unresolvedTypes.clear();
+        m_rows.clear();
+        m_outlines.clear();
+        m_regionOf.clear();
+
         GetRoutingRules command;
         command.mutable_board()->set_type( kiapi::common::types::DocumentType::DOCTYPE_PCB );
         command.mutable_board()->set_board_filename( wxFileName( m_board->GetFileName() ).GetFullName().ToStdString() );
@@ -96,10 +111,10 @@ struct ROUTING_RULES_FIXTURE
         request.mutable_header()->set_client_name( "kicad.qa" );
         BOOST_REQUIRE( request.mutable_message()->PackFrom( command ) );
 
-        API_HANDLER_PCB handler( m_context );
-        PROF_TIMER      timer;
-        API_RESULT      result = handler.Handle( request );
+        PROF_TIMER timer;
+        API_RESULT result = m_handler->Handle( request );
         timer.Stop();
+        m_seconds = timer.msecs() / 1000;
 
         BOOST_REQUIRE_MESSAGE( result.has_value(), "GetRoutingRules failed: " << result.error().error_message() );
         BOOST_REQUIRE( result->message().UnpackTo( &m_rules ) );
@@ -133,7 +148,7 @@ struct ROUTING_RULES_FIXTURE
         for( const UnresolvedRule& rule : m_rules.unresolved() )
         {
             m_unresolved.insert( rule.rule() );
-            m_unresolvedTypes.insert( { rule.rule(), rule.type() } );
+            m_unresolvedTypes[{ rule.rule(), rule.type() }] = rule.value().min();
         }
 
         for( const RoutingClearance& row : m_rules.clearances() )
@@ -282,19 +297,29 @@ struct ROUTING_RULES_FIXTURE
                                                 ToProtoEnum<DRC_CONSTRAINT_T, kiapi::board::CustomRuleConstraintType>( aType ) } );
     }
 
-    /// What EvalRules() says, or nothing if a rule decided that the answer calls unresolved
-    std::optional<int> eval( DRC_CONSTRAINT_T aType, const BOARD_ITEM* aFirst, const BOARD_ITEM* aSecond,
-                             PCB_LAYER_ID aLayer ) const
+    struct DEMAND
+    {
+        int                value = 0;
+        std::optional<int> unresolved;    ///< A rule decided that the answer calls unresolved, and says it demands this
+    };
+
+    /// What EvalRules() says
+    DEMAND eval( DRC_CONSTRAINT_T aType, const BOARD_ITEM* aFirst, const BOARD_ITEM* aSecond, PCB_LAYER_ID aLayer ) const
     {
         DRC_CONSTRAINT constraint = m_engine->EvalRules( aType, aFirst, aSecond, aLayer );
+        DEMAND         demand;
 
-        if( isUnresolved( constraint.GetMinRule(), aType ) )
-            return std::nullopt;
+        if( constraint.GetSeverity() != RPT_SEVERITY_IGNORE && constraint.GetValue().HasMin() )
+            demand.value = std::max( 0, constraint.GetValue().Min() );
 
-        if( constraint.GetSeverity() == RPT_SEVERITY_IGNORE || !constraint.GetValue().HasMin() )
-            return 0;
+        if( const DRC_RULE* rule = constraint.GetMinRule(); isUnresolved( rule, aType ) )
+        {
+            demand.unresolved = m_unresolvedTypes.at(
+                    { std::string( rule->m_Name.ToUTF8() ),
+                      ToProtoEnum<DRC_CONSTRAINT_T, kiapi::board::CustomRuleConstraintType>( aType ) } );
+        }
 
-        return std::max( 0, constraint.GetValue().Min() );
+        return demand;
     }
 
     void comparePairs( int aCount )
@@ -432,32 +457,42 @@ struct ROUTING_RULES_FIXTURE
 
                 auto check =
                         [&]( const char* aWhat, bool aGiven, const kiapi::common::types::Distance& aTold,
-                             std::optional<int> aExpected )
+                             const DEMAND& aExpected )
                         {
-                            if( !aExpected )
+                            const int told = aGiven ? kiapi::common::UnpackDistance( aTold ) : 0;
+                            bool      right = told == aExpected.value;
+
+                            if( aExpected.unresolved )
                             {
+                                // The stricter of both must do
+                                right = std::max( told, *aExpected.unresolved ) >= aExpected.value;
                                 skipped++;
-                                return;
+                            }
+                            else
+                            {
+                                compared++;
+                                relations[relation]++;
                             }
 
-                            const int told = aGiven ? kiapi::common::UnpackDistance( aTold ) : 0;
-                            compared++;
-                            relations[relation]++;
-
-                            if( told != *aExpected && ++wrong <= 20 )
+                            if( !right && ++wrong <= 20 )
                             {
                                 BOOST_TEST_ERROR( aWhat << " of " << first->GetClass() << " " << netName( first ) << " and "
                                                         << second->GetClass() << " " << otherNet << " "
                                                         << second->m_Uuid.AsStdString() << " on " << LSET::Name( layer )
-                                                        << ": told " << told << ", EvalRules has " << *aExpected
+                                                        << ": told " << told << ", EvalRules has " << aExpected.value
                                                         << ", relation " << relation );
                             }
                         };
 
                 auto larger =
-                        []( std::optional<int> a, std::optional<int> b ) -> std::optional<int>
+                        []( const DEMAND& a, const DEMAND& b )
                         {
-                            return a && b ? std::optional<int>( std::max( *a, *b ) ) : std::nullopt;
+                            DEMAND both{ std::max( a.value, b.value ) };
+
+                            if( a.unresolved || b.unresolved )
+                                both.unresolved = std::max( a.unresolved.value_or( 0 ), b.unresolved.value_or( 0 ) );
+
+                            return both;
                         };
 
                 const RoutingClearance none;
@@ -465,10 +500,19 @@ struct ROUTING_RULES_FIXTURE
 
                 if( kind == RIK_EDGE )
                 {
+                    const bool outline = second->IsOnLayer( Edge_Cuts );
+
                     if( firstRegion )
                     {
                         check( "edge", told.has_copper(), told.copper(),
-                               eval( EDGE_CLEARANCE_CONSTRAINT, second, first, UNDEFINED_LAYER ) );
+                               larger( eval( EDGE_CLEARANCE_CONSTRAINT, second, first, UNDEFINED_LAYER ),
+                                       outline ? eval( PHYSICAL_CLEARANCE_CONSTRAINT, first, second, layer ) : DEMAND() ) );
+                    }
+
+                    if( first->HasHole() && outline )
+                    {
+                        check( "hole to edge", told.has_hole(), told.hole(),
+                               eval( PHYSICAL_HOLE_CLEARANCE_CONSTRAINT, first, second, layer ) );
                     }
 
                     continue;
@@ -477,14 +521,14 @@ struct ROUTING_RULES_FIXTURE
                 if( kind != RIK_HOLE )
                 {
                     check( "copper", told.has_copper(), told.copper(),
-                           larger( relation == RNR_SAME ? 0 : eval( CLEARANCE_CONSTRAINT, first, second, layer ),
+                           larger( relation == RNR_SAME ? DEMAND() : eval( CLEARANCE_CONSTRAINT, first, second, layer ),
                                    eval( PHYSICAL_CLEARANCE_CONSTRAINT, first, second, layer ) ) );
                 }
 
                 if( first->HasHole() || second->HasHole() )
                 {
                     check( "hole", told.has_hole(), told.hole(),
-                           larger( relation == RNR_SAME ? 0 : eval( HOLE_CLEARANCE_CONSTRAINT, first, second, layer ),
+                           larger( relation == RNR_SAME ? DEMAND() : eval( HOLE_CLEARANCE_CONSTRAINT, first, second, layer ),
                                    eval( PHYSICAL_HOLE_CLEARANCE_CONSTRAINT, first, second, layer ) ) );
                 }
 
@@ -684,16 +728,18 @@ BOOST_AUTO_TEST_CASE( ManyKindsOfRules )
                      " (condition \"A.Type == 'Via' && B.Type == 'Via' && A.NetName == B.NetName\"))\n" )
               + wxS( "(rule zones (constraint clearance (min 0.27mm))"
                      " (condition \"A.Type == 'Zone' && B.Type == 'Track'\"))\n" )
-              + wxString::Format( wxS( "(rule physical (constraint physical_clearance (min 0.33mm))"
+              + wxString::Format( wxS( "(rule physical (constraint physical_clearance (min 0.33mm)) (constraint physical_hole_clearance (min 0.7mm))"
                                        " (condition \"A.NetName == '%s'\"))\n" ), nets[5] )
               + wxString::Format( wxS( "(rule width (layer outer) (constraint track_width (min 0.2mm) (opt 0.4mm) (max 1mm))"
                                        " (condition \"A.NetName == '%s'\"))\n" ), nets[5] )
               + wxS( "(rule edge (constraint edge_clearance (min 0.9mm)) (condition \"A.Type == 'Via' || B.Type == 'Via'\"))\n" )
               + wxS( "(rule wide (constraint clearance (min 0.8mm)) (condition \"A.Width > 0.9mm\"))\n" )
-              + wxS( "(rule ignored (constraint length (max 80mm)))\n" ) );
+              + wxS( "(rule ignored (constraint length (max 80mm)))\n"
+                     "(rule asserted (constraint assertion \"A.Layer == 'F.Cu'\") (condition \"A.Type == 'Track'\"))\n"
+                     "(rule stack (constraint microvia_stack_depth (max 1)))\n" ) );
 
     ask();
-    BOOST_CHECK( m_unresolved == std::set<std::string>( { "wide", "ignored" } ) );
+    BOOST_CHECK( m_unresolved == std::set<std::string>( { "wide", "ignored", "asserted", "stack" } ) );
     comparePairs( 60000 );
     compareSizes();
 }
@@ -757,6 +803,30 @@ BOOST_AUTO_TEST_CASE( Regions )
 }
 
 
+// The front courtyard is that of the side the footprint is on
+BOOST_AUTO_TEST_CASE( FlippedFootprint )
+{
+    load( wxS( "video/video" ) );
+    FOOTPRINT* flipped = nullptr;
+
+    for( FOOTPRINT* footprint : m_board->Footprints() )
+    {
+        if( !footprint->IsFlipped() && footprint->GetCourtyard( F_CrtYd ).OutlineCount() && footprint->Pads().size() > 100 )
+            flipped = footprint;
+    }
+
+    BOOST_REQUIRE( flipped );
+    flipped->Flip( flipped->GetPosition(), FLIP_DIRECTION::LEFT_RIGHT );
+
+    setRules( wxString::Format( wxS( "(version 1)\n(rule front (constraint clearance (min 0.55mm))"
+                                     " (condition \"A.intersectsFrontCourtyard('%s')\"))\n" ),
+                                flipped->GetReference() ) );
+    ask();
+    BOOST_CHECK_EQUAL( m_rules.regions_size(), 1 );
+    comparePairs( 20000 );
+}
+
+
 // Without any demand on place, areas are not worth a region
 BOOST_AUTO_TEST_CASE( NoRegions )
 {
@@ -766,6 +836,203 @@ BOOST_AUTO_TEST_CASE( NoRegions )
     ask();
     BOOST_CHECK( m_unresolved.empty() );
     BOOST_CHECK_EQUAL( m_rules.regions_size(), 0 );
+}
+
+
+// A rule that may or may not hold must not lower what the table says
+BOOST_AUTO_TEST_CASE( RulesThatRelax )
+{
+    load( wxS( "video/video" ) );
+
+    auto told =
+            [&]()
+            {
+                ask();
+                std::string text;
+
+                for( const RoutingClearance& row : m_rules.clearances() )
+                    text += row.SerializeAsString();
+
+                for( const RoutingNetGroup& group : m_rules.groups() )
+                    text += group.SerializeAsString();
+
+                return text;
+            };
+
+    const wxString plain = wxS( "(version 1)\n(rule all (constraint clearance (min 0.2mm)) (constraint track_width (min 0.3mm)))\n" );
+
+    setRules( plain );
+    const std::string strict = told();
+
+    setRules( plain
+              + wxS( "(rule narrow (constraint clearance (min 0.1mm)) (constraint track_width (min 0.1mm))"
+                     " (condition \"A.Width < 0.6mm\"))\n"
+                     "(rule left (constraint clearance (min 0.12mm)) (condition \"A.Start_X < 0mm\"))\n"
+                     "(rule off (severity ignore) (constraint clearance (min 0mm)) (condition \"A.Width < 0.3mm\"))\n" ) );
+    BOOST_CHECK( told() == strict );
+    BOOST_CHECK( m_unresolved == std::set<std::string>( { "narrow", "left", "off" } ) );
+    comparePairs( 5000 );
+
+    for( const UnresolvedRule& rule : m_rules.unresolved() )
+        BOOST_CHECK_EQUAL( rule.value().has_min(), rule.rule() != "off" );
+}
+
+
+// New vias go through; those on the board may not
+BOOST_AUTO_TEST_CASE( KindsOfVias )
+{
+    load( wxS( "video/video" ) );
+
+    const wxString rules = wxS( "(version 1)\n(rule micro (constraint clearance (min 0.5mm)) (condition \"A.Via_Type == 'Micro'\"))\n"
+                                "(rule blind (constraint hole_to_hole (min 0.9mm)) (condition \"A.isBlindVia()\"))\n"
+                                "(rule through (constraint hole_size (min 0.22mm)) (condition \"A.Via_Type == 'Through'\"))\n" );
+
+    setRules( rules );
+    ask();
+    BOOST_CHECK( m_unresolved.empty() );
+
+    std::vector<PCB_VIA*> vias;
+
+    for( PCB_TRACK* track : m_board->Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T )
+            vias.push_back( static_cast<PCB_VIA*>( track ) );
+    }
+
+    for( size_t ii = 0; ii < vias.size() / 2; ++ii )
+        vias[ii]->SetViaType( ii % 2 ? VIATYPE::MICROVIA : VIATYPE::BLIND );
+
+    setRules( rules );
+    ask();
+    BOOST_CHECK( m_unresolved == std::set<std::string>( { "micro", "blind" } ) );
+    comparePairs( 20000 );
+    compareSizes();
+}
+
+
+// What the setters of the API change is told at once, not only after a DRC
+BOOST_AUTO_TEST_CASE( ChangedSettings )
+{
+    load( wxS( "pic_programmer/pic_programmer" ) );
+    ask();
+
+    const wxString    name = someNets( 1 ).front();
+    NETINFO_ITEM*     net = m_board->FindNet( name );
+    const int         clearance = pcbIUScale.mmToIU( 0.777 );
+    const int         holeSize = pcbIUScale.mmToIU( 0.555 );
+
+    std::shared_ptr<NET_SETTINGS>& settings = m_board->GetDesignSettings().m_NetSettings;
+    std::shared_ptr<NETCLASS>      wide = std::make_shared<NETCLASS>( wxS( "Wide" ), false );
+    wide->SetClearance( clearance );
+    settings->SetNetclass( wxS( "Wide" ), wide );
+    settings->SetNetclassPatternAssignment( name, wxS( "Wide" ) );
+    static_cast<API_HANDLER&>( *m_handler ).onNetSettingsChanged();
+
+    PCB_TRACK track( m_board );
+    track.SetNet( net );
+    track.SetLayer( F_Cu );
+
+    auto toTracks =
+            [&]()
+            {
+                PCB_TRACK other( m_board );
+                other.SetLayer( F_Cu );
+                const RoutingClearance* row = find( &track, -1, &other, -1, F_Cu, RNR_OTHER );
+                BOOST_REQUIRE( row );
+                return (int) kiapi::common::UnpackDistance( row->copper() );
+            };
+
+    ask();
+    BOOST_CHECK_EQUAL( toTracks(), clearance );
+
+    GetBoardDesignRules get;
+    get.mutable_board()->set_type( kiapi::common::types::DocumentType::DOCTYPE_PCB );
+    get.mutable_board()->set_board_filename( wxFileName( m_board->GetFileName() ).GetFullName().ToStdString() );
+
+    auto send =
+            [&]( const google::protobuf::Message& aCommand )
+            {
+                kiapi::common::ApiRequest request;
+                request.mutable_header()->set_client_name( "kicad.qa" );
+                BOOST_REQUIRE( request.mutable_message()->PackFrom( aCommand ) );
+
+                API_RESULT result = m_handler->Handle( request );
+                BOOST_REQUIRE_MESSAGE( result.has_value(), result.error().error_message() );
+
+                BoardDesignRulesResponse response;
+                BOOST_REQUIRE( result->message().UnpackTo( &response ) );
+                return response.rules();
+            };
+
+    SetBoardDesignRules set;
+    *set.mutable_board() = get.board();
+    *set.mutable_rules() = send( get );
+    set.mutable_rules()->mutable_constraints()->mutable_min_through_drill()->set_value_nm( holeSize );
+    send( set );
+
+    ask();
+    BOOST_CHECK_EQUAL( m_rules.groups( 0 ).sizes( 0 ).via_drill().min(), holeSize );
+}
+
+
+// Nothing but the DRC and the zone filler used to look for them
+BOOST_AUTO_TEST_CASE( NetTies )
+{
+    load( wxS( "pic_programmer/pic_programmer" ) );
+
+    std::vector<wxString> nets = someNets( 2 );
+    FOOTPRINT*            footprint = new FOOTPRINT( m_board );
+    PCB_SHAPE*            joint = new PCB_SHAPE( footprint, SHAPE_T::RECTANGLE );
+
+    for( int ii : { 0, 1 } )
+    {
+        PAD* pad = new PAD( footprint );
+        pad->SetAttribute( PAD_ATTRIB::SMD );
+        pad->SetLayerSet( LSET( { F_Cu } ) );
+        pad->SetNumber( wxString::Format( wxS( "%d" ), ii + 1 ) );
+        pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( pcbIUScale.mmToIU( 1 ), pcbIUScale.mmToIU( 1 ) ) );
+        pad->SetPosition( VECTOR2I( pcbIUScale.mmToIU( 3 * ii ), 0 ) );
+        pad->SetNet( m_board->FindNet( nets[ii] ) );
+        footprint->Add( pad );
+    }
+
+    joint->SetLayer( F_Cu );
+    joint->SetFilled( true );
+    joint->SetStart( VECTOR2I( 0, 0 ) );
+    joint->SetEnd( VECTOR2I( pcbIUScale.mmToIU( 3 ), pcbIUScale.mmToIU( 0.3 ) ) );
+    footprint->Add( joint );
+    footprint->AddNetTiePadGroup( wxS( "1, 2" ) );
+    m_board->Add( footprint );
+
+    ask();
+
+    auto group = m_itemGroupOf.find( joint->m_Uuid.AsStdString() );
+    BOOST_REQUIRE( group != m_itemGroupOf.end() );
+    BOOST_CHECK_EQUAL( m_rules.items( group->second ).tied_nets_size(), 2 );
+}
+
+
+// The time must not run away with the number of rules: these took more than a minute once
+BOOST_AUTO_TEST_CASE( ManyRules )
+{
+    load( wxS( "video/video" ) );
+
+    const std::vector<wxString> nets = someNets( 150 );
+    wxString                    rules = wxS( "(version 1)\n" );
+
+    for( size_t ii = 0; ii < nets.size(); ++ii )
+    {
+        rules += wxString::Format( wxS( "(rule r%d (constraint clearance (min %fmm)) (condition \"A.NetName == '%s'%s\"))\n" ),
+                                   (int) ii, 0.15 + 0.01 * ( ii % 20 ), nets[ii],
+                                   ii % 10 == 0  ? wxString::Format( wxS( " && B.NetName == '%s'" ), nets[ii * 7 % nets.size()] )
+                                   : ii % 10 == 1 ? wxString( wxS( " && B.Type == 'Pad'" ) )
+                                                 : wxString() );
+    }
+
+    setRules( rules );
+    ask();
+    BOOST_CHECK_LT( m_seconds, 10 );
+    comparePairs( 60000 );
 }
 
 
@@ -784,8 +1051,7 @@ BOOST_AUTO_TEST_CASE( RulesInError )
     request.mutable_header()->set_client_name( "kicad.qa" );
     BOOST_REQUIRE( request.mutable_message()->PackFrom( command ) );
 
-    API_HANDLER_PCB handler( m_context );
-    API_RESULT      result = handler.Handle( request );
+    API_RESULT result = m_handler->Handle( request );
 
     BOOST_REQUIRE( !result.has_value() );
     BOOST_CHECK_EQUAL( result.error().status(), kiapi::common::ApiStatusCode::AS_BAD_REQUEST );

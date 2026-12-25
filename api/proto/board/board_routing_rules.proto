@@ -33,7 +33,7 @@ import "board/board_rules.proto";
 // Asks what the rules (board setup, net classes, local overrides, custom rules) demand of new tracks and through vias:
 // their sizes, and their distance from each other and from what is on the board.  Every value is what the DRC would
 // apply.  Where a rule asks for an area or a courtyard, the board is divided in `regions`.  Rules that depend on a track's
-// coordinates, size or course can't be in a table and are named in `unresolved`.
+// coordinates, size or course can't be in a table: it is as if they weren't there, and they are named in `unresolved`.
 // Tracks and vias on the board count as new ones would: they have no items of their own in the answer.
 // Returns RoutingRules.  Fails with AS_BAD_REQUEST if the custom rules can't be read.
 // Since: 11.0
@@ -176,13 +176,13 @@ message RoutingClearance
   // From copper to copper, or to the edge.  Not given for unplated holes.
   kiapi.common.types.Distance copper = 5;
 
-  // From the hole of either to the copper of the other.  Not given for RIK_EDGE.
+  // From the hole of either to the copper of the other, or from a via's hole to the edge
   kiapi.common.types.Distance hole = 6;
 
   // From hole to hole; only if both have one
   kiapi.common.types.Distance hole_to_hole = 7;
 
-  // The custom rule that `copper` comes from, if any.  If it's an unresolved one, that is the distance outside of all areas.
+  // The custom rule that `copper` comes from, if any
   string rule = 8;
 }
 
@@ -210,11 +210,12 @@ message RoutingSpokes
 
 enum RuleDependence
 {
-  RDP_UNKNOWN = 0;
+  RDP_UNKNOWN = 0; // The type of the constraint says it: what an assertion asks for, how microvias are stacked
   RDP_PLACE   = 1; // Where the track or via is, in a way that forms no regions, such as by its coordinates
   RDP_SIZE    = 2; // Its width, diameter or hole
   RDP_COURSE  = 3; // Where the track comes from and goes to, its angles, its length or that of its net, its partner's distance
   RDP_NET     = 4; // The net in a way that forms no groups
+  RDP_VIA     = 5; // The type or the span of a via, and there are micro, blind or buried ones on the board
 }
 
 // A constraint of a custom rule that bears on tracks or vias, but not, or not only, in the way the table can tell
@@ -226,5 +227,6 @@ message UnresolvedRule
   RuleDependence depends_on = 4;
 
   // What the rule demands where it applies.  Who keeps to the stricter of this and the table everywhere breaks neither.
+  // Empty for a rule with the severity "ignore", which takes back where it applies what others demand.
   kiapi.common.types.MinOptMax value = 5;
 }
