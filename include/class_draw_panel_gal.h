@@ -443,7 +443,7 @@ protected:
      * Show a recovery message once the current event finishes.
      *
      * Recovery runs inside a repaint, where a modal dialog would stop every canvas from painting
-     * until it was closed.
+     * until it was closed.  Goes to the status bar in a window that was opened unattended.
      */
     void showMessageLater( const wxString& aTitle, const wxString& aDetail, bool aError );
 

@@ -53,6 +53,7 @@ KIWAY_PLAYER::KIWAY_PLAYER( KIWAY* aKiway, wxWindow* aParent, FRAME_T aFrameType
                             const EDA_IU_SCALE& aIuScale ) :
         EDA_BASE_FRAME( aParent, aFrameType, aTitle, aPos, aSize, aStyle, aFrameName, aKiway,
                         aIuScale ),
+        m_openedUnattended( false ),
         m_modal( false ),
         m_modal_loop( nullptr ),
         m_modal_resultant_parent( nullptr ),
@@ -66,6 +67,9 @@ bool KIWAY_PLAYER::mayOpenUnattended( const wxString& aFileName, int aCtl )
 {
     m_openError.clear();
 
+    if( !( aCtl & KICTL_REVERT ) )
+        m_openedUnattended = aCtl & KICTL_UNATTENDED;
+
     if( !( aCtl & KICTL_UNATTENDED ) )
         return true;
 
@@ -78,7 +82,12 @@ bool KIWAY_PLAYER::mayOpenUnattended( const wxString& aFileName, int aCtl )
     else if( IsContentModified() )
         m_openError = _( "The document that is open has unsaved edits. Save or revert it first." );
     else
-        m_openError = Kiway().LocalHistory().UndecidedAutosaves( fn.GetPath(), fn.GetExt() );
+    {
+        // A project's first sheet may be in another directory than the others
+        const wxString dir = Prj().IsTopLevelSheetFile( aFileName ) ? Prj().GetProjectDirectory() : fn.GetPath();
+
+        m_openError = Kiway().LocalHistory().UndecidedAutosaves( dir, fn.GetExt() );
+    }
 
     return m_openError.IsEmpty();
 }

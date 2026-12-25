@@ -116,6 +116,9 @@ public:
     /// Why the last OpenProjectFiles() with KICTL_UNATTENDED returned false.
     const wxString& GetOpenError() const { return m_openError; }
 
+    /// Whether the document was opened with KICTL_UNATTENDED, however it was loaded again since.
+    bool WasOpenedUnattended() const { return m_openedUnattended; }
+
     /**
      * Show this wxFrame as if it were a modal dialog, with all other instantiated wxFrames
      * disabled until this #KIWAY_PLAYER derivative calls DismissModal().
@@ -187,6 +190,7 @@ protected:
     void reportOpenError( int aCtl, const wxString& aMessage, const wxString& aDetails = wxEmptyString );
 
     wxString        m_openError;
+    bool            m_openedUnattended;
 
     // variables for modal behavior support, only used by a few derivatives.
     bool            m_modal;        // true if frame is intended to be modal, not modeless
