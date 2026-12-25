@@ -235,6 +235,113 @@ message RouteConnectionResponse
   double judging_seconds = 13;
 }
 
+// Where a differential pair begins or ends: at two items, one of each net, or at a point
+message DiffPairEnd
+{
+  // A pad, a via, or a straight track that ends loosely; of either net
+  kiapi.common.types.KIID item = 1;
+
+  // The one of the other net.  If not given, the nearest of its kind; for a pad, on the same footprint if there is one.
+  kiapi.common.types.KIID partner = 2;
+
+  // With a track, the end to go on from is the one nearest to this.  Without an item, the middle between the two tracks:
+  // where two loose ends of the pair have their middle, it goes on from them; anywhere else it begins or ends in the open, the
+  // two tracks side by side, for another request to go on from.
+  optional kiapi.common.types.Vector2 position = 3;
+
+  // Of a point in the open.  Unspecified: any of the allowed ones.
+  kiapi.board.types.BoardLayer layer = 4;
+}
+
+// Lays a differential pair: from the pads two tracks that come together the shortest way, then both side by side with the gap,
+// with their vias next to each other, and apart again at the end.  Widths, gaps and via sizes are those of the design rules and
+// the net class on each layer.  How long the tracks may be by themselves (uncoupled) and how much one may be longer than the
+// other (skew) is up to the design rules too: a way that keeps to them comes first, whatever its length.  If none is found,
+// or if there are no such rules, the answer is the best way there is, and tells the numbers.
+//
+// Nothing is pushed aside or taken up.  P stays on the same side of N from via to via, so where the pads at the end are the other
+// way round, the pair goes around them or changes layers.
+//
+// Keeps out of openings in the solder mask, but for those at its own pads.
+//
+// Returns RouteDiffPairResponse; that no way was found is no error but a status in it, and changes nothing.  Usually takes some
+// tenths of a second, some seconds where it is tight, and the filling.  KiCad does nothing else meanwhile.
+// Fails with AS_BAD_REQUEST if an item does not exist or is not of the pair, if the net is not of a differential pair (by its
+// name, as in the editor), if an end's partner can't be told, if a layer is not an enabled copper layer, or if max_seconds
+// can't be enough to fill the zones.
+//
+// Filled zones are looked after as with RouteConnection, unless ignore_zones is set: a way that would harm them is not laid,
+// two others are tried.  What other clients hold is treated as by RouteConnection, too.
+// One undo step, or part of the client's open commit; items created earlier in that commit can be named.
+message RouteDiffPair
+{
+  // container is not used
+  kiapi.common.types.ItemHeader header = 1;
+
+  DiffPairEnd start = 2;
+  DiffPairEnd end = 3;
+
+  // Either net of the pair, needed only if neither end names an item
+  kiapi.board.types.Net net = 4;
+
+  // Copper layers tracks may use.  Empty: front and back.
+  repeated kiapi.board.types.BoardLayer layers = 5;
+
+  // Points for the middle of the pair to pass on the way, in order.  On a change of layer, the middle between the two vias.
+  repeated RouteWaypoint waypoints = 6;
+
+  // Stay on one layer (waypoints may still change it)
+  bool no_vias = 7;
+
+  // As with RouteConnection: 5 if not given, and if that was too short, the message says how much to allow
+  optional double max_seconds = 8;
+
+  // Lay it whatever it does to filled zones, and fill none on trial.  For clients that lay many pairs, or have taken the
+  // zones away for the time being: they must fill the zones and check the connections at the end.  Rule areas still count.
+  bool ignore_zones = 9;
+}
+
+message RouteDiffPairResponse
+{
+  // Not RTS_COLLISION.  RTS_BLOCKED also if just one of the two nets is connected.
+  RouteStatus status = 1;
+
+  // For a person: why it failed.  With RTS_OK something worth knowing, usually nothing.
+  string message = 2;
+
+  // The tracks and vias laid, and tracks of the pair that were merged with them
+  repeated google.protobuf.Any created_items = 3;
+  repeated kiapi.common.types.KIID removed_items = 4;
+
+  kiapi.board.types.Net net_p = 5;
+  kiapi.board.types.Net net_n = 6;
+
+  // Of the tracks that were laid
+  kiapi.common.types.Distance length_p = 7;
+  kiapi.common.types.Distance length_n = 8;
+
+  // The part of the longer one that has not the other beside it, and what the design rules allow for the whole nets
+  kiapi.common.types.Distance uncoupled = 9;
+  optional kiapi.common.types.Distance max_uncoupled = 10;
+
+  // Of the whole nets, as the design rules measure it (see GetNetLengths): how much longer P is than N.  Only there if all
+  // pads of both are connected.  And what the rules allow.
+  optional kiapi.common.types.Distance skew = 11;
+  optional kiapi.common.types.Distance max_skew = 12;
+
+  // Of both nets together
+  int32 via_count = 13;
+
+  // If it failed: how near to the end the search came, how far that is in a straight line, and what is in the way there
+  kiapi.common.types.Vector2 reached = 14;
+  kiapi.board.types.BoardLayer reached_layer = 15;
+  kiapi.common.types.Distance remaining = 16;
+  repeated kiapi.common.types.KIID obstacles = 17;
+
+  // How much of the time went into filling zones on trial
+  double judging_seconds = 18;
+}
+
 // Lays connections anew where that makes them shorter, now that the others are in place: from one pad, junction or plane to
 // the next, each by itself, at the width it has.  It may arrive elsewhere on its net, and push others aside.  A via counts as
 // half a millimeter.  Tracks that rip_up of RouteConnection would leave alone stay.
@@ -280,6 +387,154 @@ message ShortenTracksResponse
 
   // How much of the time went into filling zones on trial
   double judging_seconds = 6;
+}
+
+/*
+ * Lengths
+ */
+
+// How long a net is, measured as the design rules for length and skew do: tracks inside pads and vias count by the
+// shortest way, and all branches of a net are added up.
+message NetLength
+{
+  kiapi.board.types.Net net = 1;
+
+  // The sum of the following three
+  kiapi.common.types.Distance total = 2;
+  kiapi.common.types.Distance tracks = 3;
+
+  // Height of its vias, between the layers they are used for.  0 if the board's settings say that it doesn't count.
+  kiapi.common.types.Distance vias = 4;
+
+  // From the pads to the dies inside the packages, as the pads have it
+  kiapi.common.types.Distance pad_to_die = 5;
+
+  int32 via_count = 6;
+  int32 pad_count = 7;
+
+  // Whether all its pads are connected.  If not, the length is that of what is laid so far.
+  bool connected = 8;
+
+  // What the design rules ask for.  Those about delays instead of lengths are not told.
+  kiapi.common.types.MinOptMax allowed = 9;
+
+  // By which the nets of the same rule may differ from the longest of them; rules within differential pairs left out
+  optional kiapi.common.types.Distance max_skew = 10;
+}
+
+// Lengths of nets, as the client's open commit leaves them.  The skew of a differential pair is the difference of its two.
+// Returns NetLengthsResponse.  Fails with AS_BAD_REQUEST if a net does not exist.
+message GetNetLengths
+{
+  kiapi.common.types.DocumentSpecifier board = 1;
+  repeated kiapi.board.types.Net nets = 2;
+}
+
+message NetLengthsResponse
+{
+  // As asked for, in the same order
+  repeated NetLength lengths = 1;
+}
+
+// A signal's way: one net, or several in a row with series resistors or the like between them
+message LengthPath
+{
+  // Their lengths add up; the way through the parts between them does not count
+  repeated kiapi.board.types.Net nets = 1;
+}
+
+enum LengthMatchStatus
+{
+  LMS_UNKNOWN       = 0;
+  LMS_WITHIN        = 1; // It was within the tolerance already, and is as it was
+  LMS_TUNED         = 2; // Drawn out, and within the tolerance now
+
+  // For all others it is as it was, or `after` and the message tell
+  LMS_NO_ROOM       = 3; // There is not enough room for meanders
+  LMS_TOO_LONG      = 4; // Longer than the target
+  LMS_NOT_CONNECTED = 5; // Its pads are not all connected.  It doesn't count for the longest either.
+  LMS_OFF_LIMITS    = 6; // It is of a differential pair
+  LMS_NO_TIME       = 7; // Not or not fully tried, as the time was up
+}
+
+// Makes paths equally long, by meanders in the shorter ones: a bus with its clock, say.
+//
+// Each path is brought to the target or left as it was.  Meanders lie on straight tracks, in the room there is beside them:
+// nothing is pushed aside, so tracks to be drawn out are best laid some way apart.  They are tuning patterns like those of
+// the editor, which a person can change by hand; to match anew after a change, delete them first (that puts back the straight
+// track).  Tracks that are locked or in a group, or that another client holds, stay as they are.  What is laid obeys the
+// design rules for tracks and clearances.
+//
+// Filled zones are looked after as with RouteConnection, but for all meanders with one trial.  If that shows harm, it is
+// done again with a trial for each, and those that do harm are laid elsewhere or not at all.
+//
+// Returns MatchLengthsResponse; that a path can't be matched is no error but a status in it.  Takes some tenths of a second,
+// some seconds where room is scarce, and the filling.  KiCad does nothing else meanwhile.
+// Fails with AS_BAD_REQUEST if a net does not exist or is in two paths, if a layer is not an enabled copper layer, if a
+// number makes no sense, or if max_seconds can't be enough to fill the zones.
+// One undo step, or part of the client's open commit.
+message MatchLengths
+{
+  // container is not used
+  kiapi.common.types.ItemHeader header = 1;
+
+  repeated LengthPath paths = 2;
+
+  // Not given: that of the longest path, or what a length rule asks for at least, if that is more; but no more than such a
+  // rule allows, so a path that is too long already doesn't draw the others out of their range
+  optional kiapi.common.types.Distance target = 3;
+
+  // How far a path may be off the target.  Not given: what the design rules allow as skew for these nets, or 0.1 mm if there
+  // is no such rule.  What is further off is brought to the target, not just within the tolerance.
+  optional kiapi.common.types.Distance tolerance = 4;
+
+  // Where meanders may be.  Empty: on all copper layers
+  repeated kiapi.board.types.BoardLayer layers = 5;
+
+  // The form of the meanders, and so the room they take.  What isn't given (or is 0) is as set for the board; initial_side has
+  // no effect.
+  kiapi.board.types.TuningPatternSettings settings = 6;
+
+  // Stop after this time; what is matched and judged by then stays, and the message says how much to allow instead.  5 if not
+  // given, at most 3600; keep it below the client's own timeout.
+  optional double max_seconds = 7;
+}
+
+message LengthMatch
+{
+  LengthMatchStatus status = 1;
+
+  // For a person: why it could not be matched, or what to know though it was
+  string message = 2;
+
+  kiapi.common.types.Distance before = 3;
+  kiapi.common.types.Distance after = 4;
+
+  // With LMS_NO_ROOM: what is beside its longest track, where a meander would be
+  repeated kiapi.common.types.KIID obstacles = 5;
+}
+
+message MatchLengthsResponse
+{
+  // Whether all paths are within the tolerance now
+  bool matched = 1;
+
+  // As in the request, in the same order
+  repeated LengthMatch paths = 2;
+
+  // Those used
+  kiapi.common.types.Distance target = 3;
+  kiapi.common.types.Distance tolerance = 4;
+
+  // The tuning patterns, their tracks, and the straight tracks that were cut up for them
+  repeated google.protobuf.Any created_items = 5;
+  repeated kiapi.common.types.KIID removed_items = 6;
+
+  // For a person: something worth knowing, usually nothing
+  string message = 7;
+
+  // How much of the time went into filling zones on trial
+  double judging_seconds = 8;
 }
 
 // Moves footprints, tracks and vias, the tracks connected to them following, as the editor's Drag does.

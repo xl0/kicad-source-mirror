@@ -22,6 +22,7 @@
 
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -37,9 +38,12 @@
 
 #include <api/board/board_routing.pb.h>
 #include <api/net_copper.h>
+#include <api/pair_search.h>
 #include <api/plane_check.h>
 #include <api/route_search.h>
+#include <router/pns_meander.h>
 #include <router/pns_node.h>
+#include <router/pns_segment.h>
 #include <router/pns_sizes_settings.h>
 
 class API_ROUTER_IFACE;
@@ -132,6 +136,43 @@ public:
     /// An error is a request that makes no sense.  That there is no way is a result.
     tl::expected<RESULT, wxString> Route( const CONNECTION& aConnection );
 
+    // Differential pairs, in api_router_pair.cpp
+
+    /// Where a pair begins or ends.  At least one of item and position is given.
+    struct PAIR_END
+    {
+        BOARD_CONNECTED_ITEM*   item = nullptr;     ///< of either net: a pad, a via, or a track with a loose end
+        BOARD_CONNECTED_ITEM*   partner = nullptr;  ///< of the other net; none: the one next to it
+        std::optional<VECTOR2I> position;           ///< of the middle; with a track, which of its ends
+        PCB_LAYER_ID            layer = UNDEFINED_LAYER;    ///< of a position in the open
+    };
+
+    struct PAIR
+    {
+        PAIR_END              start;
+        PAIR_END              end;
+        NETINFO_ITEM*         net = nullptr;    ///< either, if no end has an item
+        LSET                  layers;
+        std::vector<WAYPOINT> waypoints;
+        bool                  vias = true;
+        bool                  ignoreZones = false;      ///< the client looks after them itself
+        double                maxSeconds;
+    };
+
+    struct PAIR_RESULT : RESULT
+    {
+        // Positive and negative
+        NETINFO_ITEM* nets[2] = { nullptr, nullptr };
+        double        lengths[2] = { 0, 0 };        ///< of what was laid
+
+        double                uncoupled = 0;        ///< the longer one of what the two have not beside each other
+        std::optional<int>    maxUncoupled;         ///< by the design rules
+        std::optional<int>    maxSkew;
+        std::optional<double> netSkew;              ///< of the whole nets, if they are complete
+    };
+
+    tl::expected<PAIR_RESULT, wxString> RoutePair( const PAIR& aPair );
+
     /// @param aItems are footprints, tracks, arcs and vias.
     tl::expected<RESULT, wxString> Drag( const std::vector<BOARD_ITEM*>& aItems, const VECTOR2I& aOffset,
                                          double aMaxSeconds );
@@ -148,6 +189,57 @@ public:
      * @return what came of it; length and vias are how much more there are than before, of all nets.
      */
     tl::expected<RESULT, wxString> Shorten( const std::vector<NETINFO_ITEM*>& aNets, const LSET& aLayers, double aMaxSeconds );
+
+    // Lengths, in api_router_length.cpp
+
+    /// How long a net is, all branches together, and what the design rules ask for
+    struct LENGTH
+    {
+        int64_t            tracks = 0;
+        int64_t            vias = 0;            ///< their height, between the layers they are used for
+        int64_t            padToDie = 0;
+        int                viaCount = 0;
+        int                padCount = 0;
+        bool               isWhole = false;     ///< whether its pads are connected
+        MINOPTMAX<int>     allowed;
+        std::optional<int> maxSkew;
+        bool               isTimed = false;     ///< there are rules about the delay, which are not among these
+
+        int64_t Total() const { return tracks + vias + padToDie; }
+    };
+
+    tl::expected<std::vector<LENGTH>, wxString> Lengths( const std::vector<NETINFO_ITEM*>& aNets );
+
+    struct MATCH
+    {
+        std::vector<std::vector<NETINFO_ITEM*>> paths;      ///< each of nets in a row, whose lengths add up
+        std::optional<int64_t>                  target;     ///< none: the longest
+        bool                                    hasTolerance = false;
+        int                                     tolerance = 0;
+        LSET                                    layers;     ///< for meanders; none: any
+        PNS::MEANDER_SETTINGS                   settings;
+        double                                  maxSeconds;
+    };
+
+    struct MATCHED
+    {
+        kiapi::board::commands::LengthMatchStatus status = kiapi::board::commands::LMS_UNKNOWN;
+        wxString                                  message;
+        int64_t                                   before = 0;
+        int64_t                                   after = 0;
+        std::vector<KIID>                         obstacles;
+    };
+
+    struct MATCH_RESULT : RESULT
+    {
+        std::vector<MATCHED> paths;
+        int64_t              target = 0;
+        int                  tolerance = 0;
+        bool                 isTimed = false;
+    };
+
+    /// Draw out the shorter ones with meanders, each all the way or not at all.
+    tl::expected<MATCH_RESULT, wxString> Match( MATCH aMatch );
 
 private:
     struct SINGLETON;
@@ -297,6 +389,89 @@ private:
 
     PCB_LAYER_ID boardLayer( int aLayer ) const;
 
+    // Differential pairs, in api_router_pair.cpp
+
+    /// An end, and what the world has there for P and N: nothing in the open
+    struct PAIR_PLACE
+    {
+        PAIR_SEARCH::PLACE place;
+        PNS::ITEM*         items[2] = { nullptr, nullptr };
+    };
+
+    /// @param aNets are P and N.
+    tl::expected<PAIR_PLACE, wxString> resolvePairEnd( const PAIR_END& aEnd, NETINFO_ITEM* const aNets[2] ) const;
+
+    /// The ends of a net's tracks that nothing is connected to, or both ends of one track, as places to go on from
+    std::vector<std::pair<PNS::ITEM*, PAIR_SEARCH::PAD>> looseEnds( const std::vector<PNS::ITEM*>& aTracks ) const;
+
+    /// Openings in the solder mask over an outer layer, but for those at the pair's own pads: solder would join the two.
+    std::vector<SHAPE_POLY_SET> maskOpenings( PCB_LAYER_ID aLayer, const PAIR_PLACE aEnds[2],
+                                              NETINFO_ITEM* const aNets[2] ) const;
+
+    /// Search a way for the pair between two places, on a grid of aStep.
+    /// @param aAvoid are places to keep away from if possible, and how far.
+    /// @param aEscapes is whether to try vias right at the pads, too.
+    /// @param aViolation is set to a rule that ways were dropped for.
+    PAIR_SEARCH::RESULT findPair( const PAIR& aPair, const PAIR_PLACE aEnds[2], const PAIR_RESULT& aLimits,
+                                  const std::vector<std::pair<ROUTE_SEARCH::POINT, int>>& aAvoid, int aStep, int aMaxLeg,
+                                  bool aEscapes, wxString& aViolation );
+
+    /// A branch of the router's world with the pair that was found
+    PNS::NODE* branchWith( const PAIR_SEARCH::RESULT& aFound, NETINFO_ITEM* const aNets[2] );
+
+    // Lengths, in api_router_length.cpp
+
+    /// Part of a straight track, drawn out
+    struct MEANDER
+    {
+        NETINFO_ITEM*         net;
+        int                   layer;
+        int                   width;
+        VECTOR2I              start;            ///< on the track
+        VECTOR2I              end;
+        SHAPE_LINE_CHAIN      chain;            ///< from start to end
+        PNS::MEANDER_SETTINGS settings;
+        int64_t               need = 0;         ///< how much longer it should make the net
+        int64_t               gain = 0;         ///< and how much it does
+        long long             pathLength = 0;   ///< of the net from pad to pad with it, as the placer measures
+    };
+
+    LENGTH lengthOf( NETINFO_ITEM* aNet ) const;
+
+    /**
+     * Straight tracks of a net that may be drawn out, the longest first.
+     *
+     * @param aOffLimits is set if there are others that must stay as they are.
+     */
+    std::vector<PNS::SEGMENT*> meanderBases( NETINFO_ITEM* aNet, const MATCH& aMatch, bool& aOffLimits );
+
+    /**
+     * Draw out a part of a track by at most aNeed.
+     *
+     * @param aAccept has the last word on the branch with the meander, which is then committed; if null, it is but tried.
+     * @return none if that gains less than aEnough, or does not fit.
+     */
+    std::optional<MEANDER> meander( PNS::SEGMENT* aBase, const VECTOR2I& aStart, const VECTOR2I& aEnd,
+                                    PNS::MEANDER_SIDE aSide, int64_t aNeed, int64_t aEnough, const MATCH& aMatch,
+                                    const std::vector<MEANDER>& aPlanned,
+                                    const std::function<bool( PNS::NODE* )>& aAccept );
+
+    /// The shortest part of a track that gains all of aNeed, or without aAll the one that gains most
+    std::optional<MEANDER> bestMeander( PNS::SEGMENT* aBase, int64_t aNeed, bool aAll, const MATCH& aMatch,
+                                        const std::vector<MEANDER>& aPlanned );
+
+    /// What it takes to draw out nets in a row by aNeed, or as much of it as there is room for
+    std::vector<MEANDER> planMeanders( const std::vector<NETINFO_ITEM*>& aNets, int64_t aNeed, const MATCH& aMatch,
+                                       bool& aOffLimits );
+
+    /**
+     * Match the paths in this order, and commit the meanders into the world.
+     *
+     * @param aCareful is whether to judge what each meander does to the zones, and to leave out what does harm.
+     */
+    std::vector<MATCHED> matchInOrder( const MATCH& aMatch, const std::vector<int>& aOrder, bool aCareful,
+                                       int64_t& aTarget, std::vector<MEANDER>& aMeanders );
+
     // Taking up tracks, in api_router_rip.cpp
 
     /// Items taken out of the world
@@ -315,6 +490,9 @@ private:
     std::vector<PNS::ITEM*> connectionOf( PNS::ITEM* aItem );
 
     static void addTo( PNS::NODE* aNode, std::unique_ptr<PNS::ITEM> aItem );
+
+    /// Make m_start of the world as it is now.
+    void rememberStart();
 
     /// A branch of m_start with the tracks and vias of the world, or of a branch of it
     std::unique_ptr<PNS::NODE> sinceStart( PNS::NODE* aNode ) const;
@@ -341,6 +519,7 @@ private:
     std::optional<wxString> tooSlowToJudge( int aFills = 1 ) const;
 
     /// How much time the client should give instead.  Who does so gets an answer, after one or two repeats.
+    int      secondsNeeded() const;
     wxString timeAdvice() const;
 
     /// Whether the client's time is up; noted, as what isn't tried for that reason may change the result.
@@ -383,6 +562,8 @@ private:
     std::shared_ptr<PLANE_CHECK>             m_planes;    ///< shared by the tries of Shorten()
     std::vector<const BOARD_COMMIT*>         m_others;
     double                                   m_maxSeconds = 0;
+    int                                      m_mostFills = 4;     ///< it may take to judge the request, if there is harm:
+                                                                  ///< as it was before, laid, and for two other ways
     std::chrono::steady_clock::time_point    m_end;       ///< when the client's time is up; the router's may be sooner
     bool                                     m_judgeLater = false;    ///< lay() leaves the zones to its caller
     int                                      m_followed = 0;       ///< how often the router was led along a path
@@ -407,6 +588,7 @@ private:
     LSET                             m_layers;            ///< to lay them on again
     bool                             m_relaying = false;  ///< laying anew what was taken up, not what the client asked for
     std::vector<VECTOR2I>            m_loosened;          ///< ends of what was taken up
+    std::vector<MEANDER>             m_harmful;           ///< that would harm the zones: none at their tracks again
 
     std::set<const EDA_ITEM*>        m_held;              ///< by other clients' commits
 };

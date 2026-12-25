@@ -33,6 +33,7 @@
 #include <connectivity/connectivity_algo.h>
 #include <connectivity/connectivity_data.h>
 #include <connectivity/connectivity_items.h>
+#include <connectivity/from_to_cache.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_rule.h>
 #include <footprint.h>
@@ -165,6 +166,9 @@ std::optional<wxString> API_ROUTER::syncWorld()
 
     if( !ok )
         return _( "The outline of a rule area crosses itself; the router can't work with it." );
+
+    // Else only the DRC does, and rules with fromTo() apply to nothing, or go by what has been deleted since
+    m_board->GetConnectivity()->GetFromToCache()->Rebuild( m_board );
 
     m_router->SyncWorld();
     lockHandsOff();
@@ -467,17 +471,21 @@ std::optional<wxString> API_ROUTER::tooSlowToJudge( int aFills ) const
 }
 
 
+int API_ROUTER::secondsNeeded() const
+{
+    // Never less than twice what was not enough: a busy machine takes longer than the last time
+    const double enough = std::max( 2 * m_maxSeconds, m_mostFills * m_planes->SecondsLastFill() + 5 );
+
+    return (int) std::ceil( std::min( enough, 3600.0 ) );
+}
+
+
 wxString API_ROUTER::timeAdvice() const
 {
-    // With the tracks laid, as it was before, and for two other ways.  Never less than twice what was not enough: a
-    // busy machine takes longer than the last time.
-    const double perFill = m_planes->SecondsLastFill();
-    const double enough = std::min( std::max( 2 * m_maxSeconds, 4 * perFill + 5 ), 3600.0 );
-
-    return wxString::Format( _( "On this board that takes about %d seconds, and up to four times that if it shows "
+    return wxString::Format( _( "On this board that takes about %d seconds, and up to %d times that if it shows "
                                 "harm: allow max_seconds of %d or more.  KiCad stands still meanwhile, so better do it "
                                 "on a copy without a window." ),
-                             (int) std::ceil( perFill ), (int) std::ceil( enough ) );
+                             (int) std::ceil( m_planes->SecondsLastFill() ), m_mostFills, secondsNeeded() );
 }
 
 
