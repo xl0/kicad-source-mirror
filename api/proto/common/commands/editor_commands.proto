@@ -262,7 +262,8 @@ message ApplyEdits
   kiapi.common.types.ItemHeader header = 1;
 
   // A new UUID, made by the client.  It becomes the ID of the undo step, see UndoCommit.  KiCad remembers the last ones: if no
-  // answer came, the same request can be sent again and is not carried out twice.
+  // answer came, the same request can be sent again and is not carried out twice, also if it was undone in the meantime.  An ID
+  // is forgotten when the document is read from its files again, as the edits may be gone with that.
   kiapi.common.types.KIID id = 2;
 
   // The name of the undo step, as in EndCommit
@@ -278,13 +279,16 @@ message ApplyEdits
   // symbols, see SymbolPin.
   //
   // Alone such a request may succeed in part.  Here an item that is refused fails them all.
+  //
+  // A tuning pattern is laid on the tracks that are on the board: it is refused if an edit before it adds or deletes copper that
+  // it depends on.  Make it in a request after that.
   repeated google.protobuf.Any edits = 5;
 
   // Boards only: as in EndCommit.  The edits are complete before the filling begins
   bool refill_zones = 6;
 
-  // Boards only: an item with a net that the board doesn't have makes that net.  Without this it is refused, as the net may have
-  // been renamed or deleted since the client read it.
+  // Boards only: allow items on nets that no pad, track, via or zone of the board is on yet.  A net that the board doesn't have is
+  // made.  Without this they are refused, as the net may have been renamed or deleted since the client read it.
   bool allow_new_nets = 7;
 
   // Boards only: GetDocumentModifiedStateResponse.revision, asked for before the client read the board.  Nothing is changed if it
@@ -299,8 +303,9 @@ message ItemsAsRead
   // As in GetItemsById: with the sheet that they were read from
   kiapi.common.types.ItemHeader header = 1;
 
-  // Compared with what GetItemsById would return now.  Differences that come without an edit don't count: the fills of zones,
-  // the parent, the order of members and fields, and in the library definition of a symbol the IDs, which are new at each load.
+  // Compared with what GetItemsById would return now; if several items share an ID, with each of them.  Differences that come
+  // without an edit don't count: the fills of zones, the parent, the order of members and fields, and in the library definition
+  // of a symbol the IDs, which are new at each load.
   repeated google.protobuf.Any items = 2;
 }
 
@@ -348,6 +353,10 @@ message ItemChange
 
   // The first ones, if there are many
   repeated FieldChange fields = 4;
+
+  // The position in ApplyEdits.as_read of the ItemsAsRead it is in, from 0: a symbol on a sheet that is used twice has the same
+  // ID in both
+  uint32 as_read = 5;
 }
 
 message ApplyEditsResponse
@@ -361,7 +370,7 @@ message ApplyEditsResponse
   // They tell what the items were after that edit; a later one may have changed them again.
   repeated google.protobuf.Any responses = 3;
 
-  // False if the edits left everything as it was, and there is no undo step
+  // False if the edits left everything as it was, such as updates to what the items are already.  Then there is no undo step
   bool changed = 4;
 
   // With AES_ITEMS_CHANGED: all that differ

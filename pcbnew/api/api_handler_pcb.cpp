@@ -633,6 +633,8 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRevertDocument(
         return tl::unexpected( e );
     }
 
+    ForgetCommits();    // Without a window nobody else does
+
     return Empty();
 }
 
@@ -2419,17 +2421,28 @@ static void collectNets( const google::protobuf::Message& aMessage, std::set<std
 
 
 std::set<std::string>
-API_HANDLER_PCB::unknownNets( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits ) const
+API_HANDLER_PCB::unknownNets( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits,
+                              bool aAlsoUnused ) const
 {
     std::set<std::string> names;
 
     for( const google::protobuf::Any& edit : aEdits )
         collectNets( edit, names );
 
+    std::set<const NETINFO_ITEM*> used;
+
+    if( aAlsoUnused && !names.empty() )
+    {
+        for( const BOARD_CONNECTED_ITEM* item : board()->AllConnectedItems() )
+            used.insert( item->GetNet() );
+    }
+
     std::erase_if( names,
                    [&]( const std::string& aName )
                    {
-                       return aName.empty() || board()->FindNet( wxString::FromUTF8( aName ) );
+                       const NETINFO_ITEM* net = board()->FindNet( wxString::FromUTF8( aName ) );
+
+                       return aName.empty() || ( net && ( !aAlsoUnused || used.contains( net ) ) );
                    } );
 
     return names;

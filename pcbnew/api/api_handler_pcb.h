@@ -274,7 +274,8 @@ protected:
     std::string documentRevision() const override;
 
     std::set<std::string>
-    unknownNets( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits ) const override;
+    unknownNets( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits,
+                 bool aAlsoUnused ) const override;
 
     void removeNets( const std::set<std::string>& aNames ) override;
 
