@@ -3143,7 +3143,8 @@ HANDLER_RESULT<types::RunJobResponse> ExecuteBoardJob( PCB_CONTEXT* aContext, JO
         return response;
     }
 
-    // Jobs put their overrides, such as VARIANT, into the project, which is the open one
+    // Jobs put their overrides, such as VARIANT, into the project, which is the open one.
+    // The next job must not see them.
     SCOPED_SET_RESET textVarsScope( aContext->GetKiway()->Prj().GetTextVars() );
 
     int exitCode = aContext->GetKiway()->ProcessJob( KIWAY::FACE_PCB, &aJob, &reporter );
