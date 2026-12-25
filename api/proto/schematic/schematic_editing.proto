@@ -128,11 +128,27 @@ enum ConnectStatus
   CS_NETS_WOULD_CHANGE = 4;
 }
 
+// A pin by its number.  The pins of a new symbol get IDs that the client doesn't know yet.
+message SymbolPin
+{
+  kiapi.common.types.KIID symbol = 1;
+  string number = 2;
+}
+
 message PinPair
 {
-  // Pins of symbols (see PinBounds.id) or of sheets, or labels
-  kiapi.common.types.KIID first = 1;
-  kiapi.common.types.KIID second = 2;
+  oneof first_end
+  {
+    // Pins of symbols (see PinBounds.id) or of sheets, or labels
+    kiapi.common.types.KIID first = 1;
+    SymbolPin first_pin = 3;
+  }
+
+  oneof second_end
+  {
+    kiapi.common.types.KIID second = 2;
+    SymbolPin second_pin = 4;
+  }
 }
 
 // Draws wires between pairs of pins: along the grid with few bends and crossings, round symbols and texts, with junctions where
@@ -141,7 +157,11 @@ message PinPair
 // The nets of the two are joined, whatever their names; nothing else is connected.  Pairs given together take account of each
 // other, and their order makes no difference.  A pair that can't be drawn doesn't keep the others from it.
 //
-// Fails with AS_BAD_REQUEST if one of a pair is not on the sheet, or is no pin or label, or a bus.
+// For pins near each other.  What runs across a sheet to many pins, a supply or a bus of signals, is easier to read with a label
+// or a power symbol at each of them: only a wire that is very long or crosses many others is refused for that.
+//
+// Fails with AS_BAD_REQUEST if one of a pair is not on the sheet, or is no pin or label, or a bus, or if the symbol has several
+// pins of that number at different places.
 message ConnectPins
 {
   kiapi.common.types.ItemHeader header = 1;

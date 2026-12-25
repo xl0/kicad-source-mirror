@@ -326,4 +326,21 @@ BOOST_AUTO_TEST_CASE( CurrentUserActiveLayerUsesCurrentLayerIds )
 }
 
 
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25380
+ */
+BOOST_AUTO_TEST_CASE( PcbSelectionFilterPointsRoundTrip )
+{
+    PROJECT_LOCAL_SETTINGS settings( nullptr, wxS( "test" ) );
+
+    settings.m_PcbSelectionFilter.points = false;
+    settings.Store();
+
+    settings.m_PcbSelectionFilter.points = true;
+    settings.Load();
+
+    BOOST_CHECK( !settings.m_PcbSelectionFilter.points );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

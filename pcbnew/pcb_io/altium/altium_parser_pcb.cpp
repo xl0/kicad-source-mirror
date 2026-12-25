@@ -884,10 +884,21 @@ ARULE6::ARULE6( ALTIUM_BINARY_PARSER& aReader )
     scope2expr = ALTIUM_PROPS_UTILS::ReadString( props, wxT( "SCOPE2EXPRESSION" ), wxT( "" ) );
 
     wxString rulekind = ALTIUM_PROPS_UTILS::ReadString( props, wxT( "RULEKIND" ), wxT( "" ) );
+    kindName = rulekind;
+
     if( rulekind == wxT( "Clearance" ) )
     {
         kind         = ALTIUM_RULE_KIND::CLEARANCE;
         clearanceGap = ALTIUM_PROPS_UTILS::ReadKicadUnit( props, wxT( "GAP" ), wxT( "10mil" ) );
+
+        // A list of "<type>-<type>:<gap>", where 0 stands for no clearance of its own
+        wxString objectClearances = ALTIUM_PROPS_UTILS::ReadString( props, wxT( "OBJECTCLEARANCES" ), wxT( "" ) );
+
+        for( const wxString& entry : wxSplit( objectClearances, ';', '\0' ) )
+        {
+            if( !entry.IsEmpty() && entry.AfterLast( ':' ) != wxT( "0" ) )
+                hasObjectClearances = true;
+        }
     }
     else if( rulekind == wxT( "BoardOutlineClearance" ) )
     {
@@ -897,6 +908,7 @@ ARULE6::ARULE6( ALTIUM_BINARY_PARSER& aReader )
     else if( rulekind == wxT( "DiffPairsRouting" ) )
     {
         kind = ALTIUM_RULE_KIND::DIFF_PAIR_ROUTINGS;
+        hasPairWidths = props.contains( wxT( "TOPLAYER_MINWIDTH" ) );
     }
     else if( rulekind == wxT( "Height" ) )
     {
@@ -907,6 +919,7 @@ ARULE6::ARULE6( ALTIUM_BINARY_PARSER& aReader )
         kind = ALTIUM_RULE_KIND::HOLE_SIZE;
         minLimit = ALTIUM_PROPS_UTILS::ReadKicadUnit( props, wxT( "MINLIMIT" ), wxT( "1mil" ) );
         maxLimit = ALTIUM_PROPS_UTILS::ReadKicadUnit( props, wxT( "MAXLIMIT" ), wxT( "150mil" ) );
+        limitsArePercent = !ALTIUM_PROPS_UTILS::ReadBool( props, wxT( "ABSOLUTEVALUES" ), true );
     }
     else if( rulekind == wxT( "HoleToHoleClearance" ) )
     {
@@ -932,6 +945,34 @@ ARULE6::ARULE6( ALTIUM_BINARY_PARSER& aReader )
         preferredWidth = ALTIUM_PROPS_UTILS::ReadKicadUnit(
                 props, wxT( "PREFEREDWIDTH" ),
                 ALTIUM_PROPS_UTILS::ReadString( props, wxT( "PREFERREDWIDTH" ), wxT( "6mil" ) ) );
+
+        const int topLayer = static_cast<int>( ALTIUM_LAYER::TOP_LAYER );
+        const int bottomLayer = static_cast<int>( ALTIUM_LAYER::BOTTOM_LAYER );
+
+        for( int layer = topLayer; layer <= bottomLayer; ++layer )
+        {
+            wxString prefix = wxString::Format( wxT( "MIDLAYER%d" ), layer - topLayer );
+
+            if( layer == topLayer )
+                prefix = wxT( "TOPLAYER" );
+            else if( layer == bottomLayer )
+                prefix = wxT( "BOTTOMLAYER" );
+
+            // Altium leaves out what is the same as the general limit
+            wxString minKey = prefix + wxT( "_MINWIDTH" );
+            wxString maxKey = prefix + wxT( "_MAXWIDTH" );
+            int      layerMin = minLimit;
+            int      layerMax = maxLimit;
+
+            if( props.contains( minKey ) )
+                layerMin = ALTIUM_PROPS_UTILS::ReadKicadUnit( props, minKey, wxT( "0mil" ) );
+
+            if( props.contains( maxKey ) )
+                layerMax = ALTIUM_PROPS_UTILS::ReadKicadUnit( props, maxKey, wxT( "0mil" ) );
+
+            if( layerMin != minLimit || layerMax != maxLimit )
+                layerLimits[static_cast<ALTIUM_LAYER>( layer )] = { layerMin, layerMax };
+        }
     }
     else if( rulekind == wxT( "PasteMaskExpansion" ) )
     {

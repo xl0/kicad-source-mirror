@@ -22,7 +22,9 @@
 #pragma once
 
 #include <commit.h>
+#include <sch_sheet_path.h>
 #include <functional>
+#include <optional>
 
 class PICKED_ITEMS_LIST;
 class TOOL_MANAGER;
@@ -88,8 +90,20 @@ public:
     void RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
 
     /**
-     * Put staged additions on their screens and take staged removals off now rather than in Push(), for an operation that
-     * depends on what is on the sheet.  Revert() still undoes them.
+     * Put staged additions on their screens and take staged removals off now rather than in Push(), without adding
+     * junctions or joining wires.  Revert() still undoes them.
+     *
+     * To be called after a change of what is in a group: that shows at once, so nobody may find a group or a member there
+     * that is not on the sheet, or that goes when HandOver() forgets what was only staged.
+     */
+    void PutOnScreens();
+
+    /// Tell everyone of sheets that were added or removed, and leave the shown one if it is gone.  Return to it if it is
+    /// there again after a Revert().
+    void SheetsChanged( SCHEMATIC* aSchematic );
+
+    /**
+     * PutOnScreens(), for an operation that depends on what is on the sheet.
      *
      * Junctions are added and wires joined as Push() with FINISH_EDIT would do it: what is connected now is so at the end.
      */
@@ -108,16 +122,18 @@ public:
      */
     bool HandOver( const wxString& aDescription );
 
-    /// Set a function that is called before the commit takes the image of an item, or adds or removes one.
+    /// Set a function that is called before the commit takes the image of an item, or adds or removes one.  It may be
+    /// called twice for one.
     void SetOnNewEntry( std::function<void( const EDA_ITEM* )> aFunction ) { m_onNewEntry = std::move( aFunction ); }
 
     /// Place the fields of an item of this commit again at a Push() with FINISH_EDIT, when everything
     /// is on the sheet, unless they were placed by hand in the meantime.
     void AutoplaceOnPush( const SCH_ITEM* aItem ) { m_autoplaceOnPush.insert( aItem ); }
 
-protected:
+    /// @return what the commit stages for \a aItem: itself, or the symbol, table, sheet or label that it is a part of
     EDA_ITEM* undoLevelItem( EDA_ITEM* aItem ) const override;
 
+protected:
     EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override;
 
     void makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy = nullptr,
@@ -141,14 +157,14 @@ private:
     /// Bring the view and the search tree of the screen up to date with an item that may have changed.
     void updateOnScreen( SCH_ITEM* aItem, SCH_SCREEN* aScreen );
 
-    /// Tell everyone of sheets that were added or removed, and leave the shown one if it is gone.
-    void sheetsChanged( SCHEMATIC* aSchematic );
-
 private:
     TOOL_MANAGER*  m_toolMgr;
     bool           m_isLibEditor;
 
     std::set<const SCH_ITEM*> m_autoplaceOnPush;
+
+    /// The sheet that was shown when the commit removed it, and the one shown instead.
+    std::optional<std::pair<SCH_SHEET_PATH, SCH_SHEET_PATH>> m_leftSheet;
 
     /// Something was staged since ApplyStaged() has added junctions and joined wires.
     bool m_unfinished = false;

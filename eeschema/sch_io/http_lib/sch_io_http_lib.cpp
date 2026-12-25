@@ -331,6 +331,24 @@ void SCH_IO_HTTP_LIB::cacheLib( const wxString& aLibraryPath )
         categoryData[category.id] = std::move( cached );
     }
 
+    // A source library that is not loaded yet would leave its parts without graphics and pins
+    std::set<wxString> sourceLibs;
+
+    for( const HTTP_LIB_CATEGORY& category : categoryData | std::views::values )
+    {
+        for( const HTTP_LIB_PART& part : category.cachedParts )
+        {
+            LIB_ID id;
+            id.Parse( part.symbolIdStr );
+
+            if( id.IsValid() )
+                sourceLibs.insert( id.GetLibNickname() );
+        }
+    }
+
+    for( const wxString& sourceLib : sourceLibs )
+        m_adapter->LoadSourceLibrary( sourceLib );
+
     size_t signature = computeSignature( categoryData );
 
     {
@@ -825,8 +843,14 @@ LIB_SYMBOL* SCH_IO_HTTP_LIB::loadSymbolFromPart( const wxString& aLibraryPath, c
     if( !aPart.keywords.empty() )
         symbol->SetKeyWords( aPart.keywords );
 
+    // Split like the filters of a saved symbol, or the copy in a schematic differs once it is reloaded
     for( const std::string& filter : aPart.fp_filters )
-        fp_filters.push_back( filter );
+    {
+        wxStringTokenizer tokenizer( filter, "\t\r\n", wxTOKEN_STRTOK );
+
+        while( tokenizer.HasMoreTokens() )
+            fp_filters.Add( tokenizer.GetNextToken() );
+    }
 
     symbol->SetFPFilters( fp_filters );
 

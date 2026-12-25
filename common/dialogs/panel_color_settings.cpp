@@ -86,6 +86,9 @@ void PANEL_COLOR_SETTINGS::ResetPanel()
         m_currentSettings->SetColor( layer, defaultColor );
         button->SetSwatchColor( defaultColor, false );
     }
+
+    // Persist as in updateColor(): Show() and the other panels read the colors from the theme
+    saveCurrentTheme( false );
 }
 
 

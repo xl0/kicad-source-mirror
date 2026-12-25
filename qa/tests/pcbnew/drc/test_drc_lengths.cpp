@@ -23,6 +23,7 @@
 #include <board_design_settings.h>
 #include <connectivity/connectivity_data.h>
 #include <connectivity/from_to_cache.h>
+#include <core/profile.h>
 #include <drc/drc_engine.h>
 #include <pad.h>
 #include <pcb_track.h>
@@ -338,4 +339,77 @@ BOOST_AUTO_TEST_CASE( FromToPathKeepsShortTracks )
         BOOST_CHECK_MESSAGE( ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R3-1" ) ),
                              "R1 to R3: the track of " << length << " mm is missing" );
     }
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26013
+// A from/to pair without a path was searched for again for every item.
+BOOST_FIXTURE_TEST_CASE( FromToWithoutPathIsCached, DRC_REGRESSION_TEST_FIXTURE )
+{
+    constexpr int lookups = 2000;
+
+    m_board = std::make_unique<BOARD>();
+    BOARD* board = m_board.get();
+
+    NETINFO_ITEM* net = new NETINFO_ITEM( board, wxT( "N1" ), 1 );
+    board->Add( net );
+
+    for( int ii = 1; ii <= 1000; ++ii )
+    {
+        FOOTPRINT* footprint = new FOOTPRINT( board );
+        footprint->SetReference( wxString::Format( wxT( "R%d" ), ii ) );
+
+        PAD* pad = new PAD( footprint );
+        pad->SetNumber( wxT( "1" ) );
+        pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( pcbIUScale.mmToIU( 1 ), pcbIUScale.mmToIU( 1 ) ) );
+        pad->SetAttribute( PAD_ATTRIB::SMD );
+        pad->SetLayerSet( LSET( { F_Cu } ) );
+        footprint->Add( pad );
+        footprint->SetPosition( VECTOR2I( pcbIUScale.mmToIU( 5 * ii ), 0 ) );
+
+        if( ii <= 2 )
+            pad->SetNet( net );
+
+        board->Add( footprint );
+    }
+
+    PCB_TRACK* track = new PCB_TRACK( board );
+    track->SetLayer( F_Cu );
+    track->SetWidth( pcbIUScale.mmToIU( 0.2 ) );
+    track->SetStart( VECTOR2I( pcbIUScale.mmToIU( 5 ), 0 ) );
+    track->SetEnd( VECTOR2I( pcbIUScale.mmToIU( 7 ), 0 ) );
+    track->SetNet( net );
+    board->Add( track );
+    board->BuildConnectivity();
+
+    std::shared_ptr<CONNECTIVITY_DATA> connectivity = board->GetConnectivity();
+    std::shared_ptr<FROM_TO_CACHE>     ftCache = connectivity->GetFromToCache();
+    ftCache->Rebuild( board );
+
+    PROF_TIMER first;
+    BOOST_CHECK( !ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R2-1" ) ) );
+    first.Stop();
+
+    bool       found = false;
+    PROF_TIMER repeated;
+
+    for( int ii = 0; ii < lookups; ++ii )
+        found |= ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R2-1" ) );
+
+    repeated.Stop();
+
+    BOOST_CHECK( !found );
+    BOOST_CHECK_MESSAGE( repeated.msecs() < first.msecs() * lookups / 4,
+                         lookups << " repeated lookups took " << repeated.msecs() << " ms, the first one "
+                                 << first.msecs() << " ms" );
+
+    // Routing the rest must be noticed without a rebuild of the cache
+    PCB_TRACK* rest = static_cast<PCB_TRACK*>( track->Duplicate( IGNORE_PARENT_GROUP ) );
+    rest->SetStart( track->GetEnd() );
+    rest->SetEnd( VECTOR2I( pcbIUScale.mmToIU( 10 ), 0 ) );
+    board->Add( rest );
+    connectivity->RecalculateRatsnest();
+
+    BOOST_CHECK( ftCache->IsOnFromToPath( track, wxT( "R1-1" ), wxT( "R2-1" ) ) );
+    BOOST_CHECK( ftCache->IsOnFromToPath( rest, wxT( "R1-1" ), wxT( "R2-1" ) ) );
 }

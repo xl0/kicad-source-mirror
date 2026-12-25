@@ -23,10 +23,17 @@ What the answer to `RouteDiffPair` says, and what to do about it:
   while the rule is for the whole nets: with several connections add them up. `skew` is of the whole nets, and only there once
   all their pads are connected.
 - `RTS_NO_PATH`: `reached` is where it got stuck, `obstacles` what is near there. Move that, allow another layer, or give
-  waypoints. "Given up after" in `message` means that time was short: raise `max_seconds`.
+  waypoints.
 - `RTS_BLOCKED`: every way would cut a zone apart, or one of the nets is connected already; `message` tells which.
 - `RTS_START_BLOCKED`: the pair can't leave the pads at the start at all, not even by vias of its own.
+- "allow max_seconds of N or more" in `message` (or in the error): time was short, ask again with that.
 - Nothing is changed unless it is `RTS_OK`.
+
+With `ignore_zones` nothing is filled on trial (`judging_seconds` is 0). Then fill the zones after the last pair, and look for
+connections that are missing.
+
+`MatchLengths` fills once for all meanders, and once for each if that shows harm. `matched` says whether all is well; else look at
+the `status` of each path.
 
 Pairs find the most room on an empty board: with nothing else laid `stickhub` gets all 8. But a pair doesn't know what others
 will need: a router that then lays the rest left 3 to 6 lines open there, and none with the pairs of the original. If lines stay

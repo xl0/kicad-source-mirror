@@ -1152,10 +1152,7 @@ void InvokeSchEditSymbolLibTable( KIWAY* aKiway, wxWindow *aParent )
         Pgm().GetLibraryManager().LoadGlobalTables( { LIBRARY_TABLE_TYPE::SYMBOL } );
 
     if( dlg.m_ProjectTableChanged )
-    {
-        // Trigger a reload of the table and cancel an in-progress background load
-        Pgm().GetLibraryManager().ProjectChanged();
-    }
+        Pgm().GetLibraryManager().LoadProjectTables( { LIBRARY_TABLE_TYPE::SYMBOL } );
 
     // Trigger a reload in case any libraries have been added or removed
     if( KIFACE *schface = aKiway->KiFACE( KIWAY::FACE_SCH ) )

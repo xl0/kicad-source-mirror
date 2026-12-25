@@ -686,8 +686,12 @@ void PCB_TUNING_PATTERN::ApplyToolSettings( const PNS::MEANDER_SETTINGS& aToolSe
     const auto origTargetSkew = m_settings.m_targetSkew;
     const auto origTargetSkewDelay = m_settings.m_targetSkewDelay;
     const bool origIsTimeDomain = m_settings.m_isTimeDomain;
+    const PNS::MEANDER_SIDE origInitialSide = m_settings.m_initialSide;
 
     m_settings = aToolSettings;
+
+    // The side follows the cursor, it is not a tool setting
+    m_settings.m_initialSide = origInitialSide;
 
     if( !aToolSettings.m_overrideCustomRules )
     {
@@ -1080,6 +1084,7 @@ void PCB_TUNING_PATTERN::Remove( GENERATOR_TOOL* aTool, BOARD* aBoard, BOARD_COM
         for( BOARD_ITEM* item : routerRemovedItems )
         {
             item->ClearSelected();
+            aCommit->RestoreItem( item );
             aCommit->Remove( item );
         }
 
@@ -1497,6 +1502,7 @@ void PCB_TUNING_PATTERN::EditFinish( GENERATOR_TOOL* aTool, BOARD* aBoard, BOARD
             if( view )
                 view->Hide( item, false );
 
+            aCommit->RestoreItem( item );
             aCommit->Remove( item );
         }
 
@@ -2925,6 +2931,8 @@ int DRAWING_TOOL::PlaceTuningPattern( const TOOL_EVENT& aEvent )
     LENGTH_TUNING_MODE           mode = fromPNSMode( routerMode );
     PNS::MEANDER_SETTINGS        meanderSettings = PCB_TUNING_PATTERN::DefaultSettings( bds, mode );
 
+    meanderSettings.m_fitMinAmplitude = mode == DIFF_PAIR_SKEW;
+
     KIGFX::VIEW_CONTROLS*    controls = getViewControls();
     PCB_SELECTION_TOOL*      selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
     GENERAL_COLLECTORS_GUIDE guide = m_frame->GetCollectorsGuide();
@@ -3243,11 +3251,23 @@ int DRAWING_TOOL::PlaceTuningPattern( const TOOL_EVENT& aEvent )
                 dlgSettings.m_targetSkewDelay = ruleSettings.m_targetSkewDelay;
             }
 
+            // Show the minimum amplitude in use, which may have been fitted to the skew
+            if( m_tuningPattern )
+                dlgSettings.m_minAmplitude = m_tuningPattern->GetSettings().m_minAmplitude;
+
+            const int shownMinAmplitude = dlgSettings.m_minAmplitude;
+
             DIALOG_TUNING_PATTERN_PROPERTIES dlg( m_frame, dlgSettings, routerMode, constraint );
 
             if( dlg.ShowModal() == wxID_OK )
             {
                 meanderSettings = dlgSettings;
+
+                // Only an amplitude which the user has changed replaces the default and is kept as it is
+                if( meanderSettings.m_minAmplitude == shownMinAmplitude )
+                    meanderSettings.m_minAmplitude = priorSettings.m_minAmplitude;
+                else
+                    meanderSettings.m_fitMinAmplitude = false;
 
                 // The dialog echoes a rule's value into the targets unless the user overrode the rule
                 const bool manualTargets = !ruleDriven || meanderSettings.m_overrideCustomRules;

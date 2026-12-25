@@ -262,4 +262,49 @@ BOOST_AUTO_TEST_CASE( SettingsOpenTabsRoundTrip )
 }
 
 
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25380
+ */
+BOOST_AUTO_TEST_CASE( SettingsDisplayOptionsRoundTrip )
+{
+    FOOTPRINT_EDITOR_SETTINGS settings;
+
+    settings.m_Display.m_ZoneDisplayMode = ZONE_DISPLAY_MODE::SHOW_ZONE_OUTLINE;
+    settings.m_Display.m_ContrastModeDisplay = HIGH_CONTRAST_MODE::HIDDEN;
+    settings.m_Display.m_NetColorMode = NET_COLOR_MODE::OFF;
+    settings.m_Display.m_TrackOpacity = 0.1;
+    settings.m_Display.m_ViaOpacity = 0.2;
+    settings.m_Display.m_PadOpacity = 0.3;
+    settings.m_Display.m_ZoneOpacity = 0.4;
+    settings.m_Display.m_ImageOpacity = 0.5;
+    settings.m_Display.m_FilledShapeOpacity = 0.6;
+    settings.m_Display.m_OutsideGroupOpacity = 0.7;
+    settings.m_Display.m_FlipBoardView = true;
+    settings.m_ArcEditMode = ARC_EDIT_MODE::KEEP_CENTER_ENDS_ADJUST_ANGLE;
+    settings.m_SelectionFilter.gridItems = false;
+
+    settings.Store();
+
+    settings.m_Display = PCB_DISPLAY_OPTIONS();
+    settings.m_ArcEditMode = ARC_EDIT_MODE::KEEP_CENTER_ADJUST_ANGLE_RADIUS;
+    settings.m_SelectionFilter = PCB_SELECTION_FILTER_OPTIONS();
+
+    settings.Load();
+
+    BOOST_CHECK( settings.m_Display.m_ZoneDisplayMode == ZONE_DISPLAY_MODE::SHOW_ZONE_OUTLINE );
+    BOOST_CHECK( settings.m_Display.m_ContrastModeDisplay == HIGH_CONTRAST_MODE::HIDDEN );
+    BOOST_CHECK( settings.m_Display.m_NetColorMode == NET_COLOR_MODE::OFF );
+    BOOST_CHECK_EQUAL( settings.m_Display.m_TrackOpacity, 0.1 );
+    BOOST_CHECK_EQUAL( settings.m_Display.m_ViaOpacity, 0.2 );
+    BOOST_CHECK_EQUAL( settings.m_Display.m_PadOpacity, 0.3 );
+    BOOST_CHECK_EQUAL( settings.m_Display.m_ZoneOpacity, 0.4 );
+    BOOST_CHECK_EQUAL( settings.m_Display.m_ImageOpacity, 0.5 );
+    BOOST_CHECK_EQUAL( settings.m_Display.m_FilledShapeOpacity, 0.6 );
+    BOOST_CHECK_EQUAL( settings.m_Display.m_OutsideGroupOpacity, 0.7 );
+    BOOST_CHECK( settings.m_Display.m_FlipBoardView );
+    BOOST_CHECK( settings.m_ArcEditMode == ARC_EDIT_MODE::KEEP_CENTER_ENDS_ADJUST_ANGLE );
+    BOOST_CHECK( !settings.m_SelectionFilter.gridItems );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

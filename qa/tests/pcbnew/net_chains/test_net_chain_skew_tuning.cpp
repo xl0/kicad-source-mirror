@@ -23,8 +23,11 @@
 #include <boost/test/unit_test.hpp>
 
 #include <board.h>
+#include <board_design_settings.h>
 #include <pcb_track.h>
 #include <netinfo.h>
+#include <drc/drc_engine.h>
+#include <generators/pcb_tuning_pattern.h>
 #include <router/pns_router.h>
 #include <router/pns_meander_skew_placer.h>
 // Aggregation now exposed via router interface (PNS_KICAD_IFACE)
@@ -265,6 +268,96 @@ BOOST_AUTO_TEST_CASE( SkewBaselineSurvivesMatchedPair )
     BOOST_CHECK_EQUAL( placer.TuningLengthResult(), 0 );
     BOOST_CHECK( placer.HasBaseline() );
     BOOST_CHECK_EQUAL( placer.TuningLengthDelta(), 0 );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/21233
+// A new skew pattern must be single-sided and small enough for a skew below the default amplitude.
+BOOST_AUTO_TEST_CASE( SkewDefaultsFitSmallSkew )
+{
+    BOARD      board;
+    SKEW_WORLD world( board, 10000000, 10197800 );
+
+    // The placer asks the rules for the clearance
+    board.GetDesignSettings().m_DRCEngine =
+            std::make_shared<DRC_ENGINE>( &board, &board.GetDesignSettings() );
+    board.GetDesignSettings().m_DRCEngine->InitEngine( wxFileName() );
+
+    PNS::MEANDER_SETTINGS settings = board.GetDesignSettings().m_SkewMeanderSettings;
+    const int             defaultMin = settings.m_minAmplitude;
+
+    settings.m_netClass = world.m_startTrack->GetEffectiveNetClass();
+
+    BOOST_CHECK( settings.m_singleSided );
+    BOOST_CHECK( !board.GetDesignSettings().m_SingleTrackMeanderSettings.m_singleSided );
+    BOOST_CHECK( !board.GetDesignSettings().m_DiffPairMeanderSettings.m_singleSided );
+
+    auto tune = [&]( PNS::MEANDER_SKEW_PLACER& aPlacer )
+    {
+        PNS::ITEM* startItem = world.m_router.GetWorld()->FindItemByParent( world.m_startTrack );
+        BOOST_REQUIRE( startItem );
+        BOOST_REQUIRE( aPlacer.Start( world.m_startTrack->GetStart(), startItem ) );
+        BOOST_CHECK_EQUAL( aPlacer.TuningLengthResult(), -197800 );
+
+        aPlacer.UpdateSettings( settings );
+        BOOST_REQUIRE( aPlacer.Move( world.m_startTrack->GetEnd(), nullptr ) );
+    };
+
+    {
+        settings.m_fitMinAmplitude = true;
+
+        PNS::MEANDER_SKEW_PLACER placer( &world.m_router );
+        tune( placer );
+
+        BOOST_CHECK( placer.HasMeanders() );
+        BOOST_CHECK_SMALL( (double) placer.TuningLengthResult(), 1000.0 );
+        BOOST_CHECK_EQUAL( placer.MeanderSettings().m_minAmplitude, 197800 / 2 );
+    }
+
+    // An amplitude which the user has chosen is kept
+    {
+        settings.m_fitMinAmplitude = false;
+
+        PNS::MEANDER_SKEW_PLACER placer( &world.m_router );
+        tune( placer );
+
+        BOOST_CHECK( !placer.HasMeanders() );
+        BOOST_CHECK_EQUAL( placer.MeanderSettings().m_minAmplitude, defaultMin );
+    }
+
+    // A smaller amplitude is not raised, and a leg which is too long already does not change it
+    {
+        settings.m_fitMinAmplitude = true;
+        settings.m_minAmplitude = 50000;
+
+        PNS::MEANDER_SKEW_PLACER placer( &world.m_router );
+        tune( placer );
+
+        BOOST_CHECK_EQUAL( placer.MeanderSettings().m_minAmplitude, 50000 );
+
+        settings.m_minAmplitude = defaultMin;
+        settings.SetTargetSkew( -500000 );
+
+        PNS::MEANDER_SKEW_PLACER placerTooLong( &world.m_router );
+        tune( placerTooLong );
+
+        BOOST_CHECK_EQUAL( placerTooLong.MeanderSettings().m_minAmplitude, defaultMin );
+    }
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/21233
+// A single-sided pattern cannot flip, so the settings dialog must not reset the side taken from the cursor.
+BOOST_AUTO_TEST_CASE( ToolSettingsKeepSide )
+{
+    BOARD              board;
+    PCB_TUNING_PATTERN pattern( &board, F_Cu, DIFF_PAIR_SKEW );
+
+    pattern.GetSettings().m_initialSide = PNS::MEANDER_SIDE_RIGHT;
+    pattern.ApplyToolSettings( board.GetDesignSettings().m_SkewMeanderSettings );
+
+    BOOST_CHECK( pattern.GetSettings().m_initialSide == PNS::MEANDER_SIDE_RIGHT );
+    BOOST_CHECK( pattern.GetSettings().m_singleSided );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

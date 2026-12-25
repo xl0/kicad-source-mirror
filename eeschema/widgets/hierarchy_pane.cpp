@@ -29,6 +29,7 @@
 
 #include <sch_render_settings.h>
 #include <bitmaps.h>
+#include <hotkeys_basic.h>
 #include <sch_edit_frame.h>
 #include <sch_commit.h>
 #include <connectivity/conn_navigation.h>
@@ -105,6 +106,12 @@ HIERARCHY_PANE::HIERARCHY_PANE( SCH_EDIT_FRAME* aParent ) :
     m_tree->Bind( wxEVT_TREE_END_LABEL_EDIT, &HIERARCHY_PANE::onTreeEditFinished, this );
     m_tree->Bind( wxEVT_CONTEXT_MENU, &HIERARCHY_PANE::onContextMenu, this );
     m_events_bound = true;
+}
+
+
+bool HIERARCHY_PANE::IsTyping() const
+{
+    return m_tree->GetEditControl() != nullptr;
 }
 
 
@@ -315,6 +322,8 @@ void HIERARCHY_PANE::UpdateHierarchyTree( bool aClear )
             buildHierarchyTree( &m_list, topLevelItem );
         }
     }
+
+    m_tree->SortChildren( projectRoot );
 
     UpdateHierarchySelection();
 
@@ -791,7 +800,7 @@ void HIERARCHY_PANE::renameSheet( const SCH_SHEET_PATH& aPath, const wxString& a
 
 void HIERARCHY_PANE::onCharHook( wxKeyEvent& aKeyStroke )
 {
-    int hotkey = aKeyStroke.GetKeyCode();
+    int hotkey = KeyCodeFromKeyEvent( aKeyStroke );
 
     int mods = aKeyStroke.GetModifiers();
 

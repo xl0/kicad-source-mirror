@@ -30,6 +30,19 @@
 #include "sch_actions.h"
 
 
+void SCH_FIND_REPLACE_TOOL::Reset( RESET_REASON aReason )
+{
+    SCH_TOOL_BASE::Reset( aReason );
+
+    // A search goes on in another sheet, but not in another schematic, which frees the item
+    if( aReason == SUPERMODEL_RELOAD )
+    {
+        m_afterItem = nullptr;
+        m_afterItemScreen = nullptr;
+    }
+}
+
+
 int SCH_FIND_REPLACE_TOOL::FindAndReplace( const TOOL_EVENT& aEvent )
 {
     m_frame->ShowFindReplaceDialog( aEvent.IsAction( &ACTIONS::findAndReplace ) );

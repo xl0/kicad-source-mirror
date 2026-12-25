@@ -22,6 +22,7 @@
 
 #include <board.h>
 #include <board_commit.h>
+#include <embedded_files.h>
 #include <footprint.h>
 #include <footprint_fields_data_model.h>
 #include <pcb_field.h>
@@ -531,6 +532,44 @@ BOOST_AUTO_TEST_CASE( MixedVariablesRespectClearEmptyAndMissingFields )
     int reportCol = m_model.GetFieldNameCol( wxS( "Report" ) );
     BOOST_CHECK_EQUAL( m_model.GetResolvedValue( 0, reportCol ), wxS( "[] ${Unknown}" ) );
     BOOST_CHECK_EQUAL( field->GetText(), wxS( "live" ) );
+}
+
+
+/**
+ * The footprint fields table must find a datasheet which is embedded in the footprint, not in the board.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/18896
+ */
+BOOST_AUTO_TEST_CASE( FindsFilesEmbeddedInFootprints )
+{
+    auto addFile = []( EMBEDDED_FILES* aFiles, const wxString& aName )
+    {
+        EMBEDDED_FILES::EMBEDDED_FILE* file = new EMBEDDED_FILES::EMBEDDED_FILE();
+        file->name = aName;
+        aFiles->AddFile( file );
+    };
+
+    FOOTPRINT* other = new FOOTPRINT( &m_board );
+    other->SetReference( wxS( "U2" ) );
+    m_board.Add( other );
+    m_model.AddReferences( { FOOTPRINT_REF( *other ) } );
+    m_model.RebuildRows();
+    BOOST_REQUIRE_EQUAL( m_model.GetNumberRows(), 2 );
+
+    addFile( &m_board, wxS( "common.pdf" ) );
+    addFile( m_footprint, wxS( "U1.pdf" ) );
+    addFile( other, wxS( "U2.pdf" ) );
+
+    for( int row = 0; row < 2; row++ )
+    {
+        int                          referenceCol = m_model.GetFieldNameCol( wxS( "Reference" ) );
+        std::vector<EMBEDDED_FILES*> stack = m_model.GetEmbeddedFilesStack( row );
+
+        // Searched from the back, so the footprint's own files come last
+        BOOST_REQUIRE_EQUAL( stack.size(), 2 );
+        BOOST_CHECK( stack.front()->HasFile( wxS( "common.pdf" ) ) );
+        BOOST_CHECK( stack.back()->HasFile( m_model.GetValue( row, referenceCol ) + wxS( ".pdf" ) ) );
+    }
 }
 
 

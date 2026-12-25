@@ -142,9 +142,6 @@ bool CN_CONNECTIVITY_ALGO::Add( BOARD_ITEM* aItem )
 
     case PCB_FOOTPRINT_T:
     {
-        if( static_cast<FOOTPRINT*>( aItem )->GetAttributes() & FP_JUST_ADDED )
-            return false;
-
         for( PAD* pad : static_cast<FOOTPRINT*>( aItem )->Pads() )
         {
             if( !pad->IsOnCopperLayer() )
@@ -163,12 +160,6 @@ bool CN_CONNECTIVITY_ALGO::Add( BOARD_ITEM* aItem )
     {
         if( !aItem->IsOnCopperLayer() )
             return false;
-
-        if( FOOTPRINT* fp = aItem->GetParentFootprint() )
-        {
-            if( fp->GetAttributes() & FP_JUST_ADDED )
-                return false;
-        }
 
         if( alreadyAdded( aItem ) )
             return false;
@@ -447,12 +438,23 @@ CN_CONNECTIVITY_ALGO::SearchClusters( CLUSTER_SEARCH_MODE aMode, bool aExcludeZo
     std::vector<bool> selected;
     selected.reserve( m_itemList.Size() );
 
+    auto isUnplacedPad =
+            []( const CN_ITEM* aItem )
+            {
+                if( aItem->Parent()->Type() != PCB_PAD_T )
+                    return false;
+
+                const FOOTPRINT* footprint = aItem->Parent()->GetParentFootprint();
+                return footprint && ( footprint->GetAttributes() & FP_JUST_ADDED );
+            };
+
     for( CN_ITEM* item : m_itemList )
     {
         bool participates = item->Valid()
                             && !( withinAnyNet && item->Net() <= 0 )
                             && !( withinAnyNet && singleNet >= 0 && item->Net() != singleNet )
-                            && !( aExcludeZones && item->Parent()->Type() == PCB_ZONE_T );
+                            && !( aExcludeZones && item->Parent()->Type() == PCB_ZONE_T )
+                            && !( aMode == CSM_PROPAGATE && isUnplacedPad( item ) );
 
         if( participates )
         {

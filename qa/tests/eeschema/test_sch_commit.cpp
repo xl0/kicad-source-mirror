@@ -72,6 +72,52 @@ BOOST_AUTO_TEST_CASE( ClearsSelectedByDragFlag )
     BOOST_CHECK_EQUAL( commit.GetStatus( &text ), CHT_MODIFY );
 }
 
+/**
+ * Renumbering a top-level sheet must be recorded on that sheet, not on the virtual root above it,
+ * and must reorder the hierarchy.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/17241
+ */
+BOOST_AUTO_TEST_CASE( TopLevelSheetPageNumber )
+{
+    SETTINGS_MANAGER settingsManager;
+    settingsManager.LoadProject( "" );
+
+    SCHEMATIC schematic( &settingsManager.Prj() );
+    schematic.Reset();
+
+    SCH_SHEET* second = new SCH_SHEET( &schematic );
+    second->SetScreen( new SCH_SCREEN( &schematic ) );
+    schematic.AddTopLevelSheet( second );
+
+    SCH_SHEET*     first = schematic.GetTopLevelSheet( 0 );
+    SCH_SHEET_PATH firstPath;
+    SCH_SHEET_PATH secondPath;
+    firstPath.push_back( first );
+    secondPath.push_back( second );
+    firstPath.SetPageNumber( wxT( "1" ) );
+    secondPath.SetPageNumber( wxT( "2" ) );
+    schematic.RefreshHierarchy();
+    BOOST_REQUIRE( schematic.Hierarchy().front().Last() == first );
+
+    TOOL_MANAGER mgr;
+    mgr.SetEnvironment( &schematic, nullptr, nullptr, nullptr, nullptr );
+
+    SCH_SCREEN* rootScreen = schematic.Root().GetScreen();
+    SCH_COMMIT  commit( &mgr );
+
+    commit.Modify( first, rootScreen );
+    BOOST_CHECK_EQUAL( commit.GetStatus( first, rootScreen ), CHT_MODIFY );
+    firstPath.SetPageNumber( wxT( "3" ) );
+    commit.Revert();
+    BOOST_CHECK_EQUAL( firstPath.GetPageNumber(), wxString( wxT( "1" ) ) );
+
+    commit.Modify( first, rootScreen );
+    firstPath.SetPageNumber( wxT( "3" ) );
+    commit.Push( wxT( "Change Page Number" ), SKIP_UNDO );
+    BOOST_CHECK( schematic.Hierarchy().front().Last() == second );
+}
+
 BOOST_AUTO_TEST_CASE( CommitCanDeferConnectivityUntilExplicitRebuild )
 {
     auto& enabled = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() ).m_ConnectivityEngine;

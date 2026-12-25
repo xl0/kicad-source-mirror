@@ -24,6 +24,7 @@
 #include <api/pcb_context.h>
 #include <board.h>
 #include <board_connected_item.h>
+#include <connectivity/connectivity_data.h>
 #include <footprint.h>
 #include <netlist_reader/board_netlist_updater.h>
 #include <netlist_reader/netlist_reader.h>
@@ -31,9 +32,14 @@
 #include <netlist_reader/pcb_netlist_utils.h>
 #include <pad.h>
 #include <pcb_field.h>
+#include <pcb_track.h>
 #include <reporter.h>
 #include <richio.h>
+#include <spread_footprints.h>
 #include <string_utils.h>
+#include <tool/tool_manager.h>
+#include <view/view.h>
+#include <zone.h>
 
 
 bool GenerateBoardNetlist( BOARD& aBoard, std::string& aNetlist )
@@ -138,6 +144,44 @@ static bool loadFootprintsForContext( PCB_CONTEXT& aContext, NETLIST& aNetlist, 
 }
 
 
+/**
+ * Lay out footprints that an update has just added below everything else on the board.  Where they touched
+ * tracks or vias, those would take the nets of their pads: now, on redo or when the board is next loaded.
+ */
+static void placeNewFootprints( PCB_CONTEXT& aContext, std::vector<FOOTPRINT*> aFootprints )
+{
+    BOARD* board = aContext.GetBoard();
+    BOX2I  occupied;
+
+    auto addToOccupied =
+            [&]( const auto& aItems )
+            {
+                for( BOARD_ITEM* item : aItems )
+                {
+                    if( std::find( aFootprints.begin(), aFootprints.end(), item ) == aFootprints.end() )
+                        occupied.Merge( item->GetBoundingBox() );
+                }
+            };
+
+    addToOccupied( board->Tracks() );
+    addToOccupied( board->Zones() );
+    addToOccupied( board->Footprints() );
+    addToOccupied( board->Drawings() );
+
+    SpreadFootprints( &aFootprints, { occupied.GetLeft(), occupied.GetBottom() + pcbIUScale.mmToIU( 10 ) }, true );
+
+    for( FOOTPRINT* footprint : aFootprints )
+    {
+        // The updater kept it out of the connectivity
+        footprint->SetAttributes( footprint->GetAttributes() & ~FP_JUST_ADDED );
+        board->GetConnectivity()->Update( footprint );
+
+        if( KIGFX::VIEW* view = aContext.GetToolManager()->GetView() )
+            view->Update( footprint );
+    }
+}
+
+
 bool ApplyNetlist( PCB_CONTEXT& aContext, NETLIST& aNetlist,
                    const kiapi::common::commands::ForwardAnnotationSettings& aSettings, ANNOTATION_RESULT& aResult,
                    REPORTER& aReporter )
@@ -153,7 +197,7 @@ bool ApplyNetlist( PCB_CONTEXT& aContext, NETLIST& aNetlist,
 
     updater->SetReporter( &aReporter );
     updater->SetIsDryRun( aSettings.dry_run() );
-    updater->SetWillDrag( false );
+    updater->SetWillDrag( true );       // They are to connect to nothing until they are placed
     updater->SetLookupByTimestamp( lookupByTimestamp );
     updater->SetDeleteUnusedFootprints( aSettings.delete_extra_footprints() );
     updater->SetReplaceFootprints( aSettings.update_footprints() );
@@ -165,7 +209,10 @@ bool ApplyNetlist( PCB_CONTEXT& aContext, NETLIST& aNetlist,
     const bool success = updater->UpdateNetlist( aNetlist );
 
     if( !aSettings.dry_run() && success )
+    {
+        placeNewFootprints( aContext, updater->GetAddedFootprints() );
         aContext.OnNetlistChanged( *updater, false );
+    }
 
     aResult.copperNetChangedCount = updater->GetCopperNetChangedCount();
     aResult.copperNetLostCount = updater->GetCopperNetLostCount();

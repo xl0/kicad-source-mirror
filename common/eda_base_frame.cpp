@@ -48,6 +48,7 @@
 #include <panel_hotkeys_editor.h>
 #include <paths.h>
 #include <local_history.h>
+#include <live_files.h>
 #include <confirm.h>
 #include <panel_packages_and_updates.h>
 #include <pgm_base.h>
@@ -510,7 +511,8 @@ bool EDA_BASE_FRAME::ProcessEvent( wxEvent& aEvent )
     if( Pgm().m_Quitting )
         return true;
 
-    if( !m_isClosing && m_supportsAutoSave && IsShownOnScreen() && IsActive()
+    // Not only in the active window: edits can come through the API while the user is elsewhere
+    if( !m_isClosing && m_supportsAutoSave && IsShownOnScreen()
             && m_autoSavePending != isAutoSaveRequired()
             && GetAutoSaveInterval() > 0 )
     {
@@ -572,28 +574,16 @@ void EDA_BASE_FRAME::onAutoSaveTimer( wxTimerEvent& aEvent )
 }
 
 
-static wxString buildRecoveredFileName( const wxFileName& aSrcFn, const wxDateTime& aStamp )
-{
-    wxString stamp = aStamp.IsValid() ? aStamp.Format( wxS( "%Y-%m-%d_%H%M%S" ) ) : wxString( wxS( "unknown-time" ) );
-
-    wxFileName recovered( aSrcFn );
-    recovered.SetName( aSrcFn.GetName() + wxS( ".recovered." ) + stamp );
-
-    int seq = 1;
-
-    while( recovered.FileExists() )
-        recovered.SetName( aSrcFn.GetName() + wxS( ".recovered." ) + stamp + wxString::Format( wxS( ".%d" ), seq++ ) );
-
-    return recovered.GetFullPath();
-}
-
-
 void EDA_BASE_FRAME::CheckForAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions,
                                             int aCtl )
 {
-    auto stale = Kiway().LocalHistory().ResolveAutosavesForLoad( aProjectPath, aExtensions, aCtl & KICTL_REVERT );
+    // Loading the same files again decides nothing.  What a revert gives up, the editor removes.
+    if( aCtl & KICTL_REVERT )
+        return;
 
-    if( stale.empty() )
+    auto stale = Kiway().LocalHistory().FindStaleAutosaveFiles( aProjectPath, aExtensions );
+
+    if( stale.empty() || ( aCtl & KICTL_UNATTENDED ) )
         return;
 
     DIALOG_AUTOSAVE_RECOVERY dlg( this, stale );
@@ -627,19 +617,8 @@ void EDA_BASE_FRAME::CheckForAutosaveFiles( const wxString& aProjectPath, const 
     case AUTOSAVE_RECOVERY_CHOICE::KEEP_BOTH:
         for( const auto& [autosavePath, srcPath] : selected )
         {
-            wxFileName autosaveFn( autosavePath );
-            wxFileName srcFn( srcPath );
-            wxDateTime stamp = autosaveFn.FileExists() ? autosaveFn.GetModificationTime() : wxDateTime::Now();
-
-            wxString target = buildRecoveredFileName( srcFn, stamp );
-
-            if( !wxCopyFile( autosavePath, target, true ) )
-            {
-                wxLogError( _( "Failed to write recovered file '%s'." ), target );
-                continue;
-            }
-
-            wxRemoveFile( autosavePath );
+            if( !LOCAL_HISTORY::KeepAutosave( autosavePath, srcPath ) )
+                wxLogError( _( "Failed to write recovered file '%s'." ), srcPath );
         }
         break;
 
@@ -2319,6 +2298,15 @@ void EDA_BASE_FRAME::OnModify()
     m_newApiCommand = niluuid;
     m_seenUndoCommand = lastUndo;
     m_seenRedoCommand = lastRedo;
+
+    if( m_liveFiles )
+        m_liveFiles->DocumentModified();
+}
+
+
+bool EDA_BASE_FRAME::CanAcceptApiCommands()
+{
+    return IsEnabled() && !( m_liveFiles && m_liveFiles->IsLoading() );
 }
 
 

@@ -23,9 +23,32 @@
 #include <sch_junction.h>
 #include <sch_screen.h>
 #include <sch_bus_entry.h>
+#include <sch_group.h>
 #include <schematic.h>
+#include <schematic_holder.h>
 #include <tool/tool_manager.h>
 #include <sch_commit.h>
+#include <tools/sch_selection_tool.h>
+#include <view/view.h>
+
+/// Gives a schematic without a frame a selection tool
+struct SELECTION_HOLDER : public SCHEMATIC_HOLDER
+{
+    void AddToScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen ) override
+    {
+        aScreen->Append( static_cast<SCH_ITEM*>( aItem ) );
+    }
+
+    void RemoveFromScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen ) override
+    {
+        aScreen->Remove( static_cast<SCH_ITEM*>( aItem ) );
+    }
+
+    SCH_SELECTION_TOOL* GetSelectionTool() override { return m_tool; }
+
+    SCH_SELECTION_TOOL* m_tool = nullptr;
+};
+
 
 BOOST_AUTO_TEST_SUITE( JunctionPlacement )
 
@@ -258,6 +281,116 @@ BOOST_AUTO_TEST_CASE( BusEntriesSplitLines )
     SCH_COMMIT commit3( &mgr );
     schematic.CleanUp( &commit3, &screen );
     checkLines( { -1000, 500, 1000 }, { -1000, 600, 1000 } );
+}
+
+/**
+ * A wire merged from several others, one of them selected, must be known to the selection tool.
+ * Else it stays highlighted when the selection is cleared.
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/17300
+ */
+BOOST_AUTO_TEST_CASE( MergedWireIsInSelection )
+{
+    KIGFX::VIEW      view;
+    SCH_SCREEN       screen;
+    TOOL_MANAGER     mgr;
+    SELECTION_HOLDER holder;
+    SCHEMATIC        schematic( nullptr );
+
+    holder.m_tool = new SCH_SELECTION_TOOL();
+    mgr.SetEnvironment( nullptr, &view, nullptr, nullptr, nullptr );
+    mgr.RegisterTool( holder.m_tool );
+    schematic.SetSchematicHolder( &holder );
+
+    // Three wires end to end take two merges
+    for( int x : { 0, 1000, 2000 } )
+    {
+        SCH_LINE* wire = new SCH_LINE( VECTOR2I( x, 0 ), LAYER_WIRE );
+        wire->SetEndPoint( VECTOR2I( x + 1000, 0 ) );
+        screen.Append( wire );
+
+        if( x == 1000 )
+            holder.m_tool->AddItemToSel( wire, true );
+    }
+
+    SCH_COMMIT commit( &mgr );
+    schematic.CleanUp( &commit, &screen );
+
+    std::vector<SCH_ITEM*> wires;
+
+    for( SCH_ITEM* item : screen.Items().OfType( SCH_LINE_T ) )
+        wires.push_back( item );
+
+    BOOST_REQUIRE_EQUAL( wires.size(), 1 );
+    BOOST_CHECK( wires[0]->IsSelected() );
+    BOOST_CHECK_EQUAL( holder.m_tool->GetSelection().GetSize(), 1 );
+    BOOST_CHECK( holder.m_tool->GetSelection().Contains( wires[0] ) );
+
+    holder.m_tool->ClearSelection( true );
+    BOOST_CHECK( !wires[0]->IsSelected() );
+}
+
+/**
+ * A wire of the entered group that is merged with wires outside of it stays in the group and selected.
+ * Selecting the merged wire must not leave the group, which crashed SCH_COMMIT::Push().
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/17300
+ */
+BOOST_AUTO_TEST_CASE( MergedWireStaysInEnteredGroup )
+{
+    // The merged wire is a copy of the leftmost one.  Three wires take two merges.
+    for( const auto& [count, grouped] : { std::pair( 2, 0 ), std::pair( 2, 1 ), std::pair( 3, 1 ) } )
+    {
+        BOOST_TEST_CONTEXT( count << " wires, number " << grouped << " is in the group" )
+        {
+            KIGFX::VIEW      view;
+            SCH_SCREEN       screen;
+            TOOL_MANAGER     mgr;
+            SELECTION_HOLDER holder;
+            SCHEMATIC        schematic( nullptr );
+
+            holder.m_tool = new SCH_SELECTION_TOOL();
+            mgr.SetEnvironment( nullptr, &view, nullptr, nullptr, nullptr );
+            mgr.RegisterTool( holder.m_tool );
+            schematic.SetSchematicHolder( &holder );
+
+            SCH_GROUP* group = new SCH_GROUP();
+            screen.Append( group );
+
+            for( int ii = 0; ii < count; ++ii )
+            {
+                SCH_LINE* wire = new SCH_LINE( VECTOR2I( ii * 1000, 0 ), LAYER_WIRE );
+                wire->SetEndPoint( VECTOR2I( ( ii + 1 ) * 1000, 0 ) );
+                screen.Append( wire );
+
+                if( ii == grouped )
+                    group->AddItem( wire );
+            }
+
+            // Entering the group selects the wire in it
+            holder.m_tool->AddItemToSel( group, true );
+            holder.m_tool->EnterGroup();
+            BOOST_REQUIRE( holder.m_tool->GetEnteredGroup() == group );
+
+            SCH_COMMIT commit( &mgr );
+            schematic.CleanUp( &commit, &screen );
+
+            std::vector<SCH_ITEM*> wires;
+
+            for( SCH_ITEM* item : screen.Items().OfType( SCH_LINE_T ) )
+                wires.push_back( item );
+
+            BOOST_REQUIRE_EQUAL( wires.size(), 1 );
+            BOOST_CHECK( holder.m_tool->GetEnteredGroup() == group );
+            BOOST_CHECK_EQUAL( holder.m_tool->GetSelection().GetSize(), 1 );
+            BOOST_CHECK( holder.m_tool->GetSelection().Contains( wires[0] ) );
+
+            // The commit takes the removed wire out of the group when it is pushed, but doesn't know
+            // the result of the first of two merges any more
+            BOOST_CHECK( wires[0]->GetParentGroup() == group );
+            BOOST_CHECK( group->GetItems().contains( wires[0] ) );
+            BOOST_CHECK_EQUAL( group->GetItems().size(), 2 );
+            BOOST_CHECK_EQUAL( commit.GetStatus( group, &screen ), CHT_MODIFY );
+        }
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

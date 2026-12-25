@@ -29,6 +29,7 @@
 #include <fmt.h>
 #include <api/api_change_scope.h>
 #include <api/api_handler_pcb.h>
+#include <api/api_item_diff.h>
 #include <api/api_pcb_annotation.h>
 #include <api/api_pcb_utils.h>
 #include <api/api_enums.h>
@@ -51,6 +52,7 @@
 #include <pcb_draw_panel_gal.h>
 #include <pcb_edit_frame.h>
 #include <pcb_group.h>
+#include <pcb_live_files.h>
 #include <pcb_reference_image.h>
 #include <pcb_shape.h>
 #include <pcb_text.h>
@@ -106,6 +108,7 @@
 #include <specctra_import_export/specctra.h>
 #include <reporter.h>
 #include <richio.h>
+#include <scoped_set_reset.h>
 #include <api/board/board_rules.pb.h>
 #include <connectivity/connectivity_data.h>
 #include <google/protobuf/util/json_util.h>
@@ -115,6 +118,7 @@
 #include <widgets/report_severity.h>
 #include <drc/rule_editor/drc_re_rule_loader.h>
 #include <trace_helpers.h>
+#include <tracked_files.h>
 #include <wx/ffile.h>
 
 using namespace kiapi::common::commands;
@@ -247,7 +251,7 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
     registerHandler<HighlightNets, HighlightNetsResponse>( &API_HANDLER_PCB::handleHighlightNets );
 
     registerHandler<PlaceFootprintFromLibrary, PlaceFromLibraryResponse>(
-            &API_HANDLER_PCB::handlePlaceFootprintFromLibrary );
+            &API_HANDLER_PCB::handlePlaceFootprintFromLibrary, false, true );
 }
 
 
@@ -443,14 +447,19 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocument(
         return tl::unexpected( e );
     }
 
+    if( std::optional<ApiResponseStatus> refused = checkForSave() )
+        return tl::unexpected( *refused );
+
     if( std::optional<ApiResponseStatus> error = refillStaleZones() )
         return tl::unexpected( *error );
 
-    if( !pcbContext()->SaveBoard() )
+    wxString error;
+
+    if( !pcbContext()->SaveBoard( error ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
-        e.set_error_message( "board could not be saved" );
+        e.set_error_message( error.IsEmpty() ? "board could not be saved" : error.utf8_string() );
         return tl::unexpected( e );
     }
 
@@ -489,20 +498,25 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocumentAs( const HANDLER_CONTE
     if( std::optional<ApiResponseStatus> error = refillStaleZones() )
         return tl::unexpected( *error );
 
-    if( !pcbContext()->SaveBoardAs( pathStr ) )
-    {
-        ApiResponseStatus e;
-        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( fmt::format( "failed to save board to '{}'", pathStr.ToStdString() ) );
-        return tl::unexpected( e );
-    }
+    wxString   error;
+    const bool saved = pcbContext()->SaveBoardAs( pathStr, error );
 
-    if( KICAD_API_SERVER* server = apiServer() )
+    // It may have the new name although it could not be written
+    if( KICAD_API_SERVER* server = apiServer(); server && pcbContext()->GetCurrentFileName() != oldBoardFile.GetFullPath() )
     {
         wxFileName newBoardFile( pathStr );
         newBoardFile.SetExt( FILEEXT::KiCadPcbFileExtension );
 
         server->NotifyDocumentRenamed( thisDocumentType(), oldBoardFile.GetFullPath(), newBoardFile.GetFullPath() );
+    }
+
+    if( !saved )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( error.IsEmpty() ? fmt::format( "failed to save board to '{}'", pathStr.ToStdString() )
+                                             : error.utf8_string() );
+        return tl::unexpected( e );
     }
 
     return Empty();
@@ -555,11 +569,13 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveCopyOfDocument(
 
     if( board->GetFileName().Matches( boardPath.GetFullPath() ) )
     {
-        if( !pcbContext()->SaveBoard() )
+        wxString error;
+
+        if( !pcbContext()->SaveBoard( error ) )
         {
             ApiResponseStatus e;
             e.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
-            e.set_error_message( "board could not be saved" );
+            e.set_error_message( error.IsEmpty() ? "board could not be saved" : error.utf8_string() );
             return tl::unexpected( e );
         }
 
@@ -605,7 +621,7 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRevertDocument(
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
-    if( aCtx.Request.only_if_unmodified() && pcbContext()->IsContentModified() )
+    if( aCtx.Request.only_if_unmodified() && hasUnsavedChanges( pcbContext()->IsContentModified() ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
@@ -613,13 +629,18 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRevertDocument(
         return tl::unexpected( e );
     }
 
-    if( !pcbContext()->RevertToSaved() )
+    wxString error;
+
+    if( !pcbContext()->RevertToSaved( error ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( "could not revert: there is no saved file on disk to revert to" );
+        e.set_error_message( error.IsEmpty() ? "could not revert: there is no saved file on disk to revert to"
+                                             : "could not revert: " + error.utf8_string() );
         return tl::unexpected( e );
     }
+
+    ForgetCommits();    // Without a window nobody else does
 
     return Empty();
 }
@@ -1656,18 +1677,29 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
         return tl::unexpected( *busy );
 
     wxString rulesPath = board()->GetDesignRulesPath();
+    board()->NoteChange();
 
     if( aCtx.Request.rules_size() == 0 )
     {
         if( wxFileName::FileExists( rulesPath ) )
         {
-            if( !wxRemoveFile( rulesPath ) )
+            TRACKED_FILES& tracked = TRACKED_FILES::Instance();
+            const bool     seen = tracked.MayReplace( rulesPath );
+
+            if( !seen || !wxRemoveFile( rulesPath ) )
             {
                 CustomRulesResponse response;
                 response.set_status( CRS_INVALID );
-                response.set_error_text( "Failed to remove custom rules file" );
+                response.set_error_text( seen ? "Failed to remove custom rules file"
+                                              : TRACKED_FILES::RefusalMessage( rulesPath ).ToStdString( wxConvUTF8 ) );
                 return response;
             }
+
+            if( tracked.IsTracked( rulesPath ) )
+                tracked.Track( rulesPath, std::nullopt );
+
+            if( frame() && frame()->GetLiveFiles() )
+                frame()->GetLiveFiles()->RulesChanged();
         }
 
         CustomRulesResponse response;
@@ -1714,27 +1746,18 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
         return response;
     }
 
-    wxFFile file( rulesPath, "w" );
+    wxString writeError;
 
-    if( !file.IsOpened() )
+    if( !TRACKED_FILES::Instance().Write( rulesPath, rulesText.utf8_string(), writeError ) )
     {
         CustomRulesResponse response;
         response.set_status( CRS_INVALID );
-        response.set_error_text( "Failed to open custom rules file for writing" );
+        response.set_error_text( writeError.utf8_string() );
         return response;
     }
 
-    if( !file.Write( rulesText ) )
-    {
-        file.Close();
-
-        CustomRulesResponse response;
-        response.set_status( CRS_INVALID );
-        response.set_error_text( "Failed to write custom rules file" );
-        return response;
-    }
-
-    file.Close();
+    if( frame() && frame()->GetLiveFiles() )
+        frame()->GetLiveFiles()->RulesChanged();
 
     HANDLER_CONTEXT<GetCustomDesignRules> getCtx = { aCtx.ClientName, GetCustomDesignRules(),
                                                      aCtx.ActiveCapabilities };
@@ -1945,7 +1968,15 @@ void API_HANDLER_PCB::onModified()
     else
     {
         pcbContext()->SetContentModified();
+        board()->NoteChange();
     }
+}
+
+
+std::string API_HANDLER_PCB::documentRevision() const
+{
+    // The board is another object after it was opened again
+    return fmt::format( "{}/{}", board()->m_Uuid.AsStdString(), board()->GetChangeCount() );
 }
 
 
@@ -1959,6 +1990,8 @@ void API_HANDLER_PCB::pushCurrentCommit( const std::string& aClientName, const w
 
 void API_HANDLER_PCB::onCommitReverted()
 {
+    API_HANDLER_BOARD::onCommitReverted();
+
     if( !m_filledInCommit )
         return;
 
@@ -2006,9 +2039,22 @@ API_HANDLER_PCB::handleGetDocumentModifiedState( const HANDLER_CONTEXT<GetDocume
         return tl::unexpected( documentValidation.error() );
 
     GetDocumentModifiedStateResponse response;
-    response.set_state( pcbContext()->IsContentModified() ? DocumentModifiedState::DMS_MODIFIED
-                                                          : DocumentModifiedState::DMS_UNMODIFIED );
+    response.set_state( documentState( documentFiles(), pcbContext()->IsContentModified() ) );
+    response.set_read_only( isReadOnly() );
+    response.set_revision( documentRevision() );
     return response;
+}
+
+
+std::vector<wxString> API_HANDLER_PCB::documentFiles() const
+{
+    return board() ? PcbDocumentFiles( *board(), project() ) : std::vector<wxString>();
+}
+
+
+bool API_HANDLER_PCB::convertDocument( wxString& aError )
+{
+    return pcbContext()->Convert( aError );
 }
 
 
@@ -2318,11 +2364,11 @@ HANDLER_RESULT<std::vector<ZONE*>> API_HANDLER_PCB::resolveZonesToFill(
 
 bool API_HANDLER_PCB::mayHaveUnsavedChanges()
 {
-    return !m_commits.empty() || pcbContext()->IsContentModified();
+    return !m_commits.empty() || hasUnsavedChanges( pcbContext()->IsContentModified() );
 }
 
 
-bool API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
+std::optional<bool> API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
 {
     auto       it = m_commits.find( aClientName );
     const bool changed = it != m_commits.end() && !it->second.second->Empty();
@@ -2334,12 +2380,93 @@ bool API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const 
         return true;
 
     // Should the filling fail, the edits stand all the same and the zones are still marked as stale
-    if( frame() )
-        toolManager()->RunAction( PCB_ACTIONS::zoneFillDirty );
-    else
-        refillStaleZones();
+    if( !frame() )
+        return !refillStaleZones();
 
-    return true;
+    toolManager()->RunAction( PCB_ACTIONS::zoneFillDirty );
+    return !toolManager()->GetTool<ZONE_FILLER_TOOL>()->HasDirtyZones();
+}
+
+
+/// Collects the names of all nets in a message and in those packed in it
+static void collectNets( const google::protobuf::Message& aMessage, std::set<std::string>& aNames )
+{
+    using namespace google::protobuf;
+
+    if( const auto* any = dynamic_cast<const Any*>( &aMessage ) )
+    {
+        if( std::unique_ptr<Message> inner = kiapi::common::UnpackAny( *any ) )
+            collectNets( *inner, aNames );
+
+        return;
+    }
+
+    if( const auto* net = dynamic_cast<const kiapi::board::types::Net*>( &aMessage ) )
+    {
+        aNames.insert( net->name() );
+        return;
+    }
+
+    const Reflection*                   reflection = aMessage.GetReflection();
+    std::vector<const FieldDescriptor*> fields;
+    reflection->ListFields( aMessage, &fields );
+
+    for( const FieldDescriptor* field : fields )
+    {
+        if( field->cpp_type() != FieldDescriptor::CPPTYPE_MESSAGE )
+            continue;
+
+        if( !field->is_repeated() )
+        {
+            collectNets( reflection->GetMessage( aMessage, field ), aNames );
+            continue;
+        }
+
+        for( int ii = 0; ii < reflection->FieldSize( aMessage, field ); ++ii )
+            collectNets( reflection->GetRepeatedMessage( aMessage, field, ii ), aNames );
+    }
+}
+
+
+std::set<std::string>
+API_HANDLER_PCB::unknownNets( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits,
+                              bool aAlsoUnused ) const
+{
+    std::set<std::string> names;
+
+    for( const google::protobuf::Any& edit : aEdits )
+        collectNets( edit, names );
+
+    std::set<const NETINFO_ITEM*> used;
+
+    if( aAlsoUnused && !names.empty() )
+    {
+        for( const BOARD_CONNECTED_ITEM* item : board()->AllConnectedItems() )
+            used.insert( item->GetNet() );
+    }
+
+    std::erase_if( names,
+                   [&]( const std::string& aName )
+                   {
+                       const NETINFO_ITEM* net = board()->FindNet( wxString::FromUTF8( aName ) );
+
+                       return aName.empty() || ( net && ( !aAlsoUnused || used.contains( net ) ) );
+                   } );
+
+    return names;
+}
+
+
+void API_HANDLER_PCB::removeNets( const std::set<std::string>& aNames )
+{
+    for( const std::string& name : aNames )
+    {
+        if( NETINFO_ITEM* net = board()->FindNet( wxString::FromUTF8( name ) ) )
+        {
+            board()->Remove( net );
+            delete net;
+        }
+    }
 }
 
 
@@ -2961,6 +3088,9 @@ HANDLER_RESULT<types::RunJobResponse> ExecuteBoardJob( PCB_CONTEXT* aContext, JO
         wxCHECK_MSG( false, response, "context missing valid kiway in ExecuteBoardJob?" );
         return response;
     }
+
+    // Jobs put their overrides, such as VARIANT, into the project, which is the open one
+    SCOPED_SET_RESET textVarsScope( aContext->GetKiway()->Prj().GetTextVars() );
 
     int exitCode = aContext->GetKiway()->ProcessJob( KIWAY::FACE_PCB, &aJob, &reporter );
 

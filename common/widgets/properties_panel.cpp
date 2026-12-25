@@ -41,6 +41,8 @@
 #include <wx/dataobj.h>
 #include <wx/settings.h>
 #include <wx/stattext.h>
+#include <wx/textctrl.h>
+#include <wx/textentry.h>
 #include <wx/propgrid/advprops.h>
 #include <wx/menu.h>
 #include <wx/utils.h>
@@ -218,6 +220,12 @@ PROPERTIES_PANEL::PROPERTIES_PANEL( wxWindow* aParent, EDA_BASE_FRAME* aFrame ) 
 PROPERTIES_PANEL::~PROPERTIES_PANEL()
 {
     m_frame->Unbind( EDA_LANG_CHANGED, &PROPERTIES_PANEL::OnLanguageChanged, this );
+}
+
+
+bool PROPERTIES_PANEL::IsTyping() const
+{
+    return m_grid->IsShownOnScreen() && ( m_grid->IsEditorsValueModified() || m_grid->GetLabelEditor() );
 }
 
 
@@ -629,8 +637,8 @@ bool PROPERTIES_PANEL::extractValueAndWritability( const SELECTION& aSelection, 
 
         if( getItemValue( item, property, value ) )
         {
-            // Null value indicates different property values between items
-            if( !different && ( property->IsIndeterminate( item ) || ( !aValue.IsNull() && value != aValue ) ) )
+            // Null value indicates different property values between items, or between the sheets of one item
+            if( !different && ( property->IsIndeterminate( item ) || value.IsNull() || ( !aValue.IsNull() && value != aValue ) ) )
             {
                 different = true;
                 aValue.MakeNull();
@@ -908,8 +916,13 @@ void PROPERTIES_PANEL::onCharHook( wxKeyEvent& aEvent )
 
     if( aEvent.GetKeyCode() == 'C' && aEvent.GetModifiers() == wxMOD_CONTROL )
     {
-        // Let an open editor run it's own internal copy action
-        if( !m_grid->IsEditorFocused() )
+        // Let an open text editor (of a value or of a label) run its own internal copy action.  This
+        // includes the text control of a read-only property.  Other editors, such as checkboxes and
+        // read-only combo boxes, have none.
+        wxWindow*    focus = wxWindow::FindFocus();
+        wxTextEntry* textEntry = dynamic_cast<wxTextEntry*>( focus );
+
+        if( !dynamic_cast<wxTextCtrl*>( focus ) && !( textEntry && textEntry->IsEditable() ) )
         {
             if( wxPGProperty* prop = m_grid->GetSelectedProperty() )
             {

@@ -1947,7 +1947,7 @@ void GIT_COMMIT_PANE::confirmDiscardFile( std::shared_ptr<KIGIT_COMMON> aCommon,
 
     // Dropping the staged entry before touching the file means a contended lock or an index
     // failure leaves everything unchanged.
-    KIGIT::ACTION_LOCK lock = KIGIT::TryLockAction( *aCommon, this );
+    KIGIT::ACTION_LOCK lock = KIGIT::WaitForActionLock( *aCommon, this );
 
     if( !lock.owns_lock() )
         return;
@@ -2227,7 +2227,7 @@ void GIT_COMMIT_PANE::finishAbandonOperation( std::shared_ptr<KIGIT_COMMON> aCom
     bool            ok = false;
 
     {
-        KIGIT::ACTION_LOCK lock = KIGIT::TryLockAction( *aCommon, this );
+        KIGIT::ACTION_LOCK lock = KIGIT::WaitForActionLock( *aCommon, this );
 
         if( !lock.owns_lock() )
             return;

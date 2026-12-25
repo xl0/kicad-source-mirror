@@ -215,6 +215,14 @@ public:
      */
     const ACTION_CONDITIONS* GetCondition( const TOOL_ACTION& aAction ) const;
 
+    /**
+     * Enable some actions only while a condition holds, on top of the conditions they have.  Those
+     * without any get it for their hotkeys only, because a menu may enable their items itself.
+     *
+     * @param aNames are names of actions, or beginnings that end with a dot.
+     */
+    void LimitActions( const std::vector<std::string>& aNames, const SELECTION_CONDITION& aCondition );
+
 private:
     // Resolve a hotkey by applying legacy and current settings over the action's
     // default hotkey.

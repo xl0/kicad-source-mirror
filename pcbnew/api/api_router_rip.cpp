@@ -22,6 +22,7 @@
 #include <api/api_router_iface.h>
 
 #include <algorithm>
+#include <deque>
 
 #include <base_units.h>
 #include <board.h>
@@ -117,9 +118,130 @@ std::vector<PNS::ITEM*> API_ROUTER::connectionOf( PNS::ITEM* aItem )
 }
 
 
+void API_ROUTER::addTo( PNS::NODE* aNode, std::unique_ptr<PNS::ITEM> aItem )
+{
+    switch( aItem->Kind() )
+    {
+    case PNS::ITEM::SOLID_T:
+        aNode->Add( std::unique_ptr<PNS::SOLID>( static_cast<PNS::SOLID*>( aItem.release() ) ) );
+        break;
+
+    case PNS::ITEM::SEGMENT_T:
+        aNode->Add( std::unique_ptr<PNS::SEGMENT>( static_cast<PNS::SEGMENT*>( aItem.release() ) ), true );
+        break;
+
+    case PNS::ITEM::ARC_T:
+        aNode->Add( std::unique_ptr<PNS::ARC>( static_cast<PNS::ARC*>( aItem.release() ) ), true );
+        break;
+
+    case PNS::ITEM::VIA_T:
+        aNode->Add( std::unique_ptr<PNS::VIA>( static_cast<PNS::VIA*>( aItem.release() ) ) );
+        break;
+
+    default:
+        break;
+    }
+}
+
+
+std::unique_ptr<PNS::NODE> API_ROUTER::sinceStart( PNS::NODE* aNode ) const
+{
+    typedef std::tuple<decltype( API_ROUTER_IFACE::PlaceOf( std::declval<PNS::ITEM>() ) ), int, int, int, int> SELF;
+
+    auto selfOf =
+            []( const PNS::ITEM* aItem ) -> SELF
+            {
+                const auto place = API_ROUTER_IFACE::PlaceOf( *aItem );
+
+                if( const PNS::VIA* via = dyn_cast<const PNS::VIA*>( aItem ) )
+                    return { place, via->Diameter( 0 ), via->Drill(), via->Layers().End(), 0 };
+
+                if( const PNS::ARC* arc = dyn_cast<const PNS::ARC*>( aItem ) )
+                    return { place, arc->Width(), 0, arc->CArc().GetArcMid().x, arc->CArc().GetArcMid().y };
+
+                return { place, static_cast<const PNS::SEGMENT*>( aItem )->Width(), 0, 0, 0 };
+            };
+
+    auto isTrack =
+            []( const PNS::ITEM* aItem )
+            {
+                return !aItem->IsVirtual()
+                       && aItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T );
+            };
+
+    std::map<SELF, std::vector<PNS::ITEM*>> before;
+    std::map<SELF, const PNS::ITEM*>        now;
+    PNS::NODE::ITEM_VECTOR                  removed;
+    PNS::NODE::ITEM_VECTOR                  added;
+
+    aNode->GetUpdatedItems( removed, added );
+
+    const std::set<PNS::ITEM*> gone( removed.begin(), removed.end() );
+
+    for( PNS::ITEM* item : m_start->AllItems() )
+    {
+        if( isTrack( item ) )
+            before[selfOf( item )].push_back( item );
+    }
+
+    for( PNS::ITEM* item : m_router->GetWorld()->AllItems() )
+    {
+        if( isTrack( item ) && !gone.count( item ) )
+            now.try_emplace( selfOf( item ), item );
+    }
+
+    for( PNS::ITEM* item : added )
+    {
+        if( isTrack( item ) )
+            now.try_emplace( selfOf( item ), item );
+    }
+
+    std::unique_ptr<PNS::NODE> branch( m_start->Branch() );
+
+    for( const auto& [self, items] : before )
+    {
+        for( PNS::ITEM* item : items )
+        {
+            if( !now.count( self ) )
+                branch->Remove( item );
+        }
+    }
+
+    for( const auto& [self, item] : now )
+    {
+        if( !before.count( self ) )
+            addTo( branch.get(), std::unique_ptr<PNS::ITEM>( item->Clone() ) );
+    }
+
+    return branch;
+}
+
+
+void API_ROUTER::rememberStart()
+{
+    const PNS::NODE* world = m_router->GetWorld();
+
+    m_start = std::make_unique<PNS::NODE>();
+    m_start->SetRuleResolver( m_iface->GetRuleResolver() );
+    m_start->SetMaxClearance( world->GetMaxClearance() );
+
+    for( const PNS::ITEM* item : world->AllItems() )
+    {
+        if( !item->IsVirtual() )
+            addTo( m_start.get(), std::unique_ptr<PNS::ITEM>( item->Clone() ) );
+    }
+
+    m_start->FixupVirtualVias();
+}
+
+
 API_ROUTER::TAKEN API_ROUTER::takeUp( const std::vector<PNS::ITEM*>& aItems )
 {
     PNS::NODE* world = m_router->GetWorld();
+
+    if( !m_start )
+        rememberStart();
+
     PNS::NODE* branch = world->Branch();
     TAKEN      taken;
 
@@ -144,25 +266,7 @@ void API_ROUTER::putBack( TAKEN& aTaken )
     PNS::NODE* branch = world->Branch();
 
     for( std::unique_ptr<PNS::ITEM>& item : aTaken )
-    {
-        switch( item->Kind() )
-        {
-        case PNS::ITEM::SEGMENT_T:
-            branch->Add( std::unique_ptr<PNS::SEGMENT>( static_cast<PNS::SEGMENT*>( item.release() ) ), true );
-            break;
-
-        case PNS::ITEM::ARC_T:
-            branch->Add( std::unique_ptr<PNS::ARC>( static_cast<PNS::ARC*>( item.release() ) ), true );
-            break;
-
-        case PNS::ITEM::VIA_T:
-            branch->Add( std::unique_ptr<PNS::VIA>( static_cast<PNS::VIA*>( item.release() ) ) );
-            break;
-
-        default:
-            break;
-        }
-    }
+        addTo( branch, std::move( item ) );
 
     world->Commit( branch );
 }
@@ -599,13 +703,13 @@ void API_ROUTER::dropIdleVias()
 }
 
 
-tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vector<NETINFO_ITEM*>& aNets,
-                                                                const LSET& aLayers, double aMaxSeconds )
+tl::expected<PLANE_CHECK::HARM, wxString> API_ROUTER::shorten( const std::vector<NETINFO_ITEM*>& aNets,
+                                                               const LSET& aLayers, const NETINFO_ITEM* aCareful,
+                                                               RESULT& aResult )
 {
     constexpr int TRACK = PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T;
     const int     noticeable = pcbIUScale.mmToIU( 0.1 );
 
-    startClock( aMaxSeconds );
     m_relaying = true;
 
     if( std::optional<wxString> error = syncWorld() )
@@ -617,7 +721,6 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
 
     PNS::NODE*      world = m_router->GetWorld();
     std::set<PLACE> done;    // tracks that were looked at
-    RESULT          result;
 
     auto keyOf = []( const PNS::ITEM* aItem ) { return API_ROUTER_IFACE::PlaceOf( *aItem ); };
 
@@ -671,6 +774,8 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
 
     for( NETINFO_ITEM* net : aNets )
     {
+        m_judgeLater = net != aCareful;
+
         while( !isLate() )
         {
             // The most expensive connection not looked at yet
@@ -744,17 +849,149 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
 
     const auto [length, vias] = measure();
 
-    result.status = RTS_OK;
-    result.length = length - lengthBefore;
-    result.vias = vias - viasBefore;
+    aResult.status = RTS_OK;
+    aResult.length = length - lengthBefore;
+    aResult.vias = vias - viasBefore;
 
     if( m_wasLate )
     {
-        result.message = wxString::Format( _( "The time was up after %zu of %zu nets; the tracks laid by then are kept." ),
-                                           finished, aNets.size() );
+        aResult.message = wxString::Format( _( "The time was up after %zu of %zu nets; the tracks laid by then are "
+                                               "kept." ),
+                                            finished, aNets.size() );
     }
 
-    addRemark( timeRemark(), result );
-    m_iface->Stage( *m_commit, result );
+    addRemark( timeRemark(), aResult );
+    return m_start ? harmDone( world ) : PLANE_CHECK::HARM();
+}
+
+
+tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vector<NETINFO_ITEM*>& aNets,
+                                                                const LSET& aLayers, double aMaxSeconds )
+{
+    struct GROUP
+    {
+        std::vector<NETINFO_ITEM*> nets;
+        bool                       careful = false;
+    };
+
+    startClock( aMaxSeconds );
+
+    // As many fills as a try may need: with the tracks laid, and once as it was before
+    auto fills = [&]() { return m_planes->KnowsBefore() ? 1 : 2; };
+
+    // And at least as long for laying them
+    if( std::optional<wxString> error = tooSlowToJudge( fills() + 1 ) )
+        return tl::unexpected( *error );
+
+    std::deque<GROUP>          todo = { { aNets } };
+    std::vector<NETINFO_ITEM*> good;
+    PLANE_CHECK::HARM          harm;
+    PLANE_CHECK::HARM          known;       // that of the last try there was time to judge
+    std::optional<RESULT>      best;
+    std::optional<wxString>    error;
+
+    // Those that did no harm, the best one last.  Each puts the global router back that it found: the last goes first
+    std::vector<std::unique_ptr<API_ROUTER>> routers;
+
+    while( !todo.empty() && !error && !harm.unknown && ( !best || secondsLeft() > 0 ) )
+    {
+        if( tooSlowToJudge( fills() + 1 ) )
+        {
+            harm.unknown = true;
+            break;
+        }
+
+        const GROUP group = todo.front();
+        todo.pop_front();
+
+        std::vector<NETINFO_ITEM*> nets = good;
+        nets.insert( nets.end(), group.nets.begin(), group.nets.end() );
+
+        routers.push_back( std::make_unique<API_ROUTER>( m_board, m_commit, m_others, m_settings->Mode() ) );
+
+        API_ROUTER&  router = *routers.back();
+        const double left = secondsLeft();
+        const double perFill = m_planes->SecondsLastFill();
+        double       forLaying = left;
+
+        // Half of it, but no more than the fills leave, with half as much again to spare: single steps of the router
+        // are not cut short.  If they seem to take all, the machine may have been busy.
+        if( perFill > 0 )
+            forLaying = std::max( std::min( left / 2, left - 1.5 * fills() * perFill ), left / 3 );
+
+        RESULT result;
+
+        router.m_planes = m_planes;
+        router.startClock( std::max( 0.0, forLaying ) );
+        router.m_end = m_end;
+
+        const auto done = router.shorten( nets, aLayers, group.careful ? group.nets.front() : nullptr, result );
+
+        if( !done )
+            error = done.error();
+        else
+            harm = *done;
+
+        if( !harm.unknown )
+            known = harm;
+
+        if( !error && harm.IsNone() )
+        {
+            good = std::move( nets );
+
+            if( !best || result.length < best->length )
+            {
+                best = std::move( result );
+                continue;
+            }
+        }
+        else if( group.nets.size() > 1 )
+        {
+            const auto middle = group.nets.begin() + group.nets.size() / 2;
+
+            todo.push_front( { { middle, group.nets.end() } } );
+            todo.push_front( { { group.nets.begin(), middle } } );
+        }
+        else if( !group.careful )
+        {
+            todo.push_front( { group.nets, true } );
+        }
+
+        routers.pop_back();
+    }
+
+    RESULT result;
+
+    if( best )
+    {
+        result = std::move( *best );
+        routers.back()->m_iface->Stage( *m_commit, result );
+
+        if( !todo.empty() || harm.unknown )
+            addRemark( _( "The time was up before all nets were done: some would cut filled zones apart." ), result );
+    }
+    else
+    {
+        const bool isKnown = !known.IsNone();
+
+        result = refusal( isKnown ? known : harm );
+
+        if( isKnown && harm.unknown )
+        {
+            addRemark( aNets.size() > 1
+                               ? _( "There was no time left to find the nets that do none: name fewer at a time." )
+                               : _( "There was no time left to try its connections one by one." ),
+                       result );
+        }
+
+        addRemark( _( "All tracks stay as they are." ), result );
+    }
+
+    while( !routers.empty() )
+        routers.pop_back();
+
+    if( error )
+        return tl::unexpected( *error );
+
     return result;
 }

@@ -23,6 +23,7 @@
 #include <deque>
 
 #include <board.h>
+#include <board_design_settings_defaults.h>
 #include <pcb_shape.h>
 #include <eda_item.h>
 #include <locale_io.h>
@@ -44,6 +45,14 @@ public:
     SHAPE_POLY_SET MakePolys( const std::deque<EDA_ITEM*>& aItems )
     {
         return m_tool.makePolysFromChainedSegs( aItems, CENTERLINE );
+    }
+
+    /// The outline CreatePolys() requires to be non-empty before it offers any conversion.
+    SHAPE_POLY_SET MakeHull( const std::deque<EDA_ITEM*>& aItems )
+    {
+        SHAPE_POLY_SET hull = m_tool.makePolysFromOpenGraphics( aItems, 0 );
+        hull.Simplify();
+        return hull;
     }
 
 private:
@@ -117,6 +126,45 @@ BOOST_AUTO_TEST_CASE( CreatePolygonFromSplineOutline )
                                          } );
 
     BOOST_CHECK_EQUAL( chainedItems, items.size() );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25033
+ *
+ * Lines imported with a default line width of 0 kept that width, which only filled shapes may have.
+ * "Create Polygon from Selection" silently did nothing with them until the board was saved and
+ * reloaded, as the board parser gives such shapes the default line width.
+ */
+BOOST_AUTO_TEST_CASE( CreatePolygonFromImportedZeroWidthLines )
+{
+    BOARD                    board;
+    GRAPHICS_IMPORTER_PCBNEW importer( &board );
+
+    importer.SetLayer( F_Paste );
+    importer.SetLineWidthMM( 0.0 );
+
+    const std::vector<VECTOR2D> corners = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+
+    for( size_t ii = 0; ii < corners.size(); ++ii )
+        importer.AddLine( corners[ii], corners[( ii + 1 ) % corners.size()], IMPORTED_STROKE( 0.0 ) );
+
+    std::deque<EDA_ITEM*> items;
+
+    for( std::unique_ptr<EDA_ITEM>& item : importer.GetItems() )
+    {
+        BOOST_CHECK_EQUAL( static_cast<PCB_SHAPE*>( item.get() )->GetWidth(),
+                           pcbIUScale.mmToIU( DEFAULT_LINE_WIDTH ) );
+        items.push_back( item.get() );
+    }
+
+    BOOST_REQUIRE_EQUAL( items.size(), 4 );
+    BOOST_CHECK( !MakeHull( items ).IsEmpty() );
+
+    // A filled shape without a stroke must not grow one.
+    importer.AddPolygon( corners, IMPORTED_STROKE( -1 ), true, COLOR4D::UNSPECIFIED );
+    BOOST_REQUIRE_EQUAL( importer.GetItems().size(), 5 );
+    BOOST_CHECK_EQUAL( static_cast<PCB_SHAPE*>( importer.GetItems().back().get() )->GetWidth(), 0 );
 }
 
 

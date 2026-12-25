@@ -39,12 +39,16 @@ class PCB_CONTEXT : public BOARD_CONTEXT
 public:
     virtual wxString GetCurrentFileName() const = 0;
 
-    virtual bool SaveBoard() = 0;
+    /// @param aError is why saving the board or edited project settings failed, and which was saved.
+    virtual bool SaveBoard( wxString& aError ) = 0;
 
     /**
-     * Save the board to a new path and change the active board/project.  Headless-only.
+     * Save the board to a new path and change the active board/project.  Headless-only.  If the
+     * project file can't be written there, the open board stays the one it was.
+     *
+     * @param aError is the reason for a failure, if known, and what was written.
      */
-    virtual bool SaveBoardAs( const wxString& aFileName ) = 0;
+    virtual bool SaveBoardAs( const wxString& aFileName, wxString& aError ) = 0;
 
     virtual bool SavePcbCopy( const wxString& aFileName, bool aCreateProject, bool aHeadless,
                               bool aOverwrite = false ) = 0;
@@ -67,13 +71,17 @@ public:
     virtual unsigned GetTimesUnmodified() const = 0;
 
     /**
-     * Post-import board sync (nets, classes, DRC, ratsnest, new footprint placement).
+     * Post-import board sync (nets, classes, DRC, ratsnest).  If interactive, new footprints are
+     * also spread, for the user to drag them.
      */
     virtual void OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bool aInteractive = true ) = 0;
 
     // Reload the board from disk, discarding unsaved changes; returns false if there is no
-    // saved file to revert to or the reload failed
-    virtual bool RevertToSaved() = 0;
+    // saved file to revert to (then aError stays empty) or the reload failed
+    virtual bool RevertToSaved( wxString& aError ) = 0;
+
+    /// Convert the file of a read-only board to the current format, which makes it editable.
+    virtual bool Convert( wxString& aError ) = 0;
 };
 
 

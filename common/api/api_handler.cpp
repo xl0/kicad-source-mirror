@@ -69,6 +69,9 @@ API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
 
     if( it != m_handlers.end() )
     {
+        if( auto refused = checkRequest( typeName.substr( typeName.rfind( '.' ) + 1 ), aMsg ) )
+            return tl::unexpected( *refused );
+
         REQUEST_HANDLER& handler = it->second.Handler;
         API_CHANGE_SCOPE changeScope;
 

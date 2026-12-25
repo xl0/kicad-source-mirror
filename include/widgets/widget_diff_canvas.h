@@ -143,11 +143,13 @@ public:
 
     bool IsLayerVisible( PCB_LAYER_ID aLayer ) const;
 
-    /// Hold overlay rebuilds/zoom until EndUpdate, so a batch of changes (e.g.
-    /// a reload that re-sets context and scene) renders once instead of flashing
-    /// an intermediate state.
+    /// Hold painting until EndUpdate, so a batch of changes (e.g. a reload that
+    /// re-sets context and scene) renders once instead of painting each
+    /// intermediate state. The view itself is up to date at any time.
     void BeginUpdate();
     void EndUpdate();
+
+    void Refresh( bool aEraseBackground = true, const wxRect* aRect = nullptr ) override;
 
     /// Center the view on the scene's document bbox. Safe to call before the
     /// canvas has been sized — the request will be deferred to the next
@@ -235,7 +237,7 @@ private:
 
     KIID_PATH m_sheetPath;
 
-    /// While true, rebuildOverlay()/ZoomToFit() are held so a batch renders once.
+    /// While true, the overlay is not rebuilt and nothing is painted, so a batch renders once.
     bool                m_holdRebuild = false;
 
     bool                m_changeOutlinesShown = true;

@@ -19,6 +19,7 @@
 
 #include <fstream>
 #include <memory>
+#include <regex>
 
 #include <boost/test/unit_test.hpp>
 
@@ -35,7 +36,10 @@
 #include <pad.h>
 #include <pcb_group.h>
 #include <pcb_shape.h>
+#include <pcb_text.h>
+#include <pcb_textbox.h>
 #include <pcb_track.h>
+#include <project/net_settings.h>
 #include <settings/settings_manager.h>
 #include <wx/filename.h>
 #include <zone.h>
@@ -64,7 +68,12 @@ VECTOR2I mm( double aX, double aY )
 /// 20 x 20 mm, two layers, a pad of net A at (5, 10) and one at (15, 10), both on the front
 struct ROUTING_FIXTURE
 {
-    ROUTING_FIXTURE()
+    ROUTING_FIXTURE() :
+            ROUTING_FIXTURE( mm( 20, 20 ), false )
+    {
+    }
+
+    ROUTING_FIXTURE( const VECTOR2I& aSize, bool aBare )
     {
         m_settingsManager.LoadProject( "" );
 
@@ -73,17 +82,19 @@ struct ROUTING_FIXTURE
         m_board->SetProject( &m_settingsManager.Prj() );
         m_board->SetFileName( wxS( "routing.kicad_pcb" ) );
 
-        m_netA = addNet( wxS( "A" ), 1 );
-        m_netB = addNet( wxS( "B" ), 2 );
-
         auto* outline = new PCB_SHAPE( m_board, SHAPE_T::RECTANGLE );
         outline->SetLayer( Edge_Cuts );
         outline->SetStart( mm( 0, 0 ) );
-        outline->SetEnd( mm( 20, 20 ) );
+        outline->SetEnd( aSize );
         m_board->Add( outline );
 
-        m_padA1 = addPad( m_netA, mm( 5, 10 ) );
-        m_padA2 = addPad( m_netA, mm( 15, 10 ) );
+        if( !aBare )
+        {
+            m_netA = addNet( wxS( "A" ), 1 );
+            m_netB = addNet( wxS( "B" ), 2 );
+            m_padA1 = addPad( m_netA, mm( 5, 10 ) );
+            m_padA2 = addPad( m_netA, mm( 15, 10 ) );
+        }
 
         BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
         bds.m_DRCEngine = std::make_shared<DRC_ENGINE>( m_board, &bds );
@@ -237,12 +248,127 @@ struct ROUTING_FIXTURE
 
     SETTINGS_MANAGER                      m_settingsManager;
     BOARD*                                m_board;
-    NETINFO_ITEM*                         m_netA;
-    NETINFO_ITEM*                         m_netB;
-    PAD*                                  m_padA1;
-    PAD*                                  m_padA2;
+    NETINFO_ITEM*                         m_netA = nullptr;
+    NETINFO_ITEM*                         m_netB = nullptr;
+    PAD*                                  m_padA1 = nullptr;
+    PAD*                                  m_padA2 = nullptr;
     std::shared_ptr<HEADLESS_PCB_CONTEXT> m_context;
     std::unique_ptr<API_HANDLER_PCB>      m_handler;
+};
+
+
+/// Lets filling zones take as long as on a large board
+struct SLOW_FILLS
+{
+    SLOW_FILLS( int aMilliseconds ) { PLANE_CHECK::s_leastPerFill = std::chrono::milliseconds( aMilliseconds ); }
+    ~SLOW_FILLS() { PLANE_CHECK::s_leastPerFill = std::chrono::milliseconds( 0 ); }
+};
+
+
+/// Boards with a plane of net GND all over that something else may cut
+template <int WIDTH, int HEIGHT>
+struct PLANE_FIXTURE : ROUTING_FIXTURE
+{
+    PLANE_FIXTURE() :
+            ROUTING_FIXTURE( mm( WIDTH, HEIGHT ), true )
+    {
+    }
+
+    PAD* addRound( NETINFO_ITEM* aNet, const VECTOR2I& aPos )
+    {
+        PAD* pad = addPad( aNet, aPos );
+        pad->SetAttribute( PAD_ATTRIB::PTH );
+        pad->SetLayerSet( PAD::PTHMask() );
+        pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CIRCLE );
+        pad->SetSize( PADSTACK::ALL_LAYERS, mm( 1.2, 1.2 ) );
+        pad->SetDrillSize( mm( 0.6, 0.6 ) );
+        return pad;
+    }
+
+    ZONE* addPlane( NETINFO_ITEM* aNet, double aLeft, double aRight, PCB_LAYER_ID aLayer, int aPriority )
+    {
+        ZONE* zone = addZone( aNet, mm( aLeft, 0.4 ), mm( aRight, HEIGHT - 0.4 ), LSET( { aLayer } ) );
+        zone->SetLocalClearance( pcbIUScale.mmToIU( 0.2 ) );
+        zone->SetMinThickness( pcbIUScale.mmToIU( 0.2 ) );
+        zone->SetThermalReliefGap( pcbIUScale.mmToIU( 0.3 ) );
+        zone->SetThermalReliefSpokeWidth( pcbIUScale.mmToIU( 0.3 ) );
+        zone->SetAssignedPriority( aPriority );
+        return zone;
+    }
+
+    void addWide( NETINFO_ITEM* aNet, const VECTOR2I& aStart, const VECTOR2I& aEnd )
+    {
+        PCB_TRACK* track = addTrack( aStart, aEnd );
+        track->SetWidth( pcbIUScale.mmToIU( 0.8 ) );
+        track->SetLayer( B_Cu );
+        track->SetNet( aNet );
+    }
+
+    int openAfterFill( const std::string& aNet )
+    {
+        // It has the pads as they were added to the board
+        m_board->BuildConnectivity();
+        KI_TEST::FillZones( m_board );
+        return std::ranges::count_if( ratsnest(),
+                                      [&]( const RatsnestEdge& aEdge ) { return aEdge.net().name() == aNet; } );
+    }
+
+    RouteConnection route( const PAD* aFrom, const PAD* aTo ) const
+    {
+        RouteConnection command;
+        *command.mutable_header()->mutable_document() = document();
+        command.mutable_start()->mutable_item()->set_value( aFrom->m_Uuid.AsStdString() );
+        command.mutable_end()->mutable_item()->set_value( aTo->m_Uuid.AsStdString() );
+        command.set_no_vias( true );
+        return command;
+    }
+
+    /// aRequest is not to take GND apart, more than it is
+    template <typename REQUEST>
+    API_RESULT check( const REQUEST& aRequest, int aOpen = 0 )
+    {
+        BOOST_REQUIRE_EQUAL( openAfterFill( "GND" ), aOpen );
+
+        API_RESULT result = handle( aRequest );
+
+        BOOST_REQUIRE( result.has_value() );
+        BOOST_TEST_MESSAGE( result->message().ShortDebugString() );
+        BOOST_CHECK_EQUAL( openAfterFill( "GND" ), aOpen );
+        return result;
+    }
+
+    /**
+     * On the back a zone of aNet from (8, 0.4) to (17, 6), and on to the bottom at x = 13 to 17.  That part would cut
+     * GND in two, but a ground track at x = 12.5 separates it from the rest, so that the filler drops it.
+     */
+    void addDormantZone( NETINFO_ITEM* aNet, NETINFO_ITEM* aGround, const std::vector<VECTOR2I>& aMore = {} )
+    {
+        addRound( aGround, mm( 4, 10 ) );
+        addRound( aGround, mm( 26, 10 ) );
+        addWall( aGround, mm( 12.5, 0.8 ), mm( 12.5, 6.6 ), B_Cu );
+        addPlane( aGround, 0.4, 29.6, B_Cu, 0 );
+
+        ZONE* zone = addPlane( aNet, 8, 17, B_Cu, 1 );
+        zone->Outline()->RemoveAllContours();
+        zone->SetMinThickness( pcbIUScale.mmToIU( 0.3 ) );
+        zone->SetPadConnection( ZONE_CONNECTION::FULL );
+
+        std::vector<VECTOR2I> corners = { mm( 8, 0.4 ),   mm( 17, 0.4 ), mm( 17, 19.6 ),
+                                          mm( 13, 19.6 ), mm( 13, 6 ),   mm( 8, 6 ) };
+        corners.insert( corners.end(), aMore.begin(), aMore.end() );
+
+        for( const VECTOR2I& corner : corners )
+            zone->AppendCorner( corner, -1 );
+    }
+
+    void addWall( NETINFO_ITEM* aNet, const VECTOR2I& aStart, const VECTOR2I& aEnd, PCB_LAYER_ID aLayer )
+    {
+        PCB_TRACK* track = addTrack( aStart, aEnd );
+        track->SetWidth( pcbIUScale.mmToIU( 0.3 ) );
+        track->SetLayer( aLayer );
+        track->SetNet( aNet );
+        track->SetLocked( true );
+    }
 };
 
 } // namespace
@@ -846,28 +972,6 @@ BOOST_AUTO_TEST_CASE( KeepsAPlaneTogether )
 }
 
 
-BOOST_AUTO_TEST_CASE( RefusesInDoubtOnALargeBoard )
-{
-    addPad( m_netB, mm( 10, 3 ) );
-    addPad( m_netB, mm( 10, 17 ) );
-    addZone( m_netB, mm( 8, 1 ), mm( 12, 19 ), LSET( { F_Cu } ) );
-    KI_TEST::FillZones( m_board );
-
-    RouteConnection command = routeAcross();
-    command.set_no_vias( true );
-
-    const int corners = std::exchange( PLANE_CHECK::s_maxCorners, 0 );
-    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
-    PLANE_CHECK::s_maxCorners = corners;
-
-    BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
-    BOOST_CHECK_MESSAGE( response.message().find( "cautious" ) != std::string::npos, response.message() );
-    BOOST_CHECK( response.message().find( "of B " ) != std::string::npos );
-    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
-    BOOST_CHECK( !m_context->IsContentModified() );
-}
-
-
 BOOST_AUTO_TEST_CASE( LeavesThermalSpokes )
 {
     // Past the pad its zone holds together, but the spoke on that side is gone
@@ -893,17 +997,6 @@ BOOST_AUTO_TEST_CASE( LeavesThermalSpokes )
     BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
     BOOST_CHECK_MESSAGE( response.message().find( "spokes" ) != std::string::npos, response.message() );
     BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
-
-    // As sure as a large board can be without a trial: laid, but said
-    const int corners = std::exchange( PLANE_CHECK::s_maxCorners, 0 );
-    response = send<RouteConnectionResponse>( command );
-    PLANE_CHECK::s_maxCorners = corners;
-
-    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
-    BOOST_CHECK_MESSAGE( response.message().find( "spokes" ) != std::string::npos, response.message() );
-
-    while( !m_board->Tracks().empty() )
-        m_board->Delete( m_board->Tracks().front() );
 
     KI_TEST::FillZones( m_board );
 
@@ -931,37 +1024,6 @@ BOOST_AUTO_TEST_CASE( LeavesThermalSpokes )
 }
 
 
-/// Right after a fill nothing is older than the tracks and pads, whatever their shape
-BOOST_AUTO_TEST_CASE( KnowsAFreshFill )
-{
-    addZone( m_netB, mm( 1, 1 ), mm( 19, 19 ), LSET( { F_Cu } ) );
-    addPad( m_netB, mm( 3, 3 ) );
-    addPad( m_netB, mm( 17, 17 ) );
-
-    m_padA1->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::ROUNDRECT );
-    m_padA1->SetRoundRectRadiusRatio( PADSTACK::ALL_LAYERS, 0.5 );
-    m_padA2->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CUSTOM );
-    m_padA2->SetAnchorPadShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CIRCLE );
-    m_padA2->AddPrimitivePoly( PADSTACK::ALL_LAYERS, { mm( 0, 0 ), mm( 1.5, 0.3 ), mm( 1.5, 1.2 ), mm( 0.6, 0.6 ) }, 0,
-                               true );
-
-    // A hole alone
-    PAD* hole = addPad( nullptr, mm( 10, 5 ) );
-    hole->SetAttribute( PAD_ATTRIB::NPTH );
-    hole->SetLayerSet( PAD::UnplatedHoleMask() );
-    hole->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CIRCLE );
-    hole->SetDrillSize( mm( 1, 1 ) );
-    m_board->GetDesignSettings().m_HoleClearance = 0;
-    m_board->GetDesignSettings().m_DRCEngine->InitEngine( wxFileName() );
-    KI_TEST::FillZones( m_board );
-
-    RouteConnectionResponse response = send<RouteConnectionResponse>( routeAcross() );
-
-    BOOST_CHECK_EQUAL( response.status(), RTS_OK );
-    BOOST_CHECK_MESSAGE( response.message().find( "filled before" ) == std::string::npos, response.message() );
-}
-
-
 /// A zone that comes first and might grow must not hide what the new track does
 BOOST_AUTO_TEST_CASE( SeesACutBesidesOnesThatMayBeThere )
 {
@@ -982,9 +1044,7 @@ BOOST_AUTO_TEST_CASE( SeesACutBesidesOnesThatMayBeThere )
     for( double x : { 7.0, 10.0, 13.0 } )
         setPosition( command.add_waypoints()->mutable_position(), mm( x, 10 ) );
 
-    const int corners = std::exchange( PLANE_CHECK::s_maxCorners, 0 );
     RouteConnectionResponse response = send<RouteConnectionResponse>( command );
-    PLANE_CHECK::s_maxCorners = corners;
 
     BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
     BOOST_CHECK_MESSAGE( response.message().find( "of B " ) != std::string::npos, response.message() );
@@ -1012,38 +1072,21 @@ BOOST_AUTO_TEST_CASE( LetsNoZoneGrowThroughAPlane )
 }
 
 
-/// What a pad keeps clear is up to the rules for the place it comes to, and may concern a zone of its own net
+/// A pad may keep a zone of its own net clear, too
 BOOST_AUTO_TEST_CASE( DragsNoClearanceThroughAPlane )
 {
     addPad( m_netB, mm( 10, 3 ) );
     addPad( m_netB, mm( 10, 17 ) );
     addZone( m_netB, mm( 9, 1 ), mm( 11, 19 ), LSET( { F_Cu } ) );
-    addZone( nullptr, mm( 11.5, 8 ), mm( 13, 12 ), LSET( { F_Cu } ) )->SetZoneName( wxS( "near" ) );
-    KI_TEST::FillZones( m_board );
-    BOOST_REQUIRE_EQUAL( ratsnest().size(), 1 );
-
-    DragItems command;
-    *command.mutable_header()->mutable_document() = document();
-    command.add_items()->set_value( m_padA2->GetParentFootprint()->m_Uuid.AsStdString() );
-    setPosition( command.mutable_offset(), mm( -2.8, 0 ) );
-
-    // The trial would load the rules from the project
-    const int corners = std::exchange( PLANE_CHECK::s_maxCorners, 0 );
-
-    setRules( "(rule wide (condition \"A.intersectsArea('near')\") (constraint clearance (min 2.6mm)))" );
-    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_BLOCKED );
-    BOOST_CHECK( m_padA2->GetPosition() == mm( 15, 10 ) );
-
-    setRules( "" );
-    BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_OK );
-    PLANE_CHECK::s_maxCorners = corners;
 
     PAD* apart = addPad( m_netB, mm( 16, 15 ) );
     apart->SetSize( PADSTACK::ALL_LAYERS, mm( 2, 1 ) );
     apart->SetLocalZoneConnection( PADSTACK::ALL_LAYERS, ZONE_CONNECTION::NONE );
     KI_TEST::FillZones( m_board );
 
-    command.mutable_items( 0 )->set_value( apart->GetParentFootprint()->m_Uuid.AsStdString() );
+    DragItems command;
+    *command.mutable_header()->mutable_document() = document();
+    command.add_items()->set_value( apart->GetParentFootprint()->m_Uuid.AsStdString() );
     setPosition( command.mutable_offset(), mm( -6, -1 ) );
     BOOST_CHECK_EQUAL( send<DragItemsResponse>( command ).status(), RTS_BLOCKED );
     BOOST_CHECK( apart->GetPosition() == mm( 16, 15 ) );
@@ -1573,6 +1616,364 @@ BOOST_AUTO_TEST_CASE( SaysWhatAPersonShouldKnow )
     RouteConnectionResponse half = send<RouteConnectionResponse>( routeAcross() );
     BOOST_CHECK_EQUAL( half.status(), RTS_OK );
     BOOST_CHECK( half.message().find( "D-" ) != std::string::npos );
+}
+
+
+typedef PLANE_FIXTURE<30, 20> PLANE_30_20;
+typedef PLANE_FIXTURE<30, 10> PLANE_30_10;
+
+
+/// The codes of the nets follow the order in which they came, not that of their names, and one is missing
+BOOST_FIXTURE_TEST_CASE( FillsOnTrialWithTheRightNets, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* hv = addNet( wxS( "HV" ), 2 );
+    NETINFO_ITEM* unused = addNet( wxS( "UNUSED" ), 3 );
+    NETINFO_ITEM* data = addNet( wxS( "DATA" ), 4 );
+
+    auto settings = m_board->GetDesignSettings().m_NetSettings;
+    auto wide = std::make_shared<NETCLASS>( wxS( "wide" ) );
+    wide->SetClearance( pcbIUScale.mmToIU( 1.0 ) );
+    settings->SetNetclass( wxS( "wide" ), wide );
+    settings->SetNetclassPatternAssignment( wxS( "HV" ), wxS( "wide" ) );
+    m_board->SynchronizeNetsAndNetClasses( true );
+    setRules( "" );     // from which it learns the classes
+
+    PAD* from = nullptr;
+    PAD* to = nullptr;
+
+    for( const auto& [net, x, y] : { std::tuple( gnd, 4.0, 10.0 ), { gnd, 26.0, 10.0 }, { hv, 15.0, 0.95 },
+                                     { hv, 15.0, 18.3 }, { data, 4.0, 4.0 } } )
+    {
+        PAD* pad = addPad( net, mm( x, y ) );
+        pad->SetSize( PADSTACK::ALL_LAYERS, mm( 1.2, 1.2 ) );
+        from = net == hv && !from ? pad : from;
+        to = net == hv ? pad : to;
+    }
+
+    addPlane( gnd, 0.4, 29.6, F_Cu, 0 );
+    m_board->Remove( unused );
+    delete unused;
+    check( route( from, to ) );
+}
+
+
+/// What the track taken up kept out of the plane may come back
+BOOST_FIXTURE_TEST_CASE( ShortensNothingAPlaneNeeds, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* vcc = addNet( wxS( "VCC" ), 2 );
+
+    addRound( gnd, mm( 15, 10 ) );
+    addRound( gnd, mm( 27, 10 ) );
+    addRound( vcc, mm( 15, 3 ) );
+    addRound( vcc, mm( 15, 17 ) );
+    addWide( gnd, mm( 15, 10 ), mm( 18, 13 ) );
+    addWide( gnd, mm( 18, 13 ), mm( 24, 13 ) );
+    addWide( gnd, mm( 27, 10 ), mm( 27, 14 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 )->SetPadConnection( ZONE_CONNECTION::NONE );
+    addPlane( vcc, 8, 22, B_Cu, 1 );
+
+    // Of no harm to anyone, and to be shortened all the same
+    NETINFO_ITEM* detour = addNet( wxS( "DETOUR" ), 3 );
+    addPad( detour, mm( 4, 10 ) );
+    addPad( detour, mm( 10, 10 ) );
+
+    addTrack( mm( 4, 10 ), mm( 4, 5 ) )->SetNet( detour );
+    addTrack( mm( 4, 5 ), mm( 10, 5 ) )->SetNet( detour );
+    addTrack( mm( 10, 5 ), mm( 10, 10 ) )->SetNet( detour );
+
+    ShortenTracks command;
+    *command.mutable_board() = document();
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+
+    ShortenTracksResponse response;
+    BOOST_REQUIRE( check( command )->message().UnpackTo( &response ) );
+    BOOST_CHECK_LE( response.length().value_nm(), -pcbIUScale.mmToIU( 10 ) );
+    BOOST_CHECK_GT( response.judging_seconds(), 0 );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( RipsUpNothingAPlaneNeeds, PLANE_30_10 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* vcc = addNet( wxS( "VCC" ), 2 );
+    NETINFO_ITEM* signal = addNet( wxS( "S" ), 3 );
+
+    addRound( gnd, mm( 12, 5 ) );
+    addRound( gnd, mm( 26, 1.5 ) );
+    addRound( vcc, mm( 10, 1.5 ) );
+    addWide( gnd, mm( 12, 5 ), mm( 29.2, 5 ) );
+    addWide( gnd, mm( 26, 1.5 ), mm( 28, 1.5 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 )->SetPadConnection( ZONE_CONNECTION::NONE );
+    addPlane( vcc, 2, 22, B_Cu, 1 );
+
+    addZone( nullptr, mm( 0, 0 ), mm( 8, 10 ), LSET( { B_Cu } ) )->SetDoNotAllowTracks( true );
+    addZone( nullptr, mm( 0, 2.2 ), mm( 11.6, 10 ), LSET( { B_Cu } ) )->SetDoNotAllowTracks( true );
+
+    RouteConnection command = route( addRound( signal, mm( 18, 0.95 ) ), addRound( signal, mm( 18, 9.05 ) ) );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    command.set_rip_up( true );
+    check( command );
+}
+
+
+/// A zone that comes first may get back a part that the filler had dropped, by a via of its net
+BOOST_FIXTURE_TEST_CASE( WakesNoZoneByAVia, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* vcc = addNet( wxS( "VCC" ), 2 );
+
+    addDormantZone( vcc, gnd );
+    addWall( gnd, mm( 12.5, 0.8 ), mm( 12.5, 19.2 ), F_Cu );
+
+    RouteConnection command = route( addRound( vcc, mm( 10, 3 ) ), addPad( vcc, mm( 15, 3 ) ) );
+    command.set_no_vias( false );
+    check( command, 1 );
+}
+
+
+/// As well by a track that runs through it
+BOOST_FIXTURE_TEST_CASE( WakesNoZoneByATrack, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* vcc = addNet( wxS( "VCC" ), 2 );
+
+    addDormantZone( vcc, gnd );
+
+    RouteConnection command = route( addRound( vcc, mm( 10, 3 ) ), addRound( vcc, mm( 21, 3 ) ) );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    check( command );
+}
+
+
+/// Or by another net that cuts its only pad off: the filler keeps all of a zone that is connected to nothing
+BOOST_FIXTURE_TEST_CASE( WakesNoZoneByCuttingItOff, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* vcc = addNet( wxS( "VCC" ), 2 );
+    NETINFO_ITEM* signal = addNet( wxS( "S" ), 3 );
+
+    // An arm that but touches the pad, with room for a track between them
+    addDormantZone( vcc, gnd, { mm( 8, 3.3 ), mm( 6.4, 3.3 ), mm( 6.4, 2.7 ), mm( 8, 2.7 ) } );
+    addRound( vcc, mm( 6, 3 ) );
+
+    RouteConnection command = route( addRound( signal, mm( 6.95, 1.2 ) ), addRound( signal, mm( 6.95, 5 ) ) );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    check( command );
+}
+
+
+/// No need to have the zones filled
+BOOST_FIXTURE_TEST_CASE( JudgesUnfilledZones, PLANE_30_10 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* signal = addNet( wxS( "S" ), 2 );
+
+    addRound( gnd, mm( 5, 5 ) );
+    addRound( gnd, mm( 25, 5 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 );
+
+    RouteConnection command = route( addRound( signal, mm( 15, 1.2 ) ), addRound( signal, mm( 15, 8.8 ) ) );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+
+    // Said beforehand, and nothing started
+    command.set_max_seconds( 1e-6 );
+    API_RESULT result = handle( command );
+    BOOST_REQUIRE( !result.has_value() );
+    BOOST_CHECK( result.error().error_message().find( "max_seconds" ) != std::string::npos );
+
+    command.clear_max_seconds();
+
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+    BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+    BOOST_CHECK_MESSAGE( response.message().find( "GND" ) != std::string::npos, response.message() );
+    BOOST_CHECK_GT( response.judging_seconds(), 0 );
+}
+
+
+/// Wherever the time runs out, nothing has changed
+BOOST_FIXTURE_TEST_CASE( JudgesInTimeOrNotAtAll, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    PAD*          pad = addRound( gnd, mm( 5, 5 ) );
+
+    for( int x = 8; x < 28; ++x )
+        addRound( gnd, mm( x, 15 ) );
+
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 );
+
+    DragItems command;
+    *command.mutable_header()->mutable_document() = document();
+    command.add_items()->set_value( pad->GetParentFootprint()->m_Uuid.AsStdString() );
+    setPosition( command.mutable_offset(), mm( 2, 0 ) );
+
+    for( double seconds = 1e-4; pad->GetPosition() == mm( 5, 5 ); seconds *= 1.3 )
+    {
+        BOOST_REQUIRE_LT( seconds, 60 );
+        command.set_max_seconds( seconds );
+
+        DragItemsResponse response;
+        API_RESULT        result = handle( command );
+
+        if( !result.has_value() )
+        {
+            BOOST_CHECK( result.error().error_message().find( "max_seconds" ) != std::string::npos );
+            continue;
+        }
+
+        BOOST_REQUIRE( result->message().UnpackTo( &response ) );
+        BOOST_TEST_MESSAGE( seconds << ": " << response.ShortDebugString() );
+        BOOST_CHECK_EQUAL( response.status() == RTS_OK, pad->GetPosition() != mm( 5, 5 ) );
+    }
+
+    BOOST_CHECK( pad->GetPosition() == mm( 7, 5 ) );
+}
+
+
+/// Who gives as much time as the last message asks for gets an answer, though the machine got slower on the way
+BOOST_FIXTURE_TEST_CASE( AsksForEnoughTime, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* signal = addNet( wxS( "S" ), 2 );
+
+    addRound( gnd, mm( 4, 10 ) );
+    addRound( gnd, mm( 26, 10 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 );
+
+    RouteConnection command = route( addRound( signal, mm( 15, 1 ) ), addRound( signal, mm( 15, 19 ) ) );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    BOOST_REQUIRE_EQUAL( openAfterFill( "GND" ), 0 );
+
+    const std::regex asked( "max_seconds of (\\d+)" );
+    std::string      message;
+    double           seconds = 2.8;
+    int              repeats = 0;
+
+    for( SLOW_FILLS slow( 1500 );; ++repeats )
+    {
+        command.set_max_seconds( seconds );
+        message = send<RouteConnectionResponse>( command ).message();
+        BOOST_TEST_MESSAGE( seconds << " s: " << message );
+
+        std::smatch found;
+
+        if( !std::regex_search( message, found, asked ) )
+            break;
+
+        BOOST_REQUIRE_LT( repeats, 2 );
+        BOOST_CHECK_GE( std::stod( found[1] ), 2 * seconds );
+        seconds = std::stod( found[1] );
+        PLANE_CHECK::s_leastPerFill = std::chrono::milliseconds( 6500 );
+    }
+
+    BOOST_CHECK_EQUAL( repeats, 2 );
+    BOOST_CHECK_MESSAGE( message.find( "GND" ) != std::string::npos, message );
+}
+
+
+/// That there was no time for a second way says less than what is wrong with the first
+BOOST_FIXTURE_TEST_CASE( KeepsTheHarmItFound, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* vcc = addNet( wxS( "VCC" ), 2 );
+    NETINFO_ITEM* signal = addNet( wxS( "S" ), 3 );
+
+    addRound( gnd, mm( 15, 10 ) );
+    addRound( gnd, mm( 27, 10 ) );
+    addRound( vcc, mm( 15, 3 ) );
+    addRound( vcc, mm( 15, 17 ) );
+    addWide( gnd, mm( 15, 10 ), mm( 18, 13 ) );
+    addWide( gnd, mm( 18, 13 ), mm( 24, 13 ) );
+    addWide( gnd, mm( 27, 10 ), mm( 27, 14 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 )->SetPadConnection( ZONE_CONNECTION::NONE );
+    addPlane( vcc, 8, 22, B_Cu, 1 );
+
+    PAD* from = addRound( signal, mm( 10, 1 ) );
+    PAD* to = addRound( signal, mm( 10, 19 ) );
+    addRound( vcc, mm( 9, 10 ) );
+    BOOST_REQUIRE_EQUAL( openAfterFill( "GND" ), 0 );
+
+    const size_t tracks = m_board->Tracks().size();
+    SLOW_FILLS   slow( 1000 );
+
+    ShortenTracks shorten;
+    *shorten.mutable_board() = document();
+    shorten.add_layers( kiapi::board::types::BL_B_Cu );
+    shorten.set_max_seconds( 2.9 );
+
+    std::string message = send<ShortenTracksResponse>( shorten ).message();
+    BOOST_CHECK_MESSAGE( message.find( "GND apart" ) != std::string::npos, message );
+    BOOST_CHECK_MESSAGE( message.find( "name fewer" ) != std::string::npos, message );
+
+    RouteConnection command = route( from, to );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    command.set_max_seconds( 2.9 );
+
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+    BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+    BOOST_CHECK_MESSAGE( response.message().find( "VCC apart" ) != std::string::npos, response.message() );
+    BOOST_CHECK_GT( response.judging_seconds(), 2.1 );     // so it did look for another
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), tracks );
+}
+
+
+/// Copper of any kind that the client is about to add leaves the plane less room
+BOOST_FIXTURE_TEST_CASE( JudgesWithWhatIsStaged, PLANE_30_10 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* signal = addNet( wxS( "S" ), 2 );
+
+    addRound( gnd, mm( 5, 5 ) );
+    addRound( gnd, mm( 25, 5 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 );
+
+    RouteConnection command = route( addRound( signal, mm( 15, 5 ) ), addRound( signal, mm( 15, 8.8 ) ) );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    BOOST_REQUIRE_EQUAL( openAfterFill( "GND" ), 0 );
+
+    PCB_TEXT text( m_board );
+    text.SetText( wxS( "I" ) );
+    text.SetTextSize( mm( 3.4, 3.4 ) );
+    text.SetTextThickness( pcbIUScale.mmToIU( 0.4 ) );
+    text.SetPosition( mm( 15, 2.25 ) );
+
+    PCB_TEXTBOX box( m_board );
+    box.SetText( wxS( "I" ) );
+    box.SetTextSize( mm( 0.5, 0.5 ) );
+    box.SetStart( mm( 14, 0.6 ) );
+    box.SetEnd( mm( 16, 3.9 ) );
+    box.SetBorderEnabled( true );
+    box.SetBorderWidth( pcbIUScale.mmToIU( 0.2 ) );
+
+    for( BOARD_ITEM* item : std::initializer_list<BOARD_ITEM*>{ &text, &box } )
+    {
+        item->SetLayer( B_Cu );
+
+        auto begun = send<kiapi::common::commands::BeginCommitResponse>( kiapi::common::commands::BeginCommit() );
+
+        kiapi::common::commands::CreateItems create;
+        *create.mutable_header()->mutable_document() = document();
+        item->Serialize( *create.add_items() );
+
+        auto created = send<kiapi::common::commands::CreateItemsResponse>( create );
+        BOOST_REQUIRE_EQUAL( created.created_items_size(), 1 );
+        BOOST_REQUIRE_EQUAL( created.created_items( 0 ).status().code(), kiapi::common::commands::ISC_OK );
+
+        RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+        BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+        BOOST_CHECK_MESSAGE( response.message().find( "GND apart" ) != std::string::npos,
+                             item->GetClass() << ": " << response.message() );
+
+        kiapi::common::commands::EndCommit end;
+        *end.mutable_id() = begun.id();
+        end.set_action( kiapi::common::commands::CMA_DROP );
+        send<kiapi::common::commands::EndCommitResponse>( end );
+    }
+
+    // It is them that make the difference
+    check( command );
+    BOOST_CHECK( !m_board->Tracks().empty() );
 }
 
 

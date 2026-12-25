@@ -51,6 +51,14 @@ enum class BACKUP_FORMAT
     ZIP         = 1     ///< Zip archive snapshots; autosave uses recovery files
 };
 
+/// When the editors write their edits to the document's own files by themselves
+enum class FILE_AUTOSAVE
+{
+    OFF         = 0,
+    AFTER_DELAY = 1,    ///< A while after the last edit
+    FOCUS_LOSS  = 2     ///< When another application gets the focus
+};
+
 enum class BACKUP_LOCATION
 {
     PROJECT_DIR = 0,    ///< Inside the project directory (default)
@@ -161,6 +169,11 @@ public:
     struct SYSTEM
     {
         int local_history_debounce;
+
+        FILE_AUTOSAVE file_autosave;
+        double        file_autosave_delay;  ///< Seconds after the last edit, for AFTER_DELAY
+        bool          file_auto_reload;     ///< Reload a file another program changed
+
         wxString text_editor;
         wxString file_explorer;
         int file_history_size;
@@ -179,6 +192,7 @@ public:
         bool data_collection_prompt;
         bool update_check_prompt;
         bool migrate_wrl_prompt;
+        bool autosave_without_history;
     };
 
     // Sticky "Embed file" choice, remembered per file-picker context.

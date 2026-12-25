@@ -25,6 +25,7 @@
 
 #include <pcbnew_utils/board_test_utils.h>
 #include <pcbnew_utils/board_file_utils.h>
+#include <qa_utils/file_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
 #include <pcbnew/pcb_io/cadstar/pcb_io_cadstar_archive.h>
@@ -38,6 +39,9 @@
 #include <pcb_track.h>
 #include <zone.h>
 #include <wx/log.h>
+
+#include <filesystem>
+#include <fstream>
 
 
 struct CADSTAR_IMPORT_FIXTURE
@@ -335,6 +339,47 @@ BOOST_AUTO_TEST_CASE( CopperOnPowerPlaneIsGap )
     BOOST_CHECK( hasCopper( In2_Cu, 26.5, 15 ) );    // between outline and cutout
     BOOST_CHECK( !hasCopper( In2_Cu, 28, 15 ) );     // cutout
     BOOST_CHECK( hasCopper( In2_Cu, 30, 15 ) );      // inside the cutout
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24528
+ *
+ * A library that changed on disk must replace the footprints read from it before.
+ */
+BOOST_AUTO_TEST_CASE( CadstarChangedLibraryIsReadAgain )
+{
+    KI_TEST::SCOPED_TEMP_DIR    tmp( "kicad_qa_changed_cadstar_lib" );
+    const std::filesystem::path libPath = tmp.Path() / "lib.cpa";
+
+    std::ifstream in( KI_TEST::GetPcbnewTestDataDir() + "plugins/cadstar/lib/footprint-with-thermal-pad.cpa",
+                      std::ios::binary );
+    std::string   text( std::istreambuf_iterator<char>( in ), {} );
+
+    std::ofstream( libPath, std::ios::binary ) << text;
+
+    auto padWidth =
+            [&]()
+            {
+                std::unique_ptr<FOOTPRINT> fp =
+                        cstarPlugin.FootprintLoad( FromFsPath( libPath ), wxS( "CP_32_7" ), false );
+                BOOST_REQUIRE( fp );
+                return fp->FindPadByNumber( wxS( "1" ) )->GetSize( PADSTACK::ALL_LAYERS ).x;
+            };
+
+    const int before = padWidth();
+
+    const std::string pad = "(RECTANGLE 30000 25000 25000";
+    const size_t      pos = text.find( pad );
+    BOOST_REQUIRE( pos != std::string::npos );
+    text.replace( pos, pad.size(), "(RECTANGLE 40000 25000 25000" );
+
+    // Library timestamps have a resolution of one second
+    const auto written = std::filesystem::last_write_time( libPath );
+    std::ofstream( libPath, std::ios::binary ) << text;
+    std::filesystem::last_write_time( libPath, written + std::chrono::seconds( 10 ) );
+
+    BOOST_CHECK_EQUAL( padWidth() - before, pcbIUScale.mmToIU( 0.1 ) );
 }
 
 

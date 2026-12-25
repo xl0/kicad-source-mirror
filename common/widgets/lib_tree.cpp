@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <macros.h>
 #include <bitmaps.h>
+#include <hotkeys_basic.h>
 #include <dialogs/eda_reorderable_list_dialog.h>
 #include <tool/tool_interactive.h>
 #include <tool/tool_manager.h>
@@ -762,7 +763,7 @@ void LIB_TREE::onQueryDebounce()
 
 void LIB_TREE::onQueryCharHook( wxKeyEvent& aKeyStroke )
 {
-    int hotkey = aKeyStroke.GetKeyCode();
+    int hotkey = KeyCodeFromKeyEvent( aKeyStroke );
 
     int mods = aKeyStroke.GetModifiers();
 
@@ -1059,9 +1060,11 @@ void LIB_TREE::onTreeCharHook( wxKeyEvent& aKeyStroke )
     {
         if( TOOL_INTERACTIVE* tool = m_adapter->GetContextMenuTool() )
         {
-            int hotkey = aKeyStroke.GetKeyCode();
+            int hotkey = KeyCodeFromKeyEvent( aKeyStroke );
 
             int mods = aKeyStroke.GetModifiers();
+
+            hotkey = ShiftedKeyCode( aKeyStroke, hotkey );
 
             // Canvas delete hotkeys act on the item under the cursor, not on the tree selection
             if( ( hotkey == WXK_DELETE || hotkey == WXK_BACK )
@@ -1134,7 +1137,9 @@ void LIB_TREE::onDetailsLink( wxHtmlLinkEvent& aEvent )
     wxString docname = info.GetHref();
     PROJECT& prj = Pgm().GetSettingsManager().Prj();
 
-    GetAssociatedDocument( this, docname, &prj );
+    EMBEDDED_FILES files = m_adapter->GetEmbeddedFiles( GetSelectedLibId() );
+
+    GetAssociatedDocument( this, docname, &prj, nullptr, { &files } );
 }
 
 

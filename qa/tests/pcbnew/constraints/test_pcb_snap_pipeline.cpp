@@ -29,15 +29,19 @@
 #include <footprint.h>
 #include <gal/gal_display_options.h>
 #include <gal/graphics_abstraction_layer.h>
+#include <generators/pcb_tuning_pattern.h>
 #include <pad.h>
 #include <pcb_painter.h>
+#include <pcb_reference_image.h>
 #include <pcb_shape.h>
 #include <pcb_track.h>
 #include <pcb_view.h>
 #include <pcbnew_settings.h>
 #include <tool/tool_manager.h>
+#include <tools/edit_tool.h>
 #include <tools/pcb_grid_helper.h>
 #include <tools/pcb_tool_base.h>
+#include <zone.h>
 
 
 namespace
@@ -563,6 +567,76 @@ BOOST_FIXTURE_TEST_CASE( DraggedPadDoesNotAlignToItsOwnStartPosition, PCB_SNAP_F
 }
 
 
+/**
+ * A zone is grabbed by a corner or an edge midpoint when the mouse is near one, else by the point of its
+ * outline next to the grid point under the mouse, never by an arbitrary point.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22836
+ */
+BOOST_FIXTURE_TEST_CASE( ZoneDragOrigin, PCB_SNAP_FIXTURE )
+{
+    view.SetLayerVisible( LAYER_ZONES, true );
+
+    const VECTOR2I corner( 137000, 219000 );
+    const VECTOR2I size( 30 * MM, 20 * MM );
+    const VECTOR2I midpoint = corner + VECTOR2I( size.x / 2, 0 );
+
+    std::vector<VECTOR2I> points = { corner, corner + VECTOR2I( size.x, 0 ), corner + size,
+                                     corner + VECTOR2I( 0, size.y ) };
+
+    ZONE* zone = new ZONE( &board );
+    zone->SetLayer( F_Cu );
+    zone->AddPolygon( SHAPE_LINE_CHAIN( points, true ) );
+    board.Add( zone );
+    view.Add( zone );
+
+    PCB_SHAPE* polygon = new PCB_SHAPE( &board, SHAPE_T::POLY );
+    polygon->SetLayer( F_SilkS );
+    polygon->SetPolyPoints( points );
+    board.Add( polygon );
+    view.Add( polygon );
+
+    std::vector<BOARD_ITEM*> zones = { zone };
+    std::vector<BOARD_ITEM*> polygons = { polygon };
+    const VECTOR2I           offset( 300000, 200000 );
+    const VECTOR2I           onEdge( 8 * MM + 300000, corner.y + 100000 );
+
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( corner + offset, zones ), corner );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( midpoint + offset, zones ), midpoint );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( onEdge, zones ), VECTOR2I( 8 * MM, corner.y ) );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( onEdge, polygons ), VECTOR2I( 8 * MM, corner.y ) );
+
+    helper->SetUseGrid( false );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( onEdge, zones ), VECTOR2I( onEdge.x, corner.y ) );
+}
+
+
+/**
+ * An item without anchors is grabbed by the grid point under the mouse.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22836
+ */
+BOOST_FIXTURE_TEST_CASE( DragOriginWithoutAnchors, PCB_SNAP_FIXTURE )
+{
+    PCB_TUNING_PATTERN* pattern = new PCB_TUNING_PATTERN( &board, F_Cu );
+    board.Add( pattern );
+    view.Add( pattern );
+
+    PCB_TRACK* hiddenTrack = AddTrack( { 137000, 219000 }, { 4 * MM, 219000 }, B_Cu );
+    view.SetLayerVisible( LAYER_TRACKS, false );
+
+    std::vector<BOARD_ITEM*> patterns = { pattern };
+    std::vector<BOARD_ITEM*> hidden = { hiddenTrack };
+    const VECTOR2I           mouse( 3 * MM + 300000, 2 * MM - 200000 );
+
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( mouse, patterns ), VECTOR2I( 3 * MM, 2 * MM ) );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( mouse, hidden ), VECTOR2I( 3 * MM, 2 * MM ) );
+
+    helper->SetUseGrid( false );
+    BOOST_CHECK_EQUAL( helper->BestDragOrigin( mouse, patterns ), mouse );
+}
+
+
 BOOST_FIXTURE_TEST_CASE( LegacyFallbackSuppressesPointOnElementWhenGridEnabled, PCB_SNAP_FIXTURE )
 {
     AddTrack( { 0, 1500000 }, { 4 * MM, 1500000 } );
@@ -636,6 +710,125 @@ BOOST_FIXTURE_TEST_CASE( PadMagnetismTogglesIndependently, PCB_SNAP_FIXTURE )
     magnetic.allLayers = true;
     BOOST_CHECK_EQUAL( helper->ResolveSnap( { 1400000, 1600000 }, LSET( { F_Cu } ) ).position, anchor );
     BOOST_CHECK_EQUAL( helper->GetSnapped(), pad );
+}
+
+
+/**
+ * With snapping to tracks or graphics off, moving along their outlines must not pull the cursor onto them.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( NeverSnapIgnoresOutlines, PCB_SNAP_FIXTURE )
+{
+    AddTrack( { 0, 1500000 }, { 10 * MM, 1500000 } );
+    AddSegment( { 0, 3500000 }, { 10 * MM, 3500000 } );
+    helper->SetUseGrid( false );
+
+    const VECTOR2I onTrack( 2400000, 1510000 );
+    const VECTOR2I onGraphic( 2400000, 3510000 );
+
+    const auto position = [&]( const VECTOR2I& aCursor )
+    {
+        return helper->ResolveSnap( aCursor, LSET( { F_Cu, F_SilkS } ) ).position;
+    };
+
+    magnetic.tracks = MAGNETIC_OPTIONS::NO_EFFECT;
+    BOOST_CHECK_EQUAL( position( onTrack ), onTrack );
+    BOOST_CHECK_EQUAL( position( onGraphic ), VECTOR2I( onGraphic.x, 3500000 ) );
+
+    magnetic.tracks = MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
+    magnetic.graphics = false;
+    BOOST_CHECK_EQUAL( position( onTrack ), VECTOR2I( onTrack.x, 1500000 ) );
+    BOOST_CHECK_EQUAL( position( onGraphic ), onGraphic );
+}
+
+
+/**
+ * Resting on a graphic must not offer its extensions to snap to when snapping to graphics is off.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( NeverSnapProposesNoExtensions, PCB_SNAP_FIXTURE )
+{
+    AddSegment( { 0, 1500000 }, { 4 * MM, 1500000 } );
+    helper->SetUseGrid( false );
+
+    const auto pendingCount = [&]()
+    {
+        helper->ResolveSnap( { 1200000, 1500000 }, LSET( { F_SilkS } ) );
+
+        std::vector<CONSTRUCTION_MANAGER::CONSTRUCTION_ITEM_BATCH> batches;
+        helper->SnapManager().GetConstructionManager().GetPendingConstructionItems( batches );
+        return batches.size();
+    };
+
+    magnetic.graphics = false;
+    BOOST_CHECK_EQUAL( pendingCount(), 0 );
+
+    magnetic.graphics = true;
+    BOOST_CHECK_EQUAL( pendingCount(), 1 );
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( NeverSnapIgnoresReferenceImage, PCB_SNAP_FIXTURE )
+{
+    PCB_REFERENCE_IMAGE* image = new PCB_REFERENCE_IMAGE( &board, { 2 * MM, 2 * MM }, F_SilkS );
+    BOOST_REQUIRE( image->GetReferenceImage().SetImage( wxImage( 20, 20 ) ) );
+    board.Add( image );
+    view.SetLayerVisible( LAYER_DRAW_BITMAPS, true );
+    view.Add( image );
+    helper->SetUseGrid( false );
+
+    const VECTOR2I corner = image->GetBoundingBox().GetOrigin();
+    const VECTOR2I cursor = corner - VECTOR2I( 10000, 10000 );
+
+    magnetic.graphics = false;
+    BOOST_CHECK_EQUAL( helper->ResolveSnap( cursor, LSET( { F_SilkS } ) ).position, cursor );
+
+    magnetic.graphics = true;
+    BOOST_CHECK_EQUAL( helper->ResolveSnap( cursor, LSET( { F_SilkS } ) ).position, corner );
+}
+
+
+/**
+ * Vias follow the "tracks and vias" setting when aligning, not the graphics one.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25270
+ */
+BOOST_FIXTURE_TEST_CASE( AlignmentToViaFollowsTrackMagnetism, PCB_SNAP_FIXTURE )
+{
+    PCB_SHAPE* moving = AddSegment( { 2 * MM, 2 * MM }, { 3 * MM, 2 * MM } );
+    PCB_VIA*   via = new PCB_VIA( &board );
+    via->SetPosition( { 2500000, 40 * MM } );
+    via->SetWidth( PADSTACK::ALL_LAYERS, MM );
+    via->SetDrill( MM / 2 );
+    board.Add( via );
+    view.SetLayerVisible( LAYER_VIAS, true );
+    view.Add( via );
+    view.SetViewport( BOX2D( { 0, 0 }, { 50 * MM, 50 * MM } ) );
+    settings.m_SnapInference.alignmentDistribution = true;
+
+    const auto aligned = [&]()
+    {
+        SNAP_RESULT result = helper->ResolveSnap( moving->GetStart(), LSET( { F_Cu } ), GRID_CURRENT, { moving },
+                                                  moving->GetStart() );
+
+        return std::any_of( result.accepted.begin(), result.accepted.end(),
+                            []( const SNAP_STABLE_ID& aId )
+                            {
+                                return aId.kind == SNAP_ID_KIND::BOUNDS_X;
+                            } );
+    };
+
+    magnetic.tracks = MAGNETIC_OPTIONS::NO_EFFECT;
+    BOOST_CHECK( !aligned() );
+
+    magnetic.tracks = MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
+    magnetic.graphics = false;
+    BOOST_CHECK( aligned() );
 }
 
 
@@ -920,6 +1113,94 @@ BOOST_FIXTURE_TEST_CASE( FilledShapeKeepsRoutingPointUnderCursor, PCB_SNAP_FIXTU
     dot.SetEnd( { 5 * MM / 2 + MM / 4, 5 * MM / 2 } );
 
     BOOST_CHECK_EQUAL( align( dot, 2.6, 2.4 ), dot.GetCenter() );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/18527
+// Several footprints were rotated about whatever anchor was near their center, a pad for example,
+// and ended up off the grid.
+BOOST_FIXTURE_TEST_CASE( RotatingSeveralFootprintsKeepsThemOnGrid, PCB_SNAP_FIXTURE )
+{
+    PCB_SELECTION           selection;
+    std::vector<FOOTPRINT*> footprints;
+
+    for( int y : { 0, 2 * MM, 4 * MM } )
+    {
+        // The third pad is next to the center of the selection and off the grid
+        std::vector<PAD*> pads = AddFootprintPads( { { 2 * MM, y },
+                                                     { 2 * MM - 600000, y },
+                                                     { 2 * MM + 200000, y },
+                                                     { 2 * MM + 900000, y } } );
+
+        footprints.push_back( pads.front()->GetParentFootprint() );
+        selection.Add( footprints.back() );
+    }
+
+    // The snap which must not be used here
+    const VECTOR2I offGrid = helper->ResolveSnap( selection.GetCenter(), nullptr ).position;
+    BOOST_REQUIRE_EQUAL( offGrid, VECTOR2I( 2 * MM + 200000, 2 * MM ) );
+
+    const VECTOR2I center = EDIT_TOOL::gridSnappedCenter( selection, *helper, false );
+    BOOST_CHECK_EQUAL( center, VECTOR2I( 2 * MM, 2 * MM ) );
+
+    for( FOOTPRINT* footprint : footprints )
+    {
+        footprint->Rotate( center, ANGLE_90 );
+        BOOST_CHECK_EQUAL( footprint->GetPosition().x % MM, 0 );
+        BOOST_CHECK_EQUAL( footprint->GetPosition().y % MM, 0 );
+    }
+
+    // Footprints have been placed on the grid for connected items, if that is set
+    GRID_SETTINGS& grid = settings.m_Window.grid;
+    grid.grids = { GRID{ wxEmptyString, wxS( "5 mm" ), wxS( "5 mm" ) } };
+    grid.overrides_enabled = true;
+    grid.override_connected = true;
+    grid.override_connected_idx = 0;
+
+    BOOST_CHECK_EQUAL( EDIT_TOOL::gridSnappedCenter( selection, *helper, false ), VECTOR2I( 0, 0 ) );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/16639
+// A pin 1 mark on the silkscreen made a second drag origin next to the origin of the footprint.
+BOOST_FIXTURE_TEST_CASE( FootprintDragOriginIgnoresPin1Mark, PCB_SNAP_FIXTURE )
+{
+    const VECTOR2I origin( pcbIUScale.mmToIU( 5.9344 ), pcbIUScale.mmToIU( 6.3229 ) );
+    const VECTOR2I pad( pcbIUScale.mmToIU( 1.483898 ), pcbIUScale.mmToIU( 1.1 ) );
+    const VECTOR2I mouse = origin - VECTOR2I( pcbIUScale.mmToIU( 0.3 ), pcbIUScale.mmToIU( 0.1 ) );
+
+    auto addMark = [&]( FOOTPRINT* aFootprint )
+    {
+        PCB_SHAPE* mark = new PCB_SHAPE( aFootprint, SHAPE_T::CIRCLE );
+        mark->SetLayer( F_SilkS );
+        mark->SetCenter( origin - VECTOR2I( pcbIUScale.mmToIU( 2.15 ), pcbIUScale.mmToIU( 1.75 ) ) );
+        mark->SetRadius( pcbIUScale.mmToIU( 0.15 ) );
+        aFootprint->Add( mark );
+    };
+
+    auto dragOrigin = [&]( FOOTPRINT* aFootprint )
+    {
+        std::vector<BOARD_ITEM*> dragged = { aFootprint };
+        return helper->BestDragOrigin( mouse, dragged );
+    };
+
+    gal.SetGridSize( { pcbIUScale.mmToIU( 0.01 ), pcbIUScale.mmToIU( 0.01 ) } );
+
+    // Origin in the middle of the pads
+    FOOTPRINT* centered = AddFootprintPads( { origin, origin - pad, origin + pad } )[0]->GetParentFootprint();
+    addMark( centered );
+    BOOST_CHECK_EQUAL( dragOrigin( centered ), origin );
+
+    // Origin on the first pad: the center is a drag origin of its own
+    FOOTPRINT* offCenter = AddFootprintPads( { origin - pad, origin + pad } )[0]->GetParentFootprint();
+    addMark( offCenter );
+    BOOST_CHECK_EQUAL( dragOrigin( offCenter ), origin );
+
+    // Nothing but silkscreen: its center is used
+    FOOTPRINT* logo = AddFootprintPads( { origin + pad * 4 } )[0]->GetParentFootprint();
+    logo->Pads().front()->SetLayerSet( LSET( { F_SilkS } ) );
+    addMark( logo );
+    BOOST_CHECK_EQUAL( dragOrigin( logo ), logo->GetBoundingBox( false ).Centre() );
 }
 
 

@@ -132,10 +132,14 @@ message RouteWaypoint
 // is not an enabled copper layer, if a width or size is less than the design rules allow, or if a position is more than
 // 100 mm off the board.
 //
-// Zones are not filled again, but what is laid never leaves pads apart that a net's filled zones join, nor a pad with fewer
-// thermal spokes than the rules ask for.  In doubt the zones are filled on trial, which takes as long as filling them does.
-// On a large board (some 60000 corners in the fills) there is no trial: a doubt whether pads stay together is enough to
-// refuse, one about spokes is only told in the message.  Zones that are not filled can't be judged; the message says so.
+// Zones are not filled again, but what is laid never leaves pads apart that a net's tracks and filled zones join, nor a
+// pad with fewer thermal spokes than the rules ask for.  To know it, all zones are filled on trial before a result is
+// accepted, and all nets compared with the board as the request found it, filled the same way.  That takes as long as
+// filling the zones does, up to four times that if it shows harm: below a second on most boards, but 6 s on one with
+// half a million corners in its fills, 15 s on one with 1.3 million.  See judging_seconds in the response.  A fill for
+// which max_seconds leaves no time is not started, or broken off, and the request refused.  The message then says
+// "allow max_seconds of N or more": with that much there is an answer, on a busy machine after another such round.
+// KiCad stands still meanwhile: on such a board better work on a copy, in a KiCad without a window.
 // Rules that ask for the group of a via or track (memberOfGroup) are not known to this check.
 //
 // What other clients hold in an open commit stays as it is, in every mode, and what they add there is in the way.
@@ -148,7 +152,8 @@ message RouteConnection
   // Not a zone
   RouteEnd start = 2;
 
-  // If not given: whatever copper of the net the start is not connected to yet and is reached most easily
+  // If not given: whatever copper of the net the start is not connected to yet and is reached most easily.  That may be
+  // a piece of a zone's fill with no other pad on it; name the end to be sure.
   optional RouteEnd end = 3;
 
   // The net, needed only if neither end names an item and there is no copper at the start position
@@ -180,8 +185,8 @@ message RouteConnection
   bool rip_up = 13;
 
   // Give up after this time, as if no way had been found, and change nothing.  May take longer by a search for a
-  // path and by filling the zones twice, which are not cut short.  20 if not given, at most 3600; keep it below the
-  // client's own timeout.
+  // path, which is not cut short.  5 if not given, at most 3600; keep it below the client's own timeout.
+  // Fails with AS_BAD_REQUEST if the zones of this board can't be filled in that time; the error says what it takes.
   optional double max_seconds = 14;
 }
 
@@ -225,6 +230,9 @@ message RouteConnectionResponse
 
   // With rip_up: the connections that were taken up.  What was laid for them is among shoved_items.
   repeated RippedConnection ripped_up = 12;
+
+  // How much of the time went into filling zones on trial, to judge what the route does to them
+  double judging_seconds = 13;
 }
 
 // Where a differential pair begins or ends: at two items, one of each net, or at a point
@@ -254,14 +262,16 @@ message DiffPairEnd
 // Nothing is pushed aside or taken up.  P stays on the same side of N from via to via, so where the pads at the end are the other
 // way round, the pair goes around them or changes layers.
 //
-// Returns RouteDiffPairResponse; that no way was found is no error but a status in it, and changes nothing.  Usually takes some
-// tenths of a second, some seconds where it is tight or where the zones of a large board are filled on trial, to see whether
-// they stay whole: one such trial is brought to its end even if max_seconds is over.  KiCad does nothing else meanwhile.
-// Fails with AS_BAD_REQUEST if an item does not exist or is not of the pair, if the net is not of a differential pair (by its
-// name, as in the editor), if an end's partner can't be told, or if a layer is not an enabled copper layer.
+// Keeps out of openings in the solder mask, but for those at its own pads.
 //
-// Zones are filled on trial whatever the size of the board: a way that would cut them apart is not laid, and that is no guess.
-// What other clients hold is treated as by RouteConnection.
+// Returns RouteDiffPairResponse; that no way was found is no error but a status in it, and changes nothing.  Usually takes some
+// tenths of a second, some seconds where it is tight, and the filling.  KiCad does nothing else meanwhile.
+// Fails with AS_BAD_REQUEST if an item does not exist or is not of the pair, if the net is not of a differential pair (by its
+// name, as in the editor), if an end's partner can't be told, if a layer is not an enabled copper layer, or if max_seconds
+// can't be enough to fill the zones.
+//
+// Filled zones are looked after as with RouteConnection, unless ignore_zones is set: a way that would harm them is not laid,
+// two others are tried.  What other clients hold is treated as by RouteConnection, too.
 // One undo step, or part of the client's open commit; items created earlier in that commit can be named.
 message RouteDiffPair
 {
@@ -283,8 +293,12 @@ message RouteDiffPair
   // Stay on one layer (waypoints may still change it)
   bool no_vias = 7;
 
-  // Stop searching after this time.  5 if not given, at most 3600; keep it below the client's own timeout.
+  // As with RouteConnection: 5 if not given, and if that was too short, the message says how much to allow
   optional double max_seconds = 8;
+
+  // Lay it whatever it does to filled zones, and fill none on trial.  For clients that lay many pairs, or have taken the
+  // zones away for the time being: they must fill the zones and check the connections at the end.  Rule areas still count.
+  bool ignore_zones = 9;
 }
 
 message RouteDiffPairResponse
@@ -323,13 +337,20 @@ message RouteDiffPairResponse
   kiapi.board.types.BoardLayer reached_layer = 15;
   kiapi.common.types.Distance remaining = 16;
   repeated kiapi.common.types.KIID obstacles = 17;
+
+  // How much of the time went into filling zones on trial
+  double judging_seconds = 18;
 }
 
 // Lays connections anew where that makes them shorter, now that the others are in place: from one pad, junction or plane to
 // the next, each by itself, at the width it has.  It may arrive elsewhere on its net, and push others aside.  A via counts as
 // half a millimeter.  Tracks that rip_up of RouteConnection would leave alone stay.
 //
-// Returns ShortenTracksResponse.  Takes about a twentieth of a second per connection.
+// Filled zones are looked after as with RouteConnection, but for all connections with one trial.  If that shows harm,
+// it is tried again with half of the nets, and so on; what does harm stays as it was.  A stub that leads to no pad may
+// be left where the connection to it was laid elsewhere.
+//
+// Returns ShortenTracksResponse.  Takes about a twentieth of a second per connection, and the filling.
 // Fails with AS_BAD_REQUEST if a net does not exist or a layer is not an enabled copper layer.
 // One undo step, or part of the client's open commit.
 message ShortenTracks
@@ -345,8 +366,9 @@ message ShortenTracks
   // RM_SHOVE or RM_WALK_AROUND
   RouterMode mode = 4;
 
-  // Stop after this time; what is shorter by then stays, and the message says how far it came.  May take a few seconds more,
-  // as single steps are not cut short.  20 if not given, at most 3600; keep it below the client's own timeout.
+  // Stop after this time, at least half of which is kept for judging the zones; what is shorter by then stays, and the
+  // message says how far it came.  May take a few seconds more, as single steps are not cut short.  5 if not given, at
+  // most 3600; keep it below the client's own timeout.  Fails with AS_BAD_REQUEST as with RouteConnection.
   optional double max_seconds = 5;
 }
 
@@ -362,6 +384,9 @@ message ShortenTracksResponse
 
   // For a person: something worth knowing, usually nothing
   string message = 5;
+
+  // How much of the time went into filling zones on trial
+  double judging_seconds = 6;
 }
 
 /*
@@ -438,12 +463,15 @@ enum LengthMatchStatus
 // nothing is pushed aside, so tracks to be drawn out are best laid some way apart.  They are tuning patterns like those of
 // the editor, which a person can change by hand; to match anew after a change, delete them first (that puts back the straight
 // track).  Tracks that are locked or in a group, or that another client holds, stay as they are.  What is laid obeys the
-// design rules for tracks and clearances, and leaves filled zones together; refill them afterwards.
+// design rules for tracks and clearances.
+//
+// Filled zones are looked after as with RouteConnection, but for all meanders with one trial.  If that shows harm, it is
+// done again with a trial for each, and those that do harm are laid elsewhere or not at all.
 //
 // Returns MatchLengthsResponse; that a path can't be matched is no error but a status in it.  Takes some tenths of a second,
-// or some seconds where room is scarce.  KiCad does nothing else meanwhile.
-// Fails with AS_BAD_REQUEST if a net does not exist or is in two paths, if a layer is not an enabled copper layer, or if a
-// number makes no sense.
+// some seconds where room is scarce, and the filling.  KiCad does nothing else meanwhile.
+// Fails with AS_BAD_REQUEST if a net does not exist or is in two paths, if a layer is not an enabled copper layer, if a
+// number makes no sense, or if max_seconds can't be enough to fill the zones.
 // One undo step, or part of the client's open commit.
 message MatchLengths
 {
@@ -452,7 +480,8 @@ message MatchLengths
 
   repeated LengthPath paths = 2;
 
-  // Not given: that of the longest path, or what a length rule asks for at least, if that is more
+  // Not given: that of the longest path, or what a length rule asks for at least, if that is more; but no more than such a
+  // rule allows, so a path that is too long already doesn't draw the others out of their range
   optional kiapi.common.types.Distance target = 3;
 
   // How far a path may be off the target.  Not given: what the design rules allow as skew for these nets, or 0.1 mm if there
@@ -466,7 +495,8 @@ message MatchLengths
   // no effect.
   kiapi.board.types.TuningPatternSettings settings = 6;
 
-  // Stop after this time; what is matched by then stays.  20 if not given, at most 3600; keep it below the client's own timeout.
+  // Stop after this time; what is matched and judged by then stays, and the message says how much to allow instead.  5 if not
+  // given, at most 3600; keep it below the client's own timeout.
   optional double max_seconds = 7;
 }
 
@@ -502,6 +532,9 @@ message MatchLengthsResponse
 
   // For a person: something worth knowing, usually nothing
   string message = 7;
+
+  // How much of the time went into filling zones on trial
+  double judging_seconds = 8;
 }
 
 // Moves footprints, tracks and vias, the tracks connected to them following, as the editor's Drag does.
@@ -509,7 +542,8 @@ message MatchLengthsResponse
 // A single track (its segment is moved, its neighbours stay connected) or via goes by the router's mode: it may push others
 // aside.  Footprints, and several items at once, move as a block that pushes nothing: it fits or it doesn't.
 // Returns DragItemsResponse; that the place is taken is no error but the status RTS_COLLISION, and changes nothing;
-// so with RTS_BLOCKED.  Filled zones are looked after as with RouteConnection, but for the spokes of the moved pads.
+// so with RTS_BLOCKED.  Filled zones are looked after as with RouteConnection.  Tracks that follow may be left with
+// no length, or lie beside older ones of their net.
 // Fails with AS_BAD_REQUEST if an item does not exist, is locked, is part of another client's open commit, or is not a
 // footprint, track, arc or via.
 // One undo step, or part of the client's open commit.
@@ -524,6 +558,9 @@ message DragItems
 
   // For a single track or via.  RM_HIGHLIGHT_COLLISIONS moves anything regardless and reports the collisions.
   RouterMode mode = 4;
+
+  // As with RouteConnection: 5 if not given
+  optional double max_seconds = 5;
 }
 
 message DragItemsResponse
@@ -531,7 +568,7 @@ message DragItemsResponse
   RouteStatus status = 1;
 
   // For a person: why it failed.  With RTS_OK what to look at: parts that now overlap or are off the board, which is
-  // allowed, locked tracks that followed, and zones that are not filled or were filled before the last changes.
+  // allowed, and locked tracks that followed.
   string message = 2;
 
   // Items that kept their id, as they are now
@@ -543,4 +580,7 @@ message DragItemsResponse
 
   // What the moved items or their tracks collide with
   repeated kiapi.common.types.KIID obstacles = 6;
+
+  // How much of the time went into filling zones on trial
+  double judging_seconds = 7;
 }

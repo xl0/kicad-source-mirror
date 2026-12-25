@@ -20,6 +20,8 @@
 
 #include <api/pcb_context.h>
 
+#include <live_files.h>
+#include <mdw/client/mdw_client.h>
 #include <netlist_reader/board_netlist_updater.h>
 #include <netlist_reader/pcb_netlist.h>
 #include <pcb_edit_frame.h>
@@ -81,12 +83,20 @@ public:
         return m_frame->CanAcceptApiCommands();
     }
 
-    bool SaveBoard() override
+    bool SaveBoard( wxString& aError ) override
     {
-        return m_frame->SaveBoard();
+        // Files checked out from a workspace are saved through it
+        if( MDW_CLIENT::Get().ProjectSource() || !m_frame->GetLiveFiles() )
+            return m_frame->SaveBoard();
+
+        if( m_frame->GetLiveFiles()->SaveNow() )
+            return true;
+
+        aError = m_frame->GetLiveFiles()->SaveError();
+        return false;
     }
 
-    bool SaveBoardAs( const wxString& aFileName ) override
+    bool SaveBoardAs( const wxString& aFileName, wxString& aError ) override
     {
         return false;
     }
@@ -113,14 +123,26 @@ public:
         m_frame->OnNetlistChanged( aUpdater, &runDragCommand, aInteractive );
     }
 
-    bool RevertToSaved() override
+    bool RevertToSaved( wxString& aError ) override
     {
         wxFileName fn = m_frame->Prj().AbsolutePath( m_frame->GetBoard()->GetFileName() );
 
         if( fn.GetFullPath().IsEmpty() || !wxFileExists( fn.GetFullPath() ) )
             return false;
 
-        return m_frame->ReloadFromDisk();
+        if( m_frame->GetLiveFiles() && !m_frame->GetLiveFiles()->BeforeRevert( aError ) )
+            return false;
+
+        if( m_frame->ReloadFromDisk( KICTL_UNATTENDED ) )
+            return true;
+
+        aError = m_frame->GetOpenError();
+        return false;
+    }
+
+    bool Convert( wxString& aError ) override
+    {
+        return !m_frame->GetLiveFiles() || m_frame->GetLiveFiles()->Convert( &aError );
     }
 
 private:

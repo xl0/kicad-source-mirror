@@ -559,6 +559,8 @@ int BOARD_EDITOR_CONTROL::PageSettings( const TOOL_EVENT& aEvent )
 
     if( dlg.ShowModal() == wxID_OK )
     {
+        m_frame->Prj().GetProjectFile().m_BoardDrawingSheetFile = BASE_SCREEN::m_DrawingSheetFileName;
+
         m_frame->GetCanvas()->GetView()->UpdateAllItemsConditionally(
                 [&]( KIGFX::VIEW_ITEM* aItem ) -> int
                 {

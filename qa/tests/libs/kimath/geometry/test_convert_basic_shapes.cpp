@@ -80,4 +80,67 @@ BOOST_AUTO_TEST_CASE( TrapezoidTinyCornerRadius )
 }
 
 
+/**
+ * With both deltas set, two sides can be nearly collinear. Rounding must not put the corner between
+ * them at the end of the coordinate range.
+ *
+ * Found with https://gitlab.com/kicad/code/kicad/-/issues/25809
+ */
+BOOST_AUTO_TEST_CASE( TrapezoidNearlyCollinearSides )
+{
+    struct CASE
+    {
+        VECTOR2I m_size;
+        int      m_deltaX;
+        int      m_deltaY;
+    };
+
+    const std::vector<CASE> cases = {
+        { { 510000, 660000 }, 270997, 45559 },
+        { { 510000, 660000 }, 270997, 45640 }, // Slightly concave
+        { { 510000, 660000 }, -270997, 45559 },
+    };
+
+    const int maxError = 5000;
+
+    for( const CASE& c : cases )
+    {
+        for( int inflate : { 100, 10000, 200000 } )
+        {
+            for( ERROR_LOC errorLoc : { ERROR_INSIDE, ERROR_OUTSIDE } )
+            {
+                BOOST_TEST_CONTEXT( "delta " << c.m_deltaX << ", " << c.m_deltaY << " inflate "
+                                             << inflate << " error loc " << errorLoc )
+                {
+                    SHAPE_POLY_SET exact;
+                    SHAPE_POLY_SET inflated;
+
+                    TransformTrapezoidToPolygon( exact, { 0, 0 }, c.m_size, ANGLE_0, c.m_deltaX,
+                                                 c.m_deltaY, 0, maxError, errorLoc );
+                    TransformTrapezoidToPolygon( inflated, { 0, 0 }, c.m_size, ANGLE_0, c.m_deltaX,
+                                                 c.m_deltaY, inflate, maxError, errorLoc );
+
+                    BOOST_REQUIRE_EQUAL( inflated.OutlineCount(), 1 );
+
+                    // Nothing sticks out
+                    for( const VECTOR2I& pt : inflated.COutline( 0 ).CPoints() )
+                        BOOST_CHECK( exact.Collide( pt, inflate + 2 * maxError ) );
+
+                    // Each side has moved out by the whole distance
+                    const SHAPE_LINE_CHAIN& sides = exact.COutline( 0 );
+
+                    for( int ii = 0; ii < sides.SegmentCount(); ii++ )
+                    {
+                        const SEG side = sides.CSegment( ii );
+                        VECTOR2I  offset = ( side.B - side.A ).Perpendicular().Resize( -inflate );
+
+                        BOOST_CHECK( inflated.Collide( side.Center() + offset, 3 ) );
+                    }
+                }
+            }
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

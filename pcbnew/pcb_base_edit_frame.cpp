@@ -207,6 +207,9 @@ void PCB_BASE_EDIT_FRAME::SetBoard( BOARD* aBoard, PROGRESS_REPORTER* aReporter 
         if( m_toolManager )
             m_toolManager->ResetTools( TOOL_BASE::MODEL_RELOAD );
 
+        // It holds the polygon it edits
+        CloseVertexEditor();
+
         wxCommandEvent e( EDA_EVT_BOARD_CHANGING );
         ProcessEventLocally( e );
 
@@ -228,11 +231,12 @@ void PCB_BASE_EDIT_FRAME::SetBoard( BOARD* aBoard, PROGRESS_REPORTER* aReporter 
             bds.m_DRCEngine = std::make_shared<DRC_ENGINE>( aBoard, &bds );
         }
 
+        // A frame's first board is set before its tools exist, and still needs its ratsnest and outline in the view
+        GetCanvas()->DisplayBoard( aBoard, aReporter );
+
         // update the tool manager with the new board and its view.
         if( m_toolManager )
         {
-            GetCanvas()->DisplayBoard( aBoard, aReporter );
-
             GetCanvas()->UpdateColors();
             m_toolManager->SetEnvironment( aBoard, GetCanvas()->GetView(), GetCanvas()->GetViewControls(), config(),
                                            this );

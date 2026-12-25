@@ -37,6 +37,8 @@
 #include <sch_commit.h>
 #include <connection_graph.h>
 
+#include <live_files.h>
+
 #include <algorithm>
 #include <functional>
 #include <memory>
@@ -659,6 +661,22 @@ void SCH_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     if( Empty() )
         return;
 
+    SCH_EDIT_FRAME* editFrame = m_isLibEditor ? nullptr : dynamic_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
+
+    // As in BOARD_COMMIT: a tool still holds what it added, so a commit adding anything goes through,
+    // and LIVE_FILES takes it back
+    if( editFrame && editFrame->IsContentReadOnly() && !( aCommitFlags & SKIP_SET_DIRTY )
+        && std::none_of( m_entries.begin(), m_entries.end(),
+                         []( const COMMIT_LINE& aEntry )
+                         {
+                             return ( aEntry.m_type & CHT_TYPE ) == CHT_ADD;
+                         } ) )
+    {
+        Revert();
+        editFrame->GetLiveFiles()->RefuseEdit();
+        return;
+    }
+
     if( m_isLibEditor )
         pushLibEdit( aMessage, aCommitFlags );
     else
@@ -689,6 +707,10 @@ EDA_ITEM* SCH_COMMIT::undoLevelItem( EDA_ITEM* aItem ) const
 
         return aItem;
     }
+
+    // The parent of a top-level sheet is the virtual root, which holds none of the sheet's data
+    if( aItem->Type() == SCH_SHEET_T )
+        return aItem;
 
     if( parent && parent->IsType( { SCH_SYMBOL_T, SCH_TABLE_T, SCH_SHEET_T, SCH_LABEL_LOCATE_ANY_T } ) )
         return parent;
@@ -727,6 +749,9 @@ EDA_ITEM* SCH_COMMIT::makeImage( EDA_ITEM* aItem ) const
             return symbol;
         }
     }
+
+    if( m_onNewEntry )
+        m_onNewEntry( aItem );
 
     EDA_ITEM* image = aItem->Clone();
 
@@ -984,7 +1009,7 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
         // ApplyStaged() lets others see the hierarchy without a sheet that is back now, or with one that is gone
         if( std::ranges::any_of( bulkAddedItems, isSheet ) || std::ranges::any_of( bulkRemovedItems, isSheet ) )
-            sheetsChanged( schematic );
+            SheetsChanged( schematic );
     }
 
     if( selTool )

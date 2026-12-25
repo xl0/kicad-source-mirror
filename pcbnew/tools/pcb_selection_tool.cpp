@@ -1759,6 +1759,27 @@ std::vector<BOARD_ITEM*> PCB_SELECTION_TOOL::CollectPoint( const VECTOR2I&      
 }
 
 
+std::vector<BOARD_ITEM*>
+PCB_SELECTION_TOOL::UniqueBoardItems( const std::vector<KIGFX::VIEW::LAYER_ITEM_PAIR>& aCandidates )
+{
+    std::vector<BOARD_ITEM*>        items;
+    std::unordered_set<BOARD_ITEM*> seen;
+
+    for( const auto& [item, layer] : aCandidates )
+    {
+        if( !item->IsBOARD_ITEM() )
+            continue;
+
+        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
+
+        if( seen.insert( boardItem ).second )
+            items.push_back( boardItem );
+    }
+
+    return items;
+}
+
+
 std::vector<BOARD_ITEM*> PCB_SELECTION_TOOL::CollectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea )
 {
     KIGFX::VIEW* view = getView();
@@ -1817,13 +1838,8 @@ std::vector<BOARD_ITEM*> PCB_SELECTION_TOOL::CollectMultiple( KIGFX::PREVIEW::SE
                                : aItem->HitTest( aArea.GetPoly(), containedMode );
             };
 
-    for( const auto& [item, layer] : candidates )
+    for( BOARD_ITEM* boardItem : UniqueBoardItems( candidates ) )
     {
-        if( !item->IsBOARD_ITEM() )
-            continue;
-
-        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
-
         if( Selectable( boardItem ) && hitTest( boardItem )
                 && ( !containedMode || !group_items.count( boardItem ) ) )
         {
@@ -4088,6 +4104,9 @@ void PCB_SELECTION_TOOL::RebuildSelection()
     // pointer is no longer guaranteed to be valid.
     m_previousFirstCell = nullptr;
 
+    // Only to compare the addresses: the items may be freed already
+    const std::set<EDA_ITEM*> before( m_selection.begin(), m_selection.end() );
+
     m_selection.Clear();
 
     bool enteredGroupFound = false;
@@ -4097,10 +4116,11 @@ void PCB_SELECTION_TOOL::RebuildSelection()
             {
                 if( item->IsSelected() )
                 {
-                    EDA_ITEM* parent = item->GetParent();
+                    EDA_ITEM*  parent = item->GetParent();
+                    EDA_GROUP* group = item->GetParentGroup();
 
-                    // Let selected parents handle their children.
-                    if( parent && parent->IsSelected() )
+                    // Let selected parents and groups handle their children.
+                    if( ( parent && parent->IsSelected() ) || ( group && group->AsEdaItem()->IsSelected() ) )
                         return INSPECT_RESULT::CONTINUE;
 
                     highlight( item, SELECTED, &m_selection );
@@ -4132,6 +4152,11 @@ void PCB_SELECTION_TOOL::RebuildSelection()
 
         SetGroupEditModeActive( false );
     }
+
+    // Reverting or undoing a change of a footprint exchanges its children.  The point editor would keep
+    // its handles on the old ones
+    if( before != std::set<EDA_ITEM*>( m_selection.begin(), m_selection.end() ) )
+        m_toolMgr->PostEvent( m_selection.Empty() ? EVENTS::UnselectedEvent : EVENTS::SelectedEvent );
 }
 
 
@@ -5240,6 +5265,12 @@ bool PCB_SELECTION_TOOL::HasLockedDescendant( const BOARD_ITEM& aItem )
 }
 
 
+bool PCB_SELECTION_TOOL::IsLockedForEdit( const BOARD_ITEM& aItem )
+{
+    return !aItem.HasFlag( IS_PASTED ) && ( aItem.IsLocked() || HasLockedDescendant( aItem ) );
+}
+
+
 bool PCB_SELECTION_TOOL::itemIsSelectableAsConnected( const BOARD_ITEM& aItem, const PCB_GROUP* aEnteredGroup,
                                                       bool aIsFootprintEditor )
 {
@@ -5281,7 +5312,7 @@ void PCB_SELECTION_TOOL::FilterCollectorForLockedItems( GENERAL_COLLECTOR& aColl
         {
             BOARD_ITEM& item = *aCollector[i];
 
-            if( item.IsLocked() || HasLockedDescendant( item ) )
+            if( IsLockedForEdit( item ) )
             {
                 aCollector.Remove( &item );
                 m_lockedItemsFiltered = true;

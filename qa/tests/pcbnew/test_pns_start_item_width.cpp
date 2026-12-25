@@ -21,6 +21,8 @@
 
 #include <board.h>
 #include <board_design_settings.h>
+#include <footprint.h>
+#include <pad.h>
 #include <pcb_track.h>
 #include <pcbnew_utils/board_test_utils.h>
 #include <settings/settings_manager.h>
@@ -80,6 +82,13 @@ struct PNS_START_ITEM_WIDTH_FIXTURE
         }
 
         return nullptr;
+    }
+
+    PNS::ITEM* FindPad( const wxString& aReference )
+    {
+        FOOTPRINT* footprint = m_board->FindFootprintByReference( aReference );
+        BOOST_REQUIRE( footprint );
+        return m_router.GetWorld()->FindItemByParent( footprint->Pads().front() );
     }
 
     void ImportSizes( PNS::ITEM* aStartItem, int aLayer, const VECTOR2I& aPos )
@@ -165,4 +174,80 @@ BOOST_FIXTURE_TEST_CASE( FixedDiffPairCountsAsPlaced, PNS_START_ITEM_WIDTH_FIXTU
     BOOST_CHECK( m_router.Placer()->HasPlacedAnything() );
 
     m_router.StopRouting();
+}
+
+
+/**
+ * Seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/21230
+ *
+ * A diff pair started on a pad takes the width of the track connected there, like a single track.
+ */
+BOOST_FIXTURE_TEST_CASE( DiffPairFromPadTakesConnectedTrackWidth, PNS_START_ITEM_WIDTH_FIXTURE )
+{
+    const VECTOR2I start = Mm( 100, 105 );
+    const VECTOR2I end = Mm( 115, 106 );
+    PNS::ITEM*     pad = FindPad( wxT( "AP" ) );
+    BOOST_REQUIRE( pad );
+
+    m_router.SetMode( PNS::PNS_MODE_ROUTE_DIFF_PAIR );
+    ImportSizes( pad, m_front, start );
+    BOOST_CHECK_EQUAL( m_router.Sizes().DiffPairWidth(), pcbIUScale.mmToIU( 0.4 ) );
+    BOOST_CHECK_EQUAL( m_router.Sizes().GetDiffPairWidthSource(), _( "existing track" ) );
+
+    // No tracks to take the gap from at the pad itself
+    BOOST_CHECK_EQUAL( m_router.Sizes().DiffPairGap(), pcbIUScale.mmToIU( 0.25 ) );
+
+    BOOST_REQUIRE_MESSAGE( m_router.StartRouting( start, pad, m_front ), m_router.FailureReason() );
+    BOOST_REQUIRE( m_router.Move( end, nullptr ) );
+    m_router.FixRoute( end, nullptr, false, false );
+    m_router.CommitRouting();
+
+    std::set<PNS::ITEM*> items;
+    m_router.GetWorld()->AllItemsInNet( pad->Net(), items, PNS::ITEM::SEGMENT_T );
+
+    int newTracks = 0;
+
+    for( PNS::ITEM* item : items )
+    {
+        if( std::max( item->Anchor( 0 ).x, item->Anchor( 1 ).x ) > start.x )
+        {
+            newTracks++;
+            BOOST_CHECK_EQUAL( static_cast<PNS::SEGMENT*>( item )->Width(), pcbIUScale.mmToIU( 0.4 ) );
+        }
+    }
+
+    BOOST_CHECK_GT( newTracks, 0 );
+
+    // Without a connected track the net class counts
+    PNS::ITEM* emptyPad = FindPad( wxT( "BP" ) );
+    BOOST_REQUIRE( emptyPad );
+    ImportSizes( emptyPad, m_front, Mm( 130, 105 ) );
+    BOOST_CHECK_EQUAL( m_router.Sizes().DiffPairWidth(), pcbIUScale.mmToIU( 0.2 ) );
+}
+
+
+/**
+ * Seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/21230
+ *
+ * The width of the start track counts even if no coupled track is found to take the gap from.
+ */
+BOOST_FIXTURE_TEST_CASE( DiffPairFromUncoupledTrackTakesItsWidth, PNS_START_ITEM_WIDTH_FIXTURE )
+{
+    // Tracks of different widths are not taken for a pair
+    for( PCB_TRACK* track : m_board->Tracks() )
+    {
+        if( track->GetNetname() == wxT( "D_N" ) )
+            track->SetWidth( pcbIUScale.mmToIU( 0.3 ) );
+    }
+
+    m_router.ClearWorld();
+    m_router.SyncWorld();
+
+    const VECTOR2I start = Mm( 90, 105.7 );
+    PNS::ITEM*     track = FindItem( wxT( "D_P" ), PCB_TRACE_T, start );
+    BOOST_REQUIRE( track );
+
+    ImportSizes( track, m_front, start );
+    BOOST_CHECK_EQUAL( m_router.Sizes().DiffPairWidth(), pcbIUScale.mmToIU( 0.4 ) );
+    BOOST_CHECK_EQUAL( m_router.Sizes().DiffPairGap(), pcbIUScale.mmToIU( 0.25 ) );
 }

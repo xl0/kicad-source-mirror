@@ -61,6 +61,23 @@ wxString SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::getItemRefSuffix( const SCH_REFER
 }
 
 
+std::vector<EMBEDDED_FILES*> SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::GetEmbeddedFilesStack( int aRow ) const
+{
+    std::vector<EMBEDDED_FILES*> filesStack;
+
+    for( const SCH_REFERENCE& ref : GetRowReferences( aRow ) )
+    {
+        if( filesStack.empty() )
+            filesStack.push_back( ref.GetSymbol()->Schematic() );
+
+        if( EMBEDDED_FILES* symbolFiles = ref.GetSymbol()->GetEmbeddedFiles() )
+            filesStack.push_back( symbolFiles );
+    }
+
+    return filesStack;
+}
+
+
 wxGridCellAttr* SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::GetAttr( int aRow, int aCol, wxGridCellAttr::wxAttrKind aKind )
 {
     wxGridCellAttr* attr = nullptr;

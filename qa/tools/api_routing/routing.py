@@ -33,7 +33,7 @@ def route(board, start, end=None, *, net=None, start_layer=None, layers=(), widt
     start, end: see _end; without an end, to whatever is left of the net. Sizes in nm, via is (diameter, drill).
     waypoints: Vector2, or (Vector2, layer to change to there).
     rip_up: connections of others may be taken up and laid elsewhere if there is no room; those are in ripped_up.
-    max_seconds: then it is given up, after 20 by default."""
+    max_seconds: then it is given up, after 5 by default; what judging the zones took is in judging_seconds."""
     command = pb.RouteConnection(mode=mode, no_vias=not vias, rip_up=rip_up, layers=layers, start_layer=start_layer or 0)
     command.header.document.CopyFrom(board.document)
     _end(start, command.start)
@@ -53,12 +53,13 @@ def route(board, start, end=None, *, net=None, start_layer=None, layers=(), widt
     return board.client.send(command, pb.RouteConnectionResponse)
 
 
-def route_pair(board, start, end, *, net=None, layers=(), waypoints=(), vias=True, max_seconds=None):
+def route_pair(board, start, end, *, net=None, layers=(), waypoints=(), vias=True, max_seconds=None, ignore_zones=False):
     """Lay a differential pair; pb.RouteDiffPairResponse says how it went, with lengths, skew and what is not coupled.
 
     start, end: an item or its id (a pad, via or loose track of either net), a tuple of two, one of each net, or a Vector2,
-    where it goes on from the loose ends there or ends in the open. waypoints: as with route()."""
-    command = pb.RouteDiffPair(no_vias=not vias, layers=layers)
+    where it goes on from the loose ends there or ends in the open. waypoints: as with route().
+    ignore_zones: don't fill the zones on trial; the caller fills and checks them at the end."""
+    command = pb.RouteDiffPair(no_vias=not vias, layers=layers, ignore_zones=ignore_zones)
     command.header.document.CopyFrom(board.document)
     for target, out in ((start, command.start), (end, command.end)):
         if isinstance(target, Vector2):
@@ -76,9 +77,11 @@ def route_pair(board, start, end, *, net=None, layers=(), waypoints=(), vias=Tru
     return board.client.send(command, pb.RouteDiffPairResponse)
 
 
-def drag(board, items, offset, mode=SHOVE):
+def drag(board, items, offset, mode=SHOVE, max_seconds=None):
     """Move footprints, tracks and vias by a Vector2, their tracks following: pb.DragItemsResponse"""
     command = pb.DragItems(offset=offset.proto, mode=mode)
+    if max_seconds:
+        command.max_seconds = max_seconds
     command.header.document.CopyFrom(board.document)
     for item in items:
         command.items.append(item if isinstance(item, KIID) else item.id)
@@ -87,7 +90,7 @@ def drag(board, items, offset, mode=SHOVE):
 
 def shorten(board, nets=(), layers=(), mode=SHOVE, max_seconds=None):
     """Lay connections anew where that makes them shorter: pb.ShortenTracksResponse. nets: names; all if none given.
-    max_seconds: then it stops, after 20 by default, and the message says how far it came."""
+    max_seconds: then it stops, after 5 by default, and the message says how far it came."""
     command = pb.ShortenTracks(board=board.document, layers=layers, mode=mode)
     if max_seconds:
         command.max_seconds = max_seconds

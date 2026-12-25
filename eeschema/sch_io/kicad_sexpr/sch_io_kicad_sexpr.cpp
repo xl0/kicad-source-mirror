@@ -68,6 +68,7 @@
 #include <sch_textbox.h>
 #include <string_utils.h>
 #include <trace_helpers.h>
+#include <tracked_files.h>
 #include <reporter.h>
 #include <connection_graph.h>
 
@@ -321,6 +322,7 @@ void SCH_IO_KICAD_SEXPR::loadHierarchy( const SCH_SHEET_PATH& aParentSheetPath, 
                     m_error += "\n";
 
                 m_error += ioe.What();
+                aSheet->GetScreen()->SetLoadError( ioe.Problem() );
             }
 
             if( fileName.FileExists() )
@@ -364,7 +366,8 @@ void SCH_IO_KICAD_SEXPR::loadFile( const wxString& aFileName, SCH_SHEET* aSheet 
     // Taken before the open, so a write during the load leaves this time older than the file
     m_fileTimesAtOpen[aFileName] = std::filesystem::last_write_time( ToFsPath( aFileName ), ec );
 
-    FILE_LINE_READER reader( aFileName );
+    const std::string  content = TRACKED_FILES::ReadForLoading( aFileName );
+    STRING_LINE_READER reader( content, aFileName );
 
     size_t lineCount = 0;
 
@@ -375,10 +378,7 @@ void SCH_IO_KICAD_SEXPR::loadFile( const wxString& aFileName, SCH_SHEET* aSheet 
         if( !m_progressReporter->KeepRefreshing() )
             THROW_IO_CANCELLED();
 
-        while( reader.ReadLine() )
-            lineCount++;
-
-        reader.Rewind();
+        lineCount = std::count( content.begin(), content.end(), '\n' );
     }
 
     SCH_IO_KICAD_SEXPR_PARSER parser( &reader, m_progressReporter, lineCount, m_rootSheet,
@@ -2339,12 +2339,6 @@ void SCH_IO_KICAD_SEXPR::GetAvailableSymbolFields( std::vector<wxString>& aNames
     }
 
     std::copy( fieldNames.begin(), fieldNames.end(), std::back_inserter( aNames ) );
-}
-
-
-void SCH_IO_KICAD_SEXPR::GetDefaultSymbolFields( std::vector<wxString>& aNames )
-{
-    GetAvailableSymbolFields( aNames );
 }
 
 

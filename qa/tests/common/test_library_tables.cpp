@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <limits>
 #include <optional>
 #include <shared_mutex>
@@ -32,6 +33,8 @@
 #include <vector>
 
 #include <wx/ffile.h>
+#include <wx/frame.h>
+#include <wx/menu.h>
 
 #include <mock_pgm_base.h>
 #include <richio.h>
@@ -44,6 +47,8 @@
 #include <pegtl/contrib/analyze.hpp>
 
 #include <env_vars.h>
+#include <lib_table_grid_data_model.h>
+#include <lib_table_grid_tricks.h>
 #include <pgm_base.h>
 #include <settings/common_settings.h>
 #include <libraries/library_manager.h>
@@ -53,6 +58,7 @@
 #include <scoped_set_reset.h>
 #include <settings/kicad_settings.h>
 #include <startwizard/startwizard_provider_libraries.h>
+#include <widgets/wx_grid.h>
 
 
 BOOST_AUTO_TEST_SUITE( LibraryTables )
@@ -538,6 +544,147 @@ BOOST_AUTO_TEST_CASE( AbortReachesAdapterQueuedBehindAnother )
 
         BOOST_TEST_MESSAGE( busy.Loaded() << " of " << busyLibraries << " libraries loaded before the abort" );
         BOOST_CHECK_LT( busy.Loaded(), busyLibraries );
+    }
+
+    settings.UnloadProject( &settings.Prj(), false );
+}
+
+
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25229
+/// A reload of the project's footprint table must neither unload its symbol libraries nor end their load early
+BOOST_AUTO_TEST_CASE( ProjectTableReloadKeepsOtherTypes )
+{
+    KI_TEST::SCOPED_TEMP_DIR dir( "kicad_qa_reload_other_types" );
+
+    {
+        std::ofstream proFile( dir.Path() / "reload.kicad_pro" );
+        proFile << R"({ "meta": { "filename": "reload.kicad_pro", "version": 3 } })";
+    }
+
+    SETTINGS_MANAGER& settings = Pgm().GetSettingsManager();
+    BOOST_REQUIRE( settings.LoadProject( dir.ChildPathStr( wxS( "reload.kicad_pro" ) ) ) );
+
+    // 200 ms of libraries for each worker, so the load is still running when the other table is reloaded
+    const int count = static_cast<int>( GetKiCadThreadPool().get_thread_count() ) * 20;
+
+    {
+        LIBRARY_MANAGER manager;
+        LIBRARY_TABLE*  table = manager.Table( LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_SCOPE::PROJECT ).value();
+
+        for( int ii = 0; ii < count; ++ii )
+        {
+            LIBRARY_TABLE_ROW& row = table->InsertRow();
+            row.SetNickname( wxString::Format( wxS( "lib%d" ), ii ) );
+            row.SetType( wxS( "KiCad" ) );
+            row.SetURI( wxString::Format( wxS( "/nowhere/lib%d" ), ii ) );
+        }
+
+        for( LIBRARY_TABLE_TYPE type : { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } )
+            manager.RegisterAdapter( type, std::make_unique<SLOW_LIBRARY_ADAPTER>( manager, type ) );
+
+        LIBRARY_MANAGER_ADAPTER& symbols = *manager.Adapter( LIBRARY_TABLE_TYPE::SYMBOL ).value();
+
+        symbols.AsyncLoad();
+        manager.ReloadTables( LIBRARY_TABLE_SCOPE::PROJECT, { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+        symbols.BlockUntilLoaded();
+        BOOST_CHECK_EQUAL( symbols.GetLibraryNames().size(), count );
+
+        manager.ReloadTables( LIBRARY_TABLE_SCOPE::PROJECT, { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+        BOOST_CHECK_EQUAL( symbols.GetLibraryNames().size(), count );
+    }
+
+    settings.UnloadProject( &settings.Prj(), false );
+}
+
+
+namespace
+{
+
+/// Its library stays in flight until a reload aborts it, then starts another adapter's load from another thread
+class LOAD_DURING_RELOAD_ADAPTER : public SLOW_LIBRARY_ADAPTER
+{
+public:
+    LOAD_DURING_RELOAD_ADAPTER( LIBRARY_MANAGER& aManager, LIBRARY_TABLE_TYPE aType,
+                                LIBRARY_MANAGER_ADAPTER& aOther ) :
+            SLOW_LIBRARY_ADAPTER( aManager, aType ),
+            m_other( aOther )
+    {
+    }
+
+    std::atomic<bool> m_started = false;
+    std::future<void> m_otherLoad;
+
+protected:
+    void enumerateLibrary( LIB_DATA* aLib, const wxString& aUri ) override
+    {
+        m_started.store( true );
+
+        while( !m_abort.load() )
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+
+        m_otherLoad = std::async( std::launch::async,
+                                  [this]()
+                                  {
+                                      m_other.AsyncLoad();
+                                  } );
+
+        // Time to load the old rows, unless the other load waits for the reload, which waits for this library
+        std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+    }
+
+private:
+    LIBRARY_MANAGER_ADAPTER& m_other;
+};
+
+} // namespace
+
+
+/// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25229
+/// A load started on another thread while the project tables are reloaded must not queue the rows about to be freed
+BOOST_AUTO_TEST_CASE( ProjectTableReloadHoldsOffNewLoads )
+{
+    KI_TEST::SCOPED_TEMP_DIR dir( "kicad_qa_load_during_reload" );
+
+    {
+        std::ofstream proFile( dir.Path() / "reload.kicad_pro" );
+        proFile << R"({ "meta": { "filename": "reload.kicad_pro", "version": 3 } })";
+    }
+
+    SETTINGS_MANAGER& settings = Pgm().GetSettingsManager();
+    BOOST_REQUIRE( settings.LoadProject( dir.ChildPathStr( wxS( "reload.kicad_pro" ) ) ) );
+
+    {
+        LIBRARY_MANAGER manager;
+
+        for( LIBRARY_TABLE_TYPE type : { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } )
+        {
+            LIBRARY_TABLE_ROW& row = manager.Table( type, LIBRARY_TABLE_SCOPE::PROJECT ).value()->InsertRow();
+            row.SetNickname( wxS( "lib" ) );
+            row.SetType( wxS( "KiCad" ) );
+            row.SetURI( wxS( "/nowhere/lib" ) );
+        }
+
+        // A reload aborts the symbol adapter first, so its new load comes between the abort and the new tables
+        auto  symbolAdapter = std::make_unique<SLOW_LIBRARY_ADAPTER>( manager, LIBRARY_TABLE_TYPE::SYMBOL );
+        auto& symbols = *symbolAdapter;
+        auto  footprintAdapter =
+                std::make_unique<LOAD_DURING_RELOAD_ADAPTER>( manager, LIBRARY_TABLE_TYPE::FOOTPRINT, symbols );
+        auto& footprints = *footprintAdapter;
+
+        manager.RegisterAdapter( LIBRARY_TABLE_TYPE::SYMBOL, std::move( symbolAdapter ) );
+        manager.RegisterAdapter( LIBRARY_TABLE_TYPE::FOOTPRINT, std::move( footprintAdapter ) );
+
+        footprints.AsyncLoad();
+
+        while( !footprints.m_started.load() )
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+
+        // The project has no table files, so no library is left to load afterwards
+        manager.LoadProjectTables( { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } );
+
+        footprints.m_otherLoad.get();
+        symbols.BlockUntilLoaded();
+        BOOST_CHECK_EQUAL( symbols.Loaded(), 0 );
     }
 
     settings.UnloadProject( &settings.Prj(), false );
@@ -1115,6 +1262,162 @@ BOOST_AUTO_TEST_CASE( QuotedTextRoundTripsEscapes )
 
     if( reparsed.has_value() && !reparsed->rows.empty() )
         BOOST_CHECK_EQUAL( reparsed->rows[0].description, row.Description() );
+}
+
+
+namespace
+{
+/// Chooses an item of the grid's context menu instead of showing the menu.
+class MENU_TEST_GRID : public WX_GRID
+{
+public:
+    using WX_GRID::WX_GRID;
+
+    wxString m_choice;
+    int      m_chosenId = wxID_NONE;
+    int      m_popupCount = 0;
+
+protected:
+    bool DoPopupMenu( wxMenu* aMenu, int, int ) override
+    {
+        m_popupCount++;
+        m_chosenId = aMenu->FindItem( m_choice );
+        return true;
+    }
+};
+
+
+class MENU_TEST_GRID_DATA_MODEL : public LIB_TABLE_GRID_DATA_MODEL
+{
+public:
+    using LIB_TABLE_GRID_DATA_MODEL::LIB_TABLE_GRID_DATA_MODEL;
+
+protected:
+    wxString getFileTypes( WX_GRID*, int ) override { return wxEmptyString; }
+};
+
+
+class MENU_TEST_GRID_TRICKS : public LIB_TABLE_GRID_TRICKS
+{
+public:
+    using LIB_TABLE_GRID_TRICKS::LIB_TABLE_GRID_TRICKS;
+
+protected:
+    void     optionsEditor( int ) override {}
+    void     openTable( const LIBRARY_TABLE_ROW& ) override {}
+    bool     supportsVisibilityColumn() override { return true; }
+    wxString getTablePreamble() override { return wxS( "(sym_lib_table" ); }
+};
+} // namespace
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24137
+ *
+ * The context menu of a library table changes the Enable and Show flags of all selected rows.
+ * For read-only tables, such as those installed with KiCad, the menu was never shown.
+ */
+BOOST_AUTO_TEST_CASE( ContextMenuSetsFlagsOfSelectedRows )
+{
+    if( !KI_TEST::CanDoDisplayTests() )
+    {
+        BOOST_TEST_MESSAGE( "Skipping test - no display available" );
+        return;
+    }
+
+    KI_TEST::SCOPED_TEMP_DIR tempDir( "kicad_test_table_menu" );
+    wxFileName               fn = tempDir.CreateChildFileStr( "sym-lib-table" );
+
+    {
+        wxFFile file( fn.GetFullPath(), wxS( "w" ) );
+        file.Write( wxS( "(sym_lib_table (version 7)" ) );
+
+        for( const wxString& name : { wxS( "a" ), wxS( "b" ), wxS( "c" ), wxS( "d" ) } )
+        {
+            file.Write( wxString::Format( wxS( "(lib (name \"%s\")(type \"KiCad\")(uri \"%s.kicad_sym\")"
+                                               "(options \"\")(descr \"\"))" ),
+                                          name, name ) );
+        }
+
+        file.Write( wxS( ")" ) );
+    }
+
+    for( bool readOnly : { false, true } )
+    {
+        BOOST_TEST_CONTEXT( ( readOnly ? "read-only" : "writable" ) << " table" )
+        {
+            if( readOnly )
+                fn.SetPermissions( wxS_IRUSR );
+
+            LIBRARY_TABLE table( fn, LIBRARY_TABLE_SCOPE::GLOBAL );
+            BOOST_REQUIRE( table.IsOk() );
+            BOOST_REQUIRE_EQUAL( table.Rows().size(), 4 );
+
+            // root may write to any file
+            if( readOnly && !table.IsReadOnly() )
+            {
+                BOOST_TEST_MESSAGE( "Skipping read-only table; the file remains writable" );
+                break;
+            }
+
+            wxFrame*        frame = new wxFrame( nullptr, wxID_ANY, wxS( "test" ) );
+            MENU_TEST_GRID* grid = new MENU_TEST_GRID( frame, wxID_ANY );
+            wxString        mruDir;
+
+            grid->CreateGrid( 0, COL_COUNT );
+            grid->SetSelectionMode( wxGrid::wxGridSelectRows );
+
+            LIB_TABLE_GRID_DATA_MODEL* model = new MENU_TEST_GRID_DATA_MODEL( nullptr, grid, table, nullptr, {},
+                                                                              &mruDir, wxEmptyString );
+            grid->SetTable( model, true );
+
+            {
+                MENU_TEST_GRID_TRICKS tricks( grid );
+                int                   popups = 0;
+
+                grid->SelectBlock( 1, 0, 2, COL_COUNT - 1 );
+
+                auto check =
+                        [&]( const wxString& aItem, bool aEnabled, bool aVisible )
+                        {
+                            BOOST_TEST_CONTEXT( aItem )
+                            {
+                                wxMenu      menu;
+                                wxGridEvent evt;
+
+                                grid->m_choice = aItem;
+                                tricks.showPopupMenu( menu, evt );
+
+                                BOOST_CHECK_EQUAL( grid->m_popupCount, ++popups );
+                                BOOST_REQUIRE_NE( grid->m_chosenId, wxID_NONE );
+                                BOOST_REQUIRE_NE( grid->m_chosenId, wxNOT_FOUND );
+
+                                wxCommandEvent cmd( wxEVT_MENU, grid->m_chosenId );
+                                tricks.doPopupSelection( cmd );
+
+                                for( int row = 0; row < 4; ++row )
+                                {
+                                    bool selected = row == 1 || row == 2;
+
+                                    BOOST_CHECK_EQUAL( model->GetValueAsBool( row, COL_ENABLED ),
+                                                       !selected || aEnabled );
+                                    BOOST_CHECK_EQUAL( model->GetValueAsBool( row, COL_VISIBLE ),
+                                                       !selected || aVisible );
+                                }
+                            }
+                        };
+
+                check( _( "Unset Visible Flag" ), true, false );
+                check( _( "Deactivate Selected" ), false, false );
+                check( _( "Set Visible Flag" ), false, true );
+                check( _( "Activate Selected" ), true, true );
+            }
+
+            frame->Destroy();
+        }
+    }
+
+    fn.SetPermissions( wxS_IRUSR | wxS_IWUSR );
 }
 
 

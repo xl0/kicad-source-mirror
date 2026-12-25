@@ -32,6 +32,7 @@
 #include <paths.h>
 #include <project/project_archiver.h>
 #include <reporter.h>
+#include <scoped_set_reset.h>
 #include <optional>
 #include <wx/process.h>
 #include <wx/txtstrm.h>
@@ -385,6 +386,9 @@ bool JOBS_RUNNER::RunJobsForDestination( JOBSET_DESTINATION* aDestination, bool 
 
         if( iface < KIWAY::KIWAY_FACE_COUNT )
         {
+            // Jobs put their overrides, such as VARIANT, into the project. The next job must not see them.
+            SCOPED_SET_RESET textVarsScope( m_project->GetTextVars() );
+
             result = m_kiway->ProcessJob( iface, job.m_job.get(), &isolatedReporter, m_progressReporter );
         }
         else

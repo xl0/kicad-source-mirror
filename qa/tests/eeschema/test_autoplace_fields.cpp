@@ -559,4 +559,59 @@ BOOST_AUTO_TEST_CASE( MultiUnitAutoplaceUsesOwnUnitPins )
 }
 
 
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/15534
+ *
+ * Power symbols read from a file must be known as such without annotating first, so that their
+ * value goes above or below them and not beside them.
+ */
+BOOST_AUTO_TEST_CASE( PowerSymbolAutoplaceAfterLoad )
+{
+    struct RESTORE_SETTINGS
+    {
+        APP_SETTINGS_BASE* m_settings;
+        ~RESTORE_SETTINGS() { Kiface().InitSettings( m_settings ); }
+    } restore{ Kiface().KifaceSettings() };
+
+    EESCHEMA_SETTINGS* settings = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
+    BOOST_REQUIRE( settings );
+
+    SCOPED_SET_RESET<bool> alignToGrid( settings->m_AutoplaceFields.align_to_grid, true );
+    SCOPED_SET_RESET<bool> allowRejustify( settings->m_AutoplaceFields.allow_rejustify, true );
+    Kiface().InitSettings( settings );
+
+    LoadSchematic( wxFileName( KI_TEST::GetEeschemaTestDataDir() + "issue23962", wxS( "issue23962" ),
+                               FILEEXT::KiCadSchematicFileExtension ) );
+
+    const SCH_SHEET_PATH path = m_schematic->Hierarchy()[1];
+    int                  powerSymbols = 0;
+
+    for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+    {
+        SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+
+        BOOST_TEST_CONTEXT( symbol->GetRef( &path ) )
+        {
+            BOOST_CHECK_EQUAL( symbol->DoNetList(), !symbol->IsPower() );
+
+            if( !symbol->IsPower() )
+                continue;
+
+            // The fields in the file were autoplaced, so placing them again must not move them
+            BOOST_REQUIRE( symbol->GetFieldsAutoplaced() == AUTOPLACE_AUTO );
+
+            VECTOR2I valuePos = symbol->GetField( FIELD_T::VALUE )->GetPosition();
+
+            symbol->AutoplaceFields( path.LastScreen(), AUTOPLACE_AUTO );
+
+            BOOST_CHECK_EQUAL( symbol->GetField( FIELD_T::VALUE )->GetPosition(), valuePos );
+        }
+
+        powerSymbols++;
+    }
+
+    BOOST_CHECK_EQUAL( powerSymbols, 16 );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

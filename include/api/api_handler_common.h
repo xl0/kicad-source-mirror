@@ -132,6 +132,9 @@ private:
     HANDLER_RESULT<tasks::TaskStatusResponse> handleGetTaskStatus(
         const HANDLER_CONTEXT<tasks::GetTaskStatus>& aCtx );
 
+    /// Refuse to change a project of which only read-only documents are open.
+    std::optional<ApiResponseStatus> checkRequest( const std::string& aTypeName, const ApiRequest& aRequest ) override;
+
     HANDLER_RESULT<commands::OpenEditorResponse> handleOpenEditor(
         const HANDLER_CONTEXT<commands::OpenEditor>& aCtx );
 

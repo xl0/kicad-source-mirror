@@ -708,6 +708,68 @@ BOOST_FIXTURE_TEST_CASE( ExportSchematicBom, API_SERVER_E2E_FIXTURE )
 }
 
 
+/**
+ * Seen while fixing https://gitlab.com/kicad/code/kicad/-/issues/24373
+ *
+ * Jobs with an unknown variant name silently exported the default variant.
+ */
+BOOST_FIXTURE_TEST_CASE( ExportUnknownVariantFails, API_SERVER_E2E_FIXTURE )
+{
+    BOOST_REQUIRE_MESSAGE( Start(), LastError() );
+
+    wxString testDataDir = wxString::FromUTF8( KI_TEST::GetTestDataRootDir() ) + wxS( "pcbnew/variant_test/" );
+
+    KI_TEST::SCOPED_TEMP_DIR tempDir( "api_job_unknown_variant" );
+    wxFileName               outputPath( tempDir.ChildPathStr( "out.csv" ) );
+
+    auto checkFails =
+            [&]( const auto& aRequest, const std::string& aError )
+            {
+                kiapi::common::types::RunJobResponse response;
+                BOOST_REQUIRE_MESSAGE( Client().RunJob( aRequest, &response ),
+                                       "RunJob failed: " + Client().LastError() );
+
+                BOOST_CHECK( response.status() == kiapi::common::types::JS_ERROR );
+                BOOST_CHECK_EQUAL( response.output_path_size(), 0 );
+                BOOST_CHECK( !outputPath.FileExists() );
+                BOOST_CHECK_MESSAGE( response.message().find( aError ) != std::string::npos, response.message() );
+                BOOST_CHECK_MESSAGE( response.message().find( "'Variant A'" ) != std::string::npos,
+                                     response.message() );
+            };
+
+    kiapi::common::types::DocumentSpecifier schematic;
+    wxFileName                              schPath( testDataDir, wxS( "variant_test.kicad_sch" ) );
+
+    BOOST_REQUIRE_MESSAGE(
+            Client().OpenDocument( schPath.GetFullPath(), kiapi::common::types::DOCTYPE_SCHEMATIC, &schematic ),
+            "OpenDocument failed: " + Client().LastError() );
+
+    kiapi::schematic::jobs::RunSchematicJobExportBOM bomRequest;
+    *bomRequest.mutable_job_settings()->mutable_document() = schematic;
+    bomRequest.mutable_job_settings()->set_output_path( outputPath.GetFullPath().ToUTF8().data() );
+    bomRequest.mutable_format()->set_preset_name( "CSV" );
+    bomRequest.mutable_fields()->add_fields()->set_name( "Reference" );
+    bomRequest.set_variant_name( "Bogus" );
+    checkFails( bomRequest, "The schematic has no variant named 'Bogus'" );
+
+    kiapi::common::types::DocumentSpecifier board;
+    wxFileName                              boardPath( testDataDir, wxS( "variant_test.kicad_pcb" ) );
+
+    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( boardPath.GetFullPath(), &board ),
+                           "OpenDocument failed: " + Client().LastError() );
+
+    kiapi::board::jobs::RunBoardJobExportPosition posRequest;
+    *posRequest.mutable_job_settings()->mutable_document() = board;
+    posRequest.mutable_job_settings()->set_output_path( outputPath.GetFullPath().ToUTF8().data() );
+    posRequest.set_side( kiapi::board::jobs::PS_BOTH );
+    posRequest.set_single_file( true );
+    posRequest.set_units( kiapi::common::types::U_MM );
+    posRequest.set_format( kiapi::board::jobs::PF_CSV );
+    posRequest.set_variant( "Bogus" );
+    checkFails( posRequest, "The board has no variant named 'Bogus'" );
+}
+
+
 BOOST_FIXTURE_TEST_CASE( ExportBoardSpecctraDsn, API_SERVER_E2E_FIXTURE )
 {
     BOOST_REQUIRE_MESSAGE( Start(), LastError() );
@@ -745,18 +807,28 @@ BOOST_FIXTURE_TEST_CASE( ExportBoardSpecctraDsn, API_SERVER_E2E_FIXTURE )
 }
 
 
+/// The board of cli/basic_test is in an older file format and has to be converted before it can be changed
+static void openConvertedBasicTest( API_TEST_CLIENT& aClient, const KI_TEST::SCOPED_TEMP_DIR& aDir,
+                                    kiapi::common::types::DocumentSpecifier& aDocument )
+{
+    const wxString source = wxString::FromUTF8( KI_TEST::GetTestDataRootDir() ) + wxS( "cli/basic_test/" );
+
+    for( const wxString& name : { wxS( "basic_test.kicad_pcb" ), wxS( "basic_test.kicad_pro" ) } )
+        BOOST_REQUIRE( wxCopyFile( source + name, aDir.ChildPathStr( name ) ) );
+
+    BOOST_REQUIRE_MESSAGE( aClient.OpenDocument( aDir.ChildPathStr( "basic_test.kicad_pcb" ), &aDocument, true ),
+                           "OpenDocument failed: " + aClient.LastError() );
+}
+
+
 BOOST_FIXTURE_TEST_CASE( ImportSpecctraSessionErrors, API_SERVER_E2E_FIXTURE )
 {
     BOOST_REQUIRE_MESSAGE( Start(), LastError() );
 
-    wxString testDataDir = wxString::FromUTF8( KI_TEST::GetTestDataRootDir() ) + wxS( "cli/basic_test/" );
-
-    wxFileName boardPath( testDataDir, wxS( "basic_test.kicad_pcb" ) );
-
+    KI_TEST::SCOPED_TEMP_DIR                boardDir( "api_job_specctra_ses_board" );
     kiapi::common::types::DocumentSpecifier document;
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( boardPath.GetFullPath(), &document ),
-                           "OpenDocument failed: " + Client().LastError() );
+    openConvertedBasicTest( Client(), boardDir, document );
 
     // Missing session path -> AS_BAD_REQUEST
     {
@@ -796,14 +868,10 @@ BOOST_FIXTURE_TEST_CASE( ImportSpecctraSession, API_SERVER_E2E_FIXTURE )
 {
     BOOST_REQUIRE_MESSAGE( Start(), LastError() );
 
-    wxString testDataDir = wxString::FromUTF8( KI_TEST::GetTestDataRootDir() ) + wxS( "cli/basic_test/" );
-
-    wxFileName boardPath( testDataDir, wxS( "basic_test.kicad_pcb" ) );
-
+    KI_TEST::SCOPED_TEMP_DIR                boardDir( "api_job_specctra_ses" );
     kiapi::common::types::DocumentSpecifier document;
 
-    BOOST_REQUIRE_MESSAGE( Client().OpenDocument( boardPath.GetFullPath(), &document ),
-                           "OpenDocument failed: " + Client().LastError() );
+    openConvertedBasicTest( Client(), boardDir, document );
 
     FOOTPRINT footprint( nullptr );
     BOOST_REQUIRE_MESSAGE( Client().GetFootprintByReference( document, wxS( "J1" ), &footprint ),

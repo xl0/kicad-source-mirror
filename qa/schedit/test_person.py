@@ -19,12 +19,12 @@ import traceback
 
 import test_undo
 from sch_api import *  # noqa: F403
-from test_schedit import (FREE_ENDS, check_free_end, connections, copy_of, draggable, ended, free_corner, junctions, near, place_fields,
-                          refuse, two_pin)
+from test_schedit import (FREE_ENDS, check_free_end, connections, copy_of, draggable, ended, free_corner, junctions, near, new_sheet,
+                          place_fields, refuse, set_value, two_pin)
 from test_undo import BED, bed
 
 test_undo.NAME = NAME = os.environ.get('NAME', 'schedit-person')
-os.environ.update(HEAP_CHECKS)
+os.environ.update(HEAP_CHECKS | GROUP_CHECKS)
 
 PLAY = f'''
 import json, sys, time
@@ -276,17 +276,29 @@ def wire_only(s, sheet, part, x, y):
 DRAG, MOVE = ('g', (6, 6, 6), 'Return'), ('m', (6, 6, 6), 'Return')
 
 
-def check_ended(s, sheet, begun, before, applied, name):
+def check_ended(s, sheet, begun, before, applied, name, want='stayed' if 'NET' in os.environ else 'dropped'):
     """After the person has changed something that the open commit `begun` was about. `before` is the sheet before the
     commit, `applied` that with what the commit had put there."""
     after = s.content(sheet)
     how, text = ended(s, sheet, begun)
-    assert how == ('stayed' if 'NET' in os.environ else 'dropped'), text
+    assert how == want, text
     assert begun.value in text or how == 'dropped', text
     steps = [i for i in (before, applied, after) if i != applied or how == 'stayed']
     if how == 'dropped' and after == before:        # what the person has grabbed is gone
         return how, text
     assert after != steps[-2], f'{name}: the person has changed nothing'
+    last = s.unsaved()[:2]
+    assert not last[0].by_api, last
+    if how == 'stayed':
+        assert last[1].by_api and last[1].id.value == begun.value and last[1].message in text, last
+        play('ctrl+z')
+        assert settles(lambda: s.content(sheet), applied), f'{name}: undo by the person'
+        s.undo(begun)
+        assert s.content(sheet) == before, f'{name}: undo by the client'
+        s.undo(begun, redo=True)
+        assert s.content(sheet) == applied, f'{name}: redo by the client'
+        play('ctrl+y')
+        assert settles(lambda: s.content(sheet), after), f'{name}: redo by the person'
     for want in steps[-2::-1]:
         play('ctrl+z')
         assert settles(lambda: s.content(sheet), want), f'{name}: undo, {how}'
@@ -327,6 +339,33 @@ def test_person_takes_over(s, sheet):
             play('ctrl+z')
             assert settles(lambda: s.content(sheet), before), name
     return max(said)[1]
+
+
+def test_find_and_replace(s, sheet):
+    """A tool that doesn't say what it is about to edit: what the client had put on the sheet stays, as a step of its own."""
+    x, y = free_corner(s, sheet)
+    part, _, _ = part_with_bent_wire(s, sheet, x, y)
+    before = s.content(sheet)
+    begun = s.begin()
+    new_value(s, sheet, part, x, y)
+    own_part(s, sheet, part, x, y)
+    applied = s.content(sheet)
+    staged = wire((x, y + 60.96), (x + 10.16, y + 60.96))
+    s.create(staged, sheet=sheet)
+    title, by_name = 'Find and Replace', ('--window', 'Find and Replace')
+    s.send(editor.ClearSelection(header=s.header(sheet)))       # Its text would be what to search for
+    play('ctrl+alt+f')
+    bed('place', NAME, title, '700', '400', '640', '340')
+    bed('click', NAME, '230', '25', *by_name)
+    bed('type', NAME, 'BY_THE_CLIENT')
+    bed('click', NAME, '230', '62', *by_name)
+    bed('type', NAME, 'BY_THE_PERSON')
+    bed('click', NAME, '23', '165', *by_name)       # Include hidden fields
+    bed('click', NAME, '577', '107', *by_name)      # Replace All
+    assert settles(lambda: 'BY_THE_PERSON' in s.content(sheet), True), 'nothing was replaced'
+    bed('click', NAME, '577', '147', *by_name)
+    assert staged.id.value not in s.content(sheet)
+    return check_ended(s, sheet, begun, before, applied, 'find and replace', 'stayed')[1]
 
 
 def test_person_elsewhere(s, sheet):
@@ -420,10 +459,7 @@ def test_dropped_member(s, sheet):
     before = s.content(sheet)
 
     def put(*members):
-        now, = s.by_id(group.id.value, sheet=sheet)
-        del now.items[:]
-        now.items.extend(kiid(i) for i in members)
-        s.update(now, sheet=sheet)
+        set_group(s, sheet, group.id.value, *members)
 
     new = copy_of(two_pin(s), x + 50.8, y)
     other = st.Group(id=kiid(new_id()), name='another', items=[kiid(parts[1]), new.id])
@@ -447,6 +483,287 @@ def test_dropped_member(s, sheet):
     assert settles(lambda: s.content(sheet), before), 'after a move, a deletion and their undo'
     play('ctrl+y', 'ctrl+y')
     assert settles(lambda: group.id.value in s.content(sheet), False), 'redo'
+
+
+def set_group(s, sheet, group, *members):
+    now, = s.by_id(group, sheet=sheet)
+    del now.items[:]
+    now.items.extend(kiid(i) for i in members)
+    s.update(now, sheet=sheet)
+
+
+def new_group(s, sheet, name, *members, id=None):
+    made, = s.create(st.Group(id=kiid(id or new_id()), name=name, items=[kiid(i) for i in members]), sheet=sheet)
+    return made.id.value
+
+
+def groups_of(s, sheet):
+    return {g.id.value: {i.value for i in g.items} for g in s.items(sheet, enums.KOT_SCH_GROUP)}
+
+
+def test_group_and_members_deleted(s, sheet):
+    """In one request, which KiCad goes through in the order of the ids: the group before its members and after them; and a
+    group in a group that stays."""
+    x, y = free_corner(s, sheet)
+    a, b, c = [r.id.value for i in range(3)
+               for r in s.create(copy_of(two_pin(s), x + 25.4 * i, y, f'U90{i}'), sheet=sheet)]
+
+    for first, second in ('0', 'f'), ('f', '0'):
+        inner, outer = first * 8 + new_id()[8:], second * 8 + new_id()[8:]
+        new_group(s, sheet, 'inner', a, b, id=inner)
+        new_group(s, sheet, 'outer', inner, c, id=outer)
+        before, full = s.content(sheet), {inner: {a, b}, outer: {inner, c}}
+        assert groups_of(s, sheet) == full
+
+        for gone, left in (((inner,), {outer: {c}}), ((inner, a), {outer: {c}}), ((inner, a, b), {outer: {c}}),
+                           ((outer,), {inner: {a, b}}), ((outer, c), {inner: {a, b}}), ((outer, inner), {}),
+                           ((outer, inner, a), {}), ((outer, a), {inner: {b}})):
+            for how in ('request', 'one by one', 'dropped')[:3 if first == '0' else 1]:
+                name = f"{how}, group {first}: {[{inner: 'inner', outer: 'outer', a: 'a', b: 'b', c: 'c'}[i] for i in gone]}"
+                begun = None if how == 'request' else s.begin()
+                for ids in [(i,) for i in gone] if how == 'one by one' else [gone]:
+                    s.delete(*ids, sheet=sheet)
+                assert groups_of(s, sheet) == left, name
+                s.content(sheet)
+                if begun:
+                    s.end(begun, None if how == 'dropped' else 'test')
+                if how != 'dropped':
+                    after = s.content(sheet)
+                    there = {i.id.value for i in s.symbols(sheet)}
+                    assert groups_of(s, sheet) == left and {a, b, c} - there == {a, b, c} & set(gone), name
+                    for key, want in (('ctrl+z', before), ('ctrl+y', after), ('ctrl+z', before))[:3 if how == 'request' else 1]:
+                        play(key)
+                        assert settles(lambda: s.content(sheet), want), f'{name}: {key}'
+                assert s.content(sheet) == before and groups_of(s, sheet) == full, name
+        s.delete(inner, outer, sheet=sheet)
+
+
+def test_groups_of_ended(s, sheet):
+    """Another client takes an item of a commit that has changed groups. What becomes of the commit is a step that the person's
+    undo and redo take back and bring back, also with the file that is saved in between."""
+    other = Sch(s.socket, 'another').attach()
+    x, y = free_corner(s, sheet)
+    a, b, c, d = [r.id.value for i in range(4)
+                  for r in s.create(copy_of(two_pin(s), x + 25.4 * i, y, f'U90{i}'), sheet=sheet)]
+    one, two = new_group(s, sheet, 'one', a, b), new_group(s, sheet, 'two', c, d)
+
+    def state():
+        return s.content(sheet), groups_of(s, sheet)
+
+    def saved():
+        s.save()
+        with open(glob.glob(f'{os.environ["BED"]}/files/*/{os.path.basename(sys.argv[1])[:-10]}.kicad_sch')[0]) as f:
+            return re.sub(r'\s+', '', f.read())
+
+    def delete():
+        s.delete(c, sheet=sheet)
+
+    def regroup():
+        new_group(s, sheet, 'three', b)
+
+    def delete_and_regroup():
+        set_value(s, sheet, a, 'CHANGED')
+        delete()
+        regroup()
+        set_value(s, sheet, b, 'CHANGED')
+
+    def move_too():
+        set_group(s, sheet, one, a, d)
+        delete_and_regroup()
+        s.move([d], 0, 2.54, sheet=sheet)
+
+    def member_then_group():
+        delete()
+        s.delete(two, sheet=sheet)
+
+    def group_of_the_commit():
+        s.delete(new_group(s, sheet, 'three', b, c), sheet=sheet)
+        set_value(s, sheet, c, 'CHANGED')
+
+    def inner_group_of_the_commit():
+        inner = new_group(s, sheet, 'inner', b, c)
+        outer = new_group(s, sheet, 'outer', inner, d)
+        s.delete(inner, sheet=sheet)
+        assert groups_of(s, sheet) == {one: {a}, two: set(), outer: {d}}
+
+    def outer_group_of_the_commit():
+        inner = new_group(s, sheet, 'inner', b, c)
+        s.delete(new_group(s, sheet, 'outer', inner, d), sheet=sheet)
+        assert groups_of(s, sheet) == {one: {a}, two: set(), inner: {b, c}}
+
+    before = state()
+    for edit, taken in ((delete, two), (regroup, b), (delete_and_regroup, a), (delete_and_regroup, b), (move_too, b),
+                        (move_too, d), (member_then_group, None), (group_of_the_commit, b), (group_of_the_commit, c),
+                        (inner_group_of_the_commit, b), (outer_group_of_the_commit, c), (outer_group_of_the_commit, d)):
+        name = f'{edit.__name__}, then another takes {"abcd2-"[(a, b, c, d, two, None).index(taken)]}'
+        begun = s.begin()
+        edit()
+        applied = state()
+        assert applied != before, name
+        if taken is None:       # nothing of it is left on the sheet
+            s.end(begun)
+        if taken == two:
+            set_group(other, sheet, two, d, a)
+        else:
+            set_value(other, sheet, taken or a, 'BY ANOTHER')
+        after = state()
+        if taken:
+            how, text = ended(s, sheet, begun)
+            assert how == 'stayed', (name, text)
+        steps = [before, applied, after]
+        for key, want in (('ctrl+z', 1), ('ctrl+z', 0), ('ctrl+y', 1), ('ctrl+y', 2), ('ctrl+z', 1), ('ctrl+z', 0)):
+            play(key)
+            assert settles(state, steps[want]), f'{name}: {key} to {want}'
+            assert saved() == re.sub(r'\s+', '', s.content(sheet)), f'{name}: the file after {key}'
+        # As groups that nothing has happened to
+        begun = s.begin()
+        s.delete(c, sheet=sheet)
+        assert groups_of(s, sheet) == {one: {a, b}, two: {d}}, name
+        s.end(begun, None)
+        assert state() == before, name
+
+
+def test_entered_group(s, sheet):
+    """The person is in a group that a commit has made, and the commit is dropped; or one that a client dissolves."""
+    x, y = free_corner(s, sheet)
+    parts = [r.id.value for i in range(2) for r in s.create(copy_of(two_pin(s), x + 25.4 * i, y), sheet=sheet)]
+    before = s.content(sheet)
+
+    def selected():
+        return {unpack(i).id.value for i in s.send(editor.GetSelection(header=s.header(sheet))).items}
+
+    def enter():
+        s.send(editor.ClearSelection(header=s.header(sheet)))
+        s.send(editor.FocusOnItems(document=s.document(sheet), items=[kiid(parts[0])]))
+        time.sleep(.5)
+        bed('click', NAME, '1112', '550', '--double')
+        assert settles(selected, set(parts)), f'not in the group: {selected()}'
+
+    def back(how):
+        for _ in range(4):
+            play('ctrl+z')
+            if settles(lambda: s.content(sheet), before, 1):
+                return
+        raise AssertionError(f'{how}: undo')
+
+    for how in 'drop', 'drop', 'dissolve', 'dissolve and drop':
+        begun = s.begin()
+        group = new_group(s, sheet, 'made', *parts)
+        if 'dissolve' in how:
+            s.end(begun)
+            begun = s.begin()
+        enter()
+        if 'dissolve' in how:
+            s.delete(group, sheet=sheet)
+        s.end(begun, None if 'drop' in how else 'test')
+        for _ in range(2):
+            bed('click', NAME, '1112', '550')
+            bed('click', NAME, '1300', '800')
+            play('r', 'Escape', 'Escape')
+        s.content(sheet)
+        select(s, sheet, parts[0])
+        play(*MOVE)
+        assert settles(lambda: s.content(sheet) != before, True), how
+        back(how)
+        s.move([parts[1]], 0, 2.54, sheet=sheet)        # frees what redo had
+        bed('click', NAME, '1112', '550')
+        play('Escape')
+        back(how)
+
+
+def test_groups_at_random(s, sheet):
+    """Two clients and the person change groups and what is in them. Their members agree after every step (GROUP_CHECKS), a
+    commit is one step, and undo and redo lead back and forth."""
+    rng = random.Random(int(os.environ.get('SEED', 1)))
+    other = Sch(s.socket, 'another').attach()
+    x, y = free_corner(s, sheet)
+    own, made, counts, name = [], [], {}, 'at the beginning'       # in the order they were made, whatever their ids
+
+    def content():
+        try:
+            return s.content(sheet)
+        except ApiError as error:
+            raise AssertionError(f'{name}: {error}')
+
+    def part(client):
+        new, = client.create(copy_of(two_pin(s), x + 25.4 * rng.randrange(8), y + 25.4 * rng.randrange(8)), sheet=sheet)
+        own.append(new.id.value)
+
+    def there():
+        on_sheet = {i.id.value for i in s.symbols(sheet)}
+        return [i for i in own if i in on_sheet], [i for i in made if i in groups_of(s, sheet)]
+
+    def edit(client):
+        """Not all of it is possible: a part may be gone, a group may contain the other."""
+        nonlocal name
+        parts, groups = there()
+        what = rng.choice(('part', 'new', 'new', 'members', 'members', 'delete', 'delete', 'dissolve', 'move', 'value'))
+        some = rng.sample(parts + groups, min(len(parts + groups), rng.randint(1, 3)))
+        with contextlib.suppress(ApiError):
+            if what == 'part' or len(parts) < 4:
+                part(client)
+            elif what == 'new':
+                made.append(new_group(client, sheet, 'made', *some))
+            elif what == 'members' and groups:
+                set_group(client, sheet, rng.choice(groups), *some)
+            elif what == 'dissolve' and groups:
+                client.delete(rng.choice(groups), sheet=sheet)
+            elif what == 'delete':
+                client.delete(*some[:2], sheet=sheet)
+            elif what == 'move':
+                client.move(some, 2.54, 0, sheet=sheet, drag=rng.random() < .5)
+            else:
+                set_value(client, sheet, rng.choice(parts), new_id())
+        name += f', {what}'
+        content()
+
+    for _ in range(6):
+        part(s)
+    for n in range(int(os.environ.get('STEPS', 25))):
+        before, begun = content(), s.begin()
+        name = f'{n}: '
+        for _ in range(rng.randint(1, 5)):
+            edit(s)
+        by = rng.choice(('nobody', 'another', 'another', 'person', 'person'))
+        if by == 'another':
+            name += ' | another'
+            edit(other)
+        elif by == 'person':
+            items = sum(there(), [])
+            keys = rng.choice((DRAG, MOVE, ('Delete',), ('r',), ('ctrl+z',)))
+            select(s, sheet, *rng.sample(items, min(len(items), 2)))
+            name += f' | person: {keys[0]}'
+            play(*keys)
+            time.sleep(.5)
+            play('Escape', 'Escape')
+        content()
+        drop = rng.random() < .2
+        try:
+            s.end(begun, None if drop else 'test')
+            how = 'given up' if drop else 'open'
+        except ApiError as error:
+            how = 'dropped' if 'nothing of it is in the document' in str(error) else 'stayed'
+        counts[how] = counts.get(how, 0) + 1
+        name += f' ({how})'
+        after = content()
+        if by == 'nobody' and drop:
+            assert after == before, name
+        steps = [after]
+        while steps[-1] != before and len(steps) < (2 if by == 'nobody' else 4):
+            play('ctrl+z')
+            assert settles(lambda: content() != steps[-1], True), f'{name}: an undo that does nothing'
+            steps.append(content())
+        assert steps[-1] == before, f'{name}: {len(steps) - 1} undone'
+        for _ in range(2):
+            for want in steps[-2::-1]:
+                play('ctrl+y')
+                assert settles(content, want), f'{name}: redo'
+            if _ or rng.random() < .5:
+                break                       # goes on from there
+            for want in steps[1:]:
+                play('ctrl+z')
+                assert settles(content, want), f'{name}: undo once more'
+    return counts
 
 
 def test_changed_moved_deleted(s, sheet):
@@ -560,7 +877,7 @@ def joined(nets):
 def by_hand_and_api(s, sheet, ident, motion):
     """One drag made both ways: ((connections, junctions) before, the same by hand, and through the API, the offset).
 
-    None if the hand moved nothing."""
+    None if the hand moved nothing, or dropped it into a sheet, as KiCad does with what nothing is connected to."""
     def state():
         return joined(connections(s)), set(junctions(s, sheet))
 
@@ -570,6 +887,11 @@ def by_hand_and_api(s, sheet, ident, motion):
     settles(lambda: s.content(sheet) != before, True, 2)
     play('Escape', 'Escape')
     if s.content(sheet) == before:
+        return None
+    if ident not in s.content(sheet):
+        assert any(ident in s.content(i.path) for i in s.sheets()), f'{ident} is on no sheet after a drag by hand'
+        play('ctrl+z')
+        assert settles(lambda: s.content(sheet), before), 'undo of a drop into a sheet'
         return None
     x, y = position(s, sheet, ident)
     hand = state()
@@ -631,6 +953,78 @@ def test_as_by_hand(s, sheet):
     return f'{dragged} drags, {changed} changed nets'
 
 
+def test_drop_into_sheet(s, sheet):
+    """The person drops a part into a sheet, and then a sheet into another. All keep their references and units, each placement
+    its own; where one part gets onto two sheets, the second is left to be annotated. Undo and redo lead back and forth."""
+    x, y = free_corner(s, sheet)
+
+    def placed(*names):
+        return next(i.path for i in s.sheets() if i.path.path_human_readable.strip('/').split('/')[-len(names):] == list(names))
+
+    def references(ident):
+        """{sheet: (reference, unit)} wherever it is"""
+        return {i.path.path_human_readable: (p.reference_field.text.text, p.unit.unit)
+                for i in s.sheets() for p in s.symbols(i.path) if p.id.value == ident}
+
+    def drop(on, ident, what):
+        """Its middle is in a sheet already, so that it drops wherever a small motion ends"""
+        before = [s.content(i.path) for i in s.sheets()]
+        s.send(editor.FocusOnItems(document=s.document(on), items=[kiid(ident)]))
+        time.sleep(1)
+        select(s, on, ident)
+        play('g', (2, 2, 4), 'Return')
+        assert settles(lambda: ident not in s.content(on), True), f'{what} was not dropped into the sheet'
+        after = [s.content(i.path) for i in s.sheets()]
+        yield
+        for key, want in ('ctrl+z', before), ('ctrl+y', after):
+            play(key)
+            assert settles(lambda: [s.content(i.path) for i in s.sheets()], want), f'{what}: {key}'
+            yield
+
+    source = next((p for i in s.sheets() for p in s.symbols(i.path) if p.unit.unit == 2), two_pin(s))
+
+    def new_part(x, y, reference):
+        part = copy_of(source, x, y, reference)
+        place_fields(part, x, y)
+        return part
+
+    for n, name in enumerate(('twice', 'again')):
+        new_sheet(s, sheet, name, 'drop-a.kicad_sch', x + 76.2 * n, y, 63.5)
+    first, second = placed('twice'), placed('again')
+    new_sheet(s, first, 'inner', 'drop-b.kicad_sch', 50.8, 50.8, 63.5)
+    made, = s.create(new_part(81.28, 81.28, 'U801'), sheet=first)
+    made.reference_field.text.text = 'U802'
+    s.update(made, sheet=second)
+    part = made.id.value
+    want = {i.path_human_readable: (r, source.unit.unit) for i, r in ((first, 'U801'), (second, 'U802'))}
+    assert references(part) == want, references(part)
+
+    inside = {path.rstrip('/') + '/inner/': value for path, value in want.items()}
+    for now in drop(first, part, 'a part'), :
+        for expected in inside, want, inside:
+            next(now)
+            assert references(part) == expected, (references(part), expected)
+
+    part, = [r.id.value for r in s.create(new_part(x + 30.48, y + 30.48, 'U803'), sheet=sheet)]
+    root = sheet.path_human_readable
+    one, rest = [i.path_human_readable for i in (first, second)]
+    unannotated = re.sub('[0-9]+$', '?', 'U803')
+    for expected, _ in zip(({one: ('U803', source.unit.unit), rest: (unannotated, source.unit.unit)},
+                            {root: ('U803', source.unit.unit)},
+                            {one: ('U803', source.unit.unit), rest: (unannotated, source.unit.unit)}),
+                           drop(sheet, part, 'a part for two sheets')):
+        assert references(part) == expected, (references(part), expected)
+
+    new_sheet(s, sheet, 'around', 'drop-c.kicad_sch', x + 63.5, y - 12.7, 101.6)
+    moved = second.path[-1].value
+    parts = [p.id.value for p in s.symbols(placed('again', 'inner'))]
+    here = [references(p) for p in parts]
+    there = [{path.replace('/again/', '/around/again/'): value for path, value in r.items()} for r in here]
+    for expected, _ in zip((there, here, there), drop(sheet, moved, 'a sheet')):
+        assert [references(p) for p in parts] == expected, ([references(p) for p in parts], expected)
+    return f'unit {source.unit.unit}'
+
+
 def test_random_input(s, sheet):
     """Moves and drags mixed with undo, delete and cancel. Whatever comes of it, KiCad lives.
 
@@ -659,6 +1053,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))
     out = bed('up', sys.argv[1], '--name', NAME)
     directory = re.search(r'(/\S*kicad-beds\S*/' + NAME + ')', out).group(1)
+    os.environ['BED'] = directory
     failed = 0
     try:
         s = Sch(f'ipc://{directory}/tmp/kicad/api.sock').attach()

@@ -63,6 +63,9 @@ public:
 
     virtual void AfterCommit() {}
 
+    /// True while something is typed into a cell that isn't entered yet.
+    bool IsTyping() const;
+
     wxPropertyGrid* GetPropertyGrid()
     {
         return m_grid;

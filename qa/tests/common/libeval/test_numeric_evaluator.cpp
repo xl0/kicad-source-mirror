@@ -260,4 +260,61 @@ BOOST_AUTO_TEST_CASE( ResultsInvalid )
     }
 }
 
+
+/**
+ * Numbers may have an exponent.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/22335
+ */
+BOOST_AUTO_TEST_CASE( ScientificNotation )
+{
+    const std::vector<EVAL_CASE> cases = {
+        { "100e-3", "0.1" },
+        { "2.5E-2", "0.025" },
+        { "2,5e-2", "0.025" },
+        { "1e3", "1000" },
+        { "1.5e+2", "150" },
+        { "-1e-6", "-0.000001" },
+        // With units
+        { "100e-3mm", "0.1" },
+        { "1e3 mil", "25.4" },
+        // In expressions
+        { "1 + 10e-3", "1.01" },
+        { "1e1-3", "7" },
+        { "2*(1e-1+3)", "6.2" },
+        // Names starting with an E are still variables
+        { "e3 = 2; 5 * e3", "10" },
+    };
+
+    for( const EVAL_CASE& c : cases )
+    {
+        BOOST_TEST_CONTEXT( c.input + " -> " + c.exp_result )
+        {
+            BOOST_CHECK( m_eval.Process( c.input ) );
+            BOOST_CHECK_EQUAL( m_eval.Result(), c.exp_result );
+        }
+    }
+
+    // An E without digits is no exponent
+    for( const wxString& input : { "1e", "1e-", "1e+mm", "1 e3", "1e2e3", ".e3" } )
+    {
+        BOOST_TEST_CONTEXT( input )
+        {
+            BOOST_CHECK( !m_eval.Process( input ) );
+        }
+    }
+
+    // SI prefixes, infix or not, are unaffected
+    m_eval.SetDefaultUnits( EDA_UNITS::UNSCALED );
+
+    for( const EVAL_CASE& c : std::vector<EVAL_CASE>{ { "4k7", "4700" }, { "5m", "0.005" }, { "1e3k", "1000000" } } )
+    {
+        BOOST_TEST_CONTEXT( c.input + " -> " + c.exp_result )
+        {
+            BOOST_CHECK( m_eval.Process( c.input ) );
+            BOOST_CHECK_EQUAL( m_eval.Result(), c.exp_result );
+        }
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

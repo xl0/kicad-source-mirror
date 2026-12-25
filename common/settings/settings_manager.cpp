@@ -45,6 +45,7 @@
 #include <project/project_archiver.h>
 #include <project/project_file.h>
 #include <project/project_local_settings.h>
+#include <tracked_files.h>
 #include <reporter.h>
 #include <settings/color_settings.h>
 #include <settings/common_settings.h>
@@ -1454,7 +1455,7 @@ bool SETTINGS_MANAGER::SaveProject( const wxString& aFullPath, PROJECT* aProject
 }
 
 
-void SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProject )
+bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProject, bool aWriteFiles )
 {
     if( !aProject )
         aProject = &Prj();
@@ -1462,40 +1463,90 @@ void SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
     wxString oldName = aProject->GetProjectFullName();
     wxString newName = projectKey( aFullPath );
 
+    const bool wasReadOnly = aProject->IsReadOnly();
+
     if( newName.IsSameAs( oldName ) )
     {
-        SaveProject( oldName, aProject );
-        return;
+        if( !aWriteFiles )
+            return true;
+
+        // Open in another KiCad
+        if( wasReadOnly && !aProject->HoldsLock() )
+            return false;
+
+        aProject->SetReadOnly( false );
+
+        if( SaveProject( oldName, aProject ) )
+            return true;
+
+        aProject->SetReadOnly( wasReadOnly );
+        return false;
     }
+
+    // Whoever has the old project open doesn't matter in the new place, but somebody there does
+    LOCKFILE lock( newName );
+
+    if( aWriteFiles && !lock.Valid() )
+        return false;
 
     // Changing this will cause UnloadProject to not save over the "old" project when loading below
     aProject->setProjectFullName( newName );
 
     wxFileName fn( newName );
 
-    PROJECT_FILE* project = m_project_files.at( oldName );
+    PROJECT_FILE*  project = m_project_files.at( oldName );
+    const wxString oldFilename = project->GetFilename();
+    const bool     fileWasReadOnly = project->IsReadOnly();
+    const bool     localWasReadOnly = aProject->GetLocalSettings().IsReadOnly();
 
-    // Ensure read-only flags are copied; this allows doing a "Save As" on a standalone board/sch
-    // without creating project files if the checkbox is turned off
-    project->SetReadOnly( aProject->IsReadOnly() );
-    aProject->GetLocalSettings().SetReadOnly( aProject->IsReadOnly() );
+    aProject->SetReadOnly( !aWriteFiles );
+    project->SetReadOnly( !aWriteFiles );
+    aProject->GetLocalSettings().SetReadOnly( !aWriteFiles );
 
     project->SetFilename( fn.GetName() );
 
+    bool failed = false;
+
     // The new project gets the broken file rather than defaults that look like its settings
     if( project->GetParseError().IsEmpty() )
+    {
+        // SaveToFile() also returns false when there is nothing to write
         project->SaveToFile( fn.GetPath(), true );
-    else if( !project->IsReadOnly() )
-        wxCopyFile( oldName, newName, /* overwrite = */ false );
+        failed = project->LastSaveFailed();
+    }
+    else if( aWriteFiles )
+    {
+        failed = !wxCopyFile( oldName, newName, /* overwrite = */ false );
+    }
 
+    if( failed )
+    {
+        project->SetFilename( oldFilename );
+        project->SetReadOnly( fileWasReadOnly );
+        aProject->GetLocalSettings().SetReadOnly( localWasReadOnly );
+        aProject->setProjectFullName( oldName );
+        aProject->SetReadOnly( wasReadOnly );
+        return false;
+    }
+
+    // Local settings are best efforts; don't report errors
     aProject->GetLocalSettings().SetFilename( fn.GetName() );
     aProject->GetLocalSettings().SaveToFile( fn.GetPath() );
 
     m_project_files[fn.GetFullPath()] = project;
     m_project_files.erase( oldName );
 
+    for( const wxString& path : TRACKED_FILES::ProjectFiles( oldName ) )
+        TRACKED_FILES::Instance().Untrack( path );
+
+    std::optional<std::string> content = TRACKED_FILES::ReadFile( newName );
+    TRACKED_FILES::Instance().Track( newName, content, content.value_or( std::string() ) );
+
     m_projects[fn.GetFullPath()] = m_projects[oldName];
     m_projects.erase( oldName );
+
+    aProject->SetProjectLock( lock.Valid() ? new LOCKFILE( std::move( lock ) ) : nullptr );
+    return true;
 }
 
 
@@ -1599,6 +1650,9 @@ bool SETTINGS_MANAGER::unloadProjectFile( PROJECT* aProject, bool aSave )
     }
 
     m_project_files.erase( name );
+
+    for( const wxString& path : TRACKED_FILES::ProjectFiles( name ) )
+        TRACKED_FILES::Instance().Untrack( path );
 
     return true;
 }

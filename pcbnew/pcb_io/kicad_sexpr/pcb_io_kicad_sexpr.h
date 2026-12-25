@@ -229,6 +229,10 @@ class PCB_IO_KICAD_SEXPR;   // forward decl
 //#define SEXPR_BOARD_FILE_VERSION    20261031  // Non-component pads
 #define SEXPR_BOARD_FILE_VERSION      20261217  // Drill tolerance defaults
 
+/// What KiCad 10 writes, to tell the user when converting a board locks it out.  To be raised to
+/// what the next stable release writes when that is out.
+#define SEXPR_BOARD_FILE_VERSION_STABLE 20260206
+
 #define BOARD_FILE_HOST_VERSION       20200825  ///< Earlier files than this include the host tag
 #define LEGACY_ARC_FORMATTING         20210925  ///< These were the last to use old arc formatting
 #define LEGACY_NET_TIES               20220815  ///< These were the last to use the keywords field

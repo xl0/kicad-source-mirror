@@ -20,7 +20,9 @@
 #ifndef KICAD_API_ROUTER_H
 #define KICAD_API_ROUTER_H
 
+#include <chrono>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -153,6 +155,7 @@ public:
         LSET                  layers;
         std::vector<WAYPOINT> waypoints;
         bool                  vias = true;
+        bool                  ignoreZones = false;      ///< the client looks after them itself
         double                maxSeconds;
     };
 
@@ -171,10 +174,17 @@ public:
     tl::expected<PAIR_RESULT, wxString> RoutePair( const PAIR& aPair );
 
     /// @param aItems are footprints, tracks, arcs and vias.
-    tl::expected<RESULT, wxString> Drag( const std::vector<BOARD_ITEM*>& aItems, const VECTOR2I& aOffset );
+    tl::expected<RESULT, wxString> Drag( const std::vector<BOARD_ITEM*>& aItems, const VECTOR2I& aOffset,
+                                         double aMaxSeconds );
+
+    /// How much of the time went into judging what the request does to the zones
+    double SecondsJudging() const { return m_planes->SecondsSpent(); }
 
     /**
      * Lay the connections of some nets anew, each by itself, where that makes them shorter, until the time is up.
+     *
+     * The zones are judged for all nets at once.  If that shows harm, it is tried again from the start with half of
+     * them, and so on; the connections of a net that does harm by itself are judged one by one.
      *
      * @return what came of it; length and vias are how much more there are than before, of all nets.
      */
@@ -317,11 +327,16 @@ private:
     wxString        harmMessage( const PLANE_CHECK::HARM& aHarm ) const;
     RESULT          refusal( const PLANE_CHECK::HARM& aHarm ) const;
     static void     addRemark( const wxString& aRemark, RESULT& aResult );
-    wxString        fillsRemark() const;
     wxString        timeRemark() const;
 
-    /// The nets whose filled zones may come apart by a branch.
-    PLANE_CHECK::HARM suspects( PNS::NODE* aNode, const PLANE_CHECK::MOVE& aMove = {} );
+    /**
+     * What the request does to the nets if it ends with this branch, or the world as it is: compared with the board as
+     * the request found it, however many steps there were.  The last check of every result, to be made before the branch
+     * is committed, and after several commits once more on the world.
+     *
+     * @return without the nets that are still to be laid again, see m_debts.
+     */
+    PLANE_CHECK::HARM harmDone( PNS::NODE* aNode, const PLANE_CHECK::MOVE& aMove = {} );
 
     /// Whether to refuse what harms zones: a net that comes apart always, starved pads only if a trial has shown them.
     bool isForbidden( const PLANE_CHECK::HARM& aHarm ) const;
@@ -389,6 +404,10 @@ private:
     /// The ends of a net's tracks that nothing is connected to, or both ends of one track, as places to go on from
     std::vector<std::pair<PNS::ITEM*, PAIR_SEARCH::PAD>> looseEnds( const std::vector<PNS::ITEM*>& aTracks ) const;
 
+    /// Openings in the solder mask over an outer layer, but for those at the pair's own pads: solder would join the two.
+    std::vector<SHAPE_POLY_SET> maskOpenings( PCB_LAYER_ID aLayer, const PAIR_PLACE aEnds[2],
+                                              NETINFO_ITEM* const aNets[2] ) const;
+
     /// Search a way for the pair between two places, on a grid of aStep.
     /// @param aAvoid are places to keep away from if possible, and how far.
     /// @param aEscapes is whether to try vias right at the pads, too.
@@ -426,10 +445,16 @@ private:
      */
     std::vector<PNS::SEGMENT*> meanderBases( NETINFO_ITEM* aNet, const MATCH& aMatch, bool& aOffLimits );
 
-    /// Draw out a part of a track by at most aNeed.  None if that gains less than aEnough, or does harm.
+    /**
+     * Draw out a part of a track by at most aNeed.
+     *
+     * @param aAccept has the last word on the branch with the meander, which is then committed; if null, it is but tried.
+     * @return none if that gains less than aEnough, or does not fit.
+     */
     std::optional<MEANDER> meander( PNS::SEGMENT* aBase, const VECTOR2I& aStart, const VECTOR2I& aEnd,
                                     PNS::MEANDER_SIDE aSide, int64_t aNeed, int64_t aEnough, const MATCH& aMatch,
-                                    const std::vector<MEANDER>& aPlanned, bool aCommit );
+                                    const std::vector<MEANDER>& aPlanned,
+                                    const std::function<bool( PNS::NODE* )>& aAccept );
 
     /// The shortest part of a track that gains all of aNeed, or without aAll the one that gains most
     std::optional<MEANDER> bestMeander( PNS::SEGMENT* aBase, int64_t aNeed, bool aAll, const MATCH& aMatch,
@@ -439,9 +464,13 @@ private:
     std::vector<MEANDER> planMeanders( const std::vector<NETINFO_ITEM*>& aNets, int64_t aNeed, const MATCH& aMatch,
                                        bool& aOffLimits );
 
-    /// Match the paths in this order, and commit the meanders into the world.
-    std::vector<MATCHED> matchInOrder( const MATCH& aMatch, const std::vector<int>& aOrder, int64_t& aTarget,
-                                       std::vector<MEANDER>& aMeanders );
+    /**
+     * Match the paths in this order, and commit the meanders into the world.
+     *
+     * @param aCareful is whether to judge what each meander does to the zones, and to leave out what does harm.
+     */
+    std::vector<MATCHED> matchInOrder( const MATCH& aMatch, const std::vector<int>& aOrder, bool aCareful,
+                                       int64_t& aTarget, std::vector<MEANDER>& aMeanders );
 
     // Taking up tracks, in api_router_rip.cpp
 
@@ -460,6 +489,14 @@ private:
     /// All tracks and vias from one junction, pad or plane to the next; none if a part of them is to stay
     std::vector<PNS::ITEM*> connectionOf( PNS::ITEM* aItem );
 
+    static void addTo( PNS::NODE* aNode, std::unique_ptr<PNS::ITEM> aItem );
+
+    /// Make m_start of the world as it is now.
+    void rememberStart();
+
+    /// A branch of m_start with the tracks and vias of the world, or of a branch of it
+    std::unique_ptr<PNS::NODE> sinceStart( PNS::NODE* aNode ) const;
+
     TAKEN takeUp( const std::vector<PNS::ITEM*>& aItems );
     void  putBack( TAKEN& aTaken );
 
@@ -475,7 +512,15 @@ private:
     /// Set m_net and m_sizes to lay a plain connection again as it was.
     bool resizeAs( NETINFO_ITEM* aNet, const std::vector<PNS::ITEM*>& aItems, const LSET& aLayers );
 
-    void startClock( double aSeconds );
+    void   startClock( double aSeconds );
+    double secondsLeft() const;
+
+    /// What to tell the client if there is no time to judge what the request does to the zones
+    std::optional<wxString> tooSlowToJudge( int aFills = 1 ) const;
+
+    /// How much time the client should give instead.  Who does so gets an answer, after one or two repeats.
+    int      secondsNeeded() const;
+    wxString timeAdvice() const;
 
     /// Whether the client's time is up; noted, as what isn't tried for that reason may change the result.
     bool isLate();
@@ -488,6 +533,15 @@ private:
 
     /// Lay what was ripped up, ripping up more where needed.
     bool layRipped();
+
+    /**
+     * One try of Shorten(): lay the connections of some nets anew, up to the router's deadline, but stage nothing.
+     *
+     * @param aCareful is a net to judge connection by connection, or null.
+     * @return what it does to the zones.
+     */
+    tl::expected<PLANE_CHECK::HARM, wxString> shorten( const std::vector<NETINFO_ITEM*>& aNets, const LSET& aLayers,
+                                                       const NETINFO_ITEM* aCareful, RESULT& aResult );
 
     /// Remove the vias at m_loosened that lead nowhere any more, as the track on their other side was laid elsewhere.
     void dropIdleVias();
@@ -503,10 +557,17 @@ private:
     std::unique_ptr<SINGLETON>               m_singleton;
     std::vector<std::unique_ptr<PCB_SHAPE>>  m_anchors;   ///< parents of the world's stand-ins for bare points
     std::unique_ptr<PNS::ROUTER>             m_router;
-    PLANE_CHECK                              m_planes;
+    std::unique_ptr<PNS::NODE>               m_start;     ///< a copy of the world as the request found it, made when
+                                                          ///< something is taken up; till then nothing is committed
+    std::shared_ptr<PLANE_CHECK>             m_planes;    ///< shared by the tries of Shorten()
+    std::vector<const BOARD_COMMIT*>         m_others;
+    double                                   m_maxSeconds = 0;
+    int                                      m_mostFills = 4;     ///< it may take to judge the request, if there is harm:
+                                                                  ///< as it was before, laid, and for two other ways
+    std::chrono::steady_clock::time_point    m_end;       ///< when the client's time is up; the router's may be sooner
+    bool                                     m_judgeLater = false;    ///< lay() leaves the zones to its caller
     int                                      m_followed = 0;       ///< how often the router was led along a path
     bool                                     m_wasLate = false;
-    bool                                     m_outdated = false;   ///< fills near what was laid are old
 
     NETINFO_ITEM*                      m_net = nullptr;
     std::map<int, PNS::SIZES_SETTINGS> m_sizes;           ///< by layer, for each that may be used
@@ -527,6 +588,7 @@ private:
     LSET                             m_layers;            ///< to lay them on again
     bool                             m_relaying = false;  ///< laying anew what was taken up, not what the client asked for
     std::vector<VECTOR2I>            m_loosened;          ///< ends of what was taken up
+    std::vector<MEANDER>             m_harmful;           ///< that would harm the zones: none at their tracks again
 
     std::set<const EDA_ITEM*>        m_held;              ///< by other clients' commits
 };

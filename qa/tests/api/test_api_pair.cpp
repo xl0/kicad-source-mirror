@@ -29,6 +29,7 @@
 #include <connectivity/connectivity_data.h>
 #include <drc/drc_engine.h>
 #include <footprint.h>
+#include <geometry/shape_rect.h>
 #include <netinfo.h>
 #include <pad.h>
 #include <pcb_shape.h>
@@ -388,23 +389,87 @@ BOOST_AUTO_TEST_CASE( KeepsAPlaneTogether )
     command.set_no_vias( true );
     setPosition( command.add_waypoints()->mutable_position(), mm( 15, 10 ) );
 
-    for( int corners : { PLANE_CHECK::s_maxCorners, 0 } )
-    {
-        const int before = std::exchange( PLANE_CHECK::s_maxCorners, corners );
-        RouteDiffPairResponse response = send<RouteDiffPairResponse>( command );
-        PLANE_CHECK::s_maxCorners = before;
+    RouteDiffPairResponse response = send<RouteDiffPairResponse>( command );
 
-        BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
-        BOOST_CHECK_MESSAGE( response.message().find( "of X " ) != std::string::npos, response.message() );
-        BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
-        BOOST_CHECK( !m_context->IsContentModified() );
-    }
+    BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+    BOOST_CHECK_MESSAGE( response.message().find( "of X " ) != std::string::npos, response.message() );
+    BOOST_CHECK_GT( response.judging_seconds(), 0 );
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), 0 );
+    BOOST_CHECK( !m_context->IsContentModified() );
 
     // Free to choose, it is laid somewhere else or not at all
-    RouteDiffPairResponse response = send<RouteDiffPairResponse>( routeAcross() );
+    response = send<RouteDiffPairResponse>( routeAcross() );
 
     KI_TEST::FillZones( m_board );
     BOOST_CHECK_EQUAL( missing(), response.status() == RTS_OK ? 0 : 2 );
+}
+
+
+BOOST_AUTO_TEST_CASE( LeavesZonesToTheClient )
+{
+    ZONE* zone = new ZONE( m_board );
+    zone->SetLayerSet( LSET( { F_Cu } ) );
+    zone->SetNet( m_other );
+
+    for( const VECTOR2I& corner : { mm( 13, 1 ), mm( 17, 1 ), mm( 17, 19 ), mm( 13, 19 ) } )
+        zone->AppendCorner( corner, -1 );
+
+    m_board->Add( zone );
+    addPads( mm( 15, 3 ), m_other, m_other );
+    addPads( mm( 15, 17 ), m_other, m_other );
+    KI_TEST::FillZones( m_board );
+
+    RouteDiffPair command = routeAcross();
+    command.set_no_vias( true );
+    setPosition( command.add_waypoints()->mutable_position(), mm( 15, 10 ) );
+
+    // A fill that takes longer than the client has: told how long, and laid with that
+    const auto     before = std::exchange( PLANE_CHECK::s_leastPerFill, std::chrono::milliseconds( 300 ) );
+    const wxString asked = wxS( "allow max_seconds of " );
+    command.set_max_seconds( 0.4 );
+    RouteDiffPairResponse response = send<RouteDiffPairResponse>( command );
+    PLANE_CHECK::s_leastPerFill = before;
+
+    long           enough = 0;
+    const wxString message = wxString::FromUTF8( response.message() );
+
+    BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+    BOOST_REQUIRE_MESSAGE( message.Contains( asked ), message );
+    message.Mid( message.Find( asked ) + asked.Length() ).BeforeFirst( ' ' ).ToLong( &enough );
+    BOOST_CHECK_GE( enough, 5 );
+
+    command.set_ignore_zones( true );
+    response = send<RouteDiffPairResponse>( command );
+    BOOST_CHECK_MESSAGE( response.status() == RTS_OK, response.DebugString() );
+    BOOST_CHECK_EQUAL( response.judging_seconds(), 0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( KeepsOutOfMaskOpenings )
+{
+    // Right in the way, and one that is there for the pads
+    const std::pair<VECTOR2I, VECTOR2I> boxes[] = { { mm( 14, 6 ), mm( 16, 14 ) }, { mm( 4, 9 ), mm( 6, 11 ) } };
+
+    for( const auto& [start, end] : boxes )
+    {
+        auto* opening = new PCB_SHAPE( m_board, SHAPE_T::RECTANGLE );
+        opening->SetLayer( F_Mask );
+        opening->SetStart( start );
+        opening->SetEnd( end );
+        opening->SetFilled( true );
+        m_board->Add( opening );
+    }
+
+    RouteDiffPair command = routeAcross();
+    command.set_no_vias( true );
+    RouteDiffPairResponse response = send<RouteDiffPairResponse>( command );
+
+    BOOST_REQUIRE_MESSAGE( response.status() == RTS_OK, response.DebugString() );
+
+    const SHAPE_RECT box( boxes[0].first, boxes[0].second );
+
+    for( const PCB_TRACK* track : m_board->Tracks() )
+        BOOST_CHECK( !box.Collide( SEG( track->GetStart(), track->GetEnd() ), track->GetWidth() / 2 ) );
 }
 
 

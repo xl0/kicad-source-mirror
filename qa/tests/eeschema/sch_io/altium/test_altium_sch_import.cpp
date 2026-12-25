@@ -23,7 +23,9 @@
 
 #include <connection_graph.h>
 #include <erc/erc.h>
+#include <font/font.h>
 #include <lib_id.h>
+#include <lib_symbol.h>
 #include <netclass.h>
 #include <project.h>
 #include <project/net_settings.h>
@@ -38,9 +40,11 @@
 #include <sch_screen.h>
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
+#include <sch_sheet_pin.h>
 #include <sch_symbol.h>
 #include <settings/settings_manager.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -78,6 +82,13 @@ struct ALTIUM_SCH_IMPORT_FIXTURE
                + aName;
     }
 
+    wxString issue24895DataFile( const wxString& aName ) const
+    {
+        return wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir()
+                                   + "/plugins/altium/issue24895/" )
+               + aName;
+    }
+
     wxString issue22908DataFile( const wxString& aName ) const
     {
         return wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir()
@@ -103,6 +114,13 @@ struct ALTIUM_SCH_IMPORT_FIXTURE
     {
         return wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir()
                                    + "/plugins/altium/issue26009/" )
+               + aName;
+    }
+
+    wxString issue26127DataFile( const wxString& aName ) const
+    {
+        return wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir()
+                                   + "/plugins/altium/issue26127/" )
                + aName;
     }
 
@@ -287,6 +305,87 @@ BOOST_AUTO_TEST_CASE( Issue24861_RepeatedSchematicChannels )
 
             if( !symbol->GetRef( &sheetPath ).StartsWith( wxT( "#" ) ) )
                 BOOST_CHECK( !symbol->GetBaseRef( &sheetPath ).Contains( wxT( "_CH" ) ) );
+        }
+    }
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/24895
+// The parts of a repeated channel are named by the project's channel designator format, unless its
+// annotation file names them otherwise
+BOOST_AUTO_TEST_CASE( Issue24895_ChannelDesignatorFormat )
+{
+    struct CASE
+    {
+        wxString              project;
+        std::vector<wxString> sheets;
+        std::set<wxString>    resistors;
+    };
+
+    const std::vector<wxString> channels = { issue24861DataFile( wxT( "Repeated_Schematic.SchDoc" ) ),
+                                             issue24861DataFile( wxT( "Channel.SchDoc" ) ) };
+    const std::vector<wxString> banks = { issue24895DataFile( wxT( "Banks.SchDoc" ) ) };
+    const std::vector<wxString> nested = { issue24895DataFile( wxT( "Nested.SchDoc" ) ) };
+
+    const std::vector<CASE> cases = {
+        { wxT( "ChannelAlpha" ), channels, { wxT( "R1A" ), wxT( "R1B" ), wxT( "R1C" ) } },
+        { wxT( "ChannelIndex" ), channels, { wxT( "R1_1" ), wxT( "R1_2" ), wxT( "R1_3" ) } },
+        { wxT( "ChannelPrefix" ), channels, { wxT( "R1_CH1A" ), wxT( "R1_CH2B" ), wxT( "R1_CH3C" ) } },
+        { wxT( "Annotated" ), channels, { wxT( "R1_X1" ), wxT( "R1_X2" ), wxT( "R1_X3" ) } },
+        // The channels of one file are counted across the whole project
+        { wxT( "ChannelAlpha" ), banks, { wxT( "R1A" ), wxT( "R1B" ), wxT( "R1C" ), wxT( "R1D" ) } },
+        { wxT( "ChannelAlpha" ), nested, { wxT( "R1AA" ), wxT( "R1AB" ), wxT( "R1BA" ), wxT( "R1BB" ) } },
+    };
+
+    for( const CASE& test : cases )
+    {
+        BOOST_TEST_CONTEXT( test.project << " " << test.sheets.front() )
+        {
+            SCH_IO_ALTIUM plugin;
+            SCHEMATIC     schematic( nullptr );
+
+            plugin.SetReporter( &NULL_REPORTER::GetInstance() );
+            schematic.SetProject( &m_settingsManager.Prj() );
+            schematic.Reset();
+
+            std::map<std::string, UTF8> properties;
+            properties.emplace( "project_file", UTF8( issue24895DataFile( test.project + wxT( ".PrjPcb" ) ) ) );
+
+            for( size_t ii = 0; ii < test.sheets.size(); ++ii )
+                properties.emplace( "sch" + std::to_string( ii ), UTF8( test.sheets[ii] ) );
+
+            BOOST_REQUIRE( plugin.LoadSchematicFile( wxEmptyString, &schematic, nullptr, &properties ) );
+
+            std::map<wxString, wxString> resistors;
+            std::set<wxString>           references;
+
+            for( const SCH_SHEET_PATH& sheetPath : schematic.Hierarchy() )
+            {
+                for( SCH_ITEM* item : sheetPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+                {
+                    wxString ref = static_cast<SCH_SYMBOL*>( item )->GetRef( &sheetPath );
+
+                    if( ref.StartsWith( wxT( "R" ) ) )
+                    {
+                        resistors[sheetPath.PathHumanReadable()] = ref;
+                        references.insert( ref );
+                    }
+                }
+            }
+
+            BOOST_CHECK_EQUAL_COLLECTIONS( references.begin(), references.end(), test.resistors.begin(),
+                                           test.resistors.end() );
+
+            // In the order of the sheets' names, which is their order on the sheet too
+            std::vector<wxString> bySheet;
+
+            for( const auto& [path, ref] : resistors )
+                bySheet.push_back( ref );
+
+            BOOST_CHECK( std::is_sorted( bySheet.begin(), bySheet.end() ) );
+            BOOST_CHECK( schematic.Settings().m_AnnotateReusedSheetSuffixes );
+
+            schematic.Reset();
         }
     }
 }
@@ -787,6 +886,107 @@ BOOST_AUTO_TEST_CASE( Issue26132_RepeatedAltiumIdsGiveDistinctUuids )
 
     BOOST_CHECK_GT( count, 2 );
     BOOST_CHECK_EQUAL( uuids.size(), count );
+}
+
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26127
+// Every text takes its face, style and size from the font table; the size in points is the height of
+// the text cell in units of 10 mil
+BOOST_AUTO_TEST_CASE( Issue26127_TextsTakeFontFromFontTable )
+{
+    struct ALTIUM_FONT
+    {
+        wxString face;
+        int      points;
+        bool     bold;
+        bool     italic;
+    };
+
+    const ALTIUM_FONT times{ wxS( "Times New Roman" ), 10, false, false };
+    const ALTIUM_FONT arial{ wxS( "Arial" ), 12, false, false };
+    const ALTIUM_FONT courier{ wxS( "Courier New" ), 16, true, true };
+
+    // Any outline font will do, but without one there is nothing to test
+    BOOST_REQUIRE( KIFONT::FONT::GetFont( times.face )->IsOutline() );
+
+    auto checkFont = []( const EDA_TEXT* aText, const ALTIUM_FONT& aFont )
+    {
+        BOOST_TEST_CONTEXT( aText->GetText() )
+        {
+            KIFONT::FONT* font = aText->GetFont();
+
+            BOOST_REQUIRE( font );
+            BOOST_CHECK_EQUAL( font->GetName(), aFont.face );
+            BOOST_CHECK_EQUAL( aText->IsBold(), aFont.bold );
+            BOOST_CHECK_EQUAL( aText->IsItalic(), aFont.italic );
+
+            // The box of a line of outline text is as high as the text cell
+            const VECTOR2I extents = font->StringBoundaryLimits( wxS( "x" ), aText->GetTextSize(), 0, aFont.bold,
+                                                                 aFont.italic, KIFONT::METRICS::Default() );
+
+            BOOST_CHECK_CLOSE( schIUScale.IUToMils( extents.y ), aFont.points * 10.0, 3.0 );
+        }
+    };
+
+    SCH_IO_ALTIUM plugin;
+    plugin.SetReporter( &NULL_REPORTER::GetInstance() );
+
+    SCH_SHEET* rootSheet = plugin.LoadSchematicFile( issue26127DataFile( wxT( "fonts.SchDoc" ) ), &m_schematic );
+    BOOST_REQUIRE( rootSheet );
+
+    std::map<wxString, const EDA_TEXT*> texts;
+
+    auto addText = [&]( const EDA_TEXT* aText )
+    {
+        texts[aText->GetText()] = aText;
+    };
+
+    for( SCH_ITEM* item : rootSheet->GetScreen()->Items() )
+    {
+        if( const EDA_TEXT* text = dynamic_cast<const EDA_TEXT*>( item ) )
+        {
+            addText( text );
+        }
+        else if( item->Type() == SCH_SHEET_T )
+        {
+            SCH_SHEET* sheet = static_cast<SCH_SHEET*>( item );
+
+            addText( sheet->GetField( FIELD_T::SHEET_NAME ) );
+            checkFont( sheet->GetField( FIELD_T::SHEET_FILENAME ), courier );
+
+            for( const SCH_SHEET_PIN* pin : sheet->GetPins() )
+                addText( pin );
+        }
+        else if( item->Type() == SCH_SYMBOL_T )
+        {
+            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+
+            addText( symbol->GetField( FIELD_T::REFERENCE ) );
+            addText( symbol->GetField( FIELD_T::VALUE ) );
+
+            for( const SCH_ITEM& bodyItem : symbol->GetLibSymbolRef()->GetDrawItems() )
+            {
+                if( bodyItem.Type() == SCH_TEXT_T || bodyItem.Type() == SCH_TEXTBOX_T )
+                    addText( dynamic_cast<const EDA_TEXT*>( &bodyItem ) );
+            }
+        }
+    }
+
+    const std::map<wxString, ALTIUM_FONT> expected = {
+        { wxS( "text 3" ), courier }, { wxS( "frame 1" ), times }, { wxS( "NET3" ), courier },
+        { wxS( "PORT1" ), times },    { wxS( "SYS2" ), arial }, // has no font id, so the system font
+        { wxS( "ENTRY3" ), courier }, { wxS( "sheet 1" ), times }, { wxS( "body 3" ), courier },
+        { wxS( "body 1" ), times },   { wxS( "R1" ), times },      { wxS( "10k" ), courier },
+    };
+
+    for( const auto& [text, font] : expected )
+    {
+        BOOST_TEST_CONTEXT( text )
+        {
+            BOOST_REQUIRE( texts.contains( text ) );
+            checkFont( texts[text], font );
+        }
+    }
 }
 
 

@@ -43,12 +43,15 @@ public:
 
     void DoAddMember( EDA_ITEM* aItem );
 
+    bool HoldsUnappliedInput() const override;
+
 private:
     bool TransferDataToWindow() override;
     bool TransferDataFromWindow() override;
 
     EDA_DRAW_FRAME* m_frame;
     TOOL_MANAGER*   m_toolMgr;
+    BASE_SCREEN*    m_screen;       ///< That of the group: the editor may go to another sheet
     EDA_GROUP*      m_group;
     std::shared_ptr<COMMIT> m_commit;
 };

@@ -25,6 +25,7 @@
 #include <map>
 #include <filesystem>
 
+#include <api/sch_api_save.h>
 #include <confirm.h>
 #include <common.h>
 #include <connection_graph.h>
@@ -42,6 +43,7 @@
 #include <libraries/legacy_symbol_library.h>
 #include <libraries/symbol_library_adapter.h>
 #include <local_history.h>
+#include <live_files.h>
 #include <lockfile.h>
 #include <mdw/client/mdw_client.h>
 #include <mdw/client/mdw_library_sources.h>
@@ -60,6 +62,8 @@
 #include <sch_bus_entry.h>
 #include <sch_commit.h>
 #include <sch_edit_frame.h>
+#include <sch_live_files.h>
+#include <tracked_files.h>
 #include <sch_draw_panel.h>
 #include <sch_io/kicad_legacy/sch_io_kicad_legacy.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
@@ -108,7 +112,7 @@
 #endif
 
 
-bool SCH_EDIT_FRAME::ReloadFromDisk()
+bool SCH_EDIT_FRAME::ReloadFromDisk( int aCtl )
 {
     if( IsClosing() )
         return false;
@@ -135,6 +139,17 @@ bool SCH_EDIT_FRAME::ReloadFromDisk()
         }
     }
 
+    TRACKED_FILES::READS reads;
+
+    if( GetLiveFiles() )
+    {
+        if( wxString error; !GetLiveFiles()->PrepareReload( reads, error ) )
+        {
+            reportOpenError( aCtl, wxString::Format( _( "Error loading schematic '%s'." ), file ), error );
+            return false;
+        }
+    }
+
     if( GetCurrentSheet().Last() != &Schematic().Root() )
     {
         // Use the hierarchy's root path so it includes the root sheet's KIID.
@@ -143,13 +158,24 @@ bool SCH_EDIT_FRAME::ReloadFromDisk()
     }
 
     // The caller already handled confirmation, so skip the save prompt.
-    SCH_SCREENS screens( Schematic().Root() );
+    SCH_SCREENS           screens( Schematic().Root() );
+    std::vector<wxString> files;
 
     for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+    {
         screen->SetContentModified( false );
+        files.push_back( Prj().AbsolutePath( screen->GetFileName() ) );
+    }
 
     ReleaseFile();
-    return OpenProjectFiles( std::vector<wxString>( 1, file ), KICTL_REVERT );
+
+    if( !OpenProjectFiles( std::vector<wxString>( 1, file ), KICTL_REVERT | aCtl ) )
+        return false;
+
+    // The edits are given up
+    Kiway().LocalHistory().RemoveAutosaveFiles( Prj().GetProjectPath(), files );
+
+    return true;
 }
 
 
@@ -204,10 +230,16 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     wxString   fullFileName( aFileSet[0] );
     wxFileName wx_filename( fullFileName );
 
+    if( !mayOpenUnattended( fullFileName, aCtl ) )
+        return false;
+
+    LIVE_FILES::LOADING loading( GetLiveFiles() );
+
     // We insist on caller sending us an absolute path, if it does not, we say it's a bug.
     wxASSERT_MSG( wx_filename.IsAbsolute(), wxS( "Path is not absolute!" ) );
 
-    if( !LockFile( fullFileName ) )
+    // Somebody who took over the lock of an open document keeps it when that is loaded again
+    if( !LockFile( fullFileName ) && !( ( aCtl & KICTL_UNATTENDED ) && ( aCtl & KICTL_REVERT ) ) )
     {
         // If project-level lock override was already granted, silently override this file's lock
         if( Prj().IsLockOverrideGranted() )
@@ -218,6 +250,12 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         {
             msg.Printf( _( "Schematic '%s' is already open by '%s' at '%s'." ), fullFileName,
                     m_file_checker->GetUsername(), m_file_checker->GetHostname() );
+
+            if( aCtl & KICTL_UNATTENDED )
+            {
+                m_openError = msg;
+                return false;
+            }
 
             if( !AskOverrideLock( this, msg ) )
                 return false;
@@ -267,7 +305,11 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         statusBar->ClearWarningMessages( "load" );
 
     WX_PROGRESS_REPORTER progressReporter( this, is_new ? _( "Create Schematic" ) : _( "Load Schematic" ), 1,
-                                           PR_CAN_ABORT );
+                                           ( aCtl & KICTL_UNATTENDED ) ? PR_NO_ABORT : PR_CAN_ABORT );
+
+    if( ( aCtl & KICTL_UNATTENDED ) && ( aCtl & KICTL_REVERT ) )
+        progressReporter.Hide();
+
     WX_STRING_REPORTER loadReporter;
     LOAD_INFO_REPORTER_SCOPE loadReporterScope( &loadReporter );
 
@@ -288,7 +330,15 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         Schematic().SetProject( nullptr );
         GetSettingsManager()->UnloadProject( &Prj(), false );
 
-        GetSettingsManager()->LoadProject( pro.GetFullPath() );
+        {
+            // Nobody may be there to close a dialog about a damaged project file.  The infobar tells.
+            std::optional<wxLogNull> quiet;
+
+            if( aCtl & KICTL_UNATTENDED )
+                quiet.emplace();
+
+            GetSettingsManager()->LoadProject( pro.GetFullPath() );
+        }
 
         wxFileName legacyPro( pro );
         legacyPro.SetExt( FILEEXT::LegacyProjectFileExtension );
@@ -417,6 +467,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
                         if( !wxFileName::FileExists( sheetPath ) )
                         {
                             wxLogWarning( wxT( "Top-level sheet file not found: %s" ), sheetPath );
+                            newSchematic->AddMissingTopLevelSheet( &sheetInfo - topLevelSheets.data(), sheetInfo );
                             continue;
                         }
 
@@ -488,7 +539,8 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
                 }
             }
 
-            if( !pi->GetError().IsEmpty() )
+            // Unattended, the infobar tells
+            if( !pi->GetError().IsEmpty() && !( aCtl & KICTL_UNATTENDED ) )
             {
                 DisplayErrorMessage( this, _( "The entire schematic could not be loaded.  Errors "
                                               "occurred attempting to load hierarchical sheets." ),
@@ -500,7 +552,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
             newSchematic->CreateDefaultScreens();
             msg.Printf( _( "Error loading schematic '%s'." ), fullFileName );
             progressReporter.Hide();
-            DisplayErrorMessage( this, msg, ffe.Problem() );
+            reportOpenError( aCtl, msg, ffe.Problem() );
 
             failedLoad = true;
         }
@@ -517,7 +569,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
             newSchematic->CreateDefaultScreens();
             msg.Printf( _( "Error loading schematic '%s'." ), fullFileName );
             progressReporter.Hide();
-            DisplayErrorMessage( this, msg, ioe.What() );
+            reportOpenError( aCtl, msg, ioe.What() );
 
             failedLoad = true;
         }
@@ -526,7 +578,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
             newSchematic->CreateDefaultScreens();
             msg.Printf( _( "Memory exhausted loading schematic '%s'." ), fullFileName );
             progressReporter.Hide();
-            DisplayErrorMessage( this, msg, wxEmptyString );
+            reportOpenError( aCtl, msg );
 
             failedLoad = true;
         }
@@ -536,7 +588,8 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         // This fixes a focus issue after the progress reporter is done on GTK.  It shouldn't
         // cause any issues on macOS and Windows.  If it does, it will have to be conditionally
         // compiled.
-        Raise();
+        if( !( aCtl & KICTL_UNATTENDED ) )
+            Raise();
 
         if( failedLoad )
         {
@@ -574,10 +627,23 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         // fixed (modified).
         if( sheetList.IsModified() || repairedPageNumbers )
         {
-            DisplayInfoMessage( this, _( "An error was found when loading the schematic that has been "
-                                         "automatically fixed.  Please save the schematic to repair the "
-                                         "broken file or it may not be usable with other versions of "
-                                         "KiCad." ) );
+            msg = _( "An error was found when loading the schematic that has been "
+                     "automatically fixed.  Please save the schematic to repair the "
+                     "broken file or it may not be usable with other versions of "
+                     "KiCad." );
+
+            if( aCtl & KICTL_UNATTENDED )
+            {
+                // What LIVE_FILES has to say of the files goes first in the infobar
+                loadReporter.Report( msg, RPT_SEVERITY_WARNING );
+                m_infoBar->RemoveAllButtons();
+                m_infoBar->AddCloseButton();
+                m_infoBar->ShowMessage( msg, wxICON_WARNING, WX_INFOBAR::MESSAGE_TYPE::FILE_CONFLICT );
+            }
+            else
+            {
+                DisplayInfoMessage( this, msg );
+            }
         }
 
         UpdateFileHistory( fullFileName );
@@ -731,7 +797,11 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
             // Update all symbol library links for all sheets.
             schematic.UpdateSymbolLinks( &loadReporter );
 
-            showOutdatedFormatInfo( false );
+            m_infoBar->RemoveAllButtons();
+            m_infoBar->AddCloseButton();
+            m_infoBar->ShowMessage( _( "This file was created by an older version of KiCad. "
+                                       "It will be converted to the new format when saved." ),
+                                    wxICON_WARNING, WX_INFOBAR::MESSAGE_TYPE::OUTDATED_SAVE );
 
             // Legacy schematic can have duplicate time stamps so fix that before converting
             // to the s-expression format.
@@ -745,15 +815,6 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         }
         else  // S-expression schematic.
         {
-            SCH_SCREEN* first_screen = schematic.GetFirst();
-
-            // Skip the first screen as it is a virtual root with no version info.
-            if( first_screen && first_screen->GetFileFormatVersionAtLoad() == 0 )
-                first_screen = schematic.GetNext();
-
-            if( first_screen && first_screen->GetFileFormatVersionAtLoad() < SEXPR_SCHEMATIC_FILE_VERSION )
-                showOutdatedFormatInfo( true );
-
             for( SCH_SCREEN* screen = schematic.GetFirst(); screen; screen = schematic.GetNext() )
                 screen->UpdateLocalLibSymbolLinks();
 
@@ -937,6 +998,21 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     RefreshGitCommitPane();
 
     ShowTeamLibraryNotice( this, Prj() );
+
+    // Else the keyboard may start on a toolbar, where hotkeys do nothing
+    // wx may believe that the canvas has the focus though it lost it when the window was disabled for the
+    // load, and would never set it again
+    if( !( aCtl & KICTL_UNATTENDED ) || wxWindow::FindFocus() == GetCanvas() )
+        GetCanvas()->SetFocus();
+
+    if( GetLiveFiles() )
+    {
+        GetLiveFiles()->DocumentLoaded();
+
+        if( !( aCtl & ( KICTL_UNATTENDED | KICTL_REVERT ) ) )
+            GetLiveFiles()->AskToConvert();
+    }
+
     NoteFileOpened();
     return true;
 }
@@ -1099,28 +1175,6 @@ void SCH_EDIT_FRAME::OnImportProject()
     importFile( dlg.GetPath(), pluginType );
 
     RefreshCanvas();
-}
-
-
-void SCH_EDIT_FRAME::showOutdatedFormatInfo( bool aOfferUpgrade )
-{
-    m_infoBar->RemoveAllButtons();
-    m_infoBar->AddCloseButton();
-
-    if( aOfferUpgrade && Pgm().GetCommonSettings()->m_Git.enableGit && !Prj().IsNullProject()
-        && Prj().AttachGitRepository() )
-    {
-        // SaveProject writes every screen while the loaded format is older than the current one
-        m_infoBar->AddLink( _( "Upgrade Format Now" ),
-                            [this]( wxHyperlinkEvent& )
-                            {
-                                CallAfter( [this]() { SaveProject(); } );
-                            } );
-    }
-
-    m_infoBar->ShowMessage( _( "This file was created by an older version of KiCad. "
-                               "It will be converted to the new format when saved." ),
-                            wxICON_WARNING, WX_INFOBAR::MESSAGE_TYPE::OUTDATED_SAVE );
 }
 
 
@@ -1719,6 +1773,9 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
         return true;
     }
 
+    if( !aSaveAs && GetLiveFiles() && !GetLiveFiles()->MaySave( SchDocumentFiles( Schematic(), Prj() ) ) )
+        return false;
+
     if( wxString file = screens.FindFileWrittenTwice(); !aSaveAs && !file.IsEmpty()
         && !IsOK( this, wxString::Format( _( "Two sheets with different contents are both saved to '%s'.\n\n"
                                              "Save, and lose what one of them has?" ),
@@ -1799,6 +1856,20 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
     if( !MdwConfirmSaves( this, GetInfoBar(), Prj(), sheetPaths ) )
         return false;
 
+    const bool newProject = Prj().IsNullProject() || ( aSaveAs && !saveCopy );
+    wxFileName projectPath( filenameMap.at( Schematic().RootScreen() ) );
+
+    projectPath.SetExt( FILEEXT::ProjectFileExtension );
+
+    if( newProject && !SCH_API_SAVE::MoveProject( Prj(), projectPath.GetFullPath(), createNewProject ) )
+    {
+        nameRollback.reset();
+        DisplayError( this, wxString::Format( _( "The schematic was not saved, because its project file '%s' could "
+                                                 "not be written." ),
+                                              projectPath.GetFullPath() ) );
+        return false;
+    }
+
     if( nameRollback )
         nameRollback->Keep();
 
@@ -1841,6 +1912,10 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
 
         // Do not save sheet symbols with no valid filename set
         if( !tmpFn.IsOk() )
+            continue;
+
+        // A read-only schematic saved under another name may keep some of its sheets where they are
+        if( TRACKED_FILES::Instance().IsReadOnly( tmpFn.GetFullPath() ) )
             continue;
 
         std::vector<SCH_SHEET_PATH>& sheets = screen->GetClientSheetPaths();
@@ -1908,14 +1983,9 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
                                                                            MDW_LIBRARY_TYPE::SYMBOL ) );
     }
 
-    wxASSERT( filenameMap.count( Schematic().RootScreen() ) );
-    wxFileName projectPath( filenameMap.at( Schematic().RootScreen() ) );
-    projectPath.SetExt( FILEEXT::ProjectFileExtension );
-
-    if( Prj().IsNullProject() || ( aSaveAs && !saveCopy ) )
+    if( newProject && !createNewProject )
     {
-        Prj().SetReadOnly( !createNewProject );
-        GetSettingsManager()->SaveProjectAs( projectPath.GetFullPath() );
+        SCH_API_SAVE::SyncProjectFile( Schematic(), Prj() );
     }
     else if( saveCopy && createNewProject )
     {
@@ -1974,8 +2044,18 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
         m_infoBar->ShowMessageFor( backupMsg.Trim(), 10000, wxICON_WARNING );
     }
 
+    if( const wxString error = LIVE_FILES::ProjectSaveError( Prj() ); success && !saveCopy && !error.IsEmpty() )
+    {
+        m_infoBar->ShowMessageFor( _( "The schematic was saved, but the changed project settings were not." )
+                                           + wxS( " " ) + error,
+                                   10000, wxICON_ERROR );
+    }
+
     if( success )
         RefreshGitCommitPane();
+
+    if( success && !saveCopy && GetLiveFiles() )
+        GetLiveFiles()->DocumentSaved();
 
     return success;
 }

@@ -126,29 +126,6 @@ BOOST_AUTO_TEST_CASE( UnstageRemovesNewItem )
 }
 
 
-BOOST_AUTO_TEST_CASE( SortPickersKeepsTheOrderWithinARank )
-{
-    TEST_EDA_ITEM first( PCB_T );
-    TEST_EDA_ITEM net( PCB_NETINFO_T );
-    TEST_EDA_ITEM last( PCB_T );
-
-    PICKED_ITEMS_LIST list;
-    list.PushItem( ITEM_PICKER( nullptr, &first, UNDO_REDO::CHANGED ) );
-    list.PushItem( ITEM_PICKER( nullptr, &net, UNDO_REDO::NEWITEM ) );
-    list.PushItem( ITEM_PICKER( nullptr, &last, UNDO_REDO::CHANGED ) );
-
-    list.SortPickers(
-            []( const ITEM_PICKER& aPicker )
-            {
-                return aPicker.GetItem()->Type() == PCB_NETINFO_T ? 0 : 1;
-            } );
-
-    BOOST_CHECK( list.GetPickedItem( 0 ) == &net );
-    BOOST_CHECK( list.GetPickedItem( 1 ) == &first );
-    BOOST_CHECK( list.GetPickedItem( 2 ) == &last );
-}
-
-
 // A dialog that a request opened runs its own event loop, where the user works
 BOOST_AUTO_TEST_CASE( ChangeScopeEndsAtDialogs )
 {

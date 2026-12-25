@@ -19,8 +19,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <algorithm>
-
 #include <eda_item.h>
 #include <eda_group.h>
 #include <undo_redo_container.h>
@@ -297,16 +295,6 @@ void PICKED_ITEMS_LIST::ReversePickersListOrder()
     }
 
     m_ItemsList.swap( tmp );
-}
-
-
-void PICKED_ITEMS_LIST::SortPickers( const std::function<int( const ITEM_PICKER& )>& aRank )
-{
-    std::stable_sort( m_ItemsList.begin(), m_ItemsList.end(),
-                      [&]( const ITEM_PICKER& a, const ITEM_PICKER& b )
-                      {
-                          return aRank( a ) < aRank( b );
-                      } );
 }
 
 

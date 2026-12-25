@@ -1152,6 +1152,7 @@ bool FOOTPRINT_EDIT_FRAME::SaveFootprintToBoard( bool aAddNew )
 
     newFootprint->ApplyDefaultSettings( *m_pcb, bds.m_StyleFPFields, bds.m_StyleFPText, bds.m_StyleFPShapes,
                                         bds.m_StyleFPDimensions, bds.m_StyleFPBarcodes );
+    newFootprint->ExpandInnerPadstackLayers( mainpcb );
 
     if( sourceFootprint )         // this is an update command
     {

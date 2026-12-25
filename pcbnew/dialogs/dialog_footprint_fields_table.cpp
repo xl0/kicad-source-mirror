@@ -75,13 +75,11 @@ class FOOTPRINT_FIELDS_EDITOR_GRID_TRICKS : public FIELDS_TABLE_GRID_TRICKS
 public:
     FOOTPRINT_FIELDS_EDITOR_GRID_TRICKS( DIALOG_FOOTPRINT_FIELDS_TABLE* aParent, WX_GRID* aGrid,
                                          VIEW_CONTROLS_GRID_DATA_MODEL*           aViewFieldsData,
-                                         FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL* aDataModel,
-                                         EMBEDDED_FILES* aFiles ) :
+                                         FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL* aDataModel ) :
             FIELDS_TABLE_GRID_TRICKS( aParent, aGrid, aDataModel ),
             m_dlg( aParent ),
             m_viewControlsDataModel( aViewFieldsData ),
-            m_dataModel( aDataModel ),
-            m_files( aFiles )
+            m_dataModel( aDataModel )
     {}
 
 protected:
@@ -118,7 +116,8 @@ protected:
         if( aEvent.GetId() == MYID_SHOW_DATASHEET )
         {
             wxString datasheetUri = m_grid->GetCellValue( row, col );
-            GetAssociatedDocument( m_dlg, datasheetUri, &m_dlg->Prj(), nullptr, { m_files } );
+            GetAssociatedDocument( m_dlg, datasheetUri, &m_dlg->Prj(), nullptr,
+                                   m_dataModel->GetEmbeddedFilesStack( row ) );
         }
         else if( aEvent.GetId() >= GRIDTRICKS_FIRST_SHOWHIDE )
         {
@@ -153,7 +152,6 @@ private:
     DIALOG_FOOTPRINT_FIELDS_TABLE*           m_dlg;
     VIEW_CONTROLS_GRID_DATA_MODEL*           m_viewControlsDataModel;
     FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL* m_dataModel;
-    EMBEDDED_FILES*                          m_files;
 };
 
 
@@ -180,8 +178,8 @@ DIALOG_FOOTPRINT_FIELDS_TABLE::DIALOG_FOOTPRINT_FIELDS_TABLE( PCB_EDIT_FRAME* aP
     m_grid->SetSelectionMode( wxGrid::wxGridSelectCells );
 
     // add Cut, Copy, and Paste to wxGrid
-    m_grid->PushEventHandler( new FOOTPRINT_FIELDS_EDITOR_GRID_TRICKS(
-            this, m_grid, m_viewControlsDataModel, m_dataModel, m_parent->GetBoard()->GetEmbeddedFiles() ) );
+    m_grid->PushEventHandler( new FOOTPRINT_FIELDS_EDITOR_GRID_TRICKS( this, m_grid, m_viewControlsDataModel,
+                                                                       m_dataModel ) );
 
     m_variantListBox->Set( m_parent->GetBoard()->GetVariantNamesForUI() );
 
@@ -295,7 +293,15 @@ DIALOG_FOOTPRINT_FIELDS_TABLE::~DIALOG_FOOTPRINT_FIELDS_TABLE()
 
 wxGridCellEditor* DIALOG_FOOTPRINT_FIELDS_TABLE::createDatasheetEditor()
 {
-    return new GRID_CELL_URL_EDITOR( this, nullptr, { m_parent->GetBoard() } );
+    return new GRID_CELL_URL_EDITOR(
+            this, nullptr,
+            [this]( int aRow )
+            {
+                GRID_CELL_URL_EDITOR_CONTEXT context;
+                context.m_filesStack = m_dataModel->GetEmbeddedFilesStack( aRow );
+                context.m_embedTargets = { m_parent->GetBoard()->GetEmbeddedFiles() };
+                return context;
+            } );
 }
 
 
@@ -400,6 +406,8 @@ bool DIALOG_FOOTPRINT_FIELDS_TABLE::TransferDataToWindow()
     // we'll clear our selection as the grid is built before the code above can get the
     // user's current selection.
     EnableSelectionEvents();
+
+    rememberLoadedPresets();
 
     return true;
 }

@@ -31,13 +31,16 @@
 #include <board_design_settings.h>
 #include <drc/drc_engine.h>
 #include <footprint.h>
+#include <netclass.h>
 #include <pad.h>
+#include <pcb_shape.h>
 #include <pcb_track.h>
 #include <router/pns_joint.h>
 #include <router/pns_router.h>
 #include <router/pns_segment.h>
 #include <router/pns_solid.h>
 #include <router/pns_via.h>
+#include <zone.h>
 
 using namespace kiapi::board::commands;
 
@@ -218,6 +221,121 @@ tl::expected<API_ROUTER::PAIR_PLACE, wxString> API_ROUTER::resolvePairEnd( const
 }
 
 
+std::vector<SHAPE_POLY_SET> API_ROUTER::maskOpenings( PCB_LAYER_ID aLayer, const PAIR_PLACE aEnds[2],
+                                                      NETINFO_ITEM* const aNets[2] ) const
+{
+    const BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+    const PCB_LAYER_ID           mask = aLayer == F_Cu ? F_Mask : B_Mask;
+    std::vector<SHAPE_POLY_SET>  openings;
+
+    auto add =
+            [&]( SHAPE_POLY_SET aShape )
+            {
+                // One that is there for the pads of the pair can't be kept out of
+                for( int end : { 0, 1 } )
+                {
+                    for( const PAIR_SEARCH::PAD& pad : aEnds[end].place.pads )
+                    {
+                        if( !aEnds[end].place.isOpen && aShape.Contains( pad.pos ) )
+                            return;
+                    }
+                }
+
+                aShape.Simplify();
+                aShape.CacheTriangulation();
+
+                if( aShape.OutlineCount() )
+                    openings.push_back( std::move( aShape ) );
+            };
+
+    auto addItem =
+            [&]( const BOARD_ITEM* aItem, int aExpansion )
+            {
+                if( !aItem->IsOnLayer( mask ) )
+                    return;
+
+                SHAPE_POLY_SET shape;
+                aItem->TransformShapeToPolySet( shape, mask, aExpansion + bds.m_SolderMaskToCopperClearance, bds.m_MaxError,
+                                                ERROR_OUTSIDE );
+                add( std::move( shape ) );
+            };
+
+    auto addDrawing =
+            [&]( const BOARD_ITEM* aItem )
+            {
+                const PCB_SHAPE* shape = dynamic_cast<const PCB_SHAPE*>( aItem );
+                addItem( aItem, shape ? shape->GetSolderMaskExpansion() : 0 );
+            };
+
+    auto addZone =
+            [&]( const ZONE* aZone )
+            {
+                if( !aZone->GetIsRuleArea() && aZone->IsOnLayer( mask ) && aZone->HasFilledPolysForLayer( mask ) )
+                    add( *aZone->GetFilledPolysList( mask ) );
+            };
+
+    auto addFootprint =
+            [&]( const FOOTPRINT* aFootprint )
+            {
+                if( aFootprint->AllowSolderMaskBridges() )
+                    return;
+
+                std::ranges::for_each( aFootprint->GraphicalItems(), addDrawing );
+                std::ranges::for_each( aFootprint->Zones(), addZone );
+
+                for( const PAD* pad : aFootprint->Pads() )
+                {
+                    const int expansion = pad->IsOnLayer( mask ) ? pad->GetSolderMaskExpansion( mask ) : 0;
+
+                    // Else the clearance to its copper keeps the tracks out of it
+                    if( pad->GetNet() != aNets[0] && pad->GetNet() != aNets[1]
+                        && ( !pad->IsOnLayer( aLayer ) || expansion > aNets[0]->GetNetClass()->GetClearance() ) )
+                    {
+                        addItem( pad, expansion );
+                    }
+                }
+            };
+
+    auto addAny =
+            [&]( BOARD_ITEM* aItem )
+            {
+                if( ( m_commit->GetStatus( aItem ) & CHT_TYPE ) == CHT_REMOVE )
+                    return;
+
+                switch( aItem->Type() )
+                {
+                case PCB_FOOTPRINT_T: addFootprint( static_cast<const FOOTPRINT*>( aItem ) ); break;
+                case PCB_ZONE_T:      addZone( static_cast<const ZONE*>( aItem ) );           break;
+
+                case PCB_TRACE_T:
+                case PCB_ARC_T:
+                case PCB_VIA_T:
+
+                // Without a shape of their own
+                case PCB_NETINFO_T:
+                case PCB_GROUP_T:
+                case PCB_GENERATOR_T:
+                case PCB_MARKER_T:
+                case PCB_CONSTRAINT_T: break;
+
+                default:               addDrawing( aItem );                                   break;
+                }
+            };
+
+    std::ranges::for_each( m_board->Drawings(), addAny );
+    std::ranges::for_each( m_board->Zones(), addAny );
+    std::ranges::for_each( m_board->Footprints(), addAny );
+
+    for( const auto& [item, change] : m_commit->StagedItems() )
+    {
+        if( ( change & CHT_TYPE ) == CHT_ADD && item->IsBOARD_ITEM() )
+            addAny( static_cast<BOARD_ITEM*>( item ) );
+    }
+
+    return openings;
+}
+
+
 PAIR_SEARCH::RESULT API_ROUTER::findPair( const PAIR& aPair, const PAIR_PLACE aEnds[2], const PAIR_RESULT& aLimits,
                                           const std::vector<std::pair<ROUTE_SEARCH::POINT, int>>& aAvoid, int aStep,
                                           int aMaxLeg, bool aEscapes, wxString& aViolation )
@@ -231,6 +349,15 @@ PAIR_SEARCH::RESULT API_ROUTER::findPair( const PAIR& aPair, const PAIR_PLACE aE
     PLAN                       plan;
 
     wide.mode = PNS::RM_Walkaround;
+
+    for( PCB_LAYER_ID layer : { F_Cu, B_Cu } )
+    {
+        for( SHAPE_POLY_SET& opening : maskOpenings( layer, aEnds, aLimits.nets ) )
+        {
+            wide.noVias.push_back( opening );
+            wide.noTracks[m_iface->GetPNSLayerFromBoardLayer( layer )].push_back( std::move( opening ) );
+        }
+    }
 
     for( int net : { 0, 1 } )
     {
@@ -392,12 +519,7 @@ PNS::NODE* API_ROUTER::branchWith( const PAIR_SEARCH::RESULT& aFound, NETINFO_IT
 
 tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAIR& aPair )
 {
-    const auto  begun = std::chrono::steady_clock::now();
     PAIR_RESULT result;
-
-    auto secondsSince =
-            []( std::chrono::steady_clock::time_point aThen )
-            { return std::chrono::duration<double>( std::chrono::steady_clock::now() - aThen ).count(); };
 
     startClock( aPair.maxSeconds );
 
@@ -521,11 +643,31 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
         result.maxSkew = limit( SKEW_CONSTRAINT );
     }
 
+    if( aPair.ignoreZones )
+    {
+        m_mostFills = 0;
+    }
+    else
+    {
+        if( std::optional<wxString> error = tooSlowToJudge() )
+            return tl::unexpected( *error );
+
+        // The search has to leave time for it
+        m_router->SetDeadline( m_end - std::chrono::milliseconds( KiROUND( 1000 * m_planes->SecondsPerFill() ) ) );
+    }
+
     struct CLEANUP
     {
         ~CLEANUP() { world->KillChildren(); }
         PNS::NODE* world;
     } cleanup{ m_router->GetWorld() };
+
+    auto givenUp =
+            [&]()
+            {
+                return wxString::Format( _( "Given up as max_seconds was %g: allow max_seconds of %d or more." ),
+                                         aPair.maxSeconds, secondsNeeded() );
+            };
 
     PAIR_SEARCH::RESULT found;
     PNS::NODE*          node = nullptr;
@@ -535,7 +677,7 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
     // Ways that would harm the zones, and what to keep away from for their sake
     std::vector<std::pair<ROUTE_SEARCH::POINT, int>> avoid;
     std::optional<RESULT>                            refused;
-    double                                           spentBefore = 0;
+    double                                           leftBefore = secondsLeft();
 
     for( int trials = 3; trials > 0; --trials )
     {
@@ -561,12 +703,7 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
             break;
 
         node = branchWith( found, result.nets );
-        harm = {};
-        harm.parted = m_planes.Touched( node, {} );
-
-        // Without an estimate first: it is not quicker than the fill, and among pads and pours often suspects harm in vain
-        if( !harm.IsNone() )
-            harm = m_planes.Refill( m_router->GetWorld(), node, {}, harm );
+        harm = aPair.ignoreZones ? PLANE_CHECK::HARM() : harmDone( node );
 
         if( !isForbidden( harm ) )
         {
@@ -574,19 +711,28 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
             break;
         }
 
-        refused.emplace();
-        refused->status = RTS_BLOCKED;
-        refused->message = harmMessage( harm );
-
         m_router->GetWorld()->KillChildren();
 
+        if( harm.unknown && !refused )
+        {
+            static_cast<RESULT&>( result ) = refusal( harm );
+            return result;
+        }
+
+        // The harm that a way before does says more than that there was no time for this one
+        if( !harm.unknown )
+            refused = refusal( harm );
+
         // Nor begin what will not come to its end in time
-        const double spent = secondsSince( begun );
+        const double left = secondsLeft();
 
-        if( spent + ( spent - spentBefore ) > aPair.maxSeconds )
+        if( harm.unknown || ( trials > 1 && left < leftBefore - left ) )
+        {
+            m_wasLate = true;
             break;
+        }
 
-        spentBefore = spent;
+        leftBefore = left;
 
         for( const PLANE_CHECK::THERMAL& thermal : harm.starved )
         {
@@ -598,7 +744,7 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
             for( const auto& [layer, layerSizes] : m_sizes )
             {
                 avoid.push_back( { { pad->GetPosition(), layer },
-                                   m_planes.ReachOf( thermal, 2 * layerSizes.DiffPairWidth() + layerSizes.DiffPairGap() ) } );
+                                   m_planes->ReachOf( thermal, 2 * layerSizes.DiffPairWidth() + layerSizes.DiffPairGap() ) } );
             }
         }
 
@@ -612,6 +758,10 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
     if( refused )
     {
         static_cast<RESULT&>( result ) = *refused;
+
+        if( m_wasLate )
+            addRemark( givenUp(), result );
+
         return result;
     }
 
@@ -653,12 +803,11 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
         blockersBetween( result.reached, goal, layer, result );
 
         if( m_wasLate )
-            addRemark( wxString::Format( _( "Given up after %g seconds." ), aPair.maxSeconds ), result );
+            addRemark( givenUp(), result );
 
         return result;
     }
 
-    addRemark( harmMessage( harm ), result );
     m_router->CommitRouting( node );
 
     for( int net : { 0, 1 } )
@@ -674,9 +823,11 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
     result.vias = 2 * found.tracks[0].vias.size();
 
     if( found.excess > 0 )
-        addRemark( _( "No way was found that keeps to the design rules for uncoupled length and skew; this is the closest." ), result );
+    {
+        addRemark( _( "No way was found that keeps to the design rules for uncoupled length and skew; this is the closest." ),
+                   result );
+    }
 
-    addRemark( fillsRemark(), result );
     addRemark( timeRemark(), result );
     m_iface->Stage( *m_commit, result );
     return result;

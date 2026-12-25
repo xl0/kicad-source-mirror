@@ -334,6 +334,9 @@ public:
 
     LOCKFILE* GetProjectLock() const;
 
+    /// @return true unless the project is open in another KiCad, or was loaded without locking it.
+    bool HoldsLock() const;
+
     /**
      * Produce HISTORY_FILE_DATA entries for project files (.kicad_pro and .kicad_prl).
      *

@@ -20,6 +20,7 @@
 #include <api/api_router_iface.h>
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -196,8 +197,25 @@ std::vector<PNS::SEGMENT*> API_ROUTER::meanderBases( NETINFO_ITEM* aNet, const M
 std::optional<API_ROUTER::MEANDER> API_ROUTER::meander( PNS::SEGMENT* aBase, const VECTOR2I& aStart, const VECTOR2I& aEnd,
                                                         PNS::MEANDER_SIDE aSide, int64_t aNeed, int64_t aEnough,
                                                         const MATCH& aMatch, const std::vector<MEANDER>& aPlanned,
-                                                        bool aCommit )
+                                                        const std::function<bool( PNS::NODE* )>& aAccept )
 {
+    // On the same track, and out to the same side
+    auto isHarmful =
+            [&]( PNS::MEANDER_SIDE aTo )
+            {
+                return std::ranges::any_of( m_harmful,
+                                            [&]( const MEANDER& aOther )
+                                            {
+                                                return aOther.net == aBase->Net() && aOther.layer == aBase->Layer()
+                                                       && aOther.settings.m_initialSide == aTo
+                                                       && aBase->Seg().Distance( aOther.start ) <= 5
+                                                       && aBase->Seg().Distance( aOther.end ) <= 5;
+                                            } );
+            };
+
+    if( isHarmful( aSide ) )
+        return std::nullopt;
+
     struct CLEANUP
     {
         ~CLEANUP() { world->KillChildren(); }
@@ -241,7 +259,8 @@ std::optional<API_ROUTER::MEANDER> API_ROUTER::meander( PNS::SEGMENT* aBase, con
     result.pathLength = placer.TuningLengthResult();
     result.gain = result.pathLength - before;
 
-    if( result.gain < aEnough || result.gain > aNeed )
+    // The placer takes the other side if there is no room on this one
+    if( result.gain < aEnough || result.gain > aNeed || isHarmful( result.settings.m_initialSide ) )
         return std::nullopt;
 
     PNS::LINE               line( *static_cast<PNS::LINE*>( placer.Traces()[0] ) );
@@ -298,14 +317,16 @@ std::optional<API_ROUTER::MEANDER> API_ROUTER::meander( PNS::SEGMENT* aBase, con
 
     const CHANGES changes = changesOf( node );
 
-    if( !changes.collisions.empty() || !changes.parted.empty() || !changes.violation.IsEmpty() || changes.offLimits
-        || !suspects( node ).IsNone() )
-    {
+    if( !changes.collisions.empty() || !changes.parted.empty() || !changes.violation.IsEmpty() || changes.offLimits )
         return std::nullopt;
-    }
 
-    if( aCommit )
+    if( aAccept )
+    {
+        if( !aAccept( node ) )
+            return std::nullopt;
+
         m_router->CommitRouting( node );
+    }
 
     return result;
 }
@@ -385,7 +406,7 @@ std::optional<API_ROUTER::MEANDER> API_ROUTER::bestMeander( PNS::SEGMENT* aBase,
                             return best;
 
                         std::optional<MEANDER> found = meander( aBase, placeAt( at ), placeAt( at + aSize ), side, aNeed,
-                                                                enough, aMatch, aPlanned, false );
+                                                                enough, aMatch, aPlanned, nullptr );
 
                         if( found && ( !best || found->gain > best->gain ) )
                             best = std::move( found );
@@ -453,7 +474,8 @@ std::vector<API_ROUTER::MEANDER> API_ROUTER::planMeanders( const std::vector<NET
 
 
 std::vector<API_ROUTER::MATCHED> API_ROUTER::matchInOrder( const MATCH& aMatch, const std::vector<int>& aOrder,
-                                                           int64_t& aTarget, std::vector<MEANDER>& aMeanders )
+                                                           bool aCareful, int64_t& aTarget,
+                                                           std::vector<MEANDER>& aMeanders )
 {
     std::vector<MATCHED> paths( aMatch.paths.size() );
 
@@ -480,6 +502,7 @@ std::vector<API_ROUTER::MATCHED> API_ROUTER::matchInOrder( const MATCH& aMatch, 
             };
 
     int64_t longest = 0;
+    int64_t allowed = std::numeric_limits<int64_t>::max();
 
     for( size_t i = 0; i < paths.size(); ++i )
     {
@@ -499,9 +522,12 @@ std::vector<API_ROUTER::MATCHED> API_ROUTER::matchInOrder( const MATCH& aMatch, 
         // A rule about a net says nothing about several in a row
         if( lengths.size() == 1 && lengths[0].allowed.HasMin() )
             longest = std::max<int64_t>( longest, lengths[0].allowed.Min() );
+
+        if( lengths.size() == 1 && lengths[0].allowed.HasMax() )
+            allowed = std::min<int64_t>( allowed, lengths[0].allowed.Max() );
     }
 
-    aTarget = aMatch.target.value_or( longest );
+    aTarget = aMatch.target.value_or( std::min( longest, allowed ) );
 
     for( int i : aOrder )
     {
@@ -537,18 +563,94 @@ std::vector<API_ROUTER::MATCHED> API_ROUTER::matchInOrder( const MATCH& aMatch, 
             continue;
         }
 
-        bool                       offLimits = false;
-        const std::vector<MEANDER> plan = planMeanders( aMatch.paths[i], need, aMatch, offLimits );
-        int64_t                    gain = 0;
+        bool                 offLimits = false;
+        PLANE_CHECK::HARM    harm;
+        std::vector<MEANDER> plan;
+        int64_t              left = need;
+        int64_t              gain = 0;
 
-        for( const MEANDER& piece : plan )
-            gain += piece.gain;
+        auto planRest =
+                [&]()
+                {
+                    plan = planMeanders( aMatch.paths[i], left, aMatch, offLimits );
+                    gain = 0;
 
-        if( need - gain > aMatch.tolerance )
+                    for( const MEANDER& piece : plan )
+                        gain += piece.gain;
+
+                    return left - gain <= aMatch.tolerance;
+                };
+
+        const std::function<bool( PNS::NODE* )> isHarmless =
+                [&]( PNS::NODE* aNode )
+                {
+                    harm = aCareful ? harmDone( aNode ) : PLANE_CHECK::HARM();
+                    return harm.IsNone();
+                };
+
+        bool fits = planRest();
+
+        // What turns out to do harm is left out, and the rest planned again
+        for( size_t next = 0; fits && next < plan.size(); )
+        {
+            const MEANDER    piece = plan[next++];
+            const NET_COPPER copper( m_router->GetWorld(), piece.net );
+
+            // Its track may have been replaced by one like it, by the piece before
+            for( int k = 0; k < copper.Size(); ++k )
+            {
+                PNS::SEGMENT* base = dyn_cast<PNS::SEGMENT*>( copper.Item( k ) );
+
+                if( !base || base->Layer() != piece.layer || base->Seg().Distance( piece.start ) > 5
+                    || base->Seg().Distance( piece.end ) > 5 )
+                {
+                    continue;
+                }
+
+                if( std::optional<MEANDER> laid = meander( base, piece.start, piece.end, piece.settings.m_initialSide,
+                                                           piece.need, 1, aMatch, {}, isHarmless ) )
+                {
+                    left -= laid->gain;
+                    aMeanders.push_back( std::move( *laid ) );
+                }
+
+                break;
+            }
+
+            if( harm.unknown )
+            {
+                m_wasLate = true;
+                break;
+            }
+
+            if( !harm.IsNone() )
+            {
+                m_harmful.push_back( piece );
+                path.message = harmMessage( harm );
+                harm = {};
+                fits = planRest();
+                next = 0;
+            }
+        }
+
+        path.after = totalOf( measure( i ) );
+
+        if( harm.unknown )
+        {
+            path.status = LMS_NO_TIME;
+            path.message = _( "There was no time left to judge what its meanders do to the filled zones." );
+            continue;
+        }
+
+        if( !fits )
         {
             path.status = m_wasLate ? LMS_NO_TIME : LMS_NO_ROOM;
 
-            if( need < 2 * aMatch.settings.m_minAmplitude )
+            if( !path.message.IsEmpty() && !m_wasLate )
+            {
+                path.message = _( "There is no room for its meanders where they do no harm." ) + wxS( "  " ) + path.message;
+            }
+            else if( need < 2 * aMatch.settings.m_minAmplitude )
             {
                 path.message = wxString::Format( _( "The %s that it lacks is less than the smallest meander adds." ),
                                                  inMm( need ) );
@@ -583,34 +685,7 @@ std::vector<API_ROUTER::MATCHED> API_ROUTER::matchInOrder( const MATCH& aMatch, 
             continue;
         }
 
-        for( const MEANDER& piece : plan )
-        {
-            const NET_COPPER copper( m_router->GetWorld(), piece.net );
-
-            // Its track may have been replaced by one like it, by the piece before
-            for( int k = 0; k < copper.Size(); ++k )
-            {
-                PNS::SEGMENT* base = dyn_cast<PNS::SEGMENT*>( copper.Item( k ) );
-
-                if( !base || base->Layer() != piece.layer || base->Seg().Distance( piece.start ) > 5
-                    || base->Seg().Distance( piece.end ) > 5 )
-                {
-                    continue;
-                }
-
-                if( std::optional<MEANDER> laid = meander( base, piece.start, piece.end, piece.settings.m_initialSide,
-                                                           piece.need, 1, aMatch, {}, true ) )
-                {
-                    aMeanders.push_back( *laid );
-                }
-
-                break;
-            }
-        }
-
-        const std::vector<LENGTH> lengths = measure( i );
-
-        path.after = totalOf( lengths );
+        path.message.clear();
         path.status = std::abs( aTarget - path.after ) <= std::max( aMatch.tolerance, 2 * NOTHING ) ? LMS_TUNED : LMS_NO_ROOM;
 
         if( path.status == LMS_NO_ROOM )
@@ -640,26 +715,59 @@ tl::expected<API_ROUTER::MATCH_RESULT, wxString> API_ROUTER::Match( MATCH aMatch
 {
     typedef std::chrono::steady_clock CLOCK;
 
-    const CLOCK::time_point start = CLOCK::now();
-    std::vector<int>        order( aMatch.paths.size() );
-    std::vector<int>        best;
-    std::vector<MEANDER>    meanders;
-    MATCH_RESULT            result;
-    size_t                  fewest = std::numeric_limits<size_t>::max();
+    std::vector<int>     order( aMatch.paths.size() );
+    std::vector<int>     best;
+    std::vector<MEANDER> meanders;
+    MATCH_RESULT         result;
+    size_t               fewest = std::numeric_limits<size_t>::max();
+    double               bestTook = 0;
+
+    auto secondsTo =
+            []( CLOCK::time_point aThen ) { return std::chrono::duration<double>( aThen - CLOCK::now() ).count(); };
+
+    auto before =
+            []( CLOCK::time_point aThen, double aSeconds )
+            { return aThen - std::chrono::milliseconds( KiROUND( 1000 * aSeconds ) ); };
 
     std::iota( order.begin(), order.end(), 0 );
     startClock( aMatch.maxSeconds );
+
+    // All meanders are judged at once, and only if they do harm one by one
+    m_mostFills = 3 + aMatch.paths.size();
+
+    // Time for judging them as laid, and as it was before if there is as much: how long that takes is a cautious guess
+    const std::optional<wxString> tooSlow = tooSlowToJudge();
+    const double                  perFill = m_planes->SecondsPerFill();
+    const CLOCK::time_point       searchEnd = before( m_end, std::max( perFill, std::min( 2 * perFill, secondsLeft() / 2 ) ) );
+
+    auto startOver =
+            [&]( CLOCK::time_point aEnd ) -> std::optional<wxString>
+            {
+                m_iface->Forget();
+                meanders.clear();
+                m_start.reset();        // it needs the world's rules, which go with it
+                m_wasLate = false;
+                m_router->SetDeadline( aEnd );
+
+                std::optional<wxString> error = syncWorld();
+
+                if( !error )
+                    rememberStart();
+
+                return error;
+            };
 
     // Tracks side by side take each other's room: who found none goes first in the next round
     for( int round = 0; ; ++round )
     {
         const CLOCK::time_point roundStart = CLOCK::now();
 
-        m_iface->Forget();
-        meanders.clear();
-
-        if( std::optional<wxString> error = syncWorld() )
+        // Whatever comes of another round, there has to be time left to repeat the best one
+        if( std::optional<wxString> error = startOver( best.empty() || best == order ? searchEnd
+                                                                                     : before( searchEnd, 1.5 * bestTook ) ) )
+        {
             return tl::unexpected( *error );
+        }
 
         if( round == 0 )
         {
@@ -686,7 +794,7 @@ tl::expected<API_ROUTER::MATCH_RESULT, wxString> API_ROUTER::Match( MATCH aMatch
                 aMatch.tolerance = tolerance.value_or( PNS::MEANDER_SETTINGS::DEFAULT_LENGTH_TOLERANCE );
         }
 
-        result.paths = matchInOrder( aMatch, order, result.target, meanders );
+        result.paths = matchInOrder( aMatch, order, false, result.target, meanders );
 
         std::vector<int> failed;
         std::vector<int> others;
@@ -697,30 +805,62 @@ tl::expected<API_ROUTER::MATCH_RESULT, wxString> API_ROUTER::Match( MATCH aMatch
         if( best == order )
             break;
 
-        if( failed.size() < fewest )
+        const double took = -secondsTo( roundStart );
+
+        // A round that was cut short has not failed where it didn't get to
+        if( best.empty() || ( !m_wasLate && failed.size() < fewest ) )
         {
             fewest = failed.size();
             best = order;
+            bestTook = took;
         }
-
-        const double took = std::chrono::duration<double>( CLOCK::now() - roundStart ).count();
-        const double left = aMatch.maxSeconds - std::chrono::duration<double>( CLOCK::now() - start ).count();
 
         std::vector<int> next = failed;
         next.insert( next.end(), others.begin(), others.end() );
 
         // Time for another round, and for repeating the best one
-        if( failed.empty() || meanders.empty() || m_wasLate || next == order || round == 2 || left < 3 * took )
+        if( failed.empty() || meanders.empty() || m_wasLate || next == order || round == 2
+            || secondsTo( searchEnd ) < 3 * took )
         {
             if( best == order )
                 break;
 
-            m_wasLate = false;
-            startClock( aMatch.maxSeconds );
             next = best;
         }
 
         order = std::move( next );
+    }
+
+    if( tooSlow && std::ranges::any_of( result.paths, []( const MATCHED& aPath ) { return aPath.status == LMS_NO_TIME; } ) )
+        return tl::unexpected( *tooSlow );
+
+    if( !meanders.empty() )
+    {
+        const PLANE_CHECK::HARM harm = harmDone( m_router->GetWorld() );
+
+        if( harm.unknown )
+        {
+            m_iface->Forget();
+            meanders.clear();
+            result.message = harmMessage( harm );
+
+            for( MATCHED& path : result.paths )
+            {
+                if( path.after == path.before )
+                    continue;
+
+                path.after = path.before;
+                path.status = LMS_NO_TIME;
+                path.message.clear();
+            }
+        }
+        else if( !harm.IsNone() )
+        {
+            if( std::optional<wxString> error = startOver( before( m_end, perFill ) ) )
+                return tl::unexpected( *error );
+
+            result.paths = matchInOrder( aMatch, order, true, result.target, meanders );
+        }
     }
 
     result.tolerance = aMatch.tolerance;
@@ -776,12 +916,16 @@ tl::expected<API_ROUTER::MATCH_RESULT, wxString> API_ROUTER::Match( MATCH aMatch
         result.created.push_back( added );
     }
 
+    // Unless there was no time to judge it, which the message tells already
+    if( m_wasLate && result.message.IsEmpty() )
+    {
+        result.message = wxString::Format( _( "The time was up; what was matched by then is kept.  Allow max_seconds of "
+                                              "%d or more." ),
+                                           secondsNeeded() );
+    }
+
     if( result.isTimed )
-        result.message = _( "A design rule here is about the delay; lengths were matched, not delays." );
+        addRemark( _( "A design rule here is about the delay; lengths were matched, not delays." ), result );
 
-    if( m_wasLate )
-        addRemark( _( "The time was up; what was matched by then is kept." ), result );
-
-    addRemark( fillsRemark(), result );
     return result;
 }

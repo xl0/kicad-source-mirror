@@ -18,7 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <algorithm>                    // for max, min
+#include <algorithm>                    // for clamp, max, min
 #include <bitset>                       // for bitset::count
 #include <climits>                      // for INT_MAX
 #include <limits>                       // for numeric_limits
@@ -278,7 +278,8 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
             {
                 double cosNum = (double) incoming.x * outgoing.x + (double) incoming.y * outgoing.y;
                 double cosDen = (double) incoming.EuclideanNorm() * outgoing.EuclideanNorm();
-                double angle = acos( cosNum / cosDen );
+                // The lengths are rounded: with nearly collinear sides the quotient can exceed 1
+                double angle = acos( std::clamp( cosNum / cosDen, -1.0, 1.0 ) );
                 tanAngle2 = tan( ( M_PI - angle ) / 2 );
                 endAngle = EDA_ANGLE( angle, RADIANS_T );
             }

@@ -163,4 +163,33 @@ BOOST_AUTO_TEST_CASE( GetNeighbourIndexes_MultiOutline )
     BOOST_TEST( !ok );
 }
 
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25815
+ */
+BOOST_AUTO_TEST_CASE( SelfIntersectingHugeOutlines )
+{
+    auto selfIntersecting = []( const std::vector<VECTOR2I>& aPoints )
+    {
+        SHAPE_POLY_SET poly;
+        poly.NewOutline();
+
+        for( const VECTOR2I& pt : aPoints )
+            poly.Append( pt );
+
+        return poly.IsSelfIntersecting();
+    };
+
+    const int c = 2000000000;
+
+    // Square, thin horizontal, vertical and diagonal strips
+    BOOST_CHECK( !selfIntersecting( { { -c, -c }, { c, -c }, { c, c }, { -c, c } } ) );
+    BOOST_CHECK( !selfIntersecting( { { -c, 0 }, { c, 0 }, { c, 1000 }, { -c, 1000 } } ) );
+    BOOST_CHECK( !selfIntersecting( { { 0, -c }, { 1000, -c }, { 1000, c }, { 0, c } } ) );
+    BOOST_CHECK( !selfIntersecting( { { -c, -c - 1000000 }, { -c - 1000000, -c }, { c, c + 1000000 },
+                                      { c + 1000000, c } } ) );
+
+    // Bow tie
+    BOOST_CHECK( selfIntersecting( { { -c, -c }, { c, c }, { c, -c }, { -c, c } } ) );
+}
+
 BOOST_AUTO_TEST_SUITE_END()

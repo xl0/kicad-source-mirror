@@ -120,6 +120,35 @@
 #include <libraries/symbol_library_adapter.h>
 
 
+/**
+ * Restores the current variant of a schematic at the end of the scope.
+ *
+ * All jobs of a jobset share one schematic, and it may be the open one, with or without a window.
+ */
+class SCOPED_SCHEMATIC_VARIANT
+{
+public:
+    explicit SCOPED_SCHEMATIC_VARIANT( SCHEMATIC& aSchematic ) :
+            m_schematic( aSchematic ),
+            m_previous( aSchematic.GetCurrentVariant() )
+    {
+    }
+
+    ~SCOPED_SCHEMATIC_VARIANT()
+    {
+        if( m_schematic.GetCurrentVariant() != m_previous )
+            m_schematic.SetCurrentVariant( m_previous );
+    }
+
+    SCOPED_SCHEMATIC_VARIANT( const SCOPED_SCHEMATIC_VARIANT& ) = delete;
+    SCOPED_SCHEMATIC_VARIANT& operator=( const SCOPED_SCHEMATIC_VARIANT& ) = delete;
+
+private:
+    SCHEMATIC& m_schematic;
+    wxString   m_previous;
+};
+
+
 EESCHEMA_JOBS_HANDLER::EESCHEMA_JOBS_HANDLER( KIWAY* aKiway ) :
         JOB_DISPATCHER( aKiway ),
         m_cliSchematic( nullptr )
@@ -254,31 +283,6 @@ SCHEMATIC* EESCHEMA_JOBS_HANDLER::OpenSchematic( const wxString& aPath ) const
 }
 
 
-/// Puts the schematic's variant back when a job ends: it may be the open one, not a copy
-class SCOPED_SCHEMATIC_VARIANT
-{
-public:
-    explicit SCOPED_SCHEMATIC_VARIANT( SCHEMATIC& aSchematic ) :
-            m_schematic( aSchematic ),
-            m_previous( aSchematic.GetCurrentVariant() )
-    {
-    }
-
-    ~SCOPED_SCHEMATIC_VARIANT()
-    {
-        if( m_schematic.GetCurrentVariant() != m_previous )
-            m_schematic.SetCurrentVariant( m_previous );
-    }
-
-    SCOPED_SCHEMATIC_VARIANT( const SCOPED_SCHEMATIC_VARIANT& ) = delete;
-    SCOPED_SCHEMATIC_VARIANT& operator=( const SCOPED_SCHEMATIC_VARIANT& ) = delete;
-
-private:
-    SCHEMATIC& m_schematic;
-    wxString   m_previous;
-};
-
-
 SCHEMATIC* EESCHEMA_JOBS_HANDLER::getSchematic( const wxString& aPath, bool aRequireRoot )
 {
     SCHEMATIC*      sch = nullptr;
@@ -332,6 +336,28 @@ SCHEMATIC* EESCHEMA_JOBS_HANDLER::getSchematic( const wxString& aPath, bool aReq
 
     return sch;
 }
+
+
+bool EESCHEMA_JOBS_HANDLER::checkVariants( const SCHEMATIC& aSchematic, const std::vector<wxString>& aNames ) const
+{
+    const std::set<wxString>& existing = aSchematic.GetVariantNames();
+
+    for( const wxString& name : aNames )
+    {
+        if( name.IsEmpty() || name.CmpNoCase( GetDefaultVariantName() ) == 0 || name == wxS( "all" )
+            || existing.contains( name ) )
+        {
+            continue;
+        }
+
+        reportUnknownVariant( wxString::Format( _( "The schematic has no variant named '%s'.\n" ), name ),
+                              { existing.begin(), existing.end() } );
+        return false;
+    }
+
+    return true;
+}
+
 
 void EESCHEMA_JOBS_HANDLER::InitRenderSettings( SCH_RENDER_SETTINGS* aRenderSettings, const wxString& aTheme,
                                                 SCHEMATIC* aSch, const wxString& aDrawingSheetOverride )
@@ -403,9 +429,10 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
 
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
-    sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
 
-    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
+    // The override for the default variant, an empty VARIANT, must not outlive the job
+    SCOPED_SET_RESET textVarsScope( sch->Project().GetTextVars() );
+    sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
 
     // Determine the variant to use.  The dialog edit path writes m_variant (the scalar),
     // while the CLI path populates m_variantNames directly.  Prefer the scalar so a
@@ -417,7 +444,13 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
     else if( !aPlotJob->m_variantNames.empty() )
         variantName = aPlotJob->m_variantNames.front();
 
-    if( !variantName.IsEmpty() && variantName != wxS( "all" ) )
+    if( !checkVariants( *sch, { variantName } ) )
+        return CLI::EXIT_CODES::ERR_ARGS;
+
+    SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
+
+    // No name means the default variant, not the one shown in the editor
+    if( variantName != wxS( "all" ) )
         sch->SetCurrentVariant( variantName );
 
     std::unique_ptr<SCH_RENDER_SETTINGS> renderSettings = std::make_unique<SCH_RENDER_SETTINGS>();
@@ -554,20 +587,19 @@ int EESCHEMA_JOBS_HANDLER::JobExportNetlist( JOB* aJob )
     if( !sch )
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
 
+    if( !checkVariants( *sch, aNetJob->m_variantNames ) )
+        return CLI::EXIT_CODES::ERR_ARGS;
+
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
-    sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
 
     SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
 
-    // Apply variant if specified
-    if( !aNetJob->m_variantNames.empty() )
-    {
-        // For netlist export, we use the first variant name from the set
-        wxString variantName = *aNetJob->m_variantNames.begin();
+    // For netlist export, we use the first variant name from the set.  No name means the default
+    // variant, not the one shown in the editor.
+    wxString variantName = aNetJob->GetVariantName().value_or( wxString() );
 
-        if( variantName != wxS( "all" ) )
-            sch->SetCurrentVariant( variantName );
-    }
+    if( variantName != wxS( "all" ) )
+        sch->SetCurrentVariant( variantName );
 
     // Annotation warning check
     SCH_REFERENCE_LIST referenceList;
@@ -684,14 +716,16 @@ int EESCHEMA_JOBS_HANDLER::JobExportBom( JOB* aJob )
     if( !sch )
         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
 
+    if( !checkVariants( *sch, aBomJob->m_variantNames ) )
+        return CLI::EXIT_CODES::ERR_ARGS;
+
     aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
     sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
 
     SCOPED_SCHEMATIC_VARIANT variantScope( *sch );
+    wxString                 currentVariant = aBomJob->GetSelectedVariant();
 
-    wxString currentVariant = aBomJob->GetSelectedVariant();
-
-    if( !currentVariant.IsEmpty() && currentVariant != wxS( "all" ) )
+    if( currentVariant != wxS( "all" ) )
         sch->SetCurrentVariant( currentVariant );
 
     // Annotation warning check
@@ -2240,8 +2274,9 @@ int EESCHEMA_JOBS_HANDLER::JobDowngrade( JOB* aJob )
 
         if( !sch->GetVariantNames().count( job->m_variant ) )
         {
-            m_reporter->Report( wxString::Format( _( "The schematic has no variant named '%s'.\n" ), job->m_variant ),
-                                RPT_SEVERITY_ERROR );
+            reportUnknownVariant(
+                    wxString::Format( _( "The schematic has no variant named '%s'.\n" ), job->m_variant ),
+                    { sch->GetVariantNames().begin(), sch->GetVariantNames().end() } );
             return CLI::EXIT_CODES::ERR_ARGS;
         }
 

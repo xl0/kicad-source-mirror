@@ -33,6 +33,7 @@
 #include <increment.h>
 #include <pcb_shape.h>
 #include <pcb_group.h>
+#include <constraints/constraint_builder.h>
 #include <constraints/constraint_copy.h>
 #include <constraints/pcb_constraint.h>
 #include <pcb_point.h>
@@ -3543,6 +3544,8 @@ void EDIT_TOOL::DeleteItems( const PCB_SELECTION& aItems, bool aIsCut )
     if( enteredGroup && enteredGroup->GetItems().empty() )
         m_selectionTool->ExitGroup();
 
+    RemoveOrphanedConstraints( board(), commit );
+
     if( aIsCut )
     {
         commit.Push( _( "Cut" ), commitFlags );
@@ -4095,6 +4098,31 @@ void EDIT_TOOL::FootprintFilter( const VECTOR2I&, GENERAL_COLLECTOR& aCollector,
 }
 
 
+VECTOR2I EDIT_TOOL::gridSnappedCenter( const PCB_SELECTION& aSelection, const PCB_GRID_HELPER& aGrid,
+                                       bool aIsFootprintEditor )
+{
+    VECTOR2I center = aSelection.GetCenter();
+
+    // Exclude text in the footprint editor if there's anything else selected
+    if( aIsFootprintEditor )
+    {
+        BOX2I nonFieldsBBox;
+
+        for( EDA_ITEM* item : aSelection.Items() )
+        {
+            if( !item->IsType( { PCB_TEXT_T, PCB_FIELD_T } ) )
+                nonFieldsBBox.Merge( item->GetBoundingBox() );
+        }
+
+        if( nonFieldsBBox.IsValid() )
+            center = nonFieldsBBox.GetCenter();
+    }
+
+    // Grid only: an object snap could put the point off the grid, and all the items with it
+    return aGrid.Align( center, aGrid.GetSelectionGrid( aSelection ) );
+}
+
+
 bool EDIT_TOOL::updateModificationPoint( PCB_SELECTION& aSelection )
 {
     // Can't modify an empty group
@@ -4117,24 +4145,7 @@ bool EDIT_TOOL::updateModificationPoint( PCB_SELECTION& aSelection )
     else
     {
         PCB_GRID_HELPER grid( m_toolMgr, frame()->GetMagneticItemsSettings() );
-        VECTOR2I        refPt = aSelection.GetCenter();
-
-        // Exclude text in the footprint editor if there's anything else selected
-        if( m_isFootprintEditor )
-        {
-            BOX2I nonFieldsBBox;
-
-            for( EDA_ITEM* item : aSelection.Items() )
-            {
-                if( !item->IsType( { PCB_TEXT_T, PCB_FIELD_T } ) )
-                    nonFieldsBBox.Merge( item->GetBoundingBox() );
-            }
-
-            if( nonFieldsBBox.IsValid() )
-                refPt = nonFieldsBBox.GetCenter();
-        }
-
-        aSelection.SetReferencePoint( grid.ResolveSnap( refPt, nullptr ).position );
+        aSelection.SetReferencePoint( gridSnappedCenter( aSelection, grid, m_isFootprintEditor ) );
     }
 
     return true;
@@ -4293,7 +4304,8 @@ int EDIT_TOOL::copyToClipboard( const TOOL_EVENT& aEvent )
         }
         else
         {
-            refPoint = grid.BestDragOrigin( getViewControls()->GetCursorPosition(), items );
+            // Not the grid-snapped cursor: it can be closer to another anchor than the mouse is
+            refPoint = grid.BestDragOrigin( getViewControls()->GetCursorPosition( false ), items );
         }
 
         selection.SetReferencePoint( refPoint );

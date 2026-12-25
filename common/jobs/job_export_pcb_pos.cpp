@@ -53,7 +53,6 @@ JOB_EXPORT_PCB_POS::JOB_EXPORT_PCB_POS() :
         m_excludeBOM( false ),
         m_negateBottomX( false ),
         m_singleFile( false ),
-        m_nakedFilename( false ),
         m_side( SIDE::BOTH ),
         m_units( UNITS::MM ),
         m_format( FORMAT::ASCII ),

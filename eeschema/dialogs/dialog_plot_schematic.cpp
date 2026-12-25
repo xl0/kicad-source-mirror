@@ -69,6 +69,19 @@ DIALOG_PLOT_SCHEMATIC::DIALOG_PLOT_SCHEMATIC( SCH_EDIT_FRAME* aEditFrame, wxWind
                             [&]( wxString* token ) -> bool
                             {
                                 SCHEMATIC& schematic = m_editFrame->Schematic();
+
+                                // The path must follow the variant chosen here, not the one active in the editor
+                                if( *token == wxT( "VARIANT" ) || *token == wxT( "VARIANTNAME" ) )
+                                {
+                                    *token = getSelectedVariant();
+                                    return true;
+                                }
+                                else if( *token == wxT( "VARIANT_DESC" ) )
+                                {
+                                    *token = schematic.GetVariantDescription( getSelectedVariant() );
+                                    return true;
+                                }
+
                                 return schematic.ResolveTextVar( &schematic.CurrentSheet(), token, 0 );
                             };
 

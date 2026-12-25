@@ -998,13 +998,10 @@ void InvokeEditDesignBlockLibTable( KIWAY* aKiway, wxWindow *aParent )
     dlg.ShowModal();
 
     if( dlg.m_GlobalTableChanged )
-        Pgm().GetLibraryManager().LoadGlobalTables();
+        Pgm().GetLibraryManager().LoadGlobalTables( { LIBRARY_TABLE_TYPE::DESIGN_BLOCK } );
 
     if( dlg.m_ProjectTableChanged )
-    {
-        // Trigger a reload of the table and cancel an in-progress background load
-        Pgm().GetLibraryManager().ProjectChanged();
-    }
+        Pgm().GetLibraryManager().LoadProjectTables( { LIBRARY_TABLE_TYPE::DESIGN_BLOCK } );
 
     // Trigger a load of any new block libraries
     Pgm().PreloadDesignBlockLibraries( aKiway );

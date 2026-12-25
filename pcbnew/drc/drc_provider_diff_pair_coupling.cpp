@@ -497,7 +497,12 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
     int  epsilon = m_board->GetDesignSettings().GetDRCEpsilon();
     LSET boardCopperLayers = LSET::AllCuMask( m_board->GetCopperLayerCount() );
 
+    // Each item is filed under its gap rule alone, and once more under its gap and uncoupled length
+    // rules if it has both.
     std::map<DIFF_PAIR_KEY, DIFF_PAIR_ITEMS> dpRuleMatches;
+
+    // Name of the rule which limits the uncoupled length of an item, for items which have such a limit
+    std::map<BOARD_CONNECTED_ITEM*, wxString> uncoupledRuleNames;
 
     auto evaluateDpConstraints =
             [&]( BOARD_ITEM *item ) -> bool
@@ -536,17 +541,16 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
                             key.uncoupledConstraint = constraint.GetValue();
                             key.uncoupledRule = parentRule;
                             key.uncoupledRuleName = std::move( ruleName );
+
+                            if( key.uncoupledConstraint->HasMax() && key.uncoupledConstraint->Max() >= 0 )
+                                uncoupledRuleNames[citem] = key.uncoupledRuleName;
+
                             break;
 
                         default:
                             break;
                         }
-                    }
 
-                    // Only once the key is complete: under one without the rule for uncoupled length, gaps that this rule
-                    // allows would be errors
-                    if( key.gapConstraint || key.uncoupledConstraint )
-                    {
                         if( refNet->GetNetCode() == key.netN )
                             dpRuleMatches[key].itemsN.insert( citem );
                         else
@@ -729,6 +733,16 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
 
                     if( !val.HasMax() || val.Max() < 0 || dp.computedGap <= val.Max() )
                         dp.couplingFailMax = false;
+
+                    // Tracks too far apart are uncoupled, which is allowed up to the maximum uncoupled
+                    // length.  They are reported with the items of that rule if there is too much of it.
+                    if( !key.uncoupledConstraint
+                        && uncoupledRuleNames.contains( dp.parentP )
+                        && uncoupledRuleNames.contains( dp.parentN )
+                        && uncoupledRuleNames.at( dp.parentP ) == uncoupledRuleNames.at( dp.parentN ) )
+                    {
+                        dp.couplingFailMax = false;
+                    }
 
                     if( !dp.couplingFailMin && !dp.couplingFailMax )
                         continue;

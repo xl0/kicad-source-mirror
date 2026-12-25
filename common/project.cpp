@@ -50,6 +50,7 @@
 #include <settings/settings_manager.h>
 #include <title_block.h>
 #include <local_history.h>
+#include <tracked_files.h>
 
 
 
@@ -609,6 +610,12 @@ LOCKFILE* PROJECT::GetProjectLock() const
 }
 
 
+bool PROJECT::HoldsLock() const
+{
+    return m_project_lock && m_project_lock->Valid();
+}
+
+
 void PROJECT::SetProjectLock( LOCKFILE* aLockFile )
 {
     m_project_lock.reset( aLockFile );
@@ -642,6 +649,12 @@ void PROJECT::SaveToHistory( const wxString& aProjectPath, std::vector<HISTORY_F
     // Board Setup edits live only in RAM until a real save, so snapshot the live state.
     if( m_projectFile )
         proEntry.content = m_projectFile->SerializeToString();
+
+    // Without edits it is what the file holds, which can be written differently.  And if that could
+    // not be loaded, these are default settings, not to be offered as the project's after a crash.
+    if( TRACKED_FILES::Instance().IsUnedited( projectFile, proEntry.content )
+        || !TRACKED_FILES::Instance().Refusal( projectFile ).IsEmpty() )
+        proEntry.content = TRACKED_FILES::Instance().KnownContent( projectFile );
 
     if( proEntry.content.empty() )
         proEntry.sourcePath = projectFile;

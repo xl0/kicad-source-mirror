@@ -74,6 +74,8 @@ public:
                          FIELDS_TABLE_BOM_SETTINGS& aBomSettings, JOB_EXPORT_BOM* aJob );
     ~DIALOG_FIELDS_TABLE() override;
 
+    bool HoldsUnappliedInput() const override;
+
     void ShowEditTab();
     void ShowExportTab();
     void ShowHideColumn( int aCol, bool aShow );

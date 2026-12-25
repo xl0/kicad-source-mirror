@@ -62,6 +62,7 @@
 #include <project/project_file.h>
 #include <project/net_settings.h>
 #include <sch_edit_frame.h>
+#include <sch_live_files.h>
 #include <eeschema_helpers.h>
 #include <symbol_chooser_frame.h>
 #include <sch_painter.h>
@@ -179,6 +180,8 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
         m_remoteSymbolPane( nullptr ),
         m_currentVariantCtrl( nullptr )
 {
+    const bool projectClean = LIVE_FILES::IsProjectClean( Prj() );
+
     m_maximizeByDefault = true;
     m_schematic = new SCHEMATIC( &Prj() );
     m_schematic->SetSchematicHolder( this );
@@ -491,6 +494,7 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
     m_apiHandler = std::make_unique<API_HANDLER_SCH>( this );
     Pgm().GetApiServer().RegisterHandler( m_apiHandler.get() );
+    m_liveFiles = std::make_unique<LIVE_FILES>( *this, MakeSchLiveDocument( *this ), projectClean );
     subscribeConnectivity();
 
     if( Kiface().IsSingle() )
@@ -640,6 +644,8 @@ SCH_EDIT_FRAME::~SCH_EDIT_FRAME()
     // Ensure that teardowns without doCloseWindow are fully unregistered
     if( m_schematic )
         Kiway().LocalHistory().UnregisterSaver( m_schematic );
+
+    Pgm().GetApiServer().DeregisterHandler( m_apiHandler.get() );
 
     if( Kiface().IsSingle() )
     {
@@ -1078,6 +1084,51 @@ void SCH_EDIT_FRAME::setupUIConditions()
 #undef CURRENT_TOOL
 #undef CHECK
 #undef ENABLE
+
+    // Item properties stay available to look at, and SCH_COMMIT refuses what is changed there
+    mgr->LimitActions(
+            { "common.Control.pageSettings", "common.Control.updateSchematicFromPCB", "common.Interactive.addToGroup",
+              "common.Interactive.cut", "common.Interactive.delete", "common.Interactive.deleteTool",
+              "common.Interactive.duplicate", "common.Interactive.group", "common.Interactive.paste",
+              "common.Interactive.pasteSpecial", "common.Interactive.redo", "common.Interactive.removeFromGroup",
+              "common.Interactive.replaceAll", "common.Interactive.replaceAndFindNext", "common.Interactive.undo",
+              "common.Interactive.ungroup", "eeschema.Align.", "eeschema.AlignToGrid.",
+              "eeschema.EditorControl.addVariant", "eeschema.EditorControl.annotate",
+              "eeschema.EditorControl.assignFootprints", "eeschema.EditorControl.copyVariant",
+              "eeschema.EditorControl.createNetChain", "eeschema.EditorControl.createNetChainBetweenPins",
+              "eeschema.EditorControl.editPageNumber", "eeschema.EditorControl.editVariantDescription",
+              "eeschema.EditorControl.importFPAssignments", "eeschema.EditorControl.importGraphics",
+              "eeschema.EditorControl.incrementAnnotations", "eeschema.EditorControl.nameNetChain",
+              "eeschema.EditorControl.remapSymbols", "eeschema.EditorControl.removeFromNetChain",
+              "eeschema.EditorControl.removeVariant", "eeschema.EditorControl.renameVariant",
+              "eeschema.EditorControl.replaceTerminalPin", "eeschema.EditorControl.rescueSymbols",
+              "eeschema.EditorControl.setDNP", "eeschema.EditorControl.setExcludeFromBOM",
+              "eeschema.EditorControl.setExcludeFromBoard", "eeschema.EditorControl.setExcludeFromPosFiles",
+              "eeschema.EditorControl.setExcludeFromSimulation", "eeschema.Interactive.",
+              "eeschema.InteractiveDrawing.", "eeschema.InteractiveDrawingLineWireBus.",
+              "eeschema.InteractiveEdit.assignNetclass", "eeschema.InteractiveEdit.autoplaceFields",
+              "eeschema.InteractiveEdit.breakWire", "eeschema.InteractiveEdit.changeSymbol",
+              "eeschema.InteractiveEdit.changeSymbols", "eeschema.InteractiveEdit.cleanupSheetPins",
+              "eeschema.InteractiveEdit.editFootprint", "eeschema.InteractiveEdit.editReference",
+              "eeschema.InteractiveEdit.editTextAndGraphics", "eeschema.InteractiveEdit.editValue",
+              "eeschema.InteractiveEdit.lock", "eeschema.InteractiveEdit.mirrorH", "eeschema.InteractiveEdit.mirrorV",
+              "eeschema.InteractiveEdit.repeatDrawItem", "eeschema.InteractiveEdit.rotateCCW",
+              "eeschema.InteractiveEdit.rotateCW", "eeschema.InteractiveEdit.slice", "eeschema.InteractiveEdit.swap",
+              "eeschema.InteractiveEdit.swapPinLabels", "eeschema.InteractiveEdit.swapPins",
+              "eeschema.InteractiveEdit.swapUnitLabels", "eeschema.InteractiveEdit.toggleDeMorgan",
+              "eeschema.InteractiveEdit.toggleLock", "eeschema.InteractiveEdit.unlock",
+              "eeschema.InteractiveEdit.updateSymbol", "eeschema.InteractiveEdit.updateSymbols",
+              "eeschema.InteractiveMove.", "eeschema.PointEditor." },
+            [this]( const SELECTION& )
+            {
+                return !IsContentReadOnly();
+            } );
+}
+
+
+bool SCH_EDIT_FRAME::IsContentReadOnly() const
+{
+    return GetLiveFiles() && GetLiveFiles()->IsReadOnly() && !GetLiveFiles()->IsLoading();
 }
 
 
@@ -1307,6 +1358,9 @@ bool SCH_EDIT_FRAME::canCloseWindow( wxCloseEvent& aEvent )
     if( !Schematic().IsValid() )
         return false;
 
+    if( GetLiveFiles() )
+        GetLiveFiles()->SaveBeforeClose();
+
     if( IsContentModified() )
     {
         wxFileName fileName = Schematic().RootScreen()->GetFileName();
@@ -1341,6 +1395,8 @@ bool SCH_EDIT_FRAME::canCloseWindow( wxCloseEvent& aEvent )
 
 void SCH_EDIT_FRAME::doCloseWindow()
 {
+    m_liveFiles.reset();
+
     m_crossProbeFlashing = false;
     m_crossProbeFlashTimer.Stop();
 
@@ -1362,12 +1418,7 @@ void SCH_EDIT_FRAME::doCloseWindow()
 
         for( const SCH_SHEET_PATH& path : sheetlist )
         {
-            SCH_SCREEN* screen = path.LastScreen();
-
-            // Only sweep autosaves for sheets actually dirtied in this session.
-            // A clean sheet's autosave, if any, is a previous-session leftover the
-            // user explicitly deferred in the recovery dialog.
-            if( screen && screen->IsContentModified() )
+            if( SCH_SCREEN* screen = path.LastScreen() )
                 sheetSrcs.push_back( Prj().AbsolutePath( screen->GetFileName() ) );
         }
 
@@ -1982,7 +2033,7 @@ void SCH_EDIT_FRAME::updateTitle()
         bool       unsaved = false;
 
         if( fn.IsOk() && screen->FileExists() )
-            readOnly = screen->IsReadOnly();
+            readOnly = screen->IsReadOnly() || ( GetLiveFiles() && GetLiveFiles()->IsReadOnly() );
         else
             unsaved = true;
 

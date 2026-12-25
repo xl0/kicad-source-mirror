@@ -562,6 +562,7 @@ private:
     std::unique_ptr<SIBLING_TEMP_FILE> m_tempFile;
     std::string                        m_buf;
     KICAD_FORMAT::FORMAT_MODE          m_mode;
+    bool                               m_unedited = false;  ///< Nothing to write, see TRACKED_FILES
 };
 
 

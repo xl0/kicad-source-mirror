@@ -35,6 +35,7 @@
 
 class BOARD;
 class BOARD_ITEM;
+class COMMIT;
 class PCB_DIMENSION_BASE;
 class PCB_SHAPE;
 class SEG;
@@ -384,5 +385,14 @@ PCB_CONSTRAINT* SetDimensionValueMode( BOARD* aBoard, PCB_DIMENSION_BASE* aDimen
 void RemapPolygonVertexMembers( BOARD* aBoard, const KIID& aPoly, int aChangedIndex, int aDelta,
                                 const std::function<void( BOARD_ITEM* )>& aBeforeModify,
                                 const std::function<void( BOARD_ITEM* )>& aBeforeRemove );
+
+
+/**
+ * Stage in @p aCommit the removal of every constraint that loses its last member to the removals
+ * already staged there, so undo restores items and constraints together.
+ *
+ * A constraint that keeps at least one member stays, in its error state, for the user to repair.
+ */
+void RemoveOrphanedConstraints( BOARD* aBoard, COMMIT& aCommit );
 
 #endif // CONSTRAINT_BUILDER_H_

@@ -20,19 +20,16 @@
 #include <api/plane_check.h>
 
 #include <algorithm>
-#include <functional>
 #include <numeric>
+#include <thread>
 
-#include <advanced_config.h>
 #include <api/api_router_iface.h>
 #include <api/net_copper.h>
-#include <base_units.h>
 #include <board.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
 #include <connectivity/connectivity_algo.h>
 #include <connectivity/connectivity_data.h>
-#include <connectivity/connectivity_items.h>
 #include <project/net_settings.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_item.h>
@@ -40,21 +37,12 @@
 #include <drc/drc_rule.h>
 #include <footprint.h>
 #include <ki_exception.h>
-#include <geometry/convex_hull.h>
-#include <geometry/shape_arc.h>
-#include <geometry/shape_circle.h>
 #include <geometry/shape_poly_tri_index.h>
-#include <geometry/shape_segment.h>
-#include <geometry/shape_simple.h>
 #include <pad.h>
-#include <pcb_field.h>
 #include <pcb_shape.h>
-#include <pcb_text.h>
 #include <pcb_track.h>
-#include <router/pns_arc.h>
-#include <router/pns_segment.h>
 #include <router/pns_solid.h>
-#include <router/pns_via.h>
+#include <widgets/progress_reporter_base.h>
 #include <zone.h>
 #include <zone_filler.h>
 
@@ -77,639 +65,40 @@ struct PROVIDERS_LOAN
 };
 
 
+/// Breaks the filler off when the time is up.
+class TIMEKEEPER : public PROGRESS_REPORTER_BASE
+{
+public:
+    TIMEKEEPER( PLANE_CHECK::TIME aEnd ) :
+            PROGRESS_REPORTER_BASE( 1 ),
+            m_least( std::chrono::steady_clock::now() + PLANE_CHECK::s_leastPerFill ),
+            m_end( aEnd )
+    {
+    }
+
+    bool IsCancelled() const override { return std::chrono::steady_clock::now() > m_end; }
+
+private:
+    bool updateUI() override
+    {
+        std::this_thread::sleep_until( std::min( m_least, m_end ) );
+        return true;
+    }
+
+    const PLANE_CHECK::TIME m_least;
+    const PLANE_CHECK::TIME m_end;
+};
+
+
+/// How long the last fill of a board took, by the board's id
+static std::map<KIID, double> s_secondsPerFill;
+
+
 PLANE_CHECK::PLANE_CHECK( BOARD* aBoard, BOARD_COMMIT* aCommit, const API_ROUTER_IFACE* aIface ) :
         m_board( aBoard ),
         m_commit( aCommit ),
         m_iface( aIface )
 {
-}
-
-
-std::vector<ZONE*> PLANE_CHECK::filledZones() const
-{
-    std::vector<ZONE*> zones;
-
-    for( ZONE* zone : m_board->Zones() )
-    {
-        if( !zone->GetIsRuleArea() && !zone->IsTeardropArea() && zone->GetNetCode() > 0 && zone->IsFilled()
-            && ( m_commit->GetStatus( zone ) & CHT_TYPE ) != CHT_REMOVE )
-        {
-            zones.push_back( zone );
-        }
-    }
-
-    return zones;
-}
-
-
-int PLANE_CHECK::gapOf( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aItem, bool aHole ) const
-{
-    // As ZONE_FILLER::buildCopperItemClearances() does
-    static const std::vector<DRC_CONSTRAINT_T> COPPER = { CLEARANCE_CONSTRAINT, PHYSICAL_CLEARANCE_CONSTRAINT };
-    static const std::vector<DRC_CONSTRAINT_T> HOLE = { CLEARANCE_CONSTRAINT, PHYSICAL_CLEARANCE_CONSTRAINT,
-                                                        HOLE_CLEARANCE_CONSTRAINT, PHYSICAL_HOLE_CLEARANCE_CONSTRAINT };
-
-    const std::vector<DRC_CONSTRAINT_T>& types = aHole ? HOLE : COPPER;
-    DRC_ENGINE*                          engine = m_board->GetDesignSettings().m_DRCEngine.get();
-    int*                                 known = nullptr;
-
-    // Tracks and vias that differ but in their place have the same clearance, unless a rule asks for the place
-    if( !aItem->OfKind( PNS::ITEM::SOLID_T )
-        && std::ranges::none_of( types, [&]( DRC_CONSTRAINT_T aType ) { return engine->HasGeometryDependentRules( aType ); } ) )
-    {
-        GAP_KEY key = { aZone, aItem->Net(), { aLayer, aHole, aItem->Kind(), aItem->Layers().Start(), aItem->Layers().End() } };
-
-        if( aItem->OfKind( PNS::ITEM::VIA_T ) )
-        {
-            const PNS::VIA* via = static_cast<const PNS::VIA*>( aItem );
-            std::get<2>( key ).insert( std::get<2>( key ).end(),
-                                       { via->Diameter( 0 ), via->Drill(), static_cast<int>( via->ViaType() ) } );
-        }
-        else
-        {
-            std::get<2>( key ).push_back( static_cast<const PNS::LINKED_ITEM*>( aItem )->Width() );
-        }
-
-        auto [it, isNew] = m_gaps.try_emplace( key, 0 );
-
-        if( !isNew )
-            return it->second;
-
-        known = &it->second;
-    }
-
-    const std::unique_ptr<PCB_TRACK> standIn = m_iface->StandInFor( *aItem );
-    const BOARD_ITEM*                item = standIn ? standIn.get() : aItem->BoardItem();
-    int                              gap = 0;
-
-    for( DRC_CONSTRAINT_T type : types )
-    {
-        const DRC_CONSTRAINT rule = engine->EvalRules( type, aZone, item, aLayer );
-
-        if( !rule.IsNull() )
-            gap = std::max( gap, rule.GetValue().Min() );
-    }
-
-    if( known )
-        *known = gap;
-
-    return gap;
-}
-
-
-PLANE_CHECK::PAD_GAPS PLANE_CHECK::gapsOf( const ZONE* aZone, PCB_LAYER_ID aLayer, const PAD* aPad ) const
-{
-    // As ZONE_FILLER::knockoutThermalReliefs() and buildCopperItemClearances() do
-    DRC_ENGINE* engine = m_board->GetDesignSettings().m_DRCEngine.get();
-    const bool  hasHole = aPad->GetDrillSize().x > 0;
-    const bool  npth = aPad->GetAttribute() == PAD_ATTRIB::NPTH;
-
-    // What a pad in a new place is connected to is not known yet
-    const bool flashed = aPad->FlashLayer( aLayer, ( aPad->GetFlags() & ROUTER_TRANSIENT ) != 0 );
-    PAD_GAPS   gaps;
-
-    if( !aPad->IsOnLayer( aLayer ) && !( npth && hasHole ) )
-        return gaps;
-
-    auto ruleGap =
-            [&]( DRC_CONSTRAINT_T aType )
-            {
-                const DRC_CONSTRAINT rule = engine->EvalRules( aType, aZone, aPad, aLayer );
-                return rule.IsNull() ? -1 : rule.GetValue().Min();
-            };
-
-    const bool sameNet = aPad->GetNetCode() == aZone->GetNetCode()
-                         && aPad->GetZoneLayerOverride( aLayer ) != ZLO_FORCE_NO_ZONE_CONNECTION
-                         && !aPad->IsBackdrilledOrPostMachined( aLayer );
-
-    if( sameNet )
-    {
-        const ZONE_CONNECTION connection = engine->EvalZoneConnection( aPad, aZone, aLayer ).m_ZoneConnection;
-
-        if( connection == ZONE_CONNECTION::NONE
-            || ( connection == ZONE_CONNECTION::THERMAL && !aPad->FlashLayer( aLayer, true ) ) )
-        {
-            const int gap = std::max( ruleGap( PHYSICAL_CLEARANCE_CONSTRAINT ),
-                                      aZone->GetLocalClearance().value_or( 0 ) );
-
-            if( flashed )
-                gaps.copper = gap;
-            else if( hasHole )
-                gaps.hole = std::max( gap, ruleGap( PHYSICAL_HOLE_CLEARANCE_CONSTRAINT ) );
-        }
-
-        return gaps;
-    }
-
-    const int physical = ruleGap( PHYSICAL_CLEARANCE_CONSTRAINT );
-    int       gap = physical;
-
-    if( flashed || ( hasHole && !npth ) )
-        gap = std::max( gap, ruleGap( CLEARANCE_CONSTRAINT ) );
-
-    if( flashed )
-        gaps.copper = gap;
-
-    if( hasHole )
-    {
-        gaps.hole = std::max( { npth ? physical : gap, ruleGap( PHYSICAL_HOLE_CLEARANCE_CONSTRAINT ),
-                                ruleGap( HOLE_CLEARANCE_CONSTRAINT ) } );
-    }
-
-    return gaps;
-}
-
-
-void PLANE_CHECK::addPadClearance( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aSolid, int aMargin,
-                                   ERROR_LOC aErrorLoc, SHAPE_POLY_SET& aHoles ) const
-{
-    const PAD*           pad = static_cast<const PAD*>( aSolid->Parent() );
-    const VECTOR2I       pos = static_cast<const PNS::SOLID*>( aSolid )->Pos();
-    const int            maxError = m_board->GetDesignSettings().m_MaxError;
-    std::unique_ptr<PAD> moved;
-
-    auto [gaps, isNew] = m_padGaps.try_emplace( { aZone, aLayer, pos, pad } );
-
-    if( pos != pad->GetPosition() )
-    {
-        moved.reset( static_cast<PAD*>( pad->Clone() ) );
-        moved->SetFlags( ROUTER_TRANSIENT );
-        moved->SetPosition( pos );
-        pad = moved.get();
-    }
-
-    if( isNew )
-        gaps->second = gapsOf( aZone, aLayer, pad );
-
-    const auto [copperGap, holeGap] = gaps->second;
-
-    if( copperGap >= 0 )
-    {
-        SHAPE_POLY_SET hole;
-        pad->TransformShapeToPolygon( hole, aLayer, std::max( 0, copperGap + aMargin ), maxError, aErrorLoc );
-
-        if( pad->GetShape( aLayer ) == PAD_SHAPE::CUSTOM
-            && pad->GetCustomShapeInZoneOpt() == CUSTOM_SHAPE_ZONE_MODE::CONVEXHULL )
-        {
-            std::vector<VECTOR2I> hull;
-            BuildConvexHull( hull, hole );
-            hole.RemoveAllContours();
-            hole.AddOutline( SHAPE_LINE_CHAIN( hull, true ) );
-        }
-
-        aHoles.Append( hole );
-    }
-
-    if( holeGap >= 0 )
-        pad->TransformHoleToPolygon( aHoles, std::max( 0, holeGap + aMargin ), maxError, aErrorLoc );
-}
-
-
-void PLANE_CHECK::addClearance( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aItem,
-                                SHAPE_POLY_SET& aHoles ) const
-{
-    // A bit more than the filler, for the roundings on the way
-    const int margin = pcbIUScale.mmToIU( ADVANCED_CFG::GetCfg().m_ExtraClearance + 0.005 );
-    const int maxError = m_board->GetDesignSettings().m_MaxError;
-    const int layer = m_iface->GetPNSLayerFromBoardLayer( aLayer );
-
-    if( aItem->OfKind( PNS::ITEM::SOLID_T ) )
-    {
-        addPadClearance( aZone, aLayer, aItem, margin, ERROR_OUTSIDE, aHoles );
-        return;
-    }
-
-    auto add =
-            [&]( const SHAPE* aShape, int aGap )
-            {
-                SHAPE_POLY_SET hole;
-                aShape->TransformToPolygon( hole, maxError, ERROR_OUTSIDE );
-                hole.Inflate( aGap + margin, CORNER_STRATEGY::ROUND_ALL_CORNERS, maxError );
-                aHoles.Append( hole );
-            };
-
-    if( aItem->Layers().Overlaps( layer ) )
-        add( aItem->Shape( layer ), gapOf( aZone, aLayer, aItem, false ) );
-
-    if( const PNS::HOLE* hole = aItem->Hole(); hole && hole->Layers().Overlaps( layer ) )
-        add( hole->Shape( layer ), gapOf( aZone, aLayer, aItem, true ) );
-}
-
-
-std::vector<SHAPE_POLY_SET> PLANE_CHECK::clearancesOf( const ZONE* aZone, PCB_LAYER_ID aLayer,
-                                                       const FOOTPRINT* aFootprint ) const
-{
-    // As ZONE_FILLER::buildCopperItemClearances() does
-    const int                   margin = pcbIUScale.mmToIU( ADVANCED_CFG::GetCfg().m_ExtraClearance );
-    const int                   maxError = m_board->GetDesignSettings().m_MaxError;
-    DRC_ENGINE*                 engine = m_board->GetDesignSettings().m_DRCEngine.get();
-    const bool                  physical = engine->HasRulesForConstraintType( PHYSICAL_CLEARANCE_CONSTRAINT );
-    std::vector<SHAPE_POLY_SET> clearances;
-
-    auto ruleGap =
-            [&]( DRC_CONSTRAINT_T aType, const BOARD_ITEM* aItem )
-            {
-                const DRC_CONSTRAINT rule = engine->EvalRules( aType, aZone, aItem, aLayer );
-                return rule.IsNull() ? -1 : rule.GetValue().Min();
-            };
-
-    auto add =
-            [&]( const SHAPE_POLY_SET& aClearance )
-            {
-                if( !aClearance.IsEmpty() )
-                    clearances.push_back( aClearance );
-            };
-
-    // Graphics that tie the zone's net to another
-    std::set<const PAD*> tiePads;
-
-    if( aFootprint->IsNetTie() )
-    {
-        for( PAD* pad : aFootprint->Pads() )
-        {
-            if( pad->GetNetCode() != aZone->GetNetCode() )
-                continue;
-
-            tiePads.insert( pad );
-
-            for( const PAD* other : aFootprint->GetNetTiePads( pad ) )
-                tiePads.insert( other );
-        }
-    }
-
-    auto isTied =
-            [&]( const BOARD_ITEM* aItem )
-            {
-                return aItem->Type() != PCB_FIELD_T && aItem->IsOnLayer( aLayer )
-                       && std::ranges::any_of( tiePads,
-                                               [&]( const PAD* aPad )
-                                               {
-                                                   return aPad->IsOnLayer( aLayer )
-                                                          && aPad->GetEffectiveShape( aLayer )->Collide(
-                                                                  aItem->GetEffectiveShape().get() );
-                                               } );
-            };
-
-    auto addItem =
-            [&]( const BOARD_ITEM* aItem )
-            {
-                const bool edge = aItem->IsOnLayer( Edge_Cuts );
-
-                if( ( !edge && !aItem->IsOnLayer( aLayer ) && !aItem->IsOnLayer( Margin ) ) || isTied( aItem ) )
-                    return;
-
-                if( const PCB_TEXT* text = dynamic_cast<const PCB_TEXT*>( aItem ); text && !text->IsVisible() )
-                    return;
-
-                const PCB_SHAPE* shape = dynamic_cast<const PCB_SHAPE*>( aItem );
-                int              gap = physical ? ruleGap( PHYSICAL_CLEARANCE_CONSTRAINT, aItem ) : -1;
-
-                if( !aItem->IsOnLayer( aLayer ) )
-                    gap = std::max( gap, ruleGap( EDGE_CLEARANCE_CONSTRAINT, aItem ) );
-                else if( !shape || shape->GetNetCode() != aZone->GetNetCode() )
-                    gap = std::max( gap, ruleGap( CLEARANCE_CONSTRAINT, aItem ) );
-
-                if( gap < 0 )
-                    return;
-
-                SHAPE_POLY_SET hole;
-
-                if( shape )
-                {
-                    shape->TransformWithLineEndingsToPolygon( hole, gap + margin, maxError, ERROR_OUTSIDE, edge );
-                }
-                else if( const PCB_TEXT* text = dynamic_cast<const PCB_TEXT*>( aItem ); text && text->IsKnockout() )
-                {
-                    PCB_TEXT plain = *text;
-                    plain.SetIsKnockout( false );
-                    plain.TransformTextToPolySet( hole, 0, maxError, ERROR_INSIDE );
-                }
-                else
-                    aItem->TransformShapeToPolygon( hole, aLayer, gap + margin, maxError, ERROR_OUTSIDE, edge );
-
-                add( hole );
-            };
-
-    for( const BOARD_ITEM* item : aFootprint->GraphicalItems() )
-        addItem( item );
-
-    for( const PCB_FIELD* field : aFootprint->GetFields() )
-    {
-        if( field->IsVisible() )
-            addItem( field );
-    }
-
-    for( const ZONE* area : aFootprint->Zones() )
-    {
-        if( area->GetIsRuleArea() && area->GetDoNotAllowZoneFills() && area->GetLayerSet().test( aLayer ) )
-        {
-            SHAPE_POLY_SET hole;
-            area->TransformSmoothedOutlineToPolygon( hole, aLayer, 0, maxError, ERROR_OUTSIDE, nullptr );
-            add( hole );
-        }
-    }
-
-    if( const int gap = physical ? ruleGap( PHYSICAL_CLEARANCE_CONSTRAINT, aFootprint ) : -1; gap >= 0 )
-    {
-        SHAPE_POLY_SET hole = aFootprint->GetCourtyard( IsInnerCopperLayer( aLayer ) ? aFootprint->GetLayer() : aLayer );
-        hole.Inflate( gap, CORNER_STRATEGY::ROUND_ALL_CORNERS, maxError );
-        add( hole );
-    }
-
-    return clearances;
-}
-
-
-bool PLANE_CHECK::isUnknownTo( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aClearance ) const
-{
-    const std::shared_ptr<CN_CONNECTIVITY_ALGO> connectivity = m_board->GetConnectivity()->GetConnectivityAlgo();
-    SHAPE_POLY_SET                              kept = aClearance;
-
-    kept.Deflate( pcbIUScale.mmToIU( 0.005 ), CORNER_STRATEGY::CHAMFER_ALL_CORNERS, m_board->GetDesignSettings().m_MaxError );
-    kept.Fracture();
-
-    if( kept.IsEmpty() || !connectivity->ItemExists( aZone ) )
-        return false;
-
-    for( CN_ITEM* item : connectivity->ItemEntry( aZone ).GetItems() )
-    {
-        const CN_ZONE_LAYER* fill = dynamic_cast<const CN_ZONE_LAYER*>( item );
-
-        if( !fill || fill->GetLayer() != aLayer || !item->BBox().Intersects( kept.BBox() ) )
-            continue;
-
-        for( int i = 0; i < kept.OutlineCount(); ++i )
-        {
-            const SHAPE_SIMPLE outline( kept.Outline( i ) );
-
-            if( fill->Collide( const_cast<SHAPE_SIMPLE*>( &outline ) ) )
-                return true;
-        }
-    }
-
-    return false;
-}
-
-
-bool PLANE_CHECK::isUnknownTo( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aItem ) const
-{
-    const std::shared_ptr<CN_CONNECTIVITY_ALGO> connectivity = m_board->GetConnectivity()->GetConnectivityAlgo();
-    const int                                   layer = m_iface->GetPNSLayerFromBoardLayer( aLayer );
-    const int                                   tolerance = pcbIUScale.mmToIU( 0.002 );
-    const BOX2I                                 reach = aItem->Shape( layer )->BBox( m_board->GetMaxClearanceValue() );
-    std::unique_ptr<SHAPE>                      kept;   // what the filler keeps free
-
-    if( !connectivity->ItemExists( aZone ) )
-        return false;
-
-    if( aItem->OfKind( PNS::ITEM::SOLID_T ) )
-    {
-        const PAD_KEY key( aZone, aLayer, static_cast<const PNS::SOLID*>( aItem )->Pos(), aItem->Parent() );
-        auto [it, isNew] = m_unknownPads.try_emplace( key );
-
-        if( isNew )
-        {
-            SHAPE_POLY_SET clearance;
-            addPadClearance( aZone, aLayer, aItem, 0, ERROR_INSIDE, clearance );
-            it->second = !clearance.IsEmpty() && isUnknownTo( aZone, aLayer, clearance );
-        }
-
-        return it->second;
-    }
-
-    for( CN_ITEM* item : connectivity->ItemEntry( aZone ).GetItems() )
-    {
-        const CN_ZONE_LAYER* fill = dynamic_cast<const CN_ZONE_LAYER*>( item );
-
-        if( !fill || fill->GetLayer() != aLayer || !item->BBox().Intersects( reach ) )
-            continue;
-
-        if( !kept )
-        {
-            const int gap = gapOf( aZone, aLayer, aItem, false ) - tolerance;
-
-            if( aItem->OfKind( PNS::ITEM::SEGMENT_T ) )
-            {
-                const PNS::SEGMENT* segment = static_cast<const PNS::SEGMENT*>( aItem );
-                kept = std::make_unique<SHAPE_SEGMENT>( segment->Seg(), std::max( 0, segment->Width() + 2 * gap ) );
-            }
-            else if( aItem->OfKind( PNS::ITEM::VIA_T ) )
-            {
-                const PNS::VIA* via = static_cast<const PNS::VIA*>( aItem );
-                const int       holeGap = gapOf( aZone, aLayer, aItem, true ) - tolerance;
-
-                // Without a ring where nothing is connected to it
-                const PCB_VIA*  parent = dynamic_cast<const PCB_VIA*>( aItem->Parent() );
-                const int       ring = !parent || parent->FlashLayer( aLayer ) ? via->Diameter( layer ) / 2 + gap : 0;
-
-                kept = std::make_unique<SHAPE_CIRCLE>( via->Pos(), std::max( ring, via->Drill() / 2 + holeGap ) );
-            }
-            else
-            {
-                const SHAPE_ARC& arc = static_cast<const PNS::ARC*>( aItem )->CArc();
-                kept = std::make_unique<SHAPE_ARC>( arc, std::max( 0, arc.GetWidth() + 2 * gap ) );
-            }
-        }
-
-        if( fill->Collide( kept.get() ) )
-            return true;
-    }
-
-    return false;
-}
-
-
-void PLANE_CHECK::findKnownPads( const ZONE* aZone, PCB_LAYER_ID aLayer,
-                                 const std::vector<const PNS::ITEM*>& aSolids ) const
-{
-    std::vector<std::pair<PAD_KEY, BOX2I>> pads;
-    SHAPE_POLY_SET                         reached;
-
-    for( const PNS::ITEM* solid : aSolids )
-    {
-        const PAD_KEY key( aZone, aLayer, static_cast<const PNS::SOLID*>( solid )->Pos(), solid->Parent() );
-
-        if( m_unknownPads.contains( key ) )
-            continue;
-
-        SHAPE_POLY_SET clearance;
-        addPadClearance( aZone, aLayer, solid, 0, ERROR_INSIDE, clearance );
-        pads.emplace_back( key, clearance.BBox() );
-        reached.Append( clearance );
-    }
-
-    if( pads.empty() )
-        return;
-
-    // As in isUnknownTo()
-    reached.Deflate( pcbIUScale.mmToIU( 0.005 ), CORNER_STRATEGY::CHAMFER_ALL_CORNERS,
-                     m_board->GetDesignSettings().m_MaxError );
-    reached.BooleanIntersection( *aZone->GetFilledPolysList( aLayer ) );
-
-    for( const auto& [key, box] : pads )
-    {
-        bool known = true;
-
-        for( int i = 0; i < reached.OutlineCount() && known; ++i )
-            known = !reached.Outline( i ).BBox().Intersects( box );
-
-        if( known )
-            m_unknownPads[key] = false;
-    }
-}
-
-
-SHAPE_POLY_SET PLANE_CHECK::cut( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aHoles,
-                                 PNS::NODE* aNode, std::set<THERMAL>& aStarved ) const
-{
-    const int      maxError = m_board->GetDesignSettings().m_MaxError;
-    const int      epsilon = pcbIUScale.mmToIU( 0.001 );
-    const int      half = aZone->GetMinThickness() / 2 - epsilon;
-    DRC_ENGINE*    engine = m_board->GetDesignSettings().m_DRCEngine.get();
-    SHAPE_POLY_SET fill = aZone->GetFilledPolysList( aLayer )->CloneDropTriangulation();
-
-    fill.Simplify();
-
-    // A thermal spoke is there or not: the filler drops it when the place it leads to is taken
-    std::set<PNS::ITEM*>       ownItems;
-    std::map<const PAD*, int> spokes;       // of the pads near the holes, before
-    SHAPE_POLY_SET             lost;
-
-    aNode->AllItemsInNet( aZone->GetNet(), ownItems, PNS::ITEM::SOLID_T );
-
-    for( const PNS::ITEM* item : ownItems )
-    {
-        const PAD* pad = dynamic_cast<const PAD*>( item->Parent() );
-
-        if( !pad || !item->Layers().Overlaps( m_iface->GetPNSLayerFromBoardLayer( aLayer ) ) )
-            continue;
-
-        const int    gap = thermalGapOf( pad, aZone, aLayer );
-        const int    tip = std::max( aZone->GetMinThickness(), aZone->GetHatchThickness() ) / 2;
-        const int    reach = gap + 2 * tip;
-        const SHAPE* shape = item->Shape( m_iface->GetPNSLayerFromBoardLayer( aLayer ) );
-
-        if( !shape->BBox( reach ).Intersects( aHoles.BBox() )
-            || engine->EvalZoneConnection( pad, aZone, aLayer ).m_ZoneConnection == ZONE_CONNECTION::FULL )
-        {
-            continue;
-        }
-
-        // One that is being dragged has no spokes yet
-        if( static_cast<const PNS::SOLID*>( item )->Pos() == pad->GetPosition() )
-            spokes[pad] = spokesOf( pad, aZone, aLayer, fill ).all;
-
-        SHAPE_POLY_SET copper;
-        shape->TransformToPolygon( copper, maxError, ERROR_INSIDE );
-
-        SHAPE_POLY_SET ring = copper;
-        ring.Inflate( gap * 3 / 4, CORNER_STRATEGY::ROUND_ALL_CORNERS, maxError );
-        ring.BooleanSubtract( copper );
-        ring.BooleanIntersection( fill );
-
-        for( int i = 0; i < ring.OutlineCount(); ++i )
-        {
-            // A piece reaches from the pad to 3/4 of the gap
-            const SHAPE_POLY_SET spoke( ring.UnitSet( i ) );
-            const VECTOR2I       middle = spoke.BBox().GetCenter();
-            const VECTOR2I       end = middle + ( middle - shape->Centre() ).Resize( gap * 5 / 8 + tip );
-
-            if( aHoles.Collide( end, tip ) )
-                lost.Append( spoke );
-        }
-    }
-
-    if( lost.OutlineCount() )
-        fill.BooleanSubtract( lost );
-
-    fill.BooleanSubtract( aHoles );
-
-    // Then as ZONE_FILLER::fillCopperZone()
-    if( half > 0 )
-    {
-        fill.Deflate( half, CORNER_STRATEGY::CHAMFER_ALL_CORNERS, maxError );
-        fill.Inflate( half, CORNER_STRATEGY::ROUND_ALL_CORNERS, maxError, true );
-        fill.BooleanSubtract( aHoles );
-    }
-
-    if( !m_board->GetDesignSettings().Ignore( DRCE_STARVED_THERMAL ) )
-    {
-        for( const auto& [pad, before] : spokes )
-        {
-            const int left = spokesOf( pad, aZone, aLayer, fill ).fewest;
-
-            if( left < before && left < spokesNeeded( pad, aZone, aLayer ) )
-                aStarved.insert( { pad->m_Uuid, aZone->m_Uuid, aLayer } );
-        }
-    }
-
-    return fill;
-}
-
-
-int PLANE_CHECK::thermalGapOf( const PAD* aPad, const ZONE* aZone, PCB_LAYER_ID aLayer ) const
-{
-    // Not the zone's own, as a rule may set another
-    return m_board->GetDesignSettings().m_DRCEngine->EvalRules( THERMAL_RELIEF_GAP_CONSTRAINT, aPad, aZone, aLayer )
-            .GetValue()
-            .Min();
-}
-
-
-int PLANE_CHECK::spokesNeeded( const PAD* aPad, const ZONE* aZone, PCB_LAYER_ID aLayer ) const
-{
-    if( aPad->GetShape( aLayer ) == PAD_SHAPE::CUSTOM )
-    {
-        const int custom = std::ranges::count_if( aPad->GetPrimitives( aLayer ),
-                                                  []( const std::shared_ptr<PCB_SHAPE>& aShape )
-                                                  {
-                                                      return aShape->IsProxyItem() && aShape->GetShape() == SHAPE_T::SEGMENT;
-                                                  } );
-
-        if( custom > 0 )
-            return custom;
-    }
-
-    const DRC_CONSTRAINT rule = m_board->GetDesignSettings().m_DRCEngine->EvalRules( MIN_RESOLVED_SPOKES_CONSTRAINT, aPad,
-                                                                                    aZone, aLayer );
-
-    return rule.GetSeverity() == RPT_SEVERITY_IGNORE ? 0 : rule.GetValue().Min();
-}
-
-
-PLANE_CHECK::SPOKES PLANE_CHECK::spokesOf( const PAD* aPad, const ZONE* aZone, PCB_LAYER_ID aLayer,
-                                           const SHAPE_POLY_SET& aFill ) const
-{
-    // As DRC_PROVIDER_ZONE_CONNECTIONS::testZoneLayer() does, but for a fill whose holes are not cut open
-    SHAPE_POLY_SET relief;
-    SPOKES         count;
-
-    aPad->TransformShapeToPolygon( relief, aLayer, thermalGapOf( aPad, aZone, aLayer ) / 2, ARC_LOW_DEF, ERROR_OUTSIDE );
-
-    const SHAPE_LINE_CHAIN& outline = relief.Outline( 0 );
-    BOX2I                   box = outline.BBox();
-
-    for( int i = 0; i < aFill.OutlineCount(); ++i )
-    {
-        std::set<VECTOR2I> crossings;
-
-        for( const SHAPE_LINE_CHAIN& contour : aFill.CPolygon( i ) )
-        {
-            std::vector<SHAPE_LINE_CHAIN::INTERSECTION> found;
-            contour.Intersect( outline, found, true, &box );
-
-            for( const SHAPE_LINE_CHAIN::INTERSECTION& crossing : found )
-                crossings.insert( crossing.p );
-        }
-
-        if( const int spokes = crossings.size() / 2; spokes > 0 )
-        {
-            count.fewest = count.all ? std::min( count.fewest, spokes ) : spokes;
-            count.all += spokes;
-        }
-    }
-
-    return count;
 }
 
 
@@ -788,7 +177,8 @@ PLANE_CHECK::PARTITION PLANE_CHECK::partitionOf( PNS::NODE* aNode, NETINFO_ITEM*
         // Zones of one net that border on each other; pieces of one zone don't
         for( size_t q = p + 1; q < aPieces.size(); ++q )
         {
-            if( aPieces[p].layer == aPieces[q].layer && aPieces[p].zone != aPieces[q].zone && root( items + p ) != root( items + q )
+            if( aPieces[p].layer == aPieces[q].layer && aPieces[p].zone != aPieces[q].zone
+                && root( items + p ) != root( items + q )
                 && boxes[p].Intersects( boxes[q] ) && aPieces[p].shape.Collide( &aPieces[q].shape, 0 ) )
             {
                 parent[root( items + p )] = root( items + q );
@@ -837,297 +227,14 @@ bool PLANE_CHECK::isParted( const PARTITION& aBefore, const PARTITION& aAfter )
 
     for( const auto& [pad, group] : aBefore )
     {
-        if( auto it = aAfter.find( pad ); it != aAfter.end() && now.try_emplace( group, it->second ).first->second != it->second )
+        if( auto it = aAfter.find( pad );
+            it != aAfter.end() && now.try_emplace( group, it->second ).first->second != it->second )
+        {
             return true;
+        }
     }
 
     return false;
-}
-
-
-std::vector<PLANE_CHECK::PIECE> PLANE_CHECK::estimate( NETINFO_ITEM* aNet, PNS::NODE* aNode,
-                                                       const std::vector<PNS::ITEM*>& aNew,
-                                                       const std::vector<PNS::ITEM*>& aOld, const MOVE& aMove,
-                                                       std::optional<bool> aOthersGrow, bool& aOutdated,
-                                                       std::set<THERMAL>& aStarved ) const
-{
-    const std::vector<ZONE*>                zones = filledZones();
-    std::vector<std::unique_ptr<FOOTPRINT>> moved;
-    std::vector<PIECE>                      pieces;
-
-    // The rules may ask for the place
-    for( const FOOTPRINT* footprint : aMove.footprints )
-    {
-        moved.emplace_back( static_cast<FOOTPRINT*>( footprint->Clone() ) );
-        moved.back()->SetFlags( ROUTER_TRANSIENT );
-        moved.back()->RunOnChildren( []( BOARD_ITEM* aItem ) { aItem->SetFlags( ROUTER_TRANSIENT ); },
-                                     RECURSE_MODE::RECURSE );
-        moved.back()->Move( aMove.offset );
-    }
-
-    for( const ZONE* zone : zones )
-    {
-        if( zone->GetNet() != aNet )
-            continue;
-
-        for( PCB_LAYER_ID layer : zone->GetLayerSet() )
-        {
-            if( !zone->HasFilledPolysForLayer( layer ) || zone->GetFilledPolysList( layer )->IsEmpty() )
-                continue;
-
-            const int      routerLayer = m_iface->GetPNSLayerFromBoardLayer( layer );
-            const BOX2I    box = zone->GetFilledPolysList( layer )->BBox( m_board->GetMaxClearanceValue() );
-            SHAPE_POLY_SET holes;
-            bool           outdated = false;
-
-            auto concerns =
-                    [&]( const PNS::ITEM* aItem )
-                    {
-                        // Pads of its own may be kept clear of, too
-                        return ( aItem->Net() != aNet || aItem->OfKind( PNS::ITEM::SOLID_T ) )
-                               && aItem->Layers().Overlaps( routerLayer )
-                               && aItem->Shape( routerLayer )->BBox().Intersects( box );
-                    };
-
-            for( const PNS::ITEM* item : aNew )
-            {
-                if( concerns( item ) )
-                    addClearance( zone, layer, item, holes );
-            }
-
-            std::vector<const PNS::ITEM*> pads;
-
-            std::ranges::copy_if( aOld, std::back_inserter( pads ),
-                                  [&]( const PNS::ITEM* aItem )
-                                  { return aItem->OfKind( PNS::ITEM::SOLID_T ) && concerns( aItem ); } );
-            findKnownPads( zone, layer, pads );
-
-            for( const PNS::ITEM* item : aOld )
-            {
-                if( concerns( item ) && isUnknownTo( zone, layer, item ) )
-                {
-                    addClearance( zone, layer, item, holes );
-                    outdated = true;
-                }
-            }
-
-            for( const FOOTPRINT* footprint : m_board->Footprints() )
-            {
-                if( std::ranges::find( aMove.footprints, footprint ) != aMove.footprints.end()
-                    || !footprint->GetBoundingBox().Intersects( box ) )
-                {
-                    continue;
-                }
-
-                auto [it, isNew] = m_unknownParts.try_emplace( { zone, layer, footprint } );
-
-                if( isNew )
-                {
-                    it->second = clearancesOf( zone, layer, footprint );
-                    std::erase_if( it->second, [&]( const SHAPE_POLY_SET& aClearance )
-                                               { return !isUnknownTo( zone, layer, aClearance ); } );
-                }
-
-                for( const SHAPE_POLY_SET& clearance : it->second )
-                {
-                    holes.Append( clearance );
-                    outdated = true;
-                }
-            }
-
-            for( const std::unique_ptr<FOOTPRINT>& footprint : moved )
-            {
-                if( footprint->GetBoundingBox().Intersects( box ) )
-                {
-                    for( const SHAPE_POLY_SET& clearance : clearancesOf( zone, layer, footprint.get() ) )
-                        holes.Append( clearance );
-                }
-            }
-
-            // Where tracks went away, now or since the last fill, a zone that comes first may take up all its outline
-            for( const ZONE* other : zones )
-            {
-                if( aOthersGrow.value_or( outdated ) && other->GetNet() != aNet && other->IsOnLayer( layer )
-                    && other->HigherPriority( zone ) && other->GetBoundingBox().Intersects( box ) )
-                {
-                    const DRC_CONSTRAINT rule = m_board->GetDesignSettings().m_DRCEngine->EvalRules(
-                            CLEARANCE_CONSTRAINT, zone, other, layer );
-                    SHAPE_POLY_SET       outline = other->GetBoardOutline();
-
-                    outline.ClearArcs();
-                    outline.Inflate( rule.GetValue().Min() + pcbIUScale.mmToIU( 0.005 ),
-                                     CORNER_STRATEGY::ROUND_ALL_CORNERS, m_board->GetDesignSettings().m_MaxError );
-                    holes.Append( outline );
-                }
-            }
-
-            aOutdated |= outdated;
-
-            if( holes.IsEmpty() )
-            {
-                addPieces( zone->GetFilledPolysList( layer ), layer, zone, pieces );
-                continue;
-            }
-
-            holes.Simplify();
-
-            SHAPE_POLY_SET left = cut( zone, layer, holes, aNode, aStarved );
-            left.Fracture();
-            addPieces( std::make_shared<SHAPE_POLY_SET>( std::move( left ) ), layer, zone, pieces );
-        }
-    }
-
-    return pieces;
-}
-
-
-/// Not what stands for the board's edge, graphics and the like
-static bool isCopper( const PNS::ITEM* aItem )
-{
-    return !aItem->IsVirtual()
-           && ( aItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T )
-                || ( aItem->OfKind( PNS::ITEM::SOLID_T ) && dynamic_cast<const PAD*>( aItem->Parent() ) ) );
-}
-
-
-std::set<NETINFO_ITEM*> PLANE_CHECK::Touched( PNS::NODE* aNode, const MOVE& aMove ) const
-{
-    const std::vector<ZONE*> zones = filledZones();
-    PNS::NODE::ITEM_VECTOR   removed;
-    PNS::NODE::ITEM_VECTOR   added;
-    std::set<NETINFO_ITEM*>  touched;
-
-    aNode->GetUpdatedItems( removed, added );
-    std::erase_if( removed, std::not_fn( isCopper ) );
-    std::erase_if( added, std::not_fn( isCopper ) );
-
-    for( ZONE* zone : zones )
-    {
-        for( const PNS::NODE::ITEM_VECTOR* items : { &added, &removed } )
-        {
-            for( const PNS::ITEM* item : *items )
-            {
-                if( zone->GetBoundingBox().Intersects(
-                            item->Shape( item->Layers().Start() )->BBox( m_board->GetMaxClearanceValue() ) ) )
-                {
-                    touched.insert( zone->GetNet() );
-                }
-            }
-        }
-
-        for( const FOOTPRINT* footprint : aMove.footprints )
-        {
-            BOX2I box = footprint->GetBoundingBox();
-            BOX2I moved = box;
-
-            moved.Move( aMove.offset );
-            box.Merge( moved );
-            box.Inflate( m_board->GetMaxClearanceValue() );
-
-            if( zone->GetBoundingBox().Intersects( box ) )
-                touched.insert( zone->GetNet() );
-        }
-    }
-
-    // What went away may let a zone grow at its far end, too, and cut others there
-    for( bool more = !removed.empty() || !aMove.footprints.empty(); more; )
-    {
-        more = false;
-
-        for( const ZONE* zone : zones )
-        {
-            for( ZONE* other : zones )
-            {
-                if( touched.count( zone->GetNet() ) && !touched.count( other->GetNet() )
-                    && zone->HigherPriority( other )
-                    && ( zone->GetLayerSet() & other->GetLayerSet() ).any()
-                    && zone->GetBoundingBox().Intersects( other->GetBoundingBox() ) )
-                {
-                    more = touched.insert( other->GetNet() ).second;
-                }
-            }
-        }
-    }
-
-    return touched;
-}
-
-
-PLANE_CHECK::VERDICT PLANE_CHECK::Suspects( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove ) const
-{
-    const std::vector<ZONE*>      zones = filledZones();
-    const std::set<NETINFO_ITEM*> touched = Touched( aNode, aMove );
-    PNS::NODE::ITEM_VECTOR        removed;
-    PNS::NODE::ITEM_VECTOR        added;
-    std::vector<PNS::ITEM*>       old;       // in the world
-    std::vector<PNS::ITEM*>       kept;      // of these, in the branch
-    VERDICT                       verdict;
-
-    if( touched.empty() )
-        return verdict;
-
-    aNode->GetUpdatedItems( removed, added );
-    std::erase_if( removed, std::not_fn( isCopper ) );
-    std::erase_if( added, std::not_fn( isCopper ) );
-
-    const bool                 freed = !removed.empty() || !aMove.footprints.empty();
-    const std::set<PNS::ITEM*> gone( removed.begin(), removed.end() );
-
-    for( PNS::ITEM* item : aWorld->AllItems() )
-    {
-        if( !isCopper( item ) )
-            continue;
-
-        old.push_back( item );
-
-        if( !gone.count( item ) )
-            kept.push_back( item );
-    }
-
-    for( NETINFO_ITEM* net : touched )
-    {
-        auto before =
-                [&]( bool aOthersGrow, std::set<THERMAL>& aStarved )
-                {
-                    return partitionOf( aWorld, net, estimate( net, aWorld, {}, old, {}, aOthersGrow, verdict.outdated,
-                                                               aStarved ) );
-                };
-
-        auto after =
-                [&]( std::optional<bool> aOthersGrow, std::set<THERMAL>& aStarved )
-                {
-                    return partitionOf( aNode, net, estimate( net, aNode, added, kept, aMove, aOthersGrow,
-                                                              verdict.outdated, aStarved ) );
-                };
-
-        std::set<THERMAL> starved;
-        bool              parted = isParted( partitionOf( aWorld, net, piecesOf( zones, net->GetNetCode() ) ),
-                                             after( freed ? std::optional( true ) : std::nullopt, starved ) );
-
-        // With no trial to follow, what older tracks may have done already is not held against this one.  But where
-        // zones that may grow would have parted the net already, only a look without them shows what the new track does.
-        if( ( parted || !starved.empty() ) && !CanRefill() && verdict.outdated )
-        {
-            parted = false;
-            starved.clear();
-
-            for( const bool othersGrow : { false, true } )
-            {
-                std::set<THERMAL> starvedBefore;
-                std::set<THERMAL> starvedAfter;
-
-                parted |= isParted( before( othersGrow, starvedBefore ), after( othersGrow, starvedAfter ) );
-                std::ranges::set_difference( starvedAfter, starvedBefore, std::inserter( starved, starved.end() ) );
-            }
-        }
-
-        if( parted )
-            verdict.harm.parted.insert( net );
-
-        verdict.harm.starved.merge( starved );
-    }
-
-    return verdict;
 }
 
 
@@ -1137,58 +244,160 @@ int PLANE_CHECK::ReachOf( const THERMAL& aThermal, int aTrackWidth ) const
     const PAD*  pad = static_cast<const PAD*>( m_board->ResolveItem( padId ) );
     const ZONE* zone = static_cast<const ZONE*>( m_board->ResolveItem( zoneId ) );
 
+    // Not the zone's own gap, as a rule may set another
+    const DRC_CONSTRAINT gap = m_board->GetDesignSettings().m_DRCEngine->EvalRules( THERMAL_RELIEF_GAP_CONSTRAINT, pad,
+                                                                                   zone, layer );
+
     // The filler leaves out what is narrower than the zone's minimum
-    return pad->GetBoundingRadius() + thermalGapOf( pad, zone, layer ) + zone->GetMinThickness()
+    return pad->GetBoundingRadius() + gap.GetValue().Min() + zone->GetMinThickness()
            + zone->GetOwnClearance( layer ) + aTrackWidth / 2;
 }
 
 
-bool PLANE_CHECK::CanRefill() const
+double PLANE_CHECK::SecondsPerFill() const
 {
-    int corners = 0;
+    // Boards from 60'000 corners to 1.3 million took 5 to 18 us for each, with eight cores
+    constexpr double SECONDS_PER_CORNER = 20e-6;
+    constexpr int    CORNERS_PER_ITEM = 16;
 
-    for( const ZONE* zone : filledZones() )
+    size_t corners = 0;
+    bool   any = false;
+
+    for( const ZONE* zone : m_board->Zones() )
     {
-        for( PCB_LAYER_ID layer : zone->GetLayerSet() )
+        if( zone->GetIsRuleArea() || zone->IsTeardropArea() )
+            continue;
+
+        const LSET layers = zone->GetLayerSet() & LSET::AllCuMask();
+
+        for( PCB_LAYER_ID layer : layers )
         {
-            if( zone->HasFilledPolysForLayer( layer ) )
+            any = true;
+
+            // One that was never filled has an empty list
+            if( zone->IsFilled() && zone->HasFilledPolysForLayer( layer ) )
+            {
                 corners += zone->GetFilledPolysList( layer )->TotalVertices();
+                continue;
+            }
+
+            const BOX2I box = zone->GetBoundingBox();
+
+            auto isInside =
+                    [&]( const BOARD_ITEM* aItem )
+                    { return aItem->IsOnLayer( layer ) && aItem->GetBoundingBox().Intersects( box ); };
+
+            corners += CORNERS_PER_ITEM * ( std::ranges::count_if( m_board->GetPads(), isInside )
+                                            + std::ranges::count_if( m_board->Tracks(), isInside ) );
         }
     }
 
-    return corners <= s_maxCorners;
+    if( !any )
+        return 0;
+
+    const auto   it = s_secondsPerFill.find( m_board->m_Uuid );
+    const double guess = corners * SECONDS_PER_CORNER;
+
+    return it != s_secondsPerFill.end() ? std::min( it->second, guess ) : guess;
 }
 
 
-PLANE_CHECK::HARM PLANE_CHECK::Refill( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove,
-                                       const HARM& aSuspected ) const
+double PLANE_CHECK::SecondsLastFill() const
 {
-    PNS::NODE::ITEM_VECTOR removed;
-    PNS::NODE::ITEM_VECTOR added;
-    HARM                   harm;
+    const auto it = s_secondsPerFill.find( m_board->m_Uuid );
+    return it != s_secondsPerFill.end() ? it->second : SecondsPerFill();
+}
+
+
+PLANE_CHECK::HARM PLANE_CHECK::Judge( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove, TIME aEnd )
+{
+    PNS::NODE::ITEM_VECTOR  removed;
+    PNS::NODE::ITEM_VECTOR  added;
+    std::set<NETINFO_ITEM*> changed;
+    HARM                    harm;
+
+    auto fill =
+            [&]( PNS::NODE* aBranch, const MOVE& aStep ) -> std::optional<FILLED>
+            {
+                const double needed = SecondsPerFill();
+                const auto   now = std::chrono::steady_clock::now();
+
+                // Next to nothing to do
+                if( needed == 0 )
+                    return fillCopy( aWorld, aBranch, removed, added, aStep, TIME::max() );
+
+                if( needed > std::chrono::duration<double>( aEnd - now ).count() )
+                    return std::nullopt;
+
+                return fillCopy( aWorld, aBranch, removed, added, aStep, aEnd );
+            };
 
     aNode->GetUpdatedItems( removed, added );
 
-    FILLED after = fillCopy( aWorld, aNode, removed, added, aMove, aSuspected );
-
-    for( NETINFO_ITEM* net : aSuspected.parted )
+    for( const PNS::NODE::ITEM_VECTOR* items : { &removed, &added } )
     {
-        if( isParted( partitionOf( aWorld, net, piecesOf( filledZones(), net->GetNetCode() ) ), after.partitions[net] ) )
+        for( const PNS::ITEM* item : *items )
+        {
+            if( NETINFO_ITEM* net = static_cast<NETINFO_ITEM*>( item->Net() ); net && net->GetNetCode() > 0 )
+                changed.insert( net );
+        }
+    }
+
+    const std::optional<FILLED> after = fill( aNode, aMove );
+
+    if( !after )
+    {
+        harm.unknown = true;
+        return harm;
+    }
+
+    harm.starved = after->starved;
+
+    for( const auto& [net, partition] : after->partitions )
+    {
+        const auto isElsewhere = [&]( const auto& aPad ) { return aPad.second != partition.begin()->second; };
+
+        if( std::ranges::any_of( partition, isElsewhere ) )
             harm.parted.insert( net );
     }
 
-    harm.starved = after.starved;
-    harm.sure = true;
+    // Nets without zones hang together by their tracks alone
+    std::set<NETINFO_ITEM*> cut;
 
-    // The fills may be old, and the zones cut apart before, or the pads starved
-    if( !harm.IsNone() )
+    for( NETINFO_ITEM* net : changed )
     {
-        FILLED before = fillCopy( aWorld, aWorld, {}, {}, {}, harm );
-
-        std::erase_if( harm.parted, [&]( NETINFO_ITEM* aNet )
-                                    { return !isParted( before.partitions[aNet], after.partitions[aNet] ); } );
-        std::erase_if( harm.starved, [&]( const THERMAL& aThermal ) { return before.starved.count( aThermal ); } );
+        if( !after->partitions.contains( net )
+            && isParted( partitionOf( aWorld, net, {} ), partitionOf( aNode, net, {} ) ) )
+        {
+            cut.insert( net );
+        }
     }
+
+    if( harm.IsNone() )
+    {
+        harm.parted = std::move( cut );
+        return harm;
+    }
+
+    // It may have been so before.  Not by the fills that are there: they may be old
+    if( !m_before )
+    {
+        removed.clear();
+        added.clear();
+        m_before = fill( aWorld, {} );
+    }
+
+    if( !m_before )
+    {
+        harm.unknown = true;
+        return harm;
+    }
+
+    std::erase_if( harm.parted,
+                   [&]( NETINFO_ITEM* aNet )
+                   { return !isParted( m_before->partitions.at( aNet ), after->partitions.at( aNet ) ); } );
+    std::erase_if( harm.starved, [&]( const THERMAL& aThermal ) { return m_before->starved.contains( aThermal ); } );
+    harm.parted.merge( cut );
 
     return harm;
 }
@@ -1231,10 +440,13 @@ std::set<PLANE_CHECK::THERMAL> PLANE_CHECK::starvedOf( BOARD& aBoard )
 }
 
 
-PLANE_CHECK::FILLED PLANE_CHECK::fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode, const PNS::NODE::ITEM_VECTOR& aRemoved,
-                                           const PNS::NODE::ITEM_VECTOR& aAdded, const MOVE& aMove,
-                                           const HARM& aSuspected ) const
+std::optional<PLANE_CHECK::FILLED> PLANE_CHECK::fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode,
+                                                          const PNS::NODE::ITEM_VECTOR& aRemoved,
+                                                          const PNS::NODE::ITEM_VECTOR& aAdded, const MOVE& aMove,
+                                                          TIME aEnd )
 {
+    const auto started = std::chrono::steady_clock::now();
+
     // Without a project, view, listeners or undo list: nobody else knows of it
     BOARD                  copy;
     BOARD_DESIGN_SETTINGS& settings = copy.GetDesignSettings();
@@ -1244,14 +456,25 @@ PLANE_CHECK::FILLED PLANE_CHECK::fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode, 
     copy.SetCopperLayerCount( m_board->GetCopperLayerCount() );
     copy.SetEnabledLayers( m_board->GetEnabledLayers() );
 
-    for( const NETINFO_ITEM* net : m_board->GetNetInfo() )
-    {
-        if( net->GetNetCode() <= 0 )
-            continue;
+    std::map<int, NETINFO_ITEM*> nets;
 
-        NETINFO_ITEM* added = new NETINFO_ITEM( &copy, net->GetNetname(), net->GetNetCode() );
+    for( NETINFO_ITEM* net : m_board->GetNetInfo() )
+    {
+        if( net->GetNetCode() > 0 )
+            nets[net->GetNetCode()] = net;
+    }
+
+    // Everything finds its net by the code it has on the original board, but a board gives out the codes in the order
+    // in which nets are added: hence in that order, and with a stand-in for each code that is not in use
+    for( int code = 1; !nets.empty() && code <= nets.rbegin()->first; ++code )
+    {
+        const auto     it = nets.find( code );
+        const wxString name = it == nets.end() ? wxString::Format( wxS( "\x01%d" ), code ) : it->second->GetNetname();
+        NETINFO_ITEM*  added = new NETINFO_ITEM( &copy, name, code );
+
         copy.Add( added );
-        added->SetNetClass( settings.m_NetSettings->GetEffectiveNetClass( net->GetNetname() ) );
+        added->SetNetClass( settings.m_NetSettings->GetEffectiveNetClass( name ) );
+        wxASSERT( added->GetNetCode() == code );
     }
 
     auto add =
@@ -1299,8 +522,28 @@ PLANE_CHECK::FILLED PLANE_CHECK::fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode, 
 
     for( const auto& [item, change] : m_commit->StagedItems() )
     {
-        if( change == CHT_ADD && ( item->Type() == PCB_FOOTPRINT_T || item->Type() == PCB_SHAPE_T ) )
+        if( change != CHT_ADD || !item->IsBOARD_ITEM() )
+            continue;
+
+        switch( item->Type() )
+        {
+        // The router has them
+        case PCB_TRACE_T:
+        case PCB_ARC_T:
+        case PCB_VIA_T:
+
+        // No copper of their own, and a copy would still point to what is on the original board
+        case PCB_NETINFO_T:
+        case PCB_GROUP_T:
+        case PCB_GENERATOR_T:
+        case PCB_MARKER_T:
+        case PCB_CONSTRAINT_T:
+            break;
+
+        default:
             add( static_cast<BOARD_ITEM*>( item ) );
+            break;
+        }
     }
 
     for( FOOTPRINT* footprint : copy.Footprints() )
@@ -1349,15 +592,38 @@ PLANE_CHECK::FILLED PLANE_CHECK::fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode, 
     copy.BuildConnectivity();
 
     std::vector<ZONE*> zones( copy.Zones().begin(), copy.Zones().end() );
-    ZONE_FILLER( &copy, nullptr ).Fill( zones );
+    ZONE_FILLER        filler( &copy, nullptr );
+    TIMEKEEPER         timekeeper( aEnd );
+
+    auto secondsSoFar =
+            [&]() { return std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count(); };
+
+    filler.SetProgressReporter( &timekeeper );
+
+    if( !filler.Fill( zones ) )
+    {
+        double& known = s_secondsPerFill[m_board->m_Uuid];
+
+        known = std::max( known, secondsSoFar() );
+        m_secondsSpent += secondsSoFar();
+        return std::nullopt;
+    }
 
     FILLED filled;
 
-    for( NETINFO_ITEM* net : aSuspected.parted )
-        filled.partitions[net] = partitionOf( aNode, net, piecesOf( zones, net->GetNetCode() ) );
+    for( const ZONE* zone : zones )
+    {
+        if( !zone->GetIsRuleArea() && zone->GetNetCode() > 0 )
+            filled.partitions.try_emplace( nets.at( zone->GetNetCode() ) );
+    }
+
+    for( auto& [net, partition] : filled.partitions )
+        partition = partitionOf( aNode, net, piecesOf( zones, net->GetNetCode() ) );
 
     if( !m_board->GetDesignSettings().Ignore( DRCE_STARVED_THERMAL ) )
         filled.starved = starvedOf( copy );
 
+    s_secondsPerFill[m_board->m_Uuid] = secondsSoFar();
+    m_secondsSpent += secondsSoFar();
     return filled;
 }
