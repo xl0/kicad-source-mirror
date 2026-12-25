@@ -93,11 +93,17 @@ public:
     /// What the client is told: how long the last fill took, the least it takes if that was broken off
     double SecondsLastFill() const;
 
+    /// Whether Judge() has filled the board to compare with, which it does but once
+    bool KnowsBefore() const { return m_before.has_value(); }
+
     /// How long all of Judge() took so far
     double SecondsSpent() const { return m_secondsSpent; }
 
     /// How far from the middle of a starved pad a track has to pass to leave it its spokes
     int ReachOf( const THERMAL& aThermal, int aTrackWidth ) const;
+
+    /// For tests: a fill takes no less than this, as on a large board
+    static inline std::chrono::milliseconds s_leastPerFill{ 0 };
 
 private:
     /// A piece of copper on one layer

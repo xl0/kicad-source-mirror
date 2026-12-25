@@ -870,12 +870,17 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
 
     startClock( aMaxSeconds );
 
-    if( std::optional<wxString> error = tooSlowToJudge() )
+    // As many fills as a try may need: with the tracks laid, and once as it was before
+    auto fills = [&]() { return m_planes->KnowsBefore() ? 1 : 2; };
+
+    // And at least as long for laying them
+    if( std::optional<wxString> error = tooSlowToJudge( fills() + 1 ) )
         return tl::unexpected( *error );
 
     std::deque<GROUP>          todo = { { aNets } };
     std::vector<NETINFO_ITEM*> good;
     PLANE_CHECK::HARM          harm;
+    PLANE_CHECK::HARM          known;       // that of the last try there was time to judge
     std::optional<RESULT>      best;
     std::optional<wxString>    error;
 
@@ -884,6 +889,12 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
 
     while( !todo.empty() && !error && !harm.unknown && ( !best || secondsLeft() > 0 ) )
     {
+        if( tooSlowToJudge( fills() + 1 ) )
+        {
+            harm.unknown = true;
+            break;
+        }
+
         const GROUP group = todo.front();
         todo.pop_front();
 
@@ -894,9 +905,15 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
 
         API_ROUTER&  router = *routers.back();
         const double left = secondsLeft();
-        const double perFill = m_planes->SecondsPerFill();
-        const double forLaying = perFill > 0 ? std::min( left / 2, left - perFill ) : left;
-        RESULT       result;
+        const double perFill = m_planes->SecondsLastFill();
+        double       forLaying = left;
+
+        // Half of it, but no more than the fills leave, with half as much again to spare: single steps of the router
+        // are not cut short.  If they seem to take all, the machine may have been busy.
+        if( perFill > 0 )
+            forLaying = std::max( std::min( left / 2, left - 1.5 * fills() * perFill ), left / 3 );
+
+        RESULT result;
 
         router.m_planes = m_planes;
         router.startClock( std::max( 0.0, forLaying ) );
@@ -908,6 +925,9 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
             error = done.error();
         else
             harm = *done;
+
+        if( !harm.unknown )
+            known = harm;
 
         if( !error && harm.IsNone() )
         {
@@ -946,7 +966,18 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
     }
     else
     {
-        result = refusal( harm );
+        const bool isKnown = !known.IsNone();
+
+        result = refusal( isKnown ? known : harm );
+
+        if( isKnown && harm.unknown )
+        {
+            addRemark( aNets.size() > 1
+                               ? _( "There was no time left to find the nets that do none: name fewer at a time." )
+                               : _( "There was no time left to try its connections one by one." ),
+                       result );
+        }
+
         addRemark( _( "All tracks stay as they are." ), result );
     }
 

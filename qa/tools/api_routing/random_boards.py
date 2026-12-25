@@ -159,10 +159,11 @@ def main():
     p.add_argument('--first', type=int, default=1, help='seed of the first board')
     p.add_argument('--boards', type=int, default=100)
     p.add_argument('--dense', action='store_true', help='three times the signals, so that rip_up has something to do')
+    p.add_argument('--jobs', type=int, default=2, help='KiCads at once')
     p.add_argument('--tmp', help='where the boards go; a short path, as the socket is there')
     args = p.parse_args()
     args.kicad = os.path.abspath(args.kicad)
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(args.jobs) as pool:
         total = collections.Counter()
         for done, answers in enumerate(pool.map(lambda seed: run(seed, args), range(args.first, args.first + args.boards)), 1):
             total += answers

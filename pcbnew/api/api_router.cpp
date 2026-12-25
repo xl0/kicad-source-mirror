@@ -444,6 +444,7 @@ void API_ROUTER::addRemark( const wxString& aRemark, RESULT& aResult )
 
 void API_ROUTER::startClock( double aSeconds )
 {
+    m_maxSeconds = aSeconds;
     m_end = std::chrono::steady_clock::now() + std::chrono::milliseconds( static_cast<int64_t>( aSeconds * 1000 ) );
     m_router->SetDeadline( m_end );
 }
@@ -455,18 +456,28 @@ double API_ROUTER::secondsLeft() const
 }
 
 
-std::optional<wxString> API_ROUTER::tooSlowToJudge() const
+std::optional<wxString> API_ROUTER::tooSlowToJudge( int aFills ) const
 {
-    const double least = m_planes->SecondsPerFill();
-    const double needed = m_planes->SecondsLastFill();
+    const double least = aFills * m_planes->SecondsPerFill();
 
     if( least == 0 || least <= secondsLeft() )
         return std::nullopt;
 
-    return wxString::Format( _( "What this does to the filled zones is judged by filling them on trial. On this board "
-                                "that takes about %d seconds, at times twice that: allow max_seconds of %d or more. "
-                                "KiCad stands still meanwhile, so better do it on a copy without a window." ),
-                             (int) std::ceil( needed ), (int) std::ceil( 2 * needed ) + 5 );
+    return _( "What this does to the filled zones is judged by filling them on trial." ) + wxS( "  " ) + timeAdvice();
+}
+
+
+wxString API_ROUTER::timeAdvice() const
+{
+    // With the tracks laid, as it was before, and for two other ways.  Never less than twice what was not enough: a
+    // busy machine takes longer than the last time.
+    const double perFill = m_planes->SecondsLastFill();
+    const double enough = std::min( std::max( 2 * m_maxSeconds, 4 * perFill + 5 ), 3600.0 );
+
+    return wxString::Format( _( "On this board that takes about %d seconds, and up to four times that if it shows "
+                                "harm: allow max_seconds of %d or more.  KiCad stands still meanwhile, so better do it "
+                                "on a copy without a window." ),
+                             (int) std::ceil( perFill ), (int) std::ceil( enough ) );
 }
 
 
@@ -1583,12 +1594,8 @@ wxString API_ROUTER::harmMessage( const PLANE_CHECK::HARM& aHarm ) const
     // What was suspected so far may have been so before
     if( aHarm.unknown )
     {
-        const int needed = std::ceil( m_planes->SecondsLastFill() );
-
-        message = wxString::Format( _( "There was no time left to judge what this does to the filled zones, by filling "
-                                       "them on trial: that takes about %d seconds, at times twice that. Allow "
-                                       "max_seconds of %d or more." ),
-                                    needed, 2 * needed + 5 );
+        message = _( "There was no time left to judge what this does to the filled zones, by filling them on trial." )
+                  + wxS( "  " ) + timeAdvice();
     }
 
     return message;
@@ -1703,6 +1710,7 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
 
     RESULT                result;
     std::optional<RESULT> blocked;
+    std::optional<RESULT> harmful;      // the last way that would have done harm
 
     int                              settled = 0;   // the grid for which a larger area won't help
 
@@ -1857,6 +1865,7 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
                 {
                     harm = harmDone( m_router->Placer()->CurrentNode( true ) );
                     trials--;
+                    m_wasLate |= harm.unknown;      // other ways would have to be judged, too
                 }
 
                 // Not worth another try for a mere improvement
@@ -1871,12 +1880,18 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
                     const ROUTE_SEARCH::POINT& goal = found.path.back();
 
                     m_router->StopRouting();
+
+                    if( harm.unknown && harmful )
+                        return *harmful;
+
                     blocked = refusal( harm );
                     blocked->reached = blocked->wanted = goal.pos;
                     blocked->reachedLayer = boardLayer( goal.layer );
 
-                    if( trials == 0 || harm.unknown || isLate() )
+                    if( trials == 0 || isLate() )
                         return *blocked;
+
+                    harmful = blocked;
 
                     // Some other way, then
                     for( const PLANE_CHECK::THERMAL& thermal : harm.starved )
@@ -2009,7 +2024,10 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
             [&]( RESULT aResult )
             {
                 if( m_wasLate )
-                    addRemark( wxString::Format( _( "Given up after %g seconds." ), aConnection.maxSeconds ), aResult );
+                {
+                    addRemark( wxString::Format( _( "Given up as max_seconds was %g." ), aConnection.maxSeconds ),
+                               aResult );
+                }
 
                 addRemark( timeRemark(), aResult );
                 return aResult;
@@ -2029,7 +2047,11 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
 
         if( const PLANE_CHECK::HARM harm = harmDone( m_router->GetWorld() ); isForbidden( harm ) )
         {
-            refused.message = refusal( harm ).message;
+            if( harm.unknown )
+                addRemark( harmMessage( harm ), refused );
+            else
+                refused.message = harmMessage( harm );
+
             return refuse( refused );
         }
     }

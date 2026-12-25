@@ -7,7 +7,8 @@ unconnected, net by net.
 
 First, a route is asked for on every net that is connected: "NEEDLESS" says where the router didn't know. A line "MISSED" is a
 route (with --drags a part that was moved, with --shorten some nets) that was let pass though a net came apart. "LATE" is a
-request that took more than half as long again as --max-seconds. Works on copies in a temporary directory; needs no display."""
+request that took more than half as long again as --max-seconds. With --follow, a request that ran out of time is repeated with
+as many seconds as the message asks for: "CIRCLES" is one that has no answer after two repeats. Works on copies in a temporary directory; needs no display."""
 import argparse
 import collections
 import json
@@ -69,10 +70,29 @@ def widen(project, pcb):
     json.dump(settings, open(project, 'w'))
 
 
-def late(seconds, name, what, args):
-    if args.max_seconds and seconds > 1.5 * args.max_seconds:
-        print(f'LATE on {name}: {what} took {seconds:.1f} s', flush=True)
-    return seconds
+def ask(request, name, what, args, answers):
+    """The answer to request(seconds), and how long it took."""
+    seconds, repeats = args.max_seconds, 0
+    while True:
+        t, error = time.time(), None
+        try:
+            answer = request(seconds)
+            message = answer.message
+        except ApiError as e:
+            error, message = e, str(e)
+        took, asked = time.time() - t, re.search(r'max_seconds of (\d+)', message)
+        if took > 1.5 * (seconds or 5):
+            print(f'LATE on {name}: {what} took {took:.1f} s', flush=True)
+        if not (args.follow and asked):
+            answers[f'answered after {repeats} repeats'] += args.follow
+            if error:
+                raise error
+            return answer, took
+        repeats += 1
+        print(f'{name}: {what} got {seconds or 5:g} s, took {took:.1f} s and asks for {asked[1]} s', flush=True)
+        if repeats > 2:
+            print(f'CIRCLES on {name}: {what}', flush=True)
+        seconds = float(asked[1])
 
 
 def shortenings(board, name, args, chance):
@@ -81,13 +101,11 @@ def shortenings(board, name, args, chance):
     names = sorted({t.net.name for t in board.get_tracks()} - {''})
     for _ in range(args.shorten if names else 0):
         nets = chance.sample(names, min(chance.choice((1, 4, 16)), len(names)))
-        t = time.time()
         try:
-            answer = routing.shorten(board, nets, max_seconds=args.max_seconds)
+            answer, _ = ask(lambda s: routing.shorten(board, nets, max_seconds=s), name, f'shortening {len(nets)} nets', args, answers)
         except ApiError as e:
             answers[str(e)] += 1
             continue
-        late(time.time() - t, name, 'shortening', args)
         answers['shortened' if answer.items else 'not shortened'] += 1
         board.refill_zones(poll_interval_seconds=0.05)
         now = missing(board)
@@ -105,10 +123,8 @@ def drags(board, name, args, chance):
     for _ in range(args.drags if parts else 0):
         part = chance.choice(parts)
         by = Vector2.from_xy(*(chance.randint(-4, 4) * MM // 4 for _ in 'xy'))
-        t = time.time()
         try:
-            answer = routing.drag(board, [part], by, max_seconds=args.max_seconds)
-            late(time.time() - t, name, 'a drag', args)
+            answer, _ = ask(lambda s: routing.drag(board, [part], by, max_seconds=s), name, 'a drag', args, answers)
         except ApiError as e:
             answers[str(e)] += 1
             continue
@@ -140,15 +156,15 @@ def run(project, args):
     try:
         while not os.path.exists(socket) and server.poll() is None:
             time.sleep(0.1)
-        kicad = KiCad(socket_path=f'ipc://{socket}', client_name='planes', timeout_ms=170000)
+        kicad = KiCad(socket_path=f'ipc://{socket}', client_name='planes', timeout_ms=3_600_000)
         kicad.open_document(pcb, DocumentType.DOCTYPE_PCB)
         board = kicad.get_board()
         board.refill_zones(poll_interval_seconds=0.05)
         asked = connected(board, name)
-        before, started = missing(board), time.time()
+        before, started, tried = missing(board), time.time(), 0
         layers = {routing.F, routing.B, *(t.layer for t in board.get_tracks())}
 
-        while board.get_tracks() and sum(answers.values()) < args.routes and time.time() - started < args.seconds:
+        while board.get_tracks() and tried < args.routes and time.time() - started < args.seconds:
             track = chance.choice(sorted(board.get_tracks(), key=lambda t: (t.net.name, str(t.start), str(t.end), t.layer)))
             board.remove_items([track])
             edges = routing.get_ratsnest(board, [track.net.name])
@@ -157,15 +173,15 @@ def run(project, args):
                 continue
             edge = min(edges, key=lambda e: (Vector2(e.start.position) - track.start).length())
             by = [Vector2.from_xy(*(c + chance.randint(-4 * MM, 4 * MM) for c in (track.start.x, track.start.y)))]
-            t = time.time()
+            by, tried = by if chance.random() < 0.5 else (), tried + 1
             try:
-                answer = routing.route(board, edge.start.item, edge.end.item, layers=layers,
-                                       waypoints=by if chance.random() < 0.5 else (), rip_up=args.rip_up, max_seconds=args.max_seconds)
+                answer, took = ask(lambda s: routing.route(board, edge.start.item, edge.end.item, layers=layers, waypoints=by,
+                                                           rip_up=args.rip_up, max_seconds=s), name, 'a route', args, answers)
             except ApiError as e:  # between two zones, for one
                 answers[str(e)] += 1
                 board.create_items([track])
                 continue
-            seconds.append(late(time.time() - t, name, 'a route', args))
+            seconds.append(took)
             zones = 'filled zones' in answer.message
             judging.append(answer.judging_seconds)
             answers['ripped up'] += bool(answer.ripped_up)
@@ -207,14 +223,16 @@ def main():
     p.add_argument('--rip-up', action='store_true', help='let the routes take up others')
     p.add_argument('--two-clearances', action='store_true', help='twice the clearance for every third net')
     p.add_argument('--max-seconds', type=float, help='for each request, instead of 5')
+    p.add_argument('--follow', action='store_true', help='ask again with as much time as a message asks for')
     p.add_argument('--seconds', type=float, default=120, help='per board, at most')
     p.add_argument('--every', type=int, default=1, metavar='N', help='fill the zones after every Nth route only')
     p.add_argument('--seed', type=int, default=1)
     p.add_argument('--log', help="for the server's messages")
+    p.add_argument('--jobs', type=int, default=2, help='KiCads at once')
     p.add_argument('--tmp', help='where the copies go; a short path, as the socket is there')
     args = p.parse_args()
     args.kicad = os.path.abspath(args.kicad)
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(lambda x: run(x, args), args.projects))
 
 

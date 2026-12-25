@@ -19,6 +19,7 @@
 
 #include <fstream>
 #include <memory>
+#include <regex>
 
 #include <boost/test/unit_test.hpp>
 
@@ -35,6 +36,8 @@
 #include <pad.h>
 #include <pcb_group.h>
 #include <pcb_shape.h>
+#include <pcb_text.h>
+#include <pcb_textbox.h>
 #include <pcb_track.h>
 #include <project/net_settings.h>
 #include <settings/settings_manager.h>
@@ -251,6 +254,14 @@ struct ROUTING_FIXTURE
     PAD*                                  m_padA2 = nullptr;
     std::shared_ptr<HEADLESS_PCB_CONTEXT> m_context;
     std::unique_ptr<API_HANDLER_PCB>      m_handler;
+};
+
+
+/// Lets filling zones take as long as on a large board
+struct SLOW_FILLS
+{
+    SLOW_FILLS( int aMilliseconds ) { PLANE_CHECK::s_leastPerFill = std::chrono::milliseconds( aMilliseconds ); }
+    ~SLOW_FILLS() { PLANE_CHECK::s_leastPerFill = std::chrono::milliseconds( 0 ); }
 };
 
 
@@ -1817,6 +1828,152 @@ BOOST_FIXTURE_TEST_CASE( JudgesInTimeOrNotAtAll, PLANE_30_20 )
     }
 
     BOOST_CHECK( pad->GetPosition() == mm( 7, 5 ) );
+}
+
+
+/// Who gives as much time as the last message asks for gets an answer, though the machine got slower on the way
+BOOST_FIXTURE_TEST_CASE( AsksForEnoughTime, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* signal = addNet( wxS( "S" ), 2 );
+
+    addRound( gnd, mm( 4, 10 ) );
+    addRound( gnd, mm( 26, 10 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 );
+
+    RouteConnection command = route( addRound( signal, mm( 15, 1 ) ), addRound( signal, mm( 15, 19 ) ) );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    BOOST_REQUIRE_EQUAL( openAfterFill( "GND" ), 0 );
+
+    const std::regex asked( "max_seconds of (\\d+)" );
+    std::string      message;
+    double           seconds = 2.8;
+    int              repeats = 0;
+
+    for( SLOW_FILLS slow( 1500 );; ++repeats )
+    {
+        command.set_max_seconds( seconds );
+        message = send<RouteConnectionResponse>( command ).message();
+        BOOST_TEST_MESSAGE( seconds << " s: " << message );
+
+        std::smatch found;
+
+        if( !std::regex_search( message, found, asked ) )
+            break;
+
+        BOOST_REQUIRE_LT( repeats, 2 );
+        BOOST_CHECK_GE( std::stod( found[1] ), 2 * seconds );
+        seconds = std::stod( found[1] );
+        PLANE_CHECK::s_leastPerFill = std::chrono::milliseconds( 6500 );
+    }
+
+    BOOST_CHECK_EQUAL( repeats, 2 );
+    BOOST_CHECK_MESSAGE( message.find( "GND" ) != std::string::npos, message );
+}
+
+
+/// That there was no time for a second way says less than what is wrong with the first
+BOOST_FIXTURE_TEST_CASE( KeepsTheHarmItFound, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* vcc = addNet( wxS( "VCC" ), 2 );
+    NETINFO_ITEM* signal = addNet( wxS( "S" ), 3 );
+
+    addRound( gnd, mm( 15, 10 ) );
+    addRound( gnd, mm( 27, 10 ) );
+    addRound( vcc, mm( 15, 3 ) );
+    addRound( vcc, mm( 15, 17 ) );
+    addWide( gnd, mm( 15, 10 ), mm( 18, 13 ) );
+    addWide( gnd, mm( 18, 13 ), mm( 24, 13 ) );
+    addWide( gnd, mm( 27, 10 ), mm( 27, 14 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 )->SetPadConnection( ZONE_CONNECTION::NONE );
+    addPlane( vcc, 8, 22, B_Cu, 1 );
+
+    PAD* from = addRound( signal, mm( 10, 1 ) );
+    PAD* to = addRound( signal, mm( 10, 19 ) );
+    addRound( vcc, mm( 9, 10 ) );
+    BOOST_REQUIRE_EQUAL( openAfterFill( "GND" ), 0 );
+
+    const size_t tracks = m_board->Tracks().size();
+    SLOW_FILLS   slow( 1000 );
+
+    ShortenTracks shorten;
+    *shorten.mutable_board() = document();
+    shorten.add_layers( kiapi::board::types::BL_B_Cu );
+    shorten.set_max_seconds( 2.9 );
+
+    std::string message = send<ShortenTracksResponse>( shorten ).message();
+    BOOST_CHECK_MESSAGE( message.find( "GND apart" ) != std::string::npos, message );
+    BOOST_CHECK_MESSAGE( message.find( "name fewer" ) != std::string::npos, message );
+
+    RouteConnection command = route( from, to );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    command.set_max_seconds( 2.9 );
+
+    RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+    BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+    BOOST_CHECK_MESSAGE( response.message().find( "VCC apart" ) != std::string::npos, response.message() );
+    BOOST_CHECK_GT( response.judging_seconds(), 2.1 );     // so it did look for another
+    BOOST_CHECK_EQUAL( m_board->Tracks().size(), tracks );
+}
+
+
+/// Copper of any kind that the client is about to add leaves the plane less room
+BOOST_FIXTURE_TEST_CASE( JudgesWithWhatIsStaged, PLANE_30_10 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* signal = addNet( wxS( "S" ), 2 );
+
+    addRound( gnd, mm( 5, 5 ) );
+    addRound( gnd, mm( 25, 5 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 );
+
+    RouteConnection command = route( addRound( signal, mm( 15, 5 ) ), addRound( signal, mm( 15, 8.8 ) ) );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    BOOST_REQUIRE_EQUAL( openAfterFill( "GND" ), 0 );
+
+    PCB_TEXT text( m_board );
+    text.SetText( wxS( "I" ) );
+    text.SetTextSize( mm( 3.4, 3.4 ) );
+    text.SetTextThickness( pcbIUScale.mmToIU( 0.4 ) );
+    text.SetPosition( mm( 15, 2.25 ) );
+
+    PCB_TEXTBOX box( m_board );
+    box.SetText( wxS( "I" ) );
+    box.SetTextSize( mm( 0.5, 0.5 ) );
+    box.SetStart( mm( 14, 0.6 ) );
+    box.SetEnd( mm( 16, 3.9 ) );
+    box.SetBorderEnabled( true );
+    box.SetBorderWidth( pcbIUScale.mmToIU( 0.2 ) );
+
+    for( BOARD_ITEM* item : std::initializer_list<BOARD_ITEM*>{ &text, &box } )
+    {
+        item->SetLayer( B_Cu );
+
+        auto begun = send<kiapi::common::commands::BeginCommitResponse>( kiapi::common::commands::BeginCommit() );
+
+        kiapi::common::commands::CreateItems create;
+        *create.mutable_header()->mutable_document() = document();
+        item->Serialize( *create.add_items() );
+
+        auto created = send<kiapi::common::commands::CreateItemsResponse>( create );
+        BOOST_REQUIRE_EQUAL( created.created_items_size(), 1 );
+        BOOST_REQUIRE_EQUAL( created.created_items( 0 ).status().code(), kiapi::common::commands::ISC_OK );
+
+        RouteConnectionResponse response = send<RouteConnectionResponse>( command );
+        BOOST_CHECK_EQUAL( response.status(), RTS_BLOCKED );
+        BOOST_CHECK_MESSAGE( response.message().find( "GND apart" ) != std::string::npos,
+                             item->GetClass() << ": " << response.message() );
+
+        kiapi::common::commands::EndCommit end;
+        *end.mutable_id() = begun.id();
+        end.set_action( kiapi::common::commands::CMA_DROP );
+        send<kiapi::common::commands::EndCommitResponse>( end );
+    }
+
+    // It is them that make the difference
+    check( command );
+    BOOST_CHECK( !m_board->Tracks().empty() );
 }
 
 
