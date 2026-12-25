@@ -1038,7 +1038,8 @@ DRC_CONSTRAINT DRC_ENGINE::EvalZoneConnection( const BOARD_ITEM* a, const BOARD_
 
 DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BOARD_ITEM* a, const BOARD_ITEM* b,
                                       PCB_LAYER_ID aLayer, REPORTER* aReporter,
-                                      DRC_GEOMETRY_INVARIANT_CONDITIONS* aInvariantConditions )
+                                      DRC_GEOMETRY_INVARIANT_CONDITIONS* aInvariantConditions,
+                                      const std::function<bool( const DRC_RULE* )>* aHeeds )
 {
     /*
      * NOTE: all string manipulation MUST BE KEPT INSIDE the REPORT macro.  It absolutely
@@ -1701,6 +1702,9 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
     auto processConstraint =
             [&]( const DRC_ENGINE_CONSTRAINT* c )
             {
+                if( aHeeds && !( *aHeeds )( c->parentRule.get() ) )
+                    return;
+
                 bool implicit = c->parentRule && c->parentRule->IsImplicit();
 
                 if( implicit && c->parentRule->GetImplicitSource() == DRC_IMPLICIT_SOURCE::NET_CLASS )
@@ -2045,7 +2049,7 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
         if( aConstraintType == DIFF_PAIR_GAP_CONSTRAINT && b != nullptr )
         {
             DRC_CONSTRAINT clearanceConstraint =
-                    EvalRules( CLEARANCE_CONSTRAINT, a, b, aLayer, nullptr, aInvariantConditions );
+                    EvalRules( CLEARANCE_CONSTRAINT, a, b, aLayer, nullptr, aInvariantConditions, aHeeds );
 
             REPORT( "" )
             REPORT( wxString::Format( _( "Resolved minimum clearance: %s." ),
