@@ -1494,10 +1494,22 @@ bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
     aProject->GetLocalSettings().SetReadOnly( !aWriteFiles );
 
     project->SetFilename( fn.GetName() );
-    project->SaveToFile( fn.GetPath(), true );
 
-    // SaveToFile() also returns false when there is nothing to write
-    if( project->GetParseError().IsEmpty() && project->LastSaveFailed() )
+    bool failed = false;
+
+    // The new project gets the broken file rather than defaults that look like its settings
+    if( project->GetParseError().IsEmpty() )
+    {
+        // SaveToFile() also returns false when there is nothing to write
+        project->SaveToFile( fn.GetPath(), true );
+        failed = project->LastSaveFailed();
+    }
+    else if( aWriteFiles )
+    {
+        failed = !wxCopyFile( oldName, newName, /* overwrite = */ false );
+    }
+
+    if( failed )
     {
         project->SetFilename( oldFilename );
         project->SetReadOnly( fileWasReadOnly );
@@ -1506,10 +1518,6 @@ bool SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
         aProject->SetReadOnly( wasReadOnly );
         return false;
     }
-
-    // A broken file is not saved, so give the new project a copy to repair
-    if( !project->GetParseError().IsEmpty() && !project->IsReadOnly() )
-        wxCopyFile( oldName, newName, false );
 
     // Local settings are best efforts; don't report errors
     aProject->GetLocalSettings().SetFilename( fn.GetName() );
