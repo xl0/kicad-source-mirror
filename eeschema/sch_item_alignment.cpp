@@ -179,6 +179,10 @@ void SCH_DRAG_BEND::StraightenAtPin( SCH_SCREEN* aScreen )
         if( !item->IsConnectable() || item == m_line || item == m_bend || item == m_rest )
             continue;
 
+        // The corner would connect to the middle of another wire
+        if( item->Type() == SCH_LINE_T && static_cast<SCH_LINE*>( item )->GetSeg().Contains( corner ) )
+            return;
+
         const bool isLabel = item->IsType( { SCH_LABEL_LOCATE_ANY_T } );
 
         for( const VECTOR2I& pt : item->GetConnectionPoints() )
