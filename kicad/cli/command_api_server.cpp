@@ -85,6 +85,13 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
                 aKiface->RegisterLibraryHandlers( server.get() );
             } );
 
+    // Library requests of every type have a handler from the start, not only once a document of that kind opened
+    for( KIWAY::FACE_T face : { KIWAY::FACE_SCH, KIWAY::FACE_PCB } )
+    {
+        if( KIFACE* kiface = aKiway.KiFACE( face ) )
+            kiface->RegisterLibraryHandlers( server.get() );
+    }
+
     wxString socketPath = wxString::FromUTF8( m_argParser.get<std::string>( ARG_SOCKET ) );
 
     if( !socketPath.IsEmpty() )

@@ -50,6 +50,7 @@ API_HANDLER_LIBRARIES::API_HANDLER_LIBRARIES( LIBRARY_TABLE_TYPE aType ) :
     registerHandler<GetLibraryItems, LibraryItemsResponse>( &API_HANDLER_LIBRARIES::handleGetLibraryItems );
     registerHandler<GetLibraryStatuses, LibraryStatusResponse>( &API_HANDLER_LIBRARIES::handleGetLibraryStatuses );
     registerHandler<ReloadLibrary, LibraryCommandStatus>( &API_HANDLER_LIBRARIES::handleReloadLibrary );
+    registerHandler<CreateLibrary, LibraryCommandStatus>( &API_HANDLER_LIBRARIES::handleCreateLibrary );
     registerHandler<GetItemsFromLibrary, GetItemsResponse>( &API_HANDLER_LIBRARIES::handleGetItemsFromLibrary );
 
     // Only the design-block instance registers these handlers: it is the dispatcher that
@@ -68,7 +69,6 @@ API_HANDLER_LIBRARIES::API_HANDLER_LIBRARIES( LIBRARY_TABLE_TYPE aType ) :
                 &API_HANDLER_LIBRARIES::handleUpdateLibraryTableEntry );
         registerHandler<DeleteLibraryTableEntry, LibraryCommandStatus>(
                 &API_HANDLER_LIBRARIES::handleDeleteLibraryTableEntry );
-        registerHandler<CreateLibrary, LibraryCommandStatus>( &API_HANDLER_LIBRARIES::handleCreateLibrary );
     }
 }
 
@@ -652,6 +652,14 @@ API_HANDLER_LIBRARIES::handleCreateLibrary( const HANDLER_CONTEXT<CreateLibrary>
         return tl::unexpected( e );
     }
 
+    // The handler of the type answers: it has the adapter, or makes it
+    if( tableType != m_type )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
     LIBRARY_TABLE_SCOPE scope = FromProtoEnum<LIBRARY_TABLE_SCOPE>( aCtx.Request.scope() );
 
     if( scope != LIBRARY_TABLE_SCOPE::GLOBAL && scope != LIBRARY_TABLE_SCOPE::PROJECT )
@@ -697,7 +705,7 @@ API_HANDLER_LIBRARIES::handleCreateLibrary( const HANDLER_CONTEXT<CreateLibrary>
                                          "nested library table rows cannot be created" );
     }
 
-    std::optional<LIBRARY_MANAGER_ADAPTER*> adapter = manager.Adapter( tableType );
+    LIBRARY_MANAGER_ADAPTER* adapter = adapterForProject( Pgm().GetSettingsManager().Prj() );
 
     if( !adapter )
     {
@@ -706,7 +714,7 @@ API_HANDLER_LIBRARIES::handleCreateLibrary( const HANDLER_CONTEXT<CreateLibrary>
         return tl::unexpected( e );
     }
 
-    if( !( *adapter )->CreateLibrary( nickname ) )
+    if( !adapter->CreateLibrary( nickname ) )
     {
         return makeLibraryCommandStatus( LibraryCommandStatus::LCS_ERROR,
                                          wxString::Format( "failed to create library '%s'", nickname ) );
@@ -758,7 +766,8 @@ API_HANDLER_LIBRARIES::handleReloadLibrary( const HANDLER_CONTEXT<ReloadLibrary>
 
     LIBRARY_MANAGER& manager = Pgm().GetLibraryManager();
 
-    if( !manager.Adapter( tableType ) )
+    // The handler of the type answers, and makes the adapter if nothing has asked for one yet
+    if( tableType != m_type || !adapterForProject( Pgm().GetSettingsManager().Prj() ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_UNHANDLED );
