@@ -310,6 +310,36 @@ bool PRESERVE_SEGMENTS_CONSTRAINT::Check( int aVertex1, int aVertex2, const LINE
 
 
 
+bool KEEP_LOOP_CONSTRAINT::Check( int aVertex1, int aVertex2, const LINE* aOriginLine,
+                                  const SHAPE_LINE_CHAIN& aCurrentPath,
+                                  const SHAPE_LINE_CHAIN& aReplacement )
+{
+    const SHAPE_LINE_CHAIN& origin = aOriginLine->CLine();
+
+    if( origin.CPoint( 0 ) != origin.CLastPoint() )
+        return true;
+
+    // This runs for every candidate merge, so sum up the parts instead of building the merged chain
+    auto doubleArea =
+            []( const SHAPE_LINE_CHAIN& aChain, int aFirst, int aLast )
+            {
+                double sum = 0.0;
+
+                for( int i = aFirst; i < aLast; i++ )
+                    sum += aChain.CPoint( i ).Cross( aChain.CPoint( i + 1 ) );
+
+                return sum;
+            };
+
+    double before = doubleArea( origin, 0, origin.PointCount() - 1 );
+    double after = doubleArea( aCurrentPath, 0, aVertex1 )
+                   + doubleArea( aReplacement, 0, aReplacement.PointCount() - 1 )
+                   + doubleArea( aCurrentPath, aVertex2, aCurrentPath.PointCount() - 1 );
+
+    return std::abs( after ) >= std::abs( before ) / 2;
+}
+
+
 bool RESTRICT_VERTEX_RANGE_CONSTRAINT::Check( int aVertex1, int aVertex2, const LINE* aOriginLine,
                                               const SHAPE_LINE_CHAIN& aCurrentPath,
                                               const SHAPE_LINE_CHAIN& aReplacement )
@@ -743,6 +773,10 @@ bool OPTIMIZER::Optimize( const LINE* aLine, LINE* aResult, LINE* aRoot )
         auto c = new OBTUSE_ONLY_CONSTRAINT( m_world );
         addConstraint( c );
     }
+
+    // A new track (no root) may close on itself while it is being routed, and has to collapse then.
+    if( aRoot )
+        addConstraint( new KEEP_LOOP_CONSTRAINT( m_world ) );
 
     if( m_effortLevel & REQUIRE_OBTUSE_ANGLES )
         rv |= dragFixCorners( aResult );

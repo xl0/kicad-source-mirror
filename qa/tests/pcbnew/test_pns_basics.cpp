@@ -1932,6 +1932,92 @@ BOOST_FIXTURE_TEST_CASE( PNSDragArcRejectsNear180, PNS_TEST_FIXTURE )
 }
 
 
+/**
+ * Dragging a segment or a corner of a closed loop must not remove or open the loop.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/13044
+ */
+BOOST_FIXTURE_TEST_CASE( PNSDragKeepsClosedLoop, PNS_TEST_FIXTURE )
+{
+    PNS::NET_HANDLE net = (PNS::NET_HANDLE) 1;
+
+    // The loop of the reporter's board, 61 mm long
+    const std::vector<VECTOR2I> corners = { { -106, 3 },   { -112, 3 },  { -119, -4 }, { -119, -13 },
+                                            { -106, -13 }, { -102, -9 }, { -102, 3 },  { -104, 5 } };
+
+    auto drag =
+            [&]( PNS::PNS_MODE aMode, size_t aSegment, int aGrabbedPoint )
+            {
+                PNS::ROUTING_SETTINGS settings( nullptr, "" );
+                settings.SetMode( aMode );
+                m_router->LoadSettings( &settings );
+
+                PNS::NODE world;
+                world.SetMaxClearance( 10000000 );
+                world.SetRuleResolver( &m_ruleResolver );
+
+                std::vector<PNS::SEGMENT*> segs;
+
+                for( size_t i = 0; i < corners.size(); i++ )
+                {
+                    SEG           shape( corners[i] * 1000000, corners[( i + 1 ) % corners.size()] * 1000000 );
+                    PNS::SEGMENT* seg = new PNS::SEGMENT( shape, net );
+                    seg->SetWidth( 1000000 );
+                    seg->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+                    world.AddRaw( seg );
+                    segs.push_back( seg );
+                }
+
+                PNS::DRAGGER dragger( m_router );
+                dragger.SetWorld( &world );
+                dragger.SetMode( PNS::DM_ANY );
+
+                const SEG&    seg = segs[aSegment]->Seg();
+                VECTOR2I      points[] = { seg.A, seg.Center(), seg.B };
+                VECTOR2I      start = points[aGrabbedPoint];
+                PNS::ITEM_SET items( segs[aSegment] );
+
+                BOOST_REQUIRE( dragger.Start( start, items ) );
+                BOOST_CHECK( dragger.Drag( start + ( seg.B - seg.A ).Perpendicular().Resize( 1000000 ) ) );
+
+                std::set<PNS::ITEM*>    loopItems;
+                std::map<VECTOR2I, int> ends;
+                double                  length = 0;
+
+                dragger.CurrentNode()->AllItemsInNet( net, loopItems );
+
+                for( PNS::ITEM* item : loopItems )
+                {
+                    const SEG& s = static_cast<PNS::SEGMENT*>( item )->Seg();
+                    length += s.Length();
+                    ends[s.A]++;
+                    ends[s.B]++;
+                }
+
+                BOOST_CHECK_GT( length, 40e6 );
+
+                for( const auto& [pos, count] : ends )
+                    BOOST_CHECK_EQUAL( count, 2 );
+
+                world.KillChildren();
+            };
+
+    for( PNS::PNS_MODE mode : { PNS::RM_Walkaround, PNS::RM_Shove } )
+    {
+        for( size_t segment = 0; segment < corners.size(); segment++ )
+        {
+            for( int point = 0; point < 3; point++ )
+            {
+                BOOST_TEST_CONTEXT( "mode " << mode << " segment " << segment << " point " << point )
+                {
+                    drag( mode, segment, point );
+                }
+            }
+        }
+    }
+}
+
+
 // Base mock's NetCode() returns -1 for everything, which reads as unnetted; use a real net here
 namespace
 {
