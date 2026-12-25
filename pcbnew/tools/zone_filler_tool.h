@@ -78,6 +78,9 @@ public:
         m_dirtyZoneIDs.insert( aZone->m_Uuid );
     }
 
+    /// @return true if zones wait to be filled again, such as after the user has cancelled that
+    bool HasDirtyZones() const;
+
     static bool IsZoneFillAction( const TOOL_EVENT* aEvent );
 
     /**
