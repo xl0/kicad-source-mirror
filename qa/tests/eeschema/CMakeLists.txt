@@ -216,6 +216,7 @@ set( QA_EESCHEMA_SRCS
     test_jumper_groups.cpp
     test_junction_helpers.cpp
     test_junction_place.cpp
+    test_issue16364_drag_corners.cpp
     test_issue18346_junction_fixup.cpp
     test_issue25583_equidistant_pins.cpp
     test_bus_alias_whitespace.cpp

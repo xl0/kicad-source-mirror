@@ -2235,6 +2235,43 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
     m_moveOffset = { 0, 0 };
     m_anchorPos.reset();
 
+    // orthoLineDrag() bends a wire by adding two lines, which hang on the wire one after the other
+    auto getAddedLine =
+            [&]( SCH_LINE* aLine ) -> SCH_LINE*
+            {
+                auto it = m_lineConnectionCache.find( aLine );
+
+                if( it == m_lineConnectionCache.end() || it->second.empty() )
+                    return nullptr;
+
+                SCH_LINE* added = dynamic_cast<SCH_LINE*>( it->second.front() );
+                return m_newDragLines.contains( added ) ? added : nullptr;
+            };
+
+    std::vector<SCH_BENT_WIRE> bentWires;
+
+    for( EDA_ITEM* item : aSelection )
+    {
+        SCH_LINE* line = dynamic_cast<SCH_LINE*>( item );
+        SCH_LINE* bend = getAddedLine( line );
+        SCH_LINE* rest = getAddedLine( bend );
+
+        if( rest )
+            bentWires.push_back( { line, bend, rest } );
+    }
+
+    if( !bentWires.empty() )
+    {
+        MoveBendsOffOtherNets( m_frame->GetScreen(), m_frame->GetCurrentSheet(), bentWires,
+                               KiROUND( EE_GRID_HELPER( m_toolMgr ).GetGridSize( GRID_WIRES ) ) );
+
+        for( const SCH_BENT_WIRE& wire : bentWires )
+        {
+            updateItem( wire.m_bend, true );
+            updateItem( wire.m_rest, true );
+        }
+    }
+
     // One last update after exiting loop (for slower stuff, such as updating SCREEN's RTree)
     for( EDA_ITEM* item : aSelection )
     {
