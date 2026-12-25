@@ -183,7 +183,11 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
         {
             pushCurrentCommit( aCtx.ClientName, message );
         }
-        else if( !pushAndRefillZones( aCtx.ClientName, message ) )
+        else if( std::optional<bool> filled = pushAndRefillZones( aCtx.ClientName, message ) )
+        {
+            response.set_zones_stale( !*filled );
+        }
+        else
         {
             ApiResponseStatus e;
             e.set_status( ApiStatusCode::AS_BAD_REQUEST );
@@ -473,7 +477,17 @@ void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
     // Before the push, or it would pass for a part of the new command: undoing that does not change the file
     noteSavedEdit( aClientName, !commit->Empty() );
 
-    commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, aCommitFlags | commitFlags() );
+    try
+    {
+        commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, aCommitFlags | commitFlags() );
+    }
+    catch( const std::exception& ex )
+    {
+        // What was pushed until then stays, so a save must not pass it by
+        onEditSavedEarly();
+        throw std::runtime_error( fmt::format( "{}.  This came in the middle of the push: a part of the changes may be in the "
+                                               "document, without an undo step.  Read it again", ex.what() ) );
+    }
 }
 
 

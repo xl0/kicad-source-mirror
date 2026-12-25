@@ -292,7 +292,8 @@ std::string API_HANDLER_EDITOR::problemIn( const google::protobuf::Any& aRespons
             {
                 return fmt::format( "item {} {}", result.id().value(),
                                     result.status() == ItemDeletionStatus::IDS_NONEXISTENT ? "does not exist"
-                                                                                           : "can't be deleted" );
+                                                                                           : "can't be deleted, at least not by "
+                                                                                             "the commit that changed it" );
             }
         }
 
@@ -559,7 +560,7 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
 
         if( status.status() == ApiStatusCode::AS_UNHANDLED )
         {
-            problem = "its header is for another document";
+            problem = "its header is for another document, or for a sheet that is not there";
         }
         else if( status.status() != ApiStatusCode::AS_OK )
         {
@@ -600,7 +601,11 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
         {
             pushCurrentCommit( client, message );
         }
-        else if( !pushAndRefillZones( client, message ) )
+        else if( std::optional<bool> filled = pushAndRefillZones( client, message ) )
+        {
+            response.set_zones_stale( !*filled );
+        }
+        else
         {
             m_appliedEdits.erase( remembered() );
             drop();

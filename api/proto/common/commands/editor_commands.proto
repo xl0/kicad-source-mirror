@@ -238,7 +238,8 @@ message EndCommit
   // Boards only: refill the zones that the changes touch, and any that are unfilled, whether or not
   // the user has automatic refilling on.  It is part of the commit's undo step and done before the
   // response is sent.  If the user cancels the filling, the commit stays and the zones are as they
-  // were.  Without a window all zones are refilled.  Has no effect with CMA_DROP or an empty commit.
+  // were, see EndCommitResponse.zones_stale.  Without a window all zones are refilled.  Has no effect
+  // with CMA_DROP or an empty commit.
   // Since: 11.0
   bool refill_zones = 5;
 }
@@ -246,12 +247,17 @@ message EndCommit
 
 message EndCommitResponse
 {
+  // With EndCommit.refill_zones: the changes are made, but zones are still filled as before, as the user has cancelled the filling
+  // or it failed.  The next refilling makes up for it, whatever it is asked for.
+  // Since: 11.0
+  bool zones_stale = 1;
 }
 
 // Makes several edits at once, all of them or none.  Nothing else happens in between: no edit of the person or of another
 // client, no save, no reload.  Together they are one undo step.  Returns ApplyEditsResponse
 //
-// With any status but AES_OK and AES_ALREADY_APPLIED, and with any error, the document is as it was before.
+// With any status but AES_OK and AES_ALREADY_APPLIED, and with any error but one, the document is as it was before.  The exception
+// is AS_INTERNAL_ERROR with a message that a part of the changes may be in the document: KiCad failed while it put them there.
 //
 // Fails with AS_BUSY as single edits do, and while any client has a commit open: send the same request again later.
 // Fails with AS_BAD_REQUEST if the client itself has one open, or if the request makes no sense whatever the document holds.
@@ -275,13 +281,12 @@ message ApplyEdits
 
   // The requests to carry out, in this order: CreateItems, UpdateItems, DeleteItems; in schematics MoveItems, ConnectPins,
   // AutoplaceFields, PlaceSymbolFromLibrary; on boards FlipItems, PlaceFootprintFromLibrary.  Each finds the document as those
-  // before it left it.  Created items keep the IDs they are given here, so that later edits can name them; for the pins of new
-  // symbols, see SymbolPin.
+  // before it left it.  Created items keep the IDs they are given here, so that later edits can name them, also the sheet path of
+  // a new sheet; for the pins of new symbols, see SymbolPin.
   //
   // Alone such a request may succeed in part.  Here an item that is refused fails them all.
   //
-  // A tuning pattern is laid on the tracks that are on the board: it is refused if an edit before it adds or deletes copper that
-  // it depends on.  Make it in a request after that.
+  // A tuning pattern that an edit has changed can't be deleted by a later one.
   repeated google.protobuf.Any edits = 5;
 
   // Boards only: as in EndCommit.  The edits are complete before the filling begins
@@ -381,6 +386,9 @@ message ApplyEditsResponse
 
   // With AES_UNKNOWN_NETS: their names
   repeated string unknown_nets = 7;
+
+  // With ApplyEdits.refill_zones, as in EndCommitResponse
+  bool zones_stale = 8;
 }
 
 // Undoes a commit made through the API, just as the user's Undo command does.  Only the last change

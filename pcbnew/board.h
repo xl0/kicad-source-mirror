@@ -481,6 +481,13 @@ public:
     const ZONES& Zones() const { return m_zones; }
 
     /**
+     * Exchange the lists of items for others and nothing else: no listener, view, connectivity or group is told.
+     *
+     * For a look at the board as it will be.  The caller exchanges them back before anyone else sees it.
+     */
+    void SwapItemLists( TRACKS& aTracks, FOOTPRINTS& aFootprints, DRAWINGS& aDrawings, ZONES& aZones );
+
+    /**
      * Return a name based on aBaseName that is not used by any other zone or rule area on
      * the board. An empty or already-unique name is returned unchanged. aExclude is skipped
      * during the search, used when renaming an existing zone so it does not collide with itself.

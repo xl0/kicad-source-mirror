@@ -511,6 +511,17 @@ void BOARD::IncrementTimeStamp()
 }
 
 
+void BOARD::SwapItemLists( TRACKS& aTracks, FOOTPRINTS& aFootprints, DRAWINGS& aDrawings, ZONES& aZones )
+{
+    m_tracks.swap( aTracks );
+    m_footprints.swap( aFootprints );
+    m_drawings.swap( aDrawings );
+    m_zones.swap( aZones );
+
+    IncrementTimeStamp();   // clear caches
+}
+
+
 std::shared_ptr<const FOOTPRINT_COURTYARD_INDEX> BOARD::GetFootprintCourtyardIndex()
 {
     {

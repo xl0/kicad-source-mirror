@@ -181,9 +181,13 @@ protected:
 
     /**
      * Push the client's commit and refill the zones that its changes touch, in the same undo command.
-     * @return false, and leave the commit open, in an editor without zones to fill
+     * @return true if they are filled, false if not, such as when the person has cancelled that.  Nothing, with the commit
+     *         left open, in an editor without zones.
      */
-    virtual bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) { return false; }
+    virtual std::optional<bool> pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
+    {
+        return std::nullopt;
+    }
 
     HANDLER_RESULT<commands::UndoCommitResponse> handleUndoCommit(
         const HANDLER_CONTEXT<commands::UndoCommit>& aCtx );
@@ -320,7 +324,7 @@ protected:
     virtual unsigned timesUnmodified();
 
     /// Mark the document as modified: the file has an edit whose commit was open when it was saved, so that
-    /// the document can lose the edit without a command that tells of it
+    /// the document can lose the edit without a command that tells of it.  Also after a push that broke off
     virtual void onEditSavedEarly();
 
     /// Call the above if there were edits and the document was saved since the client's BeginCommit
