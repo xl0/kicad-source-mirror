@@ -189,6 +189,18 @@ std::string API_HANDLER_BOARD::problemIn( const google::protobuf::Any& aResponse
 }
 
 
+void API_HANDLER_BOARD::onCommitReverted()
+{
+    if( !m_frame )
+        return;
+
+    // The revert has posted events about the selection.  Without another one they would wait for the
+    // person's next move of the mouse, and the point editor's handles stay on items that are gone
+    toolManager()->ProcessEvent( { TC_MESSAGE, TA_MODEL_CHANGE, AS_GLOBAL } );
+    m_frame->Refresh();
+}
+
+
 std::unique_ptr<COMMIT> API_HANDLER_BOARD::createCommit()
 {
     if( m_frame )
