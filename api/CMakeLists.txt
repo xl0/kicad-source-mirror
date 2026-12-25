@@ -43,6 +43,7 @@ set( KIAPI_PROTO_SRCS
     board/board_commands.proto
     board/board_jobs.proto
     board/board_types.proto
+    board/board_routing_rules.proto
     board/board_rules.proto
     board/board_tasks.proto
 

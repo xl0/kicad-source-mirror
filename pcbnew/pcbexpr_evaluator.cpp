@@ -724,6 +724,8 @@ LIBEVAL::FUNC_CALL_REF PCBEXPR_UCODE::CreateFuncCall( const wxString& aName )
 
     PCBEXPR_BUILTIN_FUNCTIONS& registry = PCBEXPR_BUILTIN_FUNCTIONS::Instance();
 
+    m_functions.insert( nameLower );
+
     if( registry.IsGeometryDependent( nameLower ) )
         m_hasGeometryDependentFunctions = true;
 
@@ -748,6 +750,20 @@ static bool isNetField( const wxString& aField )
 std::optional<size_t> PCBEXPR_UCODE::GetFuncArgCount( const wxString& aName ) const
 {
     return PCBEXPR_BUILTIN_FUNCTIONS::Instance().GetArgCount( aName.Lower() );
+}
+
+
+std::set<wxString> PCBEXPR_UCODE::GetStringLiterals() const
+{
+    std::set<wxString> literals;
+
+    for( const LIBEVAL::UOP* op : m_ucode )
+    {
+        if( const LIBEVAL::VALUE* value = op->GetLiteral(); value && value->GetType() == LIBEVAL::VT_STRING )
+            literals.insert( value->AsString() );
+    }
+
+    return literals;
 }
 
 
@@ -790,10 +806,20 @@ std::unique_ptr<LIBEVAL::VAR_REF> PCBEXPR_UCODE::CreateVarRef( const wxString& a
 
     // Existing rules spell the layer under test "L.Layer"
     if( baseVar == wxT( "L" ) && aField.CmpNoCase( wxT( "Layer" ) ) == 0 )
+    {
+        m_fields.insert( wxT( "layer" ) );
         return std::make_unique<PCBEXPR_VAR_REF>( 2 );
+    }
 
     if( !aField.IsEmpty() && ( baseVar == wxT( "AB" ) || baseVar == wxT( "L" ) ) )
         return nullptr;
+
+    if( !aField.IsEmpty() )
+    {
+        wxString name = aField.Lower();
+        name.Replace( wxT( "_" ), wxT( " " ) );
+        m_fields.insert( name );
+    }
 
     if( baseVar == wxT( "B" ) || baseVar == wxT( "AB" ) )
         m_requiresPairItems = true;
