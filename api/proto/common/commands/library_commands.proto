@@ -211,8 +211,10 @@ message GetItemsFromLibrary
 
 // Adds an item to, or replaces an item in, a writable library of the current project's tables
 // and writes the library file.  The item is a complete definition (for symbols,
-// kiapi.schematic.types.SchematicSymbol) whose id names the library and the entry.
-// Derived symbols (with extends set) are not supported.
+// kiapi.schematic.types.SchematicSymbol; for footprints, kiapi.board.types.Footprint as GetItemsFromLibrary
+// gives it) whose id names the library and the entry.  The loaded library is updated too.
+// Derived symbols (with extends set) are not supported.  A footprint that the footprint editor holds with
+// unsaved changes is refused, as is deleting it.
 // Returns LibraryCommandStatus
 // Since: 11.0
 message SaveLibraryItem

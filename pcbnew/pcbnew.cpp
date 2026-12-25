@@ -862,7 +862,7 @@ bool IFACE::OnKifaceStart( PGM_BASE* aProgram, int aCtlBits, KIWAY* aKiway )
 
     if( Pgm().ApiServerOrNull() )
     {
-        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>();
+        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>( m_kiway );
         Pgm().GetApiServer().RegisterHandler( m_apiHandlerFpLibs.get() );
     }
 
@@ -1179,7 +1179,7 @@ bool IFACE::handleOpenFootprint( const wxString& aProjectPath, const wxString& a
 
     if( !m_apiHandlerFpLibs )
     {
-        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>();
+        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>( m_kiway );
         aServer->RegisterHandler( m_apiHandlerFpLibs.get() );
     }
 
@@ -1305,7 +1305,7 @@ bool IFACE::handleOpenPcb( const wxString& aPath, bool aConvertFormat, KICAD_API
 
     if( !m_apiHandlerFpLibs )
     {
-        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>();
+        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>( m_kiway );
         aServer->RegisterHandler( m_apiHandlerFpLibs.get() );
     }
 
@@ -1402,7 +1402,7 @@ bool IFACE::handleCreateFootprint( const wxString& aProjectPath, const LIB_ID& a
 
     if( !m_apiHandlerFpLibs )
     {
-        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>();
+        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>( m_kiway );
         aServer->RegisterHandler( m_apiHandlerFpLibs.get() );
     }
 
@@ -1482,7 +1482,7 @@ bool IFACE::handleCreatePcb( const wxString& aPath, KICAD_API_SERVER* aServer, w
 
     if( !m_apiHandlerFpLibs )
     {
-        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>();
+        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>( m_kiway );
         aServer->RegisterHandler( m_apiHandlerFpLibs.get() );
     }
 
@@ -1636,7 +1636,7 @@ void IFACE::RegisterLibraryHandlers( KICAD_API_SERVER* aServer )
 
     if( !m_apiHandlerFpLibs )
     {
-        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>();
+        m_apiHandlerFpLibs = std::make_unique<API_HANDLER_FP_LIBRARIES>( m_kiway );
         aServer->RegisterHandler( m_apiHandlerFpLibs.get() );
     }
 }
