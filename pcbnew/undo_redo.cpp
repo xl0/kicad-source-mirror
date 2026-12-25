@@ -42,6 +42,7 @@ using namespace std::placeholders;
 #include <tools/pcb_selection_tool.h>
 #include <tools/pcb_control.h>
 #include <tools/board_editor_control.h>
+#include <tools/zone_filler_tool.h>
 #include <board_commit.h>
 #include <drawing_sheet/ds_proxy_undo_item.h>
 #include <wx/msgdlg.h>
@@ -617,6 +618,9 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
                     dirty_rule_areas.push_back( item->GetBoundingBox() );
                     dirty_rule_areas.push_back( image->GetBoundingBox() );
                 }
+
+                if( ZONE_FILLER_TOOL* filler = m_toolManager->GetTool<ZONE_FILLER_TOOL>(); filler && item->Type() == PCB_ZONE_T )
+                    filler->ZoneRestored( *static_cast<ZONE*>( item ) );
 
                 update_item_change_state( item, ITEM_CHANGE_TYPE::CHANGED );
             }

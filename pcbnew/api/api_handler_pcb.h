@@ -271,6 +271,8 @@ protected:
 
     std::optional<bool> pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
 
+    bool zonesStale() const override;
+
     std::string documentRevision() const override;
 
     std::set<std::string>

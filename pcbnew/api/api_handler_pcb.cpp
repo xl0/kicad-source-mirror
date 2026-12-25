@@ -393,18 +393,25 @@ HANDLER_RESULT<GetOpenDocumentsResponse> API_HANDLER_PCB::handleGetOpenDocuments
 }
 
 
+bool API_HANDLER_PCB::zonesStale() const
+{
+    if( frame() )
+        return toolManager()->GetTool<ZONE_FILLER_TOOL>()->HasDirtyZones();
+
+    return std::ranges::any_of( board()->Zones(),
+                                []( const ZONE* aZone )
+                                {
+                                    return !aZone->GetIsRuleArea() && aZone->NeedRefill();
+                                } );
+}
+
+
 std::optional<ApiResponseStatus> API_HANDLER_PCB::refillStaleZones()
 {
     // Headless, edits only mark the zones they hit (BOARD_COMMIT::Push). In the GUI the editor refills as
     // its settings say.
-    if( frame() || std::ranges::none_of( board()->Zones(),
-                                         []( const ZONE* aZone )
-                                         {
-                                             return !aZone->GetIsRuleArea() && aZone->NeedRefill();
-                                         } ) )
-    {
+    if( frame() || !zonesStale() )
         return std::nullopt;
-    }
 
     TOOL_MANAGER* mgr = toolManager();
 
@@ -2370,14 +2377,14 @@ std::optional<bool> API_HANDLER_PCB::pushAndRefillZones( const std::string& aCli
 
     // The fill is appended to the last undo command, which now would be another's
     if( !changed )
-        return true;
+        return !zonesStale();
 
     // Should the filling fail, the edits stand all the same and the zones are still marked as stale
     if( !frame() )
         return !refillStaleZones();
 
     toolManager()->RunAction( PCB_ACTIONS::zoneFillDirty );
-    return !toolManager()->GetTool<ZONE_FILLER_TOOL>()->HasDirtyZones();
+    return !zonesStale();
 }
 
 
