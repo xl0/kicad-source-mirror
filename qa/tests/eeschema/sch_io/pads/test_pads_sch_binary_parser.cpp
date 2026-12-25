@@ -4572,4 +4572,30 @@ BOOST_AUTO_TEST_CASE( OffpageMirrorHighByte )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26023
+BOOST_AUTO_TEST_CASE( CustomBorderName )
+{
+    auto parseWithBorder = []( const std::string& aName )
+    {
+        std::vector<uint8_t> bytes = loadMinimalV13();
+        const size_t         nameOffset = outerControllerOffset( bytes, 5 ) + 264;
+
+        std::fill_n( bytes.begin() + nameOffset, 32, 0 );
+        std::ranges::copy( aName, bytes.begin() + nameOffset );
+        return PADS_SCH_BINARY_PARSER().Parse( bytes, wxS( "border.sch" ) );
+    };
+
+    const size_t baseline = parseWithBorder( "SIZEB" ).diagnostics.size();
+
+    PADS_SCH_MODEL suffixed = parseWithBorder( "SIZEA3_TEST" );
+    BOOST_CHECK_EQUAL( suffixed.settings.pageSize.x, 33071 );
+    BOOST_CHECK_EQUAL( suffixed.diagnostics.size(), baseline );
+
+    // No size in the name: import with a warning instead of refusing the file
+    PADS_SCH_MODEL unknown = parseWithBorder( "COMPANY" );
+    BOOST_CHECK_EQUAL( unknown.settings.pageSize.x, 34000 );
+    BOOST_CHECK_EQUAL( unknown.diagnostics.size(), baseline + 1 );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

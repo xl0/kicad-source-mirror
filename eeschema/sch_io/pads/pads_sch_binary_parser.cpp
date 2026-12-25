@@ -431,7 +431,8 @@ namespace
     }
 
 
-    SOURCE_POINT pageExtent( const std::string& aPage, const SOURCE_PROVENANCE& aSource )
+    SOURCE_POINT pageExtent( const std::string& aPage, const SOURCE_PROVENANCE& aSource,
+                             std::vector<PARSER_DIAGNOSTIC>& aDiagnostics )
     {
         if(      aPage == "A5" ) return { 16535, 11654, aSource };
         else if( aPage == "A4" ) return { 23386, 16535, aSource };
@@ -445,7 +446,11 @@ namespace
         else if( aPage == "D" )  return { 68000, 44000, aSource };
         else if( aPage == "E" )  return { 88000, 68000, aSource };
 
-        throwDecodeError( aSource, wxS( "invalid design page-size token" ) );
+        aDiagnostics.push_back( MakePropertyDiagnostic( RPT_SEVERITY_WARNING, aSource, wxS( "border_name" ),
+                                                        PROPERTY_DISPOSITION::UNSUPPORTED,
+                                                        wxS( "sheet size not recognized from the PADS border name; "
+                                                             "using size B" ) ) );
+        return { 34000, 22000, aSource };
     }
 
 
@@ -4862,10 +4867,11 @@ namespace
             pageDesignator = pageField.substr( 4 );
         else if( pageField.starts_with( "WDITBSIZE" ) && pageField.size() > 9 )
             pageDesignator = pageField.substr( 9 );
-        else
-            throwDecodeError( pageSource, wxS( "invalid design page-size field" ) );
 
-        aModel.settings.pageSize = pageExtent( pageDesignator, pageSource );
+        // This is the name of the border, which users can change, e.g. to SIZEB-COMPANY
+        pageDesignator = pageDesignator.substr( 0, pageDesignator.find_first_of( "-_" ) );
+
+        aModel.settings.pageSize = pageExtent( pageDesignator, pageSource, aModel.diagnostics );
         aModel.settings.defaultLineWidth = static_cast<int64_t>( aCursor.U32At( settingsOffset + 12 ) ) * 2;
         aModel.settings.defaultBusWidth = static_cast<int64_t>( aCursor.U32At( settingsOffset + 16 ) ) * 2;
 
