@@ -135,10 +135,11 @@ message RouteWaypoint
 // Zones are not filled again, but what is laid never leaves pads apart that a net's tracks and filled zones join, nor a
 // pad with fewer thermal spokes than the rules ask for.  To know it, all zones are filled on trial before a result is
 // accepted, and all nets compared with the board as the request found it, filled the same way.  That takes as long as
-// filling the zones does, at times twice or more: below a second on most boards, but 6 s on one with half a million
-// corners in its fills, 15 s on one with 1.3 million.  See judging_seconds in the response.  A fill for which
-// max_seconds leaves no time is not started, or broken off, and the request refused.  KiCad stands still meanwhile: on
-// such a board better work on a copy, in a KiCad without a window.
+// filling the zones does, up to four times that if it shows harm: below a second on most boards, but 6 s on one with
+// half a million corners in its fills, 15 s on one with 1.3 million.  See judging_seconds in the response.  A fill for
+// which max_seconds leaves no time is not started, or broken off, and the request refused.  The message then says
+// "allow max_seconds of N or more": with that much there is an answer, on a busy machine after another such round.
+// KiCad stands still meanwhile: on such a board better work on a copy, in a KiCad without a window.
 // Rules that ask for the group of a via or track (memberOfGroup) are not known to this check.
 //
 // What other clients hold in an open commit stays as it is, in every mode, and what they add there is in the way.
@@ -258,9 +259,9 @@ message ShortenTracks
   // RM_SHOVE or RM_WALK_AROUND
   RouterMode mode = 4;
 
-  // Stop after this time, half of which is kept for judging the zones; what is shorter by then stays, and the message
-  // says how far it came.  May take a few seconds more, as single steps are not cut short.  5 if not given, at most
-  // 3600; keep it below the client's own timeout.  Fails with AS_BAD_REQUEST as with RouteConnection.
+  // Stop after this time, at least half of which is kept for judging the zones; what is shorter by then stays, and the
+  // message says how far it came.  May take a few seconds more, as single steps are not cut short.  5 if not given, at
+  // most 3600; keep it below the client's own timeout.  Fails with AS_BAD_REQUEST as with RouteConnection.
   optional double max_seconds = 5;
 }
 
