@@ -59,6 +59,7 @@
 #include <tool/tool_dispatcher.h>
 #include <tool/tool_manager.h>
 
+#include <widgets/kistatusbar.h>
 #include <widgets/wx_infobar.h>
 
 #include <kiplatform/touchpad.h>
@@ -590,7 +591,14 @@ void EDA_DRAW_PANEL_GAL::showMessageLater( const wxString& aTitle, const wxStrin
     CallAfter(
             [parent, aTitle, aDetail, aError]()
             {
-                if( aError )
+                KIWAY_PLAYER* player = dynamic_cast<KIWAY_PLAYER*>( wxGetTopLevelParent( parent ) );
+
+                if( player && player->WasOpenedUnattended() )
+                {
+                    if( KISTATUSBAR* statusBar = dynamic_cast<KISTATUSBAR*>( player->GetStatusBar() ) )
+                        statusBar->AddWarningMessages( "canvas", aTitle + wxS( " " ) + aDetail );
+                }
+                else if( aError )
                     DisplayErrorMessage( parent, aTitle, aDetail );
                 else
                     DisplayInfoMessage( parent, aTitle, aDetail );

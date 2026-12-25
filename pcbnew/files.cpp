@@ -793,6 +793,10 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
                             chooser_pi->RegisterCallback( chooseProjectCallback );
                         }
 
+                        // The load fails then
+                        if( aCtl & KICTL_UNATTENDED )
+                            return;
+
                         aPlugin.SetQueryUserCallback(
                                 [&]( wxString aTitle, int aIcon, wxString aMessage, wxString aAction ) -> bool
                                 {

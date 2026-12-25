@@ -645,6 +645,8 @@ SCH_EDIT_FRAME::~SCH_EDIT_FRAME()
     if( m_schematic )
         Kiway().LocalHistory().UnregisterSaver( m_schematic );
 
+    Pgm().GetApiServer().DeregisterHandler( m_apiHandler.get() );
+
     if( Kiface().IsSingle() )
     {
         Pgm().GetApiServer().DeregisterHandler( m_apiHandlerCommon.get() );
