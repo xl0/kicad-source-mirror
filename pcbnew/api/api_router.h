@@ -20,6 +20,7 @@
 #ifndef KICAD_API_ROUTER_H
 #define KICAD_API_ROUTER_H
 
+#include <chrono>
 #include <deque>
 #include <limits>
 #include <map>
@@ -132,10 +133,17 @@ public:
     tl::expected<RESULT, wxString> Route( const CONNECTION& aConnection );
 
     /// @param aItems are footprints, tracks, arcs and vias.
-    tl::expected<RESULT, wxString> Drag( const std::vector<BOARD_ITEM*>& aItems, const VECTOR2I& aOffset );
+    tl::expected<RESULT, wxString> Drag( const std::vector<BOARD_ITEM*>& aItems, const VECTOR2I& aOffset,
+                                         double aMaxSeconds );
+
+    /// How much of the time went into judging what the request does to the zones
+    double SecondsJudging() const { return m_planes->SecondsSpent(); }
 
     /**
      * Lay the connections of some nets anew, each by itself, where that makes them shorter, until the time is up.
+     *
+     * The zones are judged for all nets at once.  If that shows harm, it is tried again from the start with half of
+     * them, and so on; the connections of a net that does harm by itself are judged one by one.
      *
      * @return what came of it; length and vias are how much more there are than before, of all nets.
      */
@@ -227,7 +235,6 @@ private:
     wxString        harmMessage( const PLANE_CHECK::HARM& aHarm ) const;
     RESULT          refusal( const PLANE_CHECK::HARM& aHarm ) const;
     static void     addRemark( const wxString& aRemark, RESULT& aResult );
-    wxString        fillsRemark() const;
     wxString        timeRemark() const;
 
     /**
@@ -327,7 +334,11 @@ private:
     /// Set m_net and m_sizes to lay a plain connection again as it was.
     bool resizeAs( NETINFO_ITEM* aNet, const std::vector<PNS::ITEM*>& aItems, const LSET& aLayers );
 
-    void startClock( double aSeconds );
+    void   startClock( double aSeconds );
+    double secondsLeft() const;
+
+    /// What to tell the client if there is no time to judge what the request does to the zones
+    std::optional<wxString> tooSlowToJudge() const;
 
     /// Whether the client's time is up; noted, as what isn't tried for that reason may change the result.
     bool isLate();
@@ -340,6 +351,15 @@ private:
 
     /// Lay what was ripped up, ripping up more where needed.
     bool layRipped();
+
+    /**
+     * One try of Shorten(): lay the connections of some nets anew, up to the router's deadline, but stage nothing.
+     *
+     * @param aCareful is a net to judge connection by connection, or null.
+     * @return what it does to the zones.
+     */
+    tl::expected<PLANE_CHECK::HARM, wxString> shorten( const std::vector<NETINFO_ITEM*>& aNets, const LSET& aLayers,
+                                                       const NETINFO_ITEM* aCareful, RESULT& aResult );
 
     /// Remove the vias at m_loosened that lead nowhere any more, as the track on their other side was laid elsewhere.
     void dropIdleVias();
@@ -357,10 +377,12 @@ private:
     std::unique_ptr<PNS::ROUTER>             m_router;
     std::unique_ptr<PNS::NODE>               m_start;     ///< a copy of the world as the request found it, made when
                                                           ///< something is taken up; till then nothing is committed
-    PLANE_CHECK                              m_planes;
+    std::shared_ptr<PLANE_CHECK>             m_planes;    ///< shared by the tries of Shorten()
+    std::vector<const BOARD_COMMIT*>         m_others;
+    std::chrono::steady_clock::time_point    m_end;       ///< when the client's time is up; the router's may be sooner
+    bool                                     m_judgeLater = false;    ///< lay() leaves the zones to its caller
     int                                      m_followed = 0;       ///< how often the router was led along a path
     bool                                     m_wasLate = false;
-    bool                                     m_outdated = false;   ///< fills near what was laid are old
 
     NETINFO_ITEM*                      m_net = nullptr;
     std::map<int, PNS::SIZES_SETTINGS> m_sizes;           ///< by layer, for each that may be used

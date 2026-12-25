@@ -111,7 +111,7 @@ static PCB_LAYER_ID copperLayer( const BOARD& aBoard, BoardLayer aInput, std::st
 template <typename REQUEST>
 static double maxSeconds( const REQUEST& aRequest, std::string& aError )
 {
-    const double seconds = aRequest.has_max_seconds() ? aRequest.max_seconds() : 20;
+    const double seconds = aRequest.has_max_seconds() ? aRequest.max_seconds() : 5;
 
     if( !( seconds > 0 && seconds <= 3600 ) )
         aError = "max_seconds is from 0 to 3600";
@@ -330,8 +330,8 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
     if( !error.empty() )
         return tl::unexpected( badRequest( error ) );
 
-    tl::expected<API_ROUTER::RESULT, wxString> result =
-            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode ).Route( connection );
+    API_ROUTER                                 router( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode );
+    tl::expected<API_ROUTER::RESULT, wxString> result = router.Route( connection );
 
     if( !result )
         return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
@@ -339,6 +339,7 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
     RouteConnectionResponse response;
     response.set_status( result->status );
     response.set_message( result->message.ToUTF8() );
+    response.set_judging_seconds( router.SecondsJudging() );
 
     auto pack =
             [&]( const std::vector<BOARD_ITEM*>& aItems, NETINFO_ITEM* aNet )
@@ -450,8 +451,8 @@ HANDLER_RESULT<ShortenTracksResponse> API_HANDLER_PCB::handleShortenTracks( cons
 
     BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
 
-    tl::expected<API_ROUTER::RESULT, wxString> result =
-            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode ).Shorten( nets, layers, seconds );
+    API_ROUTER                                 router( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode );
+    tl::expected<API_ROUTER::RESULT, wxString> result = router.Shorten( nets, layers, seconds );
 
     if( !result )
         return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
@@ -470,6 +471,7 @@ HANDLER_RESULT<ShortenTracksResponse> API_HANDLER_PCB::handleShortenTracks( cons
     response.mutable_length()->set_value_nm( KiROUND( result->length ) );
     response.set_via_count( result->vias );
     response.set_message( result->message.ToUTF8() );
+    response.set_judging_seconds( router.SecondsJudging() );
 
     if( !m_activeClients.count( aCtx.ClientName ) )
         pushCurrentCommit( aCtx.ClientName, _( "Shortened tracks via API" ) );
@@ -523,8 +525,15 @@ HANDLER_RESULT<DragItemsResponse> API_HANDLER_PCB::handleDragItems( const HANDLE
     if( UnpackVector2( aCtx.Request.offset() ).EuclideanNorm() > pcbIUScale.mmToIU( 1000 ) )
         return tl::unexpected( badRequest( "the offset is more than a meter" ) );
 
-    tl::expected<API_ROUTER::RESULT, wxString> result =
-            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode ).Drag( items, UnpackVector2( aCtx.Request.offset() ) );
+    std::string  error;
+    const double seconds = maxSeconds( aCtx.Request, error );
+
+    if( !error.empty() )
+        return tl::unexpected( badRequest( error ) );
+
+    const VECTOR2I                             offset = UnpackVector2( aCtx.Request.offset() );
+    API_ROUTER                                 router( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode );
+    tl::expected<API_ROUTER::RESULT, wxString> result = router.Drag( items, offset, seconds );
 
     if( !result )
         return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
@@ -532,6 +541,7 @@ HANDLER_RESULT<DragItemsResponse> API_HANDLER_PCB::handleDragItems( const HANDLE
     DragItemsResponse response;
     response.set_status( result->status );
     response.set_message( result->message.ToUTF8() );
+    response.set_judging_seconds( router.SecondsJudging() );
 
     for( BOARD_ITEM* item : result->updated )
         SerializeApiItem( *item, *response.add_updated_items(), aCtx.ActiveCapabilities );

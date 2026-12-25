@@ -22,6 +22,7 @@
 #include <api/api_router_iface.h>
 
 #include <algorithm>
+#include <deque>
 
 #include <base_units.h>
 #include <board.h>
@@ -696,13 +697,13 @@ void API_ROUTER::dropIdleVias()
 }
 
 
-tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vector<NETINFO_ITEM*>& aNets,
-                                                                const LSET& aLayers, double aMaxSeconds )
+tl::expected<PLANE_CHECK::HARM, wxString> API_ROUTER::shorten( const std::vector<NETINFO_ITEM*>& aNets,
+                                                               const LSET& aLayers, const NETINFO_ITEM* aCareful,
+                                                               RESULT& aResult )
 {
     constexpr int TRACK = PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T;
     const int     noticeable = pcbIUScale.mmToIU( 0.1 );
 
-    startClock( aMaxSeconds );
     m_relaying = true;
 
     if( std::optional<wxString> error = syncWorld() )
@@ -714,7 +715,6 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
 
     PNS::NODE*      world = m_router->GetWorld();
     std::set<PLACE> done;    // tracks that were looked at
-    RESULT          result;
 
     auto keyOf = []( const PNS::ITEM* aItem ) { return API_ROUTER_IFACE::PlaceOf( *aItem ); };
 
@@ -768,6 +768,8 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
 
     for( NETINFO_ITEM* net : aNets )
     {
+        m_judgeLater = net != aCareful;
+
         while( !isLate() )
         {
             // The most expensive connection not looked at yet
@@ -839,29 +841,120 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
 
     dropIdleVias();
 
-    if( m_start )
-    {
-        if( const PLANE_CHECK::HARM harm = harmDone( world ); isForbidden( harm ) )
-        {
-            result = refusal( harm );
-            addRemark( _( "So all tracks stay as they are; shorten fewer nets at a time." ), result );
-            return result;
-        }
-    }
-
     const auto [length, vias] = measure();
 
-    result.status = RTS_OK;
-    result.length = length - lengthBefore;
-    result.vias = vias - viasBefore;
+    aResult.status = RTS_OK;
+    aResult.length = length - lengthBefore;
+    aResult.vias = vias - viasBefore;
 
     if( m_wasLate )
     {
-        result.message = wxString::Format( _( "The time was up after %zu of %zu nets; the tracks laid by then are kept." ),
-                                           finished, aNets.size() );
+        aResult.message = wxString::Format( _( "The time was up after %zu of %zu nets; the tracks laid by then are "
+                                               "kept." ),
+                                            finished, aNets.size() );
     }
 
-    addRemark( timeRemark(), result );
-    m_iface->Stage( *m_commit, result );
+    addRemark( timeRemark(), aResult );
+    return m_start ? harmDone( world ) : PLANE_CHECK::HARM();
+}
+
+
+tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vector<NETINFO_ITEM*>& aNets,
+                                                                const LSET& aLayers, double aMaxSeconds )
+{
+    struct GROUP
+    {
+        std::vector<NETINFO_ITEM*> nets;
+        bool                       careful = false;
+    };
+
+    startClock( aMaxSeconds );
+
+    if( std::optional<wxString> error = tooSlowToJudge() )
+        return tl::unexpected( *error );
+
+    std::deque<GROUP>          todo = { { aNets } };
+    std::vector<NETINFO_ITEM*> good;
+    PLANE_CHECK::HARM          harm;
+    std::optional<RESULT>      best;
+    std::optional<wxString>    error;
+
+    // Those that did no harm, the best one last.  Each puts the global router back that it found: the last goes first
+    std::vector<std::unique_ptr<API_ROUTER>> routers;
+
+    while( !todo.empty() && !error && !harm.unknown && ( !best || secondsLeft() > 0 ) )
+    {
+        const GROUP group = todo.front();
+        todo.pop_front();
+
+        std::vector<NETINFO_ITEM*> nets = good;
+        nets.insert( nets.end(), group.nets.begin(), group.nets.end() );
+
+        routers.push_back( std::make_unique<API_ROUTER>( m_board, m_commit, m_others, m_settings->Mode() ) );
+
+        API_ROUTER&  router = *routers.back();
+        const double left = secondsLeft();
+        const double perFill = m_planes->SecondsPerFill();
+        const double forLaying = perFill > 0 ? std::min( left / 2, left - perFill ) : left;
+        RESULT       result;
+
+        router.m_planes = m_planes;
+        router.startClock( std::max( 0.0, forLaying ) );
+        router.m_end = m_end;
+
+        const auto done = router.shorten( nets, aLayers, group.careful ? group.nets.front() : nullptr, result );
+
+        if( !done )
+            error = done.error();
+        else
+            harm = *done;
+
+        if( !error && harm.IsNone() )
+        {
+            good = std::move( nets );
+
+            if( !best || result.length < best->length )
+            {
+                best = std::move( result );
+                continue;
+            }
+        }
+        else if( group.nets.size() > 1 )
+        {
+            const auto middle = group.nets.begin() + group.nets.size() / 2;
+
+            todo.push_front( { { middle, group.nets.end() } } );
+            todo.push_front( { { group.nets.begin(), middle } } );
+        }
+        else if( !group.careful )
+        {
+            todo.push_front( { group.nets, true } );
+        }
+
+        routers.pop_back();
+    }
+
+    RESULT result;
+
+    if( best )
+    {
+        result = std::move( *best );
+        routers.back()->m_iface->Stage( *m_commit, result );
+
+        if( !todo.empty() || harm.unknown )
+            addRemark( _( "The time was up before all nets were done: some would cut filled zones apart." ), result );
+    }
+    else
+    {
+        result = refusal( harm );
+        addRemark( _( "All tracks stay as they are." ), result );
+    }
+
+    while( !routers.empty() )
+        routers.pop_back();
+
+    if( error )
+        return tl::unexpected( *error );
+
     return result;
 }

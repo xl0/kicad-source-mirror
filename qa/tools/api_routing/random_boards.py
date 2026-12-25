@@ -3,7 +3,7 @@
 made for it, with a ground plane that a strip of another net and the clearances may cut, where the demos have too much room.
 The nets are not numbered in the order of their names, and one keeps a larger clearance than the others.
 
-    PYTHONPATH=<kipy with this tree's protocol> random_boards.py --kicad dist/route [--first 1] [--boards 100]
+    PYTHONPATH=<kipy with this tree's protocol> random_boards.py --kicad dist/route [--first 1] [--boards 100] [--dense]
 
 After each request that was let pass, the zones are filled and the open connections compared, net by net. A line "MISSED" gives
 the seed of the board and the request; the same seed gives the same board and requests again. Needs no display."""
@@ -28,7 +28,8 @@ from kipy.proto.common.types.base_types_pb2 import DocumentType
 
 import routing
 
-NETS = ['GND', 'VCC', 'HV', 'S', 'DATA', 'CLK']
+NETS = ['GND', 'VCC', 'HV', 'S', 'DATA', 'CLK', 'Q', 'J', 'M', 'B', 'X', 'E', 'K', 'A']
+PLAIN = 6  # so many of them on a board that is not dense
 
 
 def zone(net, layer, box, priority, connect, chance):
@@ -39,15 +40,15 @@ def zone(net, layer, box, priority, connect, chance):
             f'(polygon (pts (xy {x0} {y0}) (xy {x1} {y0}) (xy {x1} {y1}) (xy {x0} {y1}))))')
 
 
-def make(path, chance):
-    """Write a board and its project."""
+def make(path, chance, dense):
+    """Write a board and its project; returns the layer of the ground plane."""
     width, height = 30, chance.choice((10, 14, 20))
     plane = chance.choice(('F.Cu', 'B.Cu'))
     places, out = [], []
-    for net in ['GND'] * 4 + ['VCC'] * 2 + [n for n in NETS[2:] for _ in 'ab']:
+    for net in ['GND'] * 4 + ['VCC'] * 2 + [n for n in NETS[2:None if dense else PLAIN] for _ in 'ab']:
         for _ in range(100):
             x, y = round(chance.uniform(1, width - 1), 2), round(chance.uniform(0.95, height - 0.95), 2)
-            if all(math.dist((x, y), p[1:]) > 2.4 for p in places):
+            if all(math.dist((x, y), p[1:]) > (1.8 if dense else 2.4) for p in places):
                 places.append((net, x, y))
                 break
     for i, (net, x, y) in enumerate(places):
@@ -83,13 +84,14 @@ def make(path, chance):
     with open(path + '.kicad_pro', 'w') as f:
         json.dump({'meta': {'filename': os.path.basename(path) + '.kicad_pro', 'version': 3}, 'net_settings': {
             'classes': [default, wide], 'meta': {'version': 4}, 'netclass_patterns': [{'pattern': 'HV', 'netclass': 'wide'}]}}, f)
+    return routing.F if plane == 'F.Cu' else routing.B
 
 
 def run(seed, args):
     chance, root = random.Random(seed), tempfile.mkdtemp(prefix='rb', dir=args.tmp)
     env = dict(os.environ, KICAD_CONFIG_HOME=f'{root}/config', XDG_DATA_HOME=f'{root}/data', XDG_CACHE_HOME=f'{root}/cache')
     cli, path, socket, answers = f'{args.kicad}/bin/kicad-cli', f'{root}/board', f'{root}/s', collections.Counter()
-    make(path, chance)
+    plane = make(path, chance, args.dense)
     subprocess.run([cli, 'pcb', 'upgrade', path + '.kicad_pcb'], env=env, check=True, stdout=subprocess.DEVNULL)
     server = subprocess.Popen([cli, 'api-server', '--socket', socket], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -112,9 +114,9 @@ def run(seed, args):
             except ApiError as e:
                 answers[f'{what}: {e}'] += 1
                 return
+            answers['with something ripped up'] += bool(getattr(answer, 'ripped_up', ()))
             passed = answer.status == pb.RTS_OK if hasattr(answer, 'status') else bool(answer.items)
-            whole = 'all tracks stay' in answer.message     # ShortenTracks, by its last check
-            answers[f'{what} {"passed" if passed else "refused as a whole" if whole else "refused"}'] += 1
+            answers[f'{what} {"passed" if passed else "refused"}'] += 1
             now = still_open()
             if worse := now - before:
                 answers['MISSED'] += 1
@@ -122,13 +124,15 @@ def run(seed, args):
                       f'{MessageToString(answer, as_one_line=True)[:300]}', flush=True)
             before = now
 
-        for _ in range(12):
+        for _ in range(30 if args.dense else 12):
             edges = [e for e in routing.get_ratsnest(board) if e.start.item.value and e.net.name != 'GND' or chance.random() < 0.2]
             if not edges:
                 break
             edge = chance.choice(edges)
             layers = chance.choice(((routing.F,), (routing.B,), (routing.F, routing.B)))
-            rip_up, vias = chance.random() < 0.5, chance.random() < 0.5
+            if args.dense and chance.random() < 0.8:  # where all pads are, and all have to get past each other
+                layers = (plane,)
+            rip_up, vias = chance.random() < (0.9 if args.dense else 0.5), chance.random() < 0.5
             attempt('rip_up' if rip_up else 'route', lambda: routing.route(
                 board, edge.start.item, edge.end.item, layers=layers, rip_up=rip_up, vias=vias))
         for layers in ((routing.F,), (routing.B,), ()):
@@ -154,11 +158,16 @@ def main():
     p.add_argument('--kicad', required=True, help='install directory')
     p.add_argument('--first', type=int, default=1, help='seed of the first board')
     p.add_argument('--boards', type=int, default=100)
+    p.add_argument('--dense', action='store_true', help='three times the signals, so that rip_up has something to do')
     p.add_argument('--tmp', help='where the boards go; a short path, as the socket is there')
     args = p.parse_args()
     args.kicad = os.path.abspath(args.kicad)
     with ThreadPoolExecutor(3) as pool:
-        total = sum(pool.map(lambda seed: run(seed, args), range(args.first, args.first + args.boards)), collections.Counter())
+        total = collections.Counter()
+        for done, answers in enumerate(pool.map(lambda seed: run(seed, args), range(args.first, args.first + args.boards)), 1):
+            total += answers
+            if done % 25 == 0 and done < args.boards:
+                print(f'so far {done} boards: {dict(sorted(total.items()))}', flush=True)
     print(f'{args.boards} boards: {dict(sorted(total.items()))}')
 
 
