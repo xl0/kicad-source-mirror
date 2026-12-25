@@ -280,7 +280,7 @@ void SCH_COMMIT::PutOnScreens()
     }
 
     if( changedHierarchy )
-        sheetsChanged( changedHierarchy );
+        SheetsChanged( changedHierarchy );
 }
 
 
@@ -530,7 +530,7 @@ void SCH_COMMIT::Absorb( SCH_COMMIT& aOther )
 }
 
 
-void SCH_COMMIT::sheetsChanged( SCHEMATIC* aSchematic )
+void SCH_COMMIT::SheetsChanged( SCHEMATIC* aSchematic )
 {
     aSchematic->RefreshHierarchy();
 
@@ -540,12 +540,23 @@ void SCH_COMMIT::sheetsChanged( SCHEMATIC* aSchematic )
         return;
 
     const SCH_SHEET_LIST hierarchy = aSchematic->Hierarchy();
-    SCH_SHEET_PATH       path = frame->GetCurrentSheet();
+    const SCH_SHEET_PATH current = frame->GetCurrentSheet();
+    SCH_SHEET_PATH       path = current;
 
     while( path.size() > 1 && !alg::contains( hierarchy, path ) )
         path.pop_back();
 
-    if( path != frame->GetCurrentSheet() )
+    if( path != current )
+    {
+        m_leftSheet = { current, path };
+    }
+    else if( m_leftSheet && m_leftSheet->second == current && alg::contains( hierarchy, m_leftSheet->first ) )
+    {
+        path = m_leftSheet->first;
+        m_leftSheet.reset();
+    }
+
+    if( path != current )
         m_toolMgr->RunAction<SCH_SHEET_PATH*>( SCH_ACTIONS::changeSheet, &path );
 
     frame->UpdateHierarchyNavigator();

@@ -269,7 +269,7 @@ protected:
 
     unsigned timesUnmodified() override { return pcbContext()->GetTimesUnmodified(); }
 
-    bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
+    std::optional<bool> pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
 
     std::string documentRevision() const override;
 

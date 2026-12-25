@@ -2359,7 +2359,7 @@ bool API_HANDLER_PCB::mayHaveUnsavedChanges()
 }
 
 
-bool API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
+std::optional<bool> API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
 {
     auto       it = m_commits.find( aClientName );
     const bool changed = it != m_commits.end() && !it->second.second->Empty();
@@ -2371,12 +2371,11 @@ bool API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const 
         return true;
 
     // Should the filling fail, the edits stand all the same and the zones are still marked as stale
-    if( frame() )
-        toolManager()->RunAction( PCB_ACTIONS::zoneFillDirty );
-    else
-        refillStaleZones();
+    if( !frame() )
+        return !refillStaleZones();
 
-    return true;
+    toolManager()->RunAction( PCB_ACTIONS::zoneFillDirty );
+    return !toolManager()->GetTool<ZONE_FILLER_TOOL>()->HasDirtyZones();
 }
 
 
