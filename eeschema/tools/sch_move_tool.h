@@ -24,6 +24,7 @@
 #include <sch_item_alignment.h>
 #include <tools/sch_tool_base.h>
 #include <sch_base_frame.h>
+#include <sch_sheet_path.h>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -105,6 +106,9 @@ private:
 
     /// The sheet that is worked on, not necessarily shown during MoveItems()
     SCH_SCREEN* screen() const;
+
+    /// The path of that sheet, the shown one if it is shown
+    SCH_SHEET_PATH sheetPath() const;
 
     void addToScreen( SCH_ITEM* aItem );
     void removeFromScreen( SCH_ITEM* aItem );

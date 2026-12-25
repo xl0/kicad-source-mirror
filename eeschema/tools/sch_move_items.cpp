@@ -56,6 +56,22 @@ SCH_SCREEN* SCH_MOVE_TOOL::screen() const
 }
 
 
+SCH_SHEET_PATH SCH_MOVE_TOOL::sheetPath() const
+{
+    if( !m_screen || ( m_frame && m_frame->GetScreen() == m_screen ) )
+        return m_frame->GetCurrentSheet();
+
+    // A sheet used more than once has the same items on each path
+    for( const SCH_SHEET_PATH& path : m_screen->Schematic()->Hierarchy() )
+    {
+        if( path.LastScreen() == m_screen )
+            return path;
+    }
+
+    return SCH_SHEET_PATH();
+}
+
+
 void SCH_MOVE_TOOL::addToScreen( SCH_ITEM* aItem )
 {
     if( m_frame )

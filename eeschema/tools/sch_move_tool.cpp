@@ -1443,7 +1443,7 @@ void SCH_MOVE_TOOL::setupItemsForDrag( SCH_SELECTION& aSelection, SCH_COMMIT* aC
             bend->SetConnectivityDirty( true );
             bend->SetLastResolvedState( wire );
             cloneWireConnection( bend, wire, m_frame );
-            m_frame->AddToScreen( bend, m_frame->GetScreen() );
+            addToScreen( bend );
             m_newDragLines.insert( bend );
             connector.m_wires[ii] = bend;
         }
@@ -2012,7 +2012,7 @@ void SCH_MOVE_TOOL::performItemMove( SCH_SELECTION& aSelection, const VECTOR2I& 
 
     for( auto& [line, bend] : m_dragBends )
     {
-        bend.StraightenAtPin( m_frame->GetScreen() );
+        bend.StraightenAtPin( screen() );
 
         updateItem( bend.m_line, true );
         updateItem( bend.m_bend, true );
@@ -2021,11 +2021,12 @@ void SCH_MOVE_TOOL::performItemMove( SCH_SELECTION& aSelection, const VECTOR2I& 
 
     if( !m_dragConnectors.empty() )
     {
-        EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
+        EESCHEMA_SETTINGS* cfg = m_screen ? nullptr : GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
 
-        if( cfg && cfg->m_Drawing.line_mode != LINE_MODE::LINE_MODE_FREE )
+        // MoveItems() drags at right angles whatever the user's line mode is
+        if( m_screen || ( cfg && cfg->m_Drawing.line_mode != LINE_MODE::LINE_MODE_FREE ) )
         {
-            RouteDragConnectors( m_frame->GetScreen(), m_frame->GetCurrentSheet(), m_dragConnectors,
+            RouteDragConnectors( screen(), sheetPath(), m_dragConnectors,
                                  KiROUND( aGrid.GetGridSize( GRID_WIRES ) ) );
         }
 
