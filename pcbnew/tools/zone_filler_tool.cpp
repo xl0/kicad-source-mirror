@@ -253,6 +253,7 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
         // Refill again as generators like via stitches can cause punch outs
         refillAroundGenerators( regenerated );
 
+        m_dirtyZoneIDs.clear();
         filled = true;
     }
     else
@@ -277,6 +278,16 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
 }
 
 
+bool ZONE_FILLER_TOOL::HasDirtyZones() const
+{
+    return std::ranges::any_of( board()->Zones(),
+                                [&]( const ZONE* aZone )
+                                {
+                                    return m_dirtyZoneIDs.contains( aZone->m_Uuid );
+                                } );
+}
+
+
 int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
 {
     PCB_EDIT_FRAME*    frame = getEditFrame<PCB_EDIT_FRAME>();
@@ -297,7 +308,7 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     int64_t startTime = GetRunningMicroSecs();
     m_fillInProgress = true;
 
-    m_dirtyZoneIDs.clear();
+    std::set<KIID> dirtyZoneIDs = std::exchange( m_dirtyZoneIDs, {} );
 
     board()->IncrementTimeStamp();    // Clear caches
 
@@ -353,6 +364,8 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     }
     else
     {
+        // Cancelled: they still need it
+        m_dirtyZoneIDs.merge( dirtyZoneIDs );
         commit.Revert();
     }
 
