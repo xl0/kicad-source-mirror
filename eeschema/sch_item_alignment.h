@@ -66,6 +66,29 @@ struct SCH_ALIGNMENT_CALLBACKS
 
 
 /**
+ * The three parts of a wire that a drag has bent by moving one end of it sideways.
+ */
+struct SCH_BENT_WIRE
+{
+    SCH_LINE* m_line;   ///< What is left of the wire at the dragged end, may have no length
+    SCH_LINE* m_bend;   ///< At a right angle to it, from m_line to m_rest
+    SCH_LINE* m_rest;   ///< Where the wire was, from m_bend to the end that stays in place
+};
+
+
+/**
+ * Get wires bent by a drag off the wires and pins of other nets.
+ *
+ * The bend is shifted along the wire to the nearest place where no part of the wire touches another net.
+ * If there is none it stays.
+ *
+ * @param aGrid The distance between the places to try
+ */
+void MoveBendsOffOtherNets( SCH_SCREEN* aScreen, const SCH_SHEET_PATH& aSheet,
+                            const std::vector<SCH_BENT_WIRE>& aWires, const VECTOR2I& aGrid );
+
+
+/**
  * Move a schematic item by a delta.
  *
  * This function implements the move logic for different item types, matching
