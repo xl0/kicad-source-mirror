@@ -218,6 +218,11 @@ void SCH_MOVE_TOOL::moveItems( SCH_COMMIT* aCommit, const std::vector<SCH_ITEM*>
 
     // From here on as finalizeMoveOperation()
 
+    JoinDragConnectors( m_screen, m_dragConnectors );
+    m_dragConnectors.clear();
+
+    moveBendsOffOtherNets( selection, VECTOR2I( gridSize, gridSize ) );
+
     for( EDA_ITEM* item : selection )
         moved.push_back( static_cast<SCH_ITEM*>( item ) );
 

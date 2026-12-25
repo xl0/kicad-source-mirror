@@ -110,6 +110,9 @@ private:
     /// The path of that sheet, the shown one if it is shown
     SCH_SHEET_PATH sheetPath() const;
 
+    /// Move the bends that orthoLineDrag() made in selected wires off other nets, with \a aGrid between tries
+    void moveBendsOffOtherNets( const SCH_SELECTION& aSelection, const VECTOR2I& aGrid );
+
     void addToScreen( SCH_ITEM* aItem );
     void removeFromScreen( SCH_ITEM* aItem );
     void addToSelection( SCH_SELECTION& aSelection, EDA_ITEM* aItem );

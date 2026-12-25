@@ -257,6 +257,57 @@ BOOST_AUTO_TEST_CASE( LabelIsDraggedOffCorner )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/16364 through the API: the bend that a drag adds to a
+// wire goes where it touches no other net, as in the editor, and the drag is not refused for it
+BOOST_AUTO_TEST_CASE( DragBendsKeepOffOtherNets )
+{
+    const int mm = schIUScale.mmToIU( 1.27 );
+
+    // Wherever the wire of the other net is, some place is free
+    for( int x = 1; x < 12; ++x )
+    {
+        BOOST_TEST_CONTEXT( "other net at " << x )
+        {
+            Load( wxS( "issue12505" ) );
+
+            // Off the sheet, where nothing else is
+            const VECTOR2I origin( 1000 * mm, 1000 * mm );
+
+            commands::CreateItems create;
+            SCH_LINE              wire( origin, LAYER_WIRE );
+            SCH_LABEL             start( origin, wxS( "A" ) );
+            SCH_LABEL             end( origin + VECTOR2I( 8 * mm, 0 ), wxS( "END" ) );
+            SCH_LINE              other( origin + VECTOR2I( x * mm, -1 * mm ), LAYER_WIRE );
+            SCH_LABEL             otherLabel( origin + VECTOR2I( x * mm, -8 * mm ), wxS( "B" ) );
+            wire.SetEndPoint( origin + VECTOR2I( 8 * mm, 0 ) );
+            other.SetEndPoint( origin + VECTOR2I( x * mm, -8 * mm ) );
+
+            for( SCH_ITEM* item : std::initializer_list<SCH_ITEM*>{ &wire, &start, &end, &other, &otherLabel } )
+                item->Serialize( *create.add_items() );
+
+            BOOST_REQUIRE( Send<commands::CreateItemsResponse>( create ) );
+
+            HANDLER_RESULT<sch::MoveItemsResponse> response = Move( &end, VECTOR2I( 4 * mm, -4 * mm ) );
+            BOOST_REQUIRE( response );
+            BOOST_CHECK_EQUAL( response->status(), sch::MS_OK );
+            BOOST_CHECK_EQUAL( response->net_changes_size(), 0 );
+
+            m_schematic->RebuildConnectivity();
+
+            SCH_SHEET_PATH root = m_schematic->Hierarchy()[0];
+            SCH_ITEM*      a = m_schematic->ResolveItem( start.m_Uuid, nullptr, true );
+            SCH_ITEM*      b = m_schematic->ResolveItem( otherLabel.m_Uuid, nullptr, true );
+            SCH_ITEM*      moved = m_schematic->ResolveItem( end.m_Uuid, nullptr, true );
+
+            BOOST_REQUIRE( a && b && moved );
+            BOOST_CHECK( moved->GetPosition() == origin + VECTOR2I( 12 * mm, -4 * mm ) );
+            BOOST_CHECK( a->GetConnectionName( &root ) != b->GetConnectionName( &root ) );
+            BOOST_CHECK( a->GetConnectionName( &root ) == moved->GetConnectionName( &root ) );
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( RefusedMoveChangesNothing )
 {
     Load( wxS( "issue12505" ) );
