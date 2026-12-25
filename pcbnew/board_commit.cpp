@@ -1055,9 +1055,13 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
 
             wxCHECK2( boardItem, continue );
 
-            // Listeners such as the net inspector must see a net the ratsnest update changed
+            // Listeners such as the net inspector must see a net the ratsnest update changed, and the zones around it
+            // must keep away from it or connect to it now
             if( ( entry.m_type & CHT_TYPE ) == CHT_MODIFY )
+            {
                 itemsChanged.push_back( boardItem );
+                propagateDamage( boardItem, staleZones, staleRuleAreas );
+            }
 
             if( !( aCommitFlags & SKIP_UNDO ) )
             {
