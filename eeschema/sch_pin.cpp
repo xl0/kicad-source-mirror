@@ -2092,9 +2092,13 @@ wxString SCH_PIN::GetDefaultNetName( const SCH_SHEET_PATH& aPath, bool aForceNoC
 
     if( !aForceNoConnect && !fact.noConnect )
     {
+        // The net name shows the base name, so it must be unique even if the alternates differ
+        const wxString& shownName = GetShownName();
+        const wxString& baseName = GetBaseName();
+
         for( const SCH_PIN* pin : symbol->GetPins( &aPath ) )
         {
-            if( pin->GetShownName() == GetShownName()
+            if( ( pin->GetShownName() == shownName || pin->GetBaseName() == baseName )
                     && pin->GetShownNumber() != GetShownNumber()
                     && pin->GetType() != ELECTRICAL_PINTYPE::PT_NC )
             {
