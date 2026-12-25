@@ -109,7 +109,12 @@ HANDLER_RESULT<GetOpenDocumentsResponse>
 API_HANDLER_COMMON::handleGetOpenDocuments( const HANDLER_CONTEXT<GetOpenDocuments>& aCtx )
 {
     if( aCtx.Request.type() != types::DOCTYPE_PROJECT )
+    {
+        if( m_documentTypeOpen && !m_documentTypeOpen( aCtx.Request.type() ) )
+            return GetOpenDocumentsResponse();
+
         return tl::unexpected( kiapi::common::MakeResponseStatus( ApiStatusCode::AS_UNHANDLED ) );
+    }
 
     GetOpenDocumentsResponse response;
     const PROJECT&           project = Pgm().GetSettingsManager().Prj();

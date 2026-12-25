@@ -75,6 +75,13 @@ public:
     /// The handler returns before the server ends, for the response to be sent
     void SetQuitHandler( std::function<void()> aHandler ) { m_quitHandler = std::move( aHandler ); }
 
+    /// Whether a document of a type is open, where that is known in one place: GetOpenDocuments of a type
+    /// with none open is then answered with an empty list, not left to handlers that no longer exist
+    void SetDocumentTypeOpenQuery( std::function<bool( types::DocumentType )> aQuery )
+    {
+        m_documentTypeOpen = std::move( aQuery );
+    }
+
 private:
     HANDLER_RESULT<commands::GetVersionResponse> handleGetVersion(
         const HANDLER_CONTEXT<commands::GetVersion>& aCtx );
@@ -156,6 +163,7 @@ private:
     CLOSE_DOCUMENT_HANDLER m_closeDocumentHandler;
     CREATE_DOCUMENT_HANDLER m_createDocumentHandler;
     std::function<void()> m_quitHandler;
+    std::function<bool( types::DocumentType )> m_documentTypeOpen;
 };
 
 #endif //KICAD_API_HANDLER_COMMON_H
