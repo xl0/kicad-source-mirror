@@ -4092,7 +4092,8 @@ void PCB_SELECTION_TOOL::RebuildSelection()
     // pointer is no longer guaranteed to be valid.
     m_previousFirstCell = nullptr;
 
-    const std::deque<EDA_ITEM*> previous = m_selection.GetItems();
+    // Only to compare the addresses: the items may be freed already
+    const std::set<EDA_ITEM*> before( m_selection.begin(), m_selection.end() );
 
     m_selection.Clear();
 
@@ -4140,14 +4141,10 @@ void PCB_SELECTION_TOOL::RebuildSelection()
         SetGroupEditModeActive( false );
     }
 
-    for( EDA_ITEM* item : previous )
-    {
-        if( !m_selection.Contains( item ) )
-        {
-            m_toolMgr->PostEvent( EVENTS::UnselectedEvent );
-            break;
-        }
-    }
+    // Reverting or undoing a change of a footprint exchanges its children.  The point editor would keep
+    // its handles on the old ones
+    if( before != std::set<EDA_ITEM*>( m_selection.begin(), m_selection.end() ) )
+        m_toolMgr->PostEvent( m_selection.Empty() ? EVENTS::UnselectedEvent : EVENTS::SelectedEvent );
 }
 
 
