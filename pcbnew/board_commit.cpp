@@ -1081,9 +1081,6 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     if( view )
         m_toolMgr->PostAction( PCB_ACTIONS::rehatchShapes );
 
-    if( selectedModified )
-        m_toolMgr->ProcessEvent( EVENTS::SelectedItemsModified );
-
     if( frame )
     {
         if( !( aCommitFlags & SKIP_SET_DIRTY ) )
@@ -1100,6 +1097,10 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
             frame->SetMsgPanel( msg_list );
         }
     }
+
+    // After OnModify(), which is to see this commit's undo step: the zone fill posted above runs in here, and pushes, too
+    if( selectedModified )
+        m_toolMgr->ProcessEvent( EVENTS::SelectedItemsModified );
 
     if( containsDrillMap && frame )
         frame->RefreshDrillSymbols( KIGFX::LAYERS | KIGFX::GEOMETRY | KIGFX::REPAINT );

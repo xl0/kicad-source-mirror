@@ -22,7 +22,6 @@
 #include <algorithm>
 #include <charconv>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 #include <api/api_change_scope.h>
@@ -181,9 +180,18 @@ DOCUMENT_CHANGES::ENTRY& DOCUMENT_CHANGES::add( KIND aKind, const PICKED_ITEMS_L
         entry.message = aStep->GetDescription();
         entry.madeByApi = aStep->IsMadeByApi();
 
-        std::vector<std::pair<const EDA_ITEM*, UNDO_REDO>> items;
-        std::unordered_set<const EDA_ITEM*>                seen;
-        std::unordered_map<KIID, size_t>                   byId;
+        // One step can do several things to an item, such as add a zone and fill it: what counts is whether it was there before,
+        // and whether it is there now
+        struct NET_CHANGE
+        {
+            const EDA_ITEM* item;
+            UNDO_REDO       change;
+            bool            before;
+            bool            after;
+        };
+
+        std::vector<NET_CHANGE>          nets;
+        std::unordered_map<KIID, size_t> byId;
 
         for( unsigned ii = aFirstItem; ii < aStep->GetCount(); ++ii )
         {
@@ -191,26 +199,48 @@ DOCUMENT_CHANGES::ENTRY& DOCUMENT_CHANGES::add( KIND aKind, const PICKED_ITEMS_L
             const UNDO_REDO change = aStep->GetPickedItemStatus( ii );
 
             // The nets come with what is on them
-            if( !item || change == UNDO_REDO::REPEAT_ITEM || item->Type() == PCB_NETINFO_T || !seen.insert( item ).second )
+            if( !item || change == UNDO_REDO::REPEAT_ITEM || item->Type() == PCB_NETINFO_T )
                 continue;
 
-            // One that was replaced by another with its ID, as footprints are by the API, has changed
-            if( const auto [it, isNew] = byId.try_emplace( item->m_Uuid, items.size() ); !isNew )
+            const auto [it, isNew] = byId.try_emplace( item->m_Uuid, nets.size() );
+
+            if( isNew )
             {
-                auto& [other, otherChange] = items[it->second];
-
-                if( ( change == UNDO_REDO::NEWITEM && otherChange == UNDO_REDO::DELETED )
-                    || ( change == UNDO_REDO::DELETED && otherChange == UNDO_REDO::NEWITEM ) )
-                {
-                    if( change == UNDO_REDO::NEWITEM )
-                        other = item;
-
-                    otherChange = UNDO_REDO::CHANGED;
-                    continue;
-                }
+                nets.push_back( { item, change, change != UNDO_REDO::NEWITEM, change != UNDO_REDO::DELETED } );
+                continue;
             }
 
-            items.emplace_back( item, change );
+            NET_CHANGE& net = nets[it->second];
+
+            if( change != UNDO_REDO::NEWITEM && change != UNDO_REDO::DELETED )
+                continue;
+
+            net.change = UNDO_REDO::CHANGED;
+
+            if( change == UNDO_REDO::NEWITEM )
+            {
+                net.item = item;
+                net.after = true;
+            }
+            else if( net.item == item )
+            {
+                net.after = false;
+            }
+            else
+            {
+                // The API replaces footprints: another one with the same ID comes, and the old one goes, in any order
+                net.before = true;
+            }
+        }
+
+        std::vector<std::pair<const EDA_ITEM*, UNDO_REDO>> items;
+
+        for( const NET_CHANGE& net : nets )
+        {
+            if( net.before != net.after )
+                items.emplace_back( net.item, net.after ? UNDO_REDO::NEWITEM : UNDO_REDO::DELETED );
+            else if( net.after )
+                items.emplace_back( net.item, net.change );
         }
 
         for( const auto& [item, change] : items )
