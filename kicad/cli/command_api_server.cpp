@@ -132,15 +132,26 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
     std::vector<OPEN_DOCUMENT> openDocuments;
 
     // Loading another project unloads the one the open documents hold on to, library documents opened
-    // without a project included: those must be closed first
-    auto otherProjectOpen = [&]( const wxFileName& aProject ) -> std::optional<ApiResponseStatus>
+    // without a project included: those must be closed first.  But for the document of \a aReplacedType, which
+    // CreateDocument replaces, its project with it.
+    auto otherProjectOpen = [&]( const wxFileName& aProject, std::optional<types::DocumentType> aReplacedType =
+                                                                     std::nullopt ) -> std::optional<ApiResponseStatus>
     {
         if( openProjectPath ? aProject.GetFullPath() == openProjectPath->GetFullPath() : openDocuments.empty() )
             return std::nullopt;
 
+        if( aReplacedType && std::ranges::all_of( openDocuments,
+                                                  [&]( const OPEN_DOCUMENT& aDoc )
+                                                  {
+                                                      return aDoc.type == *aReplacedType;
+                                                  } ) )
+        {
+            return std::nullopt;
+        }
+
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( wxString::Format( "%s is open, and %s would replace it: close it first "
+        e.set_error_message( wxString::Format( "%s is already open, and %s would replace it: close it first "
                                                "(CloseAllDocuments)",
                                                openProjectPath ? wxString::Format( "project '%s'",
                                                                                    openProjectPath->GetFullName() )
@@ -537,7 +548,7 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
         wxFileName projectPath( docPath );
         projectPath.SetExt( FILEEXT::ProjectFileExtension );
 
-        if( std::optional<ApiResponseStatus> other = otherProjectOpen( projectPath ) )
+        if( std::optional<ApiResponseStatus> other = otherProjectOpen( projectPath, requestType ) )
             return tl::unexpected( *other );
 
         // An empty document in its place would be written over it by the next save
