@@ -629,7 +629,7 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRevertDocument(
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
-    if( aCtx.Request.only_if_unmodified() && pcbContext()->IsContentModified() )
+    if( aCtx.Request.only_if_unmodified() && hasUnsavedChanges( pcbContext()->IsContentModified() ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
@@ -1990,7 +1990,7 @@ std::string API_HANDLER_PCB::documentRevision() const
 void API_HANDLER_PCB::pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
                                          int aCommitFlags )
 {
-    API_HANDLER_BOARD::pushCurrentCommit( aClientName, aMessage );
+    API_HANDLER_BOARD::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
     m_filledInCommit &= !m_commits.empty();
 }
 
@@ -2418,7 +2418,7 @@ HANDLER_RESULT<std::vector<ZONE*>> API_HANDLER_PCB::resolveZonesToFill(
 
 bool API_HANDLER_PCB::mayHaveUnsavedChanges()
 {
-    return !m_commits.empty() || pcbContext()->IsContentModified();
+    return !m_commits.empty() || hasUnsavedChanges( pcbContext()->IsContentModified() );
 }
 
 
@@ -3143,8 +3143,8 @@ HANDLER_RESULT<types::RunJobResponse> ExecuteBoardJob( PCB_CONTEXT* aContext, JO
         return response;
     }
 
-    // Jobs put their overrides, such as VARIANT, into the project. The next job must not see them.
-    SCOPED_SET_RESET textVarsScope( aContext->Prj().GetTextVars() );
+    // Jobs put their overrides, such as VARIANT, into the project, which is the open one
+    SCOPED_SET_RESET textVarsScope( aContext->GetKiway()->Prj().GetTextVars() );
 
     int exitCode = aContext->GetKiway()->ProcessJob( KIWAY::FACE_PCB, &aJob, &reporter );
 

@@ -28,6 +28,7 @@
 #include <wx/log.h>
 
 #include <advanced_config.h>
+#include <api/api_change_scope.h>
 #include <api/api_sch_utils.h>
 #include <api/api_utils.h>
 #include <connectivity/conn_facade.h>
@@ -205,14 +206,9 @@ COMMIT* API_HANDLER_SCH::getCurrentCommit( const std::string& aClientName )
 
 bool API_HANDLER_SCH::commitTouches( const COMMIT& aCommit, const EDA_ITEM* aItem ) const
 {
-    // As in SCH_COMMIT::undoLevelItem()
-    if( const EDA_ITEM* parent = aItem->GetParent();
-        parent && parent->IsType( { SCH_SYMBOL_T, SCH_TABLE_T, SCH_SHEET_T, SCH_LABEL_LOCATE_ANY_T } ) )
-    {
-        aItem = parent;
-    }
+    const SCH_COMMIT& commit = static_cast<const SCH_COMMIT&>( aCommit );
 
-    return API_HANDLER_EDITOR::commitTouches( aCommit, aItem );
+    return API_HANDLER_EDITOR::commitTouches( aCommit, commit.undoLevelItem( const_cast<EDA_ITEM*>( aItem ) ) );
 }
 
 
@@ -243,10 +239,12 @@ void API_HANDLER_SCH::EndCommitsWith( const std::vector<const EDA_ITEM*>& aItems
         const std::string       item = describe( *shared );
         const std::string       id = it->second.first.AsStdString();
         const wxString          message = _( "Unfinished edit through the API" );
+        API_CHANGE_SCOPE        changeScope( it->second.first );
         std::unique_ptr<COMMIT> commit = std::move( it->second.second );
 
         it = m_commits.erase( it );
         m_activeClients.erase( client );
+        noteSavedEdit( client, !commit->Empty() );
 
         if( !static_cast<SCH_COMMIT*>( commit.get() )->HandOver( message ) )
         {

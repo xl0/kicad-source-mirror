@@ -932,11 +932,11 @@ private:
     /// List of top-level sheets (direct children of virtual root)
     std::vector<SCH_SHEET*> m_topLevelSheets;
 
+    std::map<size_t, TOP_LEVEL_SHEET_INFO> m_missingTopLevelSheets;     ///< By position in the project's list
+
     /// Instances put aside for undo by sheet path and UUID of the symbol or sheet.  Not for any other use.
     std::map<KIID_PATH, std::tuple<std::map<KIID, SCH_SYMBOL_INSTANCE>, std::map<KIID, SCH_SHEET_INSTANCE>>>
             m_deletedSheetInstances;
-
-    std::map<size_t, TOP_LEVEL_SHEET_INFO> m_missingTopLevelSheets;     ///< By position in the project's list
 
     /**
      * The sheet path of the sheet currently being edited or displayed.
