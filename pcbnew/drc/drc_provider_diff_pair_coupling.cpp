@@ -209,32 +209,11 @@ struct DIFF_PAIR_KEY
 {
     bool operator<( const DIFF_PAIR_KEY& b ) const
     {
-        if( netP < b.netP )
-        {
-            return true;
-        }
-        else if( netP > b.netP )
-        {
-            return false;
-        }
-        else // netP == b.netP
-        {
-            if( netN < b.netN )
-                return true;
-            else if( netN > b.netN )
-                return false;
-            else if( gapRuleName.IsEmpty() )
-                return gapRuleName < b.gapRuleName;
-            else
-                return uncoupledRuleName < b.uncoupledRuleName;
-        }
+        return std::tie( netP, netN, uncoupledRuleName ) < std::tie( b.netP, b.netN, b.uncoupledRuleName );
     }
 
     int       netP, netN;
-    wxString  gapRuleName;
     wxString  uncoupledRuleName;
-    std::optional<MINOPTMAX<int>> gapConstraint;
-    DRC_RULE* gapRule;
     std::optional<MINOPTMAX<int>> uncoupledConstraint;
     DRC_RULE* uncoupledRule;
 };
@@ -255,6 +234,8 @@ struct DIFF_PAIR_COUPLED_SEGMENTS
     PCB_LAYER_ID layer;
     bool         couplingFailMin;
     bool         couplingFailMax;
+
+    DRC_CONSTRAINT gapConstraint;   // of both tracks together, if they fail their own
 
     DIFF_PAIR_COUPLED_SEGMENTS() :
         isArc( false ),
@@ -497,9 +478,12 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
     int  epsilon = m_board->GetDesignSettings().GetDRCEpsilon();
     LSET boardCopperLayers = LSET::AllCuMask( m_board->GetCopperLayerCount() );
 
-    // Each item is filed under its gap rule alone, and once more under its gap and uncoupled length
-    // rules if it has both.
+    // Each item is filed under its pair alone, where the gaps are checked, and once more under its
+    // uncoupled length rule if it has one.  Gap rules don't matter for that: a pair may pass areas
+    // with different ones, or have one track inside of an area and the other outside.
     std::map<DIFF_PAIR_KEY, DIFF_PAIR_ITEMS> dpRuleMatches;
+
+    std::map<BOARD_CONNECTED_ITEM*, DRC_CONSTRAINT> gapConstraints;
 
     // Name of the rule which limits the uncoupled length of an item, for items which have such a limit
     std::map<BOARD_CONNECTED_ITEM*, wxString> uncoupledRuleNames;
@@ -514,6 +498,17 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
                 if( refNet && DRC_ENGINE::IsNetADiffPair( m_board, refNet, key.netP, key.netN ) )
                 {
                     // drc_dbg( 10, wxT( "eval dp %p\n" ), item );
+
+                    auto file =
+                            [&]()
+                            {
+                                if( refNet->GetNetCode() == key.netN )
+                                    dpRuleMatches[key].itemsN.insert( citem );
+                                else
+                                    dpRuleMatches[key].itemsP.insert( citem );
+                            };
+
+                    file();
 
                     for( DRC_CONSTRAINT_T constraintType : { DIFF_PAIR_GAP_CONSTRAINT,
                                                              MAX_UNCOUPLED_CONSTRAINT } )
@@ -532,9 +527,7 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
                         switch( constraintType )
                         {
                         case DIFF_PAIR_GAP_CONSTRAINT:
-                            key.gapConstraint = constraint.GetValue();
-                            key.gapRule = parentRule;
-                            key.gapRuleName = std::move( ruleName );
+                            gapConstraints[citem] = constraint;
                             break;
 
                         case MAX_UNCOUPLED_CONSTRAINT:
@@ -545,16 +538,12 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
                             if( key.uncoupledConstraint->HasMax() && key.uncoupledConstraint->Max() >= 0 )
                                 uncoupledRuleNames[citem] = key.uncoupledRuleName;
 
+                            file();
                             break;
 
                         default:
                             break;
                         }
-
-                        if( refNet->GetNetCode() == key.netN )
-                            dpRuleMatches[key].itemsN.insert( citem );
-                        else
-                            dpRuleMatches[key].itemsP.insert( citem );
                     }
                 }
 
@@ -581,7 +570,7 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
         wxString nameN = niN->GetNetname();
 
         REPORT_AUX( wxString::Format( wxT( "Rule '%s', DP: (+) %s - (-) %s" ),
-                                      key.gapRuleName, nameP, nameN ) );
+                                      key.uncoupledRuleName, nameP, nameN ) );
 
         extractDiffPairCoupledItems( itemSet );
 
@@ -640,21 +629,31 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
             //          (long int) dp.computedGap,
             //          (int) dp.parentP->GetLayer() );
 
-            if( key.gapConstraint )
+            for( BOARD_CONNECTED_ITEM* track : { dp.parentP, dp.parentN } )
             {
-                if( key.gapConstraint->HasMin()
-                    && key.gapConstraint->Min() >= 0
-                    && ( dp.computedGap < key.gapConstraint->Min() - epsilon ) )
-                {
-                    dp.couplingFailMin = true;
-                }
+                const MINOPTMAX<int> val = gapConstraints[track].GetValue();
 
-                if( key.gapConstraint->HasMax()
-                    && key.gapConstraint->Max() >= 0
-                    && ( dp.computedGap > key.gapConstraint->Max() + epsilon ) )
-                {
+                if( val.HasMin() && val.Min() >= 0 && dp.computedGap < val.Min() - epsilon )
+                    dp.couplingFailMin = true;
+
+                if( val.HasMax() && val.Max() >= 0 && dp.computedGap > val.Max() + epsilon )
                     dp.couplingFailMax = true;
-                }
+            }
+
+            if( dp.couplingFailMin || dp.couplingFailMax )
+            {
+                // We have a candidate violation, now we need to re-query for a constraint
+                // given the actual items, because there may be a location-based rule in play.
+                dp.gapConstraint = m_drcEngine->EvalRules( DIFF_PAIR_GAP_CONSTRAINT, dp.parentP, dp.parentN,
+                                                           dp.parentP->GetLayer() );
+                const MINOPTMAX<int>& val = dp.gapConstraint.GetValue();
+                const bool            ignored = dp.gapConstraint.GetSeverity() == RPT_SEVERITY_IGNORE;
+
+                if( ignored || !val.HasMin() || val.Min() < 0 || dp.computedGap >= val.Min() )
+                    dp.couplingFailMin = false;
+
+                if( ignored || !val.HasMax() || val.Max() < 0 || dp.computedGap <= val.Max() )
+                    dp.couplingFailMax = false;
             }
 
             if( !dp.couplingFailMin && !dp.couplingFailMax )
@@ -714,7 +713,7 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
             }
         }
 
-        if( key.gapConstraint && ( uncoupledViolation || !key.uncoupledConstraint ) )
+        if( uncoupledViolation || !key.uncoupledConstraint )
         {
             for( DIFF_PAIR_COUPLED_SEGMENTS& dp : itemSet.coupled )
             {
@@ -722,17 +721,10 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
 
                 if( ( dp.couplingFailMin || dp.couplingFailMax ) )
                 {
-                    // We have a candidate violation, now we need to re-query for a constraint
-                    // given the actual items, because there may be a location-based rule in play.
-                    DRC_CONSTRAINT constraint = m_drcEngine->EvalRules( DIFF_PAIR_GAP_CONSTRAINT, dp.parentP,
-                                                                        dp.parentN, dp.parentP->GetLayer() );
-                    MINOPTMAX<int> val = constraint.GetValue();
-
-                    if( !val.HasMin() || val.Min() < 0 || dp.computedGap >= val.Min() )
-                        dp.couplingFailMin = false;
-
-                    if( !val.HasMax() || val.Max() < 0 || dp.computedGap <= val.Max() )
-                        dp.couplingFailMax = false;
+                    const DRC_CONSTRAINT& constraint = dp.gapConstraint;
+                    const MINOPTMAX<int>& val = constraint.GetValue();
+                    DRC_RULE*             gapRule = constraint.GetParentRule();
+                    const wxString        gapRuleName = gapRule ? gapRule->m_Name : constraint.GetName();
 
                     // Tracks too far apart are uncoupled, which is allowed up to the maximum uncoupled
                     // length.  They are reported with the items of that rule if there is too much of it.
@@ -744,6 +736,10 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
                         dp.couplingFailMax = false;
                     }
 
+                    // Those too close to each other are reported with the pair alone
+                    if( key.uncoupledConstraint )
+                        dp.couplingFailMin = false;
+
                     if( !dp.couplingFailMin && !dp.couplingFailMax )
                         continue;
 
@@ -752,19 +748,19 @@ bool test::DRC_PROVIDER_DIFF_PAIR_COUPLING::Run()
                     if( dp.couplingFailMin )
                     {
                         drcItem->SetErrorDetail( formatMsg( _( "(%s minimum gap %s; actual %s)" ),
-                                                            key.gapRuleName,
+                                                            gapRuleName,
                                                             val.Min(),
                                                             (double) dp.computedGap ) );
                     }
                     else if( dp.couplingFailMax )
                     {
                         drcItem->SetErrorDetail( formatMsg( _( "(%s maximum gap %s; actual %s)" ),
-                                                            key.gapRuleName,
+                                                            gapRuleName,
                                                             val.Max(),
                                                             (double) dp.computedGap ) );
                     }
 
-                    drcItem->SetViolatingRule( key.gapRule );
+                    drcItem->SetViolatingRule( gapRule );
 
                     BOARD_CONNECTED_ITEM* item = nullptr;
 
