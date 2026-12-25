@@ -4100,10 +4100,11 @@ void PCB_SELECTION_TOOL::RebuildSelection()
             {
                 if( item->IsSelected() )
                 {
-                    EDA_ITEM* parent = item->GetParent();
+                    EDA_ITEM*  parent = item->GetParent();
+                    EDA_GROUP* group = item->GetParentGroup();
 
-                    // Let selected parents handle their children.
-                    if( parent && parent->IsSelected() )
+                    // Let selected parents and groups handle their children.
+                    if( ( parent && parent->IsSelected() ) || ( group && group->AsEdaItem()->IsSelected() ) )
                         return INSPECT_RESULT::CONTINUE;
 
                     highlight( item, SELECTED, &m_selection );
