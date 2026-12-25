@@ -490,6 +490,106 @@ message UnsavedChangesResponse
   bool other_opening_changes = 6;
 }
 
+// Tells what happened to an open board or schematic since the client last asked: each undo step that the person or a client
+// made, undid or redid, and that there were changes without one.  For a client that comes back to a document and wants to know
+// what of its knowledge is out of date.  It only informs: to be sure that an edit isn't based on something old, use
+// ApplyEdits.as_read.
+//
+// Answered also while KiCad is busy or a dialog is open.
+// Returns ChangesSinceResponse
+// Available only in interactive mode, as there is no undo list without a window: fails with AS_UNIMPLEMENTED there.
+// Since: 11.0
+message GetChangesSince
+{
+  kiapi.common.types.DocumentSpecifier document = 1;
+
+  // ChangesSinceResponse.now of an earlier answer.  Empty the first time: the answer has only `now`, then.
+  string since = 2;
+}
+
+enum DocumentChangeKind
+{
+  DCHK_UNKNOWN = 0;
+  DCHK_MADE = 1;
+
+  // By Undo, or by a tool that took back what it had done
+  DCHK_UNDONE = 2;
+
+  DCHK_REDONE = 3;
+
+  // Something was added to a step made before, such as the refilled zones
+  DCHK_EXTENDED = 4;
+
+  // A change that is not in the undo list, such as of the board setup.  Several in a row are told as one.
+  DCHK_WITHOUT_UNDO = 5;
+}
+
+enum ItemFate
+{
+  IFA_UNKNOWN = 0;
+  IFA_ADDED = 1;
+  IFA_CHANGED = 2;
+  IFA_REMOVED = 3;
+}
+
+// An item as it was right after the change.  It may be another one now, or gone.
+message ChangedItem
+{
+  // Empty for what is no item, such as the page settings
+  kiapi.common.types.KIID id = 1;
+
+  // What became of it.  If a step that had added it was undone, that is IFA_REMOVED.
+  ItemFate fate = 2;
+
+  // In the person's language, such as "Footprint", "Track"
+  string type = 3;
+
+  // Likewise, such as "Footprint R5", "Track GND on F.Cu, length 3.2 mm"
+  string description = 4;
+}
+
+message DocumentChange
+{
+  DocumentChangeKind kind = 1;
+
+  // The undo step.  For a commit through the API that is the ID of the commit.  Empty with DCHK_WITHOUT_UNDO.
+  kiapi.common.types.KIID step = 2;
+
+  // The step's name, as shown in the person's Undo or Redo command
+  string message = 3;
+
+  // Made, undone or redone through the API, not by the person
+  bool by_api = 4;
+
+  // The name of the client that did it.  Empty if it was the person, or if it is not known.
+  string client_name = 5;
+
+  // The step itself was made through the API, whoever has undone or redone it
+  bool step_by_api = 6;
+
+  // With DCHK_EXTENDED only of what was added to the step, likewise `items`
+  uint32 added_count = 7;
+  uint32 changed_count = 8;
+  uint32 removed_count = 9;
+
+  // At most 100 of them.  Footprints, symbols and sheets come first.  None if a tool took back its own step.
+  repeated ChangedItem items = 10;
+}
+
+message ChangesSinceResponse
+{
+  // The state now, for the next GetChangesSince.  Its form has no meaning.
+  string now = 1;
+
+  // Whether `changes` is all.  It is not if the document was read from its files again or replaced since then, or if its undo
+  // list was cleared, or if too much has happened: KiCad keeps the last 200 changes.  A client that gets false must read again
+  // whatever it relies on.
+  bool complete = 2;
+
+  // In the order in which they happened.  Those of the client itself are among them.
+  repeated DocumentChange changes = 3;
+}
+
 // Creates new items on a given document
 message CreateItems
 {

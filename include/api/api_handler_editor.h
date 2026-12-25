@@ -208,6 +208,9 @@ protected:
     HANDLER_RESULT<commands::UnsavedChangesResponse> handleGetUnsavedChanges(
         const HANDLER_CONTEXT<commands::GetUnsavedChanges>& aCtx );
 
+    HANDLER_RESULT<commands::ChangesSinceResponse> handleGetChangesSince(
+        const HANDLER_CONTEXT<commands::GetChangesSince>& aCtx );
+
     HANDLER_RESULT<commands::SetHighlightedNetsResponse> handleSetHighlightedNets(
         const HANDLER_CONTEXT<commands::SetHighlightedNets>& aCtx );
 

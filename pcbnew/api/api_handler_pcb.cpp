@@ -2509,9 +2509,9 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
     {
         if( frame() )
         {
-            frame()->CallAfter( [mgr, commitId]()
+            frame()->CallAfter( [mgr, commitId, client = aCtx.ClientName]()
                                 {
-                                    API_CHANGE_SCOPE changeScope( commitId );
+                                    API_CHANGE_SCOPE changeScope( commitId, client );
                                     mgr->RunAction( PCB_ACTIONS::zoneFillAll );
                                 } );
         }

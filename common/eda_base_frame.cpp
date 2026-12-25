@@ -41,6 +41,7 @@
 #include <dialogs/panel_spacemouse.h>
 #include <dialogs/panel_data_collection.h>
 #include <dialogs/panel_plugin_settings.h>
+#include <document_changes.h>
 #include <file_history.h>
 #include <id.h>
 #include <kiface_base.h>
@@ -163,6 +164,10 @@ void EDA_BASE_FRAME::commonInit( FRAME_T aFrameType )
     m_autoSaveRequired  = false;
     m_autoSavePermissionError = false;
     m_mruPath           = PATHS::GetDefaultUserProjectsPath();
+
+    if( aFrameType == FRAME_PCB_EDITOR || aFrameType == FRAME_SCH )
+        m_documentChanges = std::make_unique<DOCUMENT_CHANGES>( this );
+
     m_frameSize         = defaultSize( aFrameType, this );
     m_displayIndex      = -1;
 
@@ -2043,6 +2048,9 @@ void EDA_BASE_FRAME::ClearUndoRedoList()
 
     ClearUndoORRedoList( UNDO_LIST );
     ClearUndoORRedoList( REDO_LIST );
+
+    if( m_documentChanges )
+        m_documentChanges->Clear();
 }
 
 
@@ -2079,6 +2087,9 @@ void EDA_BASE_FRAME::NoteFileOpened()
 
     for( PICKED_ITEMS_LIST* command : m_undoList.m_CommandsList )
         command->SetMadeOnOpening();
+
+    if( m_documentChanges )
+        m_documentChanges->Clear();
 }
 
 
@@ -2172,8 +2183,9 @@ void EDA_BASE_FRAME::PushCommandToUndoList( PICKED_ITEMS_LIST* aNewitem )
     noteSavedState();
 
     const bool byApi = API_CHANGE_SCOPE::IsActive();
+    const bool isNew = aNewitem->GetId() == niluuid;
 
-    if( aNewitem->GetId() == niluuid )
+    if( isNew )
     {
         if( !byApi )
             NoteChangesSoFar();
@@ -2208,6 +2220,14 @@ void EDA_BASE_FRAME::PushCommandToUndoList( PICKED_ITEMS_LIST* aNewitem )
 
     m_undoList.PushCommand( aNewitem );
 
+    if( m_documentChanges )
+    {
+        if( isNew )
+            m_documentChanges->StepMade( *aNewitem );
+        else
+            m_documentChanges->StepPutBack( *aNewitem );
+    }
+
     // Delete the extra items, if count max reached
     if( m_undoRedoCountMax > 0 )
     {
@@ -2233,6 +2253,9 @@ void EDA_BASE_FRAME::PushCommandToRedoList( PICKED_ITEMS_LIST* aNewitem )
 
     m_redoList.PushCommand( aNewitem );
 
+    if( m_documentChanges )
+        m_documentChanges->StepUndone( *aNewitem );
+
     // Delete the extra items, if count max reached
     if( m_undoRedoCountMax > 0 )
     {
@@ -2247,6 +2270,10 @@ void EDA_BASE_FRAME::PushCommandToRedoList( PICKED_ITEMS_LIST* aNewitem )
 PICKED_ITEMS_LIST* EDA_BASE_FRAME::PopCommandFromUndoList( )
 {
     noteSavedState();
+
+    if( m_documentChanges )
+        m_documentChanges->StepTaken( GetLastCommand( UNDO_LIST ), false );
+
     return m_undoList.PopCommand();
 }
 
@@ -2254,6 +2281,10 @@ PICKED_ITEMS_LIST* EDA_BASE_FRAME::PopCommandFromUndoList( )
 PICKED_ITEMS_LIST* EDA_BASE_FRAME::PopCommandFromRedoList( )
 {
     noteSavedState();
+
+    if( m_documentChanges )
+        m_documentChanges->StepTaken( GetLastCommand( REDO_LIST ), true );
+
     return m_redoList.PopCommand();
 }
 
@@ -2289,11 +2320,19 @@ void EDA_BASE_FRAME::OnModify()
     {
         noteSavedState();
         ( byApi ? m_otherChangeByApi : m_otherChangeByUser ) = true;
+
+        if( m_documentChanges )
+            m_documentChanges->ChangedWithoutStep();
     }
 
     // An action of the API's that saved a state to go back to, and then opened a dialog
     if( !byApi && m_newApiCommand != niluuid && lastUndo == m_newApiCommand )
+    {
         m_undoList.m_CommandsList.back()->SetMadeByApi( false );
+
+        if( m_documentChanges )
+            m_documentChanges->StepIsPersons( lastUndo );
+    }
 
     m_newApiCommand = niluuid;
     m_seenUndoCommand = lastUndo;
