@@ -132,9 +132,10 @@ message RouteWaypoint
 // is not an enabled copper layer, if a width or size is less than the design rules allow, or if a position is more than
 // 100 mm off the board.
 //
-// Zones are not filled again, but what is laid never leaves pads apart that a net's filled zones join, nor a pad with fewer
-// thermal spokes than the rules ask for.  In doubt the zones are filled on trial, which takes as long as filling them does.
-// On a large board (some 60000 corners in the fills) there is no trial: a doubt whether pads stay together is enough to
+// Zones are not filled again, but what is laid never leaves pads apart that a net's tracks and filled zones join, nor a
+// pad with fewer thermal spokes than the rules ask for.  To know it, the zones are filled on trial before a result is
+// accepted, which takes as long as filling them does, and all nets compared with the board as the request found it.
+// On a large board (some 60000 corners in the fills) this is estimated: a doubt whether pads stay together is enough to
 // refuse, one about spokes is only told in the message.  Zones that are not filled can't be judged; the message says so.
 // Rules that ask for the group of a via or track (memberOfGroup) are not known to this check.
 //
@@ -148,7 +149,8 @@ message RouteConnection
   // Not a zone
   RouteEnd start = 2;
 
-  // If not given: whatever copper of the net the start is not connected to yet and is reached most easily
+  // If not given: whatever copper of the net the start is not connected to yet and is reached most easily.  That may be
+  // a piece of a zone's fill with no other pad on it; name the end to be sure.
   optional RouteEnd end = 3;
 
   // The net, needed only if neither end names an item and there is no copper at the start position
@@ -231,6 +233,10 @@ message RouteConnectionResponse
 // the next, each by itself, at the width it has.  It may arrive elsewhere on its net, and push others aside.  A via counts as
 // half a millimeter.  Tracks that rip_up of RouteConnection would leave alone stay.
 //
+// Filled zones are looked after as with RouteConnection, for each connection and for the result as a whole.  If that
+// does not hold, which is rare, all tracks stay as they are and the message says why.  A stub that leads to no pad may
+// be left where the connection to it was laid elsewhere.
+//
 // Returns ShortenTracksResponse.  Takes about a twentieth of a second per connection.
 // Fails with AS_BAD_REQUEST if a net does not exist or a layer is not an enabled copper layer.
 // One undo step, or part of the client's open commit.
@@ -271,7 +277,8 @@ message ShortenTracksResponse
 // A single track (its segment is moved, its neighbours stay connected) or via goes by the router's mode: it may push others
 // aside.  Footprints, and several items at once, move as a block that pushes nothing: it fits or it doesn't.
 // Returns DragItemsResponse; that the place is taken is no error but the status RTS_COLLISION, and changes nothing;
-// so with RTS_BLOCKED.  Filled zones are looked after as with RouteConnection, but for the spokes of the moved pads.
+// so with RTS_BLOCKED.  Filled zones are looked after as with RouteConnection; on a large board, the spokes of the
+// moved pads are not.  Tracks that follow may be left with no length, or lie beside older ones of their net.
 // Fails with AS_BAD_REQUEST if an item does not exist, is locked, is part of another client's open commit, or is not a
 // footprint, track, arc or via.
 // One undo step, or part of the client's open commit.
