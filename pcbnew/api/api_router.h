@@ -230,8 +230,14 @@ private:
     wxString        fillsRemark() const;
     wxString        timeRemark() const;
 
-    /// The nets whose filled zones may come apart by a branch.
-    PLANE_CHECK::HARM suspects( PNS::NODE* aNode, const PLANE_CHECK::MOVE& aMove = {} );
+    /**
+     * What the request does to the nets if it ends with this branch, or the world as it is: compared with the board as
+     * the request found it, however many steps there were.  The last check of every result, to be made before the branch
+     * is committed, and after several commits once more on the world.
+     *
+     * @return without the nets that are still to be laid again, see m_debts.
+     */
+    PLANE_CHECK::HARM harmDone( PNS::NODE* aNode, const PLANE_CHECK::MOVE& aMove = {} );
 
     /// Whether to refuse what harms zones: a net that comes apart always, starved pads only if a trial has shown them.
     bool isForbidden( const PLANE_CHECK::HARM& aHarm ) const;
@@ -301,6 +307,11 @@ private:
     /// All tracks and vias from one junction, pad or plane to the next; none if a part of them is to stay
     std::vector<PNS::ITEM*> connectionOf( PNS::ITEM* aItem );
 
+    static void addTo( PNS::NODE* aNode, std::unique_ptr<PNS::ITEM> aItem );
+
+    /// A branch of m_start with the tracks and vias of the world, or of a branch of it
+    std::unique_ptr<PNS::NODE> sinceStart( PNS::NODE* aNode ) const;
+
     TAKEN takeUp( const std::vector<PNS::ITEM*>& aItems );
     void  putBack( TAKEN& aTaken );
 
@@ -344,6 +355,8 @@ private:
     std::unique_ptr<SINGLETON>               m_singleton;
     std::vector<std::unique_ptr<PCB_SHAPE>>  m_anchors;   ///< parents of the world's stand-ins for bare points
     std::unique_ptr<PNS::ROUTER>             m_router;
+    std::unique_ptr<PNS::NODE>               m_start;     ///< a copy of the world as the request found it, made when
+                                                          ///< something is taken up; till then nothing is committed
     PLANE_CHECK                              m_planes;
     int                                      m_followed = 0;       ///< how often the router was led along a path
     bool                                     m_wasLate = false;

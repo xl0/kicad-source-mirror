@@ -36,6 +36,7 @@
 #include <pcb_group.h>
 #include <pcb_shape.h>
 #include <pcb_track.h>
+#include <project/net_settings.h>
 #include <settings/settings_manager.h>
 #include <wx/filename.h>
 #include <zone.h>
@@ -64,7 +65,12 @@ VECTOR2I mm( double aX, double aY )
 /// 20 x 20 mm, two layers, a pad of net A at (5, 10) and one at (15, 10), both on the front
 struct ROUTING_FIXTURE
 {
-    ROUTING_FIXTURE()
+    ROUTING_FIXTURE() :
+            ROUTING_FIXTURE( mm( 20, 20 ), false )
+    {
+    }
+
+    ROUTING_FIXTURE( const VECTOR2I& aSize, bool aBare )
     {
         m_settingsManager.LoadProject( "" );
 
@@ -73,17 +79,19 @@ struct ROUTING_FIXTURE
         m_board->SetProject( &m_settingsManager.Prj() );
         m_board->SetFileName( wxS( "routing.kicad_pcb" ) );
 
-        m_netA = addNet( wxS( "A" ), 1 );
-        m_netB = addNet( wxS( "B" ), 2 );
-
         auto* outline = new PCB_SHAPE( m_board, SHAPE_T::RECTANGLE );
         outline->SetLayer( Edge_Cuts );
         outline->SetStart( mm( 0, 0 ) );
-        outline->SetEnd( mm( 20, 20 ) );
+        outline->SetEnd( aSize );
         m_board->Add( outline );
 
-        m_padA1 = addPad( m_netA, mm( 5, 10 ) );
-        m_padA2 = addPad( m_netA, mm( 15, 10 ) );
+        if( !aBare )
+        {
+            m_netA = addNet( wxS( "A" ), 1 );
+            m_netB = addNet( wxS( "B" ), 2 );
+            m_padA1 = addPad( m_netA, mm( 5, 10 ) );
+            m_padA2 = addPad( m_netA, mm( 15, 10 ) );
+        }
 
         BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
         bds.m_DRCEngine = std::make_shared<DRC_ENGINE>( m_board, &bds );
@@ -237,12 +245,92 @@ struct ROUTING_FIXTURE
 
     SETTINGS_MANAGER                      m_settingsManager;
     BOARD*                                m_board;
-    NETINFO_ITEM*                         m_netA;
-    NETINFO_ITEM*                         m_netB;
-    PAD*                                  m_padA1;
-    PAD*                                  m_padA2;
+    NETINFO_ITEM*                         m_netA = nullptr;
+    NETINFO_ITEM*                         m_netB = nullptr;
+    PAD*                                  m_padA1 = nullptr;
+    PAD*                                  m_padA2 = nullptr;
     std::shared_ptr<HEADLESS_PCB_CONTEXT> m_context;
     std::unique_ptr<API_HANDLER_PCB>      m_handler;
+};
+
+
+/// Boards with a plane of net GND all over that something else may cut.  Each request is made twice: as on a large
+/// board, where the plane check has to estimate, and with a trial fill.
+template <int WIDTH, int HEIGHT>
+struct PLANE_FIXTURE : ROUTING_FIXTURE
+{
+    PLANE_FIXTURE() :
+            ROUTING_FIXTURE( mm( WIDTH, HEIGHT ), true )
+    {
+    }
+
+    PAD* addRound( NETINFO_ITEM* aNet, const VECTOR2I& aPos )
+    {
+        PAD* pad = addPad( aNet, aPos );
+        pad->SetAttribute( PAD_ATTRIB::PTH );
+        pad->SetLayerSet( PAD::PTHMask() );
+        pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CIRCLE );
+        pad->SetSize( PADSTACK::ALL_LAYERS, mm( 1.2, 1.2 ) );
+        pad->SetDrillSize( mm( 0.6, 0.6 ) );
+        return pad;
+    }
+
+    ZONE* addPlane( NETINFO_ITEM* aNet, double aLeft, double aRight, PCB_LAYER_ID aLayer, int aPriority )
+    {
+        ZONE* zone = addZone( aNet, mm( aLeft, 0.4 ), mm( aRight, HEIGHT - 0.4 ), LSET( { aLayer } ) );
+        zone->SetLocalClearance( pcbIUScale.mmToIU( 0.2 ) );
+        zone->SetMinThickness( pcbIUScale.mmToIU( 0.2 ) );
+        zone->SetThermalReliefGap( pcbIUScale.mmToIU( 0.3 ) );
+        zone->SetThermalReliefSpokeWidth( pcbIUScale.mmToIU( 0.3 ) );
+        zone->SetAssignedPriority( aPriority );
+        return zone;
+    }
+
+    void addWide( NETINFO_ITEM* aNet, const VECTOR2I& aStart, const VECTOR2I& aEnd )
+    {
+        PCB_TRACK* track = addTrack( aStart, aEnd );
+        track->SetWidth( pcbIUScale.mmToIU( 0.8 ) );
+        track->SetLayer( B_Cu );
+        track->SetNet( aNet );
+    }
+
+    int openAfterFill( const std::string& aNet )
+    {
+        KI_TEST::FillZones( m_board );
+        return std::ranges::count_if( ratsnest(),
+                                      [&]( const RatsnestEdge& aEdge ) { return aEdge.net().name() == aNet; } );
+    }
+
+    RouteConnection route( const PAD* aFrom, const PAD* aTo ) const
+    {
+        RouteConnection command;
+        *command.mutable_header()->mutable_document() = document();
+        command.mutable_start()->mutable_item()->set_value( aFrom->m_Uuid.AsStdString() );
+        command.mutable_end()->mutable_item()->set_value( aTo->m_Uuid.AsStdString() );
+        command.set_no_vias( true );
+        return command;
+    }
+
+    /// aRequest is not to take GND apart
+    template <typename REQUEST>
+    void check( const REQUEST& aRequest )
+    {
+        BOOST_REQUIRE_EQUAL( openAfterFill( "GND" ), 0 );
+
+        for( const int corners : { 0, 60'000 } )
+        {
+            BOOST_TEST_CONTEXT( corners << " corners" )
+            {
+                const int previous = std::exchange( PLANE_CHECK::s_maxCorners, corners );
+                const API_RESULT result = handle( aRequest );
+                PLANE_CHECK::s_maxCorners = previous;
+
+                BOOST_REQUIRE( result.has_value() );
+                BOOST_TEST_MESSAGE( result->message().ShortDebugString() );
+                BOOST_CHECK_EQUAL( openAfterFill( "GND" ), 0 );
+            }
+        }
+    }
 };
 
 } // namespace
@@ -1573,6 +1661,92 @@ BOOST_AUTO_TEST_CASE( SaysWhatAPersonShouldKnow )
     RouteConnectionResponse half = send<RouteConnectionResponse>( routeAcross() );
     BOOST_CHECK_EQUAL( half.status(), RTS_OK );
     BOOST_CHECK( half.message().find( "D-" ) != std::string::npos );
+}
+
+
+typedef PLANE_FIXTURE<30, 20> PLANE_30_20;
+typedef PLANE_FIXTURE<30, 10> PLANE_30_10;
+
+
+/// The codes of the nets follow the order in which they came, not that of their names, and one is missing
+BOOST_FIXTURE_TEST_CASE( FillsOnTrialWithTheRightNets, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* hv = addNet( wxS( "HV" ), 2 );
+    NETINFO_ITEM* unused = addNet( wxS( "UNUSED" ), 3 );
+    NETINFO_ITEM* data = addNet( wxS( "DATA" ), 4 );
+
+    auto settings = m_board->GetDesignSettings().m_NetSettings;
+    auto wide = std::make_shared<NETCLASS>( wxS( "wide" ) );
+    wide->SetClearance( pcbIUScale.mmToIU( 1.0 ) );
+    settings->SetNetclass( wxS( "wide" ), wide );
+    settings->SetNetclassPatternAssignment( wxS( "HV" ), wxS( "wide" ) );
+    m_board->SynchronizeNetsAndNetClasses( true );
+    setRules( "" );     // from which it learns the classes
+
+    PAD* from = nullptr;
+    PAD* to = nullptr;
+
+    for( const auto& [net, x, y] : { std::tuple( gnd, 4.0, 10.0 ), { gnd, 26.0, 10.0 }, { hv, 15.0, 0.95 },
+                                     { hv, 15.0, 18.3 }, { data, 4.0, 4.0 } } )
+    {
+        PAD* pad = addPad( net, mm( x, y ) );
+        pad->SetSize( PADSTACK::ALL_LAYERS, mm( 1.2, 1.2 ) );
+        from = net == hv && !from ? pad : from;
+        to = net == hv ? pad : to;
+    }
+
+    addPlane( gnd, 0.4, 29.6, F_Cu, 0 );
+    m_board->Remove( unused );
+    delete unused;
+    check( route( from, to ) );
+}
+
+
+/// What the track taken up kept out of the plane may come back
+BOOST_FIXTURE_TEST_CASE( ShortensNothingAPlaneNeeds, PLANE_30_20 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* vcc = addNet( wxS( "VCC" ), 2 );
+
+    addRound( gnd, mm( 15, 10 ) );
+    addRound( gnd, mm( 27, 10 ) );
+    addRound( vcc, mm( 15, 3 ) );
+    addRound( vcc, mm( 15, 17 ) );
+    addWide( gnd, mm( 15, 10 ), mm( 18, 13 ) );
+    addWide( gnd, mm( 18, 13 ), mm( 24, 13 ) );
+    addWide( gnd, mm( 27, 10 ), mm( 27, 14 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 )->SetPadConnection( ZONE_CONNECTION::NONE );
+    addPlane( vcc, 8, 22, B_Cu, 1 );
+
+    ShortenTracks command;
+    *command.mutable_board() = document();
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    check( command );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( RipsUpNothingAPlaneNeeds, PLANE_30_10 )
+{
+    NETINFO_ITEM* gnd = addNet( wxS( "GND" ), 1 );
+    NETINFO_ITEM* vcc = addNet( wxS( "VCC" ), 2 );
+    NETINFO_ITEM* signal = addNet( wxS( "S" ), 3 );
+
+    addRound( gnd, mm( 12, 5 ) );
+    addRound( gnd, mm( 26, 1.5 ) );
+    addRound( vcc, mm( 10, 1.5 ) );
+    addWide( gnd, mm( 12, 5 ), mm( 29.2, 5 ) );
+    addWide( gnd, mm( 26, 1.5 ), mm( 28, 1.5 ) );
+    addPlane( gnd, 0.4, 29.6, B_Cu, 0 )->SetPadConnection( ZONE_CONNECTION::NONE );
+    addPlane( vcc, 2, 22, B_Cu, 1 );
+
+    addZone( nullptr, mm( 0, 0 ), mm( 8, 10 ), LSET( { B_Cu } ) )->SetDoNotAllowTracks( true );
+    addZone( nullptr, mm( 0, 2.2 ), mm( 11.6, 10 ), LSET( { B_Cu } ) )->SetDoNotAllowTracks( true );
+
+    RouteConnection command = route( addRound( signal, mm( 18, 0.95 ) ), addRound( signal, mm( 18, 9.05 ) ) );
+    command.add_layers( kiapi::board::types::BL_B_Cu );
+    command.set_rip_up( true );
+    check( command );
 }
 
 
