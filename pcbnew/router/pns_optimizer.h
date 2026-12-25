@@ -352,6 +352,26 @@ public:
 };
 
 
+/**
+ * Keep a closed track closed around most of its area.
+ *
+ * Any two points of a loop are also connected the other way round, so without this the longer way
+ * can be merged into the shorter one, which removes the loop.
+ */
+class KEEP_LOOP_CONSTRAINT: public OPT_CONSTRAINT
+{
+public:
+    KEEP_LOOP_CONSTRAINT( NODE* aWorld ) :
+        OPT_CONSTRAINT( aWorld )
+    {
+    };
+
+    bool Check( int aVertex1, int aVertex2, const LINE* aOriginLine,
+                const SHAPE_LINE_CHAIN& aCurrentPath,
+                const SHAPE_LINE_CHAIN& aReplacement ) override;
+};
+
+
 class CORNER_COUNT_LIMIT_CONSTRAINT: public OPT_CONSTRAINT
 {
 public:
