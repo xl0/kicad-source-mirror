@@ -30,7 +30,7 @@
 
 // In mm of track
 constexpr double BEND_COST = 0.3;
-constexpr double LEG_BEND_COST = 0.1;
+constexpr double LEG_BEND_COST = 0.25;
 constexpr double VIAS_COST = 3.0;
 constexpr double LEG_FACTOR = 2.5;      // what is not coupled counts this much more
 constexpr double SKEW_FACTOR = 1.0;
@@ -175,6 +175,70 @@ VECTOR2I PAIR_SEARCH::offset( int aLayer, int aDir, int aSide, int aNet ) const
 }
 
 
+bool PAIR_SEARCH::isAtPad( const OBSTACLE& aPad, int aLayer, const VECTOR2I& aPos ) const
+{
+    return aPad.end >= 0 && aPad.layer == m_spec.layers[aLayer].id
+           && aPad.shape->Collide( aPos, m_spec.layers[aLayer].width / 2 );
+}
+
+
+bool PAIR_SEARCH::touchesPad( const OBSTACLE& aPad, int aLayer, const SEG& aPiece ) const
+{
+    return aPad.shape->Collide( aPiece, m_spec.layers[aLayer].width / 2 - NOTHING );
+}
+
+
+bool PAIR_SEARCH::passesPad( int aLayer, int aFrom, int aTo, int aDir, int aSide ) const
+{
+    if( !m_near[aLayer][aFrom] && !m_near[aLayer][aTo] )
+        return false;
+
+    for( int net : { 0, 1 } )
+    {
+        const VECTOR2I off = offset( aLayer, aDir, aSide, net );
+
+        for( const OBSTACLE& pad : m_spec.own[net] )
+        {
+            if( pad.end < 0 || pad.layer != m_spec.layers[aLayer].id )
+                continue;
+
+            const SEG piece( nodePos( aFrom ) + off, nodePos( aTo ) + off );
+
+            if( !isAtPad( pad, aLayer, pad.end == 0 ? piece.A : piece.B ) && touchesPad( pad, aLayer, piece ) )
+                return true;
+        }
+    }
+
+    return false;
+}
+
+
+bool PAIR_SEARCH::passesPad( int aNet, int aLayer, const SHAPE_LINE_CHAIN& aLine ) const
+{
+    for( const OBSTACLE& pad : m_spec.own[aNet] )
+    {
+        if( pad.end < 0 || pad.layer != m_spec.layers[aLayer].id )
+            continue;
+
+        // From the pad on, if it is at one of the line's ends
+        const bool isLast = isAtPad( pad, aLayer, aLine.CLastPoint() );
+        bool       outside = !isLast && !isAtPad( pad, aLayer, aLine.CPoint( 0 ) );
+
+        for( int i = 0; i < aLine.SegmentCount(); ++i )
+        {
+            const SEG segment = aLine.CSegment( isLast ? aLine.SegmentCount() - 1 - i : i );
+
+            if( outside && touchesPad( pad, aLayer, segment ) )
+                return true;
+
+            outside |= !isAtPad( pad, aLayer, isLast ? segment.A : segment.B );
+        }
+    }
+
+    return false;
+}
+
+
 int PAIR_SEARCH::go( int aLayer, int aNode, int aDir, int aSide, int aSteps ) const
 {
     int x = aNode % m_nx;
@@ -182,11 +246,16 @@ int PAIR_SEARCH::go( int aLayer, int aNode, int aDir, int aSide, int aSteps ) co
 
     for( int i = 0; i < aSteps; ++i )
     {
+        const int before = y * m_nx + x;
+
         x += DIRS[aDir][0];
         y += DIRS[aDir][1];
 
-        if( x < 0 || y < 0 || x >= m_nx || y >= m_ny || !isOpen( aLayer, y * m_nx + x, aDir, aSide ) )
+        if( x < 0 || y < 0 || x >= m_nx || y >= m_ny || !isOpen( aLayer, y * m_nx + x, aDir, aSide )
+            || passesPad( aLayer, before, y * m_nx + x, aDir, aSide ) )
+        {
             return -1;
+        }
     }
 
     return y * m_nx + x;
@@ -211,6 +280,35 @@ PAIR_SEARCH::LEGS PAIR_SEARCH::searchLegs( int aNet, int aLayer, const PAD& aPad
     legs.from.assign( legs.n * legs.n * 8, -1 );
 
     std::priority_queue<ENTRY, std::vector<ENTRY>, std::greater<ENTRY>> open;
+
+    enum NEARNESS : uint8_t
+    {
+        FAR_OFF,
+        A_STEP_AWAY,
+        AT_PAD
+    };
+
+    // What is of the pad: once left, a track has no reason to come back
+    std::vector<uint8_t> nearness( legs.n * legs.n, FAR_OFF );
+    const OBSTACLE*      own = nullptr;
+
+    for( const OBSTACLE& pad : m_spec.own[aNet] )
+    {
+        if( isAtPad( pad, aLayer, aPad.pos ) )
+            own = &pad;
+    }
+
+    auto posOf = [&]( int aX, int aY ) { return m_origin + VECTOR2I( legs.x0 + aX, legs.y0 + aY ) * m_step; };
+
+    for( int i = 0; own && i < legs.n * legs.n; ++i )
+    {
+        const VECTOR2I pos = posOf( i % legs.n, i / legs.n );
+
+        if( isAtPad( *own, aLayer, pos ) )
+            nearness[i] = AT_PAD;
+        else if( own->shape->Collide( pos, m_spec.layers[aLayer].width / 2 + 2 * m_step ) )
+            nearness[i] = A_STEP_AWAY;
+    }
 
     for( int d = 0; d < 8; ++d )
     {
@@ -244,7 +342,9 @@ PAIR_SEARCH::LEGS PAIR_SEARCH::searchLegs( int aNet, int aLayer, const PAD& aPad
             const int gy = legs.y0 + ny;
 
             if( nx < 0 || ny < 0 || nx >= legs.n || ny >= legs.n || gx < 0 || gy < 0 || gx >= m_nx || gy >= m_ny
-                || !single( aNet ).IsOpen( gy * m_nx + gx, id ) )
+                || !single( aNet ).IsOpen( gy * m_nx + gx, id )
+                || ( nearness[y * legs.n + x] == A_STEP_AWAY
+                     && touchesPad( *own, aLayer, { posOf( x, y ), posOf( nx, ny ) } ) ) )
             {
                 continue;
             }
@@ -637,6 +737,9 @@ bool PAIR_SEARCH::isValid( const END& aEnd, const GATE& aGate, bool aArriving, S
         tails[net] = aLegs[net];
         tails[net].Append( where + way.Resize( 2 * layer.width ) );
 
+        if( passesPad( net, aGate.layer, tails[net] ) )
+            return false;
+
         if( exit.escape )
         {
             if( tails[net].Distance( exit.escape->vias[1 - net], true ) < layer.viaDistance )
@@ -720,6 +823,7 @@ bool PAIR_SEARCH::layOut( const std::vector<int>& aWay, const SHAPE_LINE_CHAIN a
         TRACKS&          tracks = aResult.tracks[net];
         SHAPE_LINE_CHAIN chain = aStartLegs[net];
         int              layer = aWay.front() / 16 / nodes;
+        std::vector<int> layers;    // of its lines
 
         tracks = {};
 
@@ -745,6 +849,7 @@ bool PAIR_SEARCH::layOut( const std::vector<int>& aWay, const SHAPE_LINE_CHAIN a
                 chain.Append( meet( before, on, via, on + across ) );
                 chain.Append( via );
                 tracks.lines.emplace_back( m_spec.layers[layer].id, chain );
+                layers.push_back( layer );
                 tracks.vias.push_back( via );
                 chain.Clear();
                 chain.Append( via );
@@ -762,6 +867,13 @@ bool PAIR_SEARCH::layOut( const std::vector<int>& aWay, const SHAPE_LINE_CHAIN a
 
         chain.Simplify2();
         tracks.lines.emplace_back( m_spec.layers[layer].id, chain );
+        layers.push_back( layer );
+
+        for( size_t i = 0; i < layers.size(); ++i )
+        {
+            if( passesPad( net, layers[i], tracks.lines[i].second ) )
+                return false;
+        }
     }
 
     for( const auto& [layerP, lineP] : aResult.tracks[0].lines )
@@ -776,6 +888,25 @@ bool PAIR_SEARCH::layOut( const std::vector<int>& aWay, const SHAPE_LINE_CHAIN a
     }
 
     return true;
+}
+
+
+double PAIR_SEARCH::Beside( const SEG& aTrack, const SEG& aOther, int aDistance )
+{
+    const double length = aTrack.Length();
+
+    if( !length || !aTrack.ApproxParallel( aOther )
+        || std::abs( aTrack.LineDistance( aOther.A ) - aDistance ) > NOTHING )
+    {
+        return 0;
+    }
+
+    auto along = [&]( const VECTOR2I& aPos ) { return ( aPos - aTrack.A ).Dot( aTrack.B - aTrack.A ) / length; };
+
+    const double from = std::min( along( aOther.A ), along( aOther.B ) );
+    const double to = std::max( along( aOther.A ), along( aOther.B ) );
+
+    return std::max( 0.0, std::min( to, length ) - std::max( from, 0.0 ) );
 }
 
 
@@ -806,26 +937,8 @@ void PAIR_SEARCH::judge( RESULT& aResult ) const
         {
             for( int i = 0; layerN == layerP && i < lineP.SegmentCount(); ++i )
             {
-                const SEG    p = lineP.CSegment( i );
-                const double length = p.Length();
-
                 for( int k = 0; k < lineN.SegmentCount(); ++k )
-                {
-                    const SEG n = lineN.CSegment( k );
-
-                    if( !length || !p.ApproxParallel( n )
-                        || std::abs( p.LineDistance( n.A ) - layer.width - layer.gap ) > NOTHING )
-                    {
-                        continue;
-                    }
-
-                    auto along = [&]( const VECTOR2I& aPos ) { return ( aPos - p.A ).Dot( p.B - p.A ) / length; };
-
-                    const double from = std::min( along( n.A ), along( n.B ) );
-                    const double to = std::max( along( n.A ), along( n.B ) );
-
-                    coupled += std::max( 0.0, std::min( to, length ) - std::max( from, 0.0 ) );
-                }
+                    coupled += Beside( lineP.CSegment( i ), lineN.CSegment( k ), layer.width + layer.gap );
             }
         }
     }
@@ -954,6 +1067,65 @@ PAIR_SEARCH::RESULT PAIR_SEARCH::Find( const PLACE& aStart, const PLACE& aEnd ) 
                 }
             }
         }
+
+        // Where there is no way for the middle, whatever the headings, that is told at once instead of after all of the search
+        std::vector<uint8_t> seen( nodes * m_spec.layers.size(), 0 );
+        std::vector<int>     flood;
+        bool                 isInReach = false;
+
+        auto reach =
+                [&]( int aLayer, int aNode )
+                {
+                    if( !seen[aLayer * nodes + aNode] && m_maps.pair.IsOpen( aNode, m_spec.layers[aLayer].id ) )
+                    {
+                        seen[aLayer * nodes + aNode] = 1;
+                        flood.push_back( aLayer * nodes + aNode );
+                    }
+                };
+
+        for( const GATE& gate : start.gates )
+        {
+            if( stage == 0 )
+                reach( gate.layer, gate.node );
+        }
+
+        for( const ARRIVAL& source : sources )
+            reach( source.way.back() / 16 / nodes, source.way.back() / 16 % nodes );
+
+        while( !flood.empty() )
+        {
+            const int l = flood.back() / nodes;
+            const int node = flood.back() % nodes;
+
+            flood.pop_back();
+            isInReach |= node == waypoint;
+
+            if( left[node] < nearest )
+            {
+                nearest = left[node];
+                result.nearest = { nodePos( node ), m_spec.layers[l].id };
+            }
+
+            for( const int* dir : DIRS )
+            {
+                const int x = node % m_nx + dir[0];
+                const int y = node / m_nx + dir[1];
+
+                if( x >= 0 && x < m_nx && y >= 0 && y < m_ny )
+                    reach( l, y * m_nx + x );
+            }
+
+            for( int other = 0; other < (int) m_spec.layers.size() && ( m_spec.vias || node == waypoint ); ++other )
+                reach( other, node );
+        }
+
+        isInReach |= isLast && std::ranges::any_of( end.gates, [&]( const GATE& aGate )
+                                                               { return seen[aGate.layer * nodes + aGate.node]; } );
+
+        if( !isInReach )
+            return result;
+
+        nearest = INF;
 
         auto relax =
                 [&]( int aIndex, float aCost, int aFrom )

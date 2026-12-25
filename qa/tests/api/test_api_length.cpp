@@ -22,8 +22,11 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <pcbnew_utils/board_test_utils.h>
+
 #include <board.h>
 #include <board_design_settings.h>
+#include <connectivity/connectivity_data.h>
 #include <drc/drc_engine.h>
 #include <footprint.h>
 #include <generators/pcb_tuning_pattern.h>
@@ -33,9 +36,11 @@
 #include <pcb_track.h>
 #include <settings/settings_manager.h>
 #include <wx/filename.h>
+#include <zone.h>
 
 #include <api/api_handler_pcb.h>
 #include <api/headless_pcb_context.h>
+#include <api/plane_check.h>
 #include <api/board/board_routing.pb.h>
 #include <api/common/commands/editor_commands.pb.h>
 #include <api/common/envelope.pb.h>
@@ -239,6 +244,61 @@ BOOST_AUTO_TEST_CASE( TellsLengths )
 }
 
 
+BOOST_AUTO_TEST_CASE( KeepsToRulesFromPadToPad )
+{
+    addNet( wxS( "A" ), 20, 4 );
+    addNet( wxS( "B" ), 17, 8 );
+
+    for( FOOTPRINT* footprint : m_board->Footprints() )
+        footprint->SetReference( footprint->GetPosition().x == mm( 30 ) ? wxS( "U2" ) : wxS( "U1" ) );
+
+    setRules( "(rule bus (condition \"A.fromTo('U1', 'U2')\") (constraint length (min 15mm) (max 19mm)))" );
+    m_board->BuildConnectivity();
+
+    BOOST_CHECK_EQUAL( lengthOf( "A" ).allowed().max(), mm( 19 ) );
+
+    // A is too long already, which is no reason to make B so, too
+    MatchLengthsResponse response = send<MatchLengthsResponse>( matching( { { "A" }, { "B" } } ) );
+
+    BOOST_CHECK_EQUAL( response.target().value_nm(), mm( 19 ) );
+    BOOST_CHECK_EQUAL( response.paths( 0 ).status(), LMS_TOO_LONG );
+    BOOST_CHECK_EQUAL( response.paths( 1 ).status(), LMS_TUNED );
+    BOOST_CHECK_LE( lengthOf( "B" ).total().value_nm(), mm( 19 ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( KeepsToHardLimits )
+{
+    addNet( wxS( "A" ), 20, 3 );
+    addNet( wxS( "B" ), 17, 8 );
+    addNet( wxS( "C" ), 17, 13 );
+    setRules( "(rule least (condition \"A.NetName == 'A' || A.NetName == 'B'\") (constraint length (min 25mm) (max 30mm)))" );
+    m_board->BuildConnectivity();
+
+    // Not almost what the rule asks for
+    MatchLengths         command = matching( { { "A" }, { "B" }, { "C" } } );
+    MatchLengthsResponse response = send<MatchLengthsResponse>( command );
+
+    BOOST_REQUIRE_MESSAGE( response.matched(), response.DebugString() );
+    BOOST_CHECK_GE( lengthOf( "A" ).total().value_nm(), mm( 25 ) );
+    BOOST_CHECK_GE( lengthOf( "B" ).total().value_nm(), mm( 25 ) );
+
+    // Nor within the tolerance of a target, but against the rule
+    command = matching( { { "A" }, { "B" }, { "C" } } );
+    command.mutable_target()->set_value_nm( mm( 30.05 ) );
+    response = send<MatchLengthsResponse>( command );
+
+    BOOST_CHECK_LE( lengthOf( "A" ).total().value_nm(), mm( 30 ) );
+
+    command.mutable_target()->set_value_nm( mm( 35 ) );
+    response = send<MatchLengthsResponse>( command );
+
+    BOOST_CHECK( !response.matched() );
+    BOOST_CHECK_EQUAL( response.paths( 0 ).status(), LMS_OFF_LIMITS );
+    BOOST_CHECK_LE( lengthOf( "A" ).total().value_nm(), mm( 30 ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( MatchesToTheLongest )
 {
     addNet( wxS( "A" ), 20, 4 );
@@ -321,6 +381,74 @@ BOOST_AUTO_TEST_CASE( LeavesWhatFindsNoRoom )
 }
 
 
+BOOST_AUTO_TEST_CASE( KeepsAPlaneTogether )
+{
+    // On one side of B is a strip of fill that joins two pads, on the other a track; C has room
+    addNet( wxS( "A" ), 19, 2 );
+    addNet( wxS( "B" ), 16, 8 );
+    addNet( wxS( "W" ), 16, 8.7 );
+    addNet( wxS( "C" ), 16, 16 );
+
+    NETINFO_ITEM* ground = new NETINFO_ITEM( m_board, wxS( "GND" ), ++m_netCount );
+    m_board->Add( ground );
+    addPad( ground, 13, 7 );
+    addPad( ground, 31, 7 );
+
+    ZONE* zone = new ZONE( m_board );
+    zone->SetLayerSet( LSET( { F_Cu } ) );
+    zone->SetNet( ground );
+    zone->SetMinThickness( mm( 0.2 ) );
+    zone->SetPadConnection( ZONE_CONNECTION::FULL );
+
+    for( const VECTOR2I& corner : { VECTOR2I( mm( 12.5 ), mm( 6.5 ) ), VECTOR2I( mm( 31.5 ), mm( 6.5 ) ),
+                                    VECTOR2I( mm( 31.5 ), mm( 7.5 ) ), VECTOR2I( mm( 12.5 ), mm( 7.5 ) ) } )
+    {
+        zone->AppendCorner( corner, -1 );
+    }
+
+    m_board->Add( zone );
+    KI_TEST::FillZones( m_board );
+    m_board->BuildConnectivity();
+
+    auto missing =
+            [&]()
+            {
+                KI_TEST::FillZones( m_board );
+                m_board->BuildConnectivity();
+                return m_board->GetConnectivity()->GetUnconnectedCount( false );
+            };
+
+    BOOST_REQUIRE_EQUAL( missing(), 0 );
+
+    // Wide ones, that reach over the edge of the strip
+    MatchLengths command = matching( { { "A" }, { "B" }, { "C" } } );
+    command.mutable_settings()->mutable_min_amplitude()->set_value_nm( mm( 1.2 ) );
+    command.mutable_settings()->mutable_max_amplitude()->set_value_nm( mm( 2 ) );
+
+    // Without time to judge it, nothing is laid
+    const auto before = std::exchange( PLANE_CHECK::s_leastPerFill, std::chrono::milliseconds( 1500 ) );
+    command.set_max_seconds( 1 );
+    MatchLengthsResponse response = send<MatchLengthsResponse>( command );
+    PLANE_CHECK::s_leastPerFill = before;
+
+    BOOST_CHECK( !response.matched() );
+    BOOST_CHECK_EQUAL( response.paths( 2 ).status(), LMS_NO_TIME );
+    BOOST_CHECK_MESSAGE( response.message().find( "allow max_seconds of " ) != std::string::npos, response.message() );
+    BOOST_CHECK( !m_context->IsContentModified() );
+
+    command.clear_max_seconds();
+    response = send<MatchLengthsResponse>( command );
+
+    // What cuts it is left out, the others are matched all the same
+    BOOST_TEST_MESSAGE( response.paths( 1 ).message() );
+    BOOST_CHECK_EQUAL( response.paths( 1 ).status(), LMS_NO_ROOM );
+    BOOST_CHECK_MESSAGE( response.paths( 1 ).message().find( "GND" ) != std::string::npos, response.DebugString() );
+    BOOST_CHECK_EQUAL( response.paths( 2 ).status(), LMS_TUNED );
+    BOOST_CHECK_GT( response.judging_seconds(), 0 );
+    BOOST_CHECK_EQUAL( missing(), 0 );
+}
+
+
 BOOST_AUTO_TEST_CASE( MatchesInAnOpenCommit )
 {
     addNet( wxS( "A" ), 20, 4 );
@@ -355,6 +483,7 @@ BOOST_AUTO_TEST_CASE( RefusesWhatMakesNoSense )
     BOOST_CHECK( !handle( matching( {} ) ) );
     BOOST_CHECK( !handle( matching( { { "A" }, {} } ) ) );
     BOOST_CHECK( !handle( matching( { { "A" }, { "nowhere" } } ) ) );
+    BOOST_CHECK( !handle( matching( { { "A" }, { "" } } ) ) );
     BOOST_CHECK( !handle( matching( { { "A" }, { "B", "A" } } ) ) );
 
     MatchLengths command = matching( { { "A" }, { "B" } } );
