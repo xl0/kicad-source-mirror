@@ -20,6 +20,7 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <schematic_utils/schematic_file_util.h>
 
+#include <connectivity/conn_facts.h>
 #include <connectivity/conn_pin_name.h>
 #include <sch_pin.h>
 #include <sch_screen.h>
@@ -107,6 +108,58 @@ BOOST_AUTO_TEST_CASE( OriginalAlternateFixtureUsesLibraryNumberAndReplacesCached
     BOOST_CHECK_EQUAL( target->GetDefaultNetName( path ), "Net-(J1-Pad8)" );
     BOOST_CHECK_EQUAL( target->GetDefaultNetName( path, true ), "unconnected-(J1-Pad8)" );
     BOOST_CHECK_EQUAL( target->GetDefaultNetName( path ), "Net-(J1-Pad8)" );
+}
+
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23555
+BOOST_AUTO_TEST_CASE( SameBaseNameWithDifferentAlternatesUsesPadSuffix )
+{
+    SETTINGS_MANAGER settings;
+    std::unique_ptr<SCHEMATIC> schematic;
+    KI_TEST::LoadSchematic( settings, "issue22286/bugtest", schematic );
+    const SCH_SHEET_PATH path = schematic->Hierarchy()[0];
+    SCH_SYMBOL* symbol = nullptr;
+
+    for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+    {
+        if( static_cast<SCH_SYMBOL*>( item )->GetRef( &path ) == "J1" )
+            symbol = static_cast<SCH_SYMBOL*>( item );
+    }
+
+    BOOST_REQUIRE( symbol );
+
+    // Pins 7 and 8 share only their base name; pin 6 has a name of its own
+    const std::map<wxString, wxString> baseNames = { { "6", "CLK" }, { "7", "IO" }, { "8", "IO" } };
+    std::map<KIID, wxString>           expected;
+
+    for( const auto& [number, baseName] : baseNames )
+    {
+        SCH_PIN* pin = symbol->GetPin( number );
+        BOOST_REQUIRE( pin );
+        pin->GetLibPin()->SetName( baseName );
+        pin->SetAlt( number + ".pow" );
+        pin->ClearDefaultNetName( nullptr );
+        expected[pin->m_Uuid] = baseName == "IO" ? "Net-(J1-IO-Pad" + number + ")" : wxString( "Net-(J1-CLK)" );
+    }
+
+    for( const auto& [number, baseName] : baseNames )
+    {
+        SCH_PIN* pin = symbol->GetPin( number );
+        BOOST_CHECK_EQUAL( pin->GetDefaultNetName( path ), expected[pin->m_Uuid] );
+    }
+
+    const SCH_SCREEN& screen = *path.LastScreen();
+    int               checked = 0;
+
+    for( const ITEM_TEXT_FACT& text : ExtractInstanceFacts( ExtractScreenFacts( screen ), screen, path ).items )
+    {
+        if( expected.contains( text.id ) )
+        {
+            BOOST_CHECK_EQUAL( text.name, expected[text.id] );
+            checked++;
+        }
+    }
+
+    BOOST_CHECK_EQUAL( checked, 3 );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
