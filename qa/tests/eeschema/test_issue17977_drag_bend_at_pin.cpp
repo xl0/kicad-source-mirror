@@ -176,6 +176,19 @@ BOOST_FIXTURE_TEST_CASE( KeepsClearOfOtherPins, DRAG_BEND_FIXTURE )
 }
 
 
+/// The corner must not connect to a diagonal wire of another net
+BOOST_FIXTURE_TEST_CASE( KeepsCornerOffOtherWire, DRAG_BEND_FIXTURE )
+{
+    const VECTOR2I pin = CENTER + VECTOR2I( 3 * GRID, 0 );
+    const VECTOR2I oldPin = pin + VECTOR2I( 5 * GRID, 0 );
+
+    addSymbol( CENTER );
+    addWire( oldPin - VECTOR2I( 2 * GRID, 2 * GRID ), oldPin + VECTOR2I( 2 * GRID, 2 * GRID ) );
+    bendWire( oldPin, pin, VECTOR2I( 0, 1 ) );
+    checkStub();
+}
+
+
 /// The bend follows the pin along the wire, but a label must not come off
 BOOST_FIXTURE_TEST_CASE( KeepsLabel, DRAG_BEND_FIXTURE )
 {
