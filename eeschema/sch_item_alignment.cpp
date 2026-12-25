@@ -114,42 +114,109 @@ void SCH_DRAG_BEND::StraightenAtPin( SCH_SCREEN* aScreen )
     m_joint = m_bend->GetStartPoint();
     m_corner = m_bend->GetEndPoint();
 
+    const bool     horizontal = m_joint.y == m_corner.y;
     const VECTOR2I pin = m_line->HasFlag( STARTPOINT ) ? m_line->GetStartPoint() : m_line->GetEndPoint();
-    const VECTOR2I corner = m_joint.y == m_corner.y ? VECTOR2I( m_corner.x, pin.y ) : VECTOR2I( pin.x, m_corner.y );
+    const VECTOR2I corner = horizontal ? VECTOR2I( m_corner.x, pin.y ) : VECTOR2I( pin.x, m_corner.y );
 
     // Otherwise the wire would run through the symbol, or leave the pin sideways
-    if( pinDirection( aScreen, pin ).Dot( corner - pin ) <= 0 )
+    if( pinDirection( aScreen, pin ).Dot( corner - pin ) > 0 && tryCorners( aScreen, pin, corner ) )
         return;
 
-    const SEG newWay[] = { { pin, corner }, { corner, m_corner } };
-    const SEG oldWay[] = { { pin, m_joint }, { m_joint, m_corner } };
+    // The same at the end that stays in place
+    const VECTOR2I end = m_rest->GetEndPoint();
+    const VECTOR2I joint = horizontal ? VECTOR2I( m_joint.x, end.y ) : VECTOR2I( end.x, m_joint.y );
 
-    // Don't connect to anything on the new way, nor leave a label behind on the old one
+    if( pinDirection( aScreen, end ).Dot( joint - end ) > 0 )
+        tryCorners( aScreen, joint, end );
+}
+
+
+bool SCH_DRAG_BEND::tryCorners( SCH_SCREEN* aScreen, const VECTOR2I& aJoint, const VECTOR2I& aCorner )
+{
+    const VECTOR2I start = m_line->HasFlag( STARTPOINT ) ? m_line->GetStartPoint() : m_line->GetEndPoint();
+    const VECTOR2I end = m_rest->GetEndPoint();
+    const SEG      newWay[] = { { start, aJoint }, { aJoint, aCorner }, { aCorner, end } };
+    const SEG      oldWay[] = { { start, m_joint }, { m_joint, m_corner }, { m_corner, end } };
+
+    auto contains =
+            []( const SEG ( &aWay )[3], const VECTOR2I& aPt )
+            {
+                return aWay[0].Contains( aPt ) || aWay[1].Contains( aPt ) || aWay[2].Contains( aPt );
+            };
+
+    auto crosses =
+            []( const SEG ( &aWay )[3], const BOX2I& aBox )
+            {
+                return aBox.Intersects( aWay[0].A, aWay[0].B ) || aBox.Intersects( aWay[1].A, aWay[1].B )
+                       || aBox.Intersects( aWay[2].A, aWay[2].B );
+            };
+
+    BOX2I area = BOX2I::ByCorners( start, end );
+    area.Merge( m_joint );
+    area.Merge( m_corner );
+    area.Merge( aJoint );
+    area.Merge( aCorner );
+
+    auto isInTheWay =
+            [&]( SCH_ITEM* aItem )
+            {
+                if( aItem->Type() != SCH_SYMBOL_T && aItem->Type() != SCH_SHEET_T )
+                    return false;
+
+                BOX2I body = aItem->Type() == SCH_SYMBOL_T ? static_cast<SCH_SYMBOL*>( aItem )->GetBodyBoundingBox()
+                                                           : static_cast<SCH_SHEET*>( aItem )->GetBodyBoundingBox();
+
+                // Wires along the outline are fine
+                body.Inflate( -1 );
+
+                return crosses( newWay, body ) && !crosses( oldWay, body );
+            };
+
+    // The RTree still has the dragged items at their old places, so these are checked below
+    for( SCH_ITEM* item : aScreen->Items().Overlapping( area ) )
+    {
+        if( isInTheWay( item ) )
+            return false;
+    }
+
+    // Don't connect to anything on the new way, nor leave a label or bus entry behind on the old one
     for( SCH_ITEM* item : aScreen->Items() )
     {
         if( !item->IsConnectable() || item == m_line || item == m_bend || item == m_rest )
             continue;
 
-        // The corner would connect to the middle of another wire
-        if( item->Type() == SCH_LINE_T && static_cast<SCH_LINE*>( item )->GetSeg().Contains( corner ) )
-            return;
+        if( item->IsMoving() && isInTheWay( item ) )
+            return false;
 
-        const bool isLabel = item->IsType( { SCH_LABEL_LOCATE_ANY_T } );
+        // The new corner would connect to the middle of another wire
+        if( item->Type() == SCH_LINE_T )
+        {
+            const SEG seg = static_cast<SCH_LINE*>( item )->GetSeg();
+
+            if( ( seg.Contains( aJoint ) && !contains( oldWay, aJoint ) )
+                || ( seg.Contains( aCorner ) && !contains( oldWay, aCorner ) ) )
+            {
+                return false;
+            }
+        }
+
+        const bool staysOnWire = item->IsType( { SCH_LABEL_LOCATE_ANY_T, SCH_BUS_WIRE_ENTRY_T, SCH_BUS_BUS_ENTRY_T } );
 
         for( const VECTOR2I& pt : item->GetConnectionPoints() )
         {
-            if( pt == pin || pt == m_rest->GetEndPoint() )
+            if( !area.Contains( pt ) )
                 continue;
 
-            if( newWay[0].Contains( pt ) || newWay[1].Contains( pt ) )
-                return;
+            const bool onNewWay = contains( newWay, pt );
+            const bool onOldWay = contains( oldWay, pt );
 
-            if( isLabel && ( oldWay[0].Contains( pt ) || oldWay[1].Contains( pt ) ) )
-                return;
+            if( onNewWay ? !onOldWay : onOldWay && staysOnWire )
+                return false;
         }
     }
 
-    setCorners( pin, corner );
+    setCorners( aJoint, aCorner );
+    return true;
 }
 
 
