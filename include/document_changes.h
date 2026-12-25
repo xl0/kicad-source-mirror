@@ -54,8 +54,8 @@ public:
     struct ITEM
     {
         KIID      id;           ///< niluuid for what is no item, such as the page settings
-        UNDO_REDO change;       ///< NEWITEM, DELETED or CHANGED: what became of it, also when a step was undone.  CHANGED
-                                ///< is also one that was replaced by another with its ID.
+        UNDO_REDO change;       ///< NEWITEM, DELETED or CHANGED: what became of it by the whole step, also when that was undone.
+                                ///< One that was replaced by another with its ID is CHANGED, one that came and went is left out.
         wxString  type;         ///< "Track"
         wxString  description;  ///< "Track GND on F.Cu, length 3.2 mm", as it was right after the change
     };
