@@ -68,6 +68,7 @@ std::optional<std::string> API_TASK_SCHEDULER::StartTask( const std::shared_ptr<
     entry->token = token;
     entry->description = aDescription;
     entry->task = aTask;
+    entry->client = API_CHANGE_SCOPE::GetClient();
 
     {
         std::lock_guard<std::mutex> lock( m_mutex );
@@ -190,7 +191,7 @@ void API_TASK_SCHEDULER::runTask( const std::string& aToken )
 
     try
     {
-        API_CHANGE_SCOPE changeScope;
+        API_CHANGE_SCOPE changeScope( niluuid, entry->client );
         entry->task->Run();
     }
     catch( const std::exception& aError )
