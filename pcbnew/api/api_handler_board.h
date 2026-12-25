@@ -68,6 +68,8 @@ protected:
     void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,
                             int aCommitFlags = 0 ) override;
 
+    void onCommitReverted() override;
+
     std::string describeView( commands::EditorViewResponse& aView ) override;
 
     HANDLER_RESULT<types::ItemRequestStatus> handleCreateUpdateItemsInternal( bool aCreate,
