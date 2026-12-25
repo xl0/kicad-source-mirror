@@ -1094,6 +1094,7 @@ INSTANCE_FACTS ExtractInstanceFacts( const SCREEN_FACTS& aFacts, const SCH_SCREE
         PIN_NAME_REFERENCE                     reference;
         wxString                               plainReference;
         std::map<wxString, std::set<wxString>> numbersByName;
+        std::map<wxString, std::set<wxString>> numbersByBaseName;
     };
 
     INPUT_TEXT_SCOPE             inputText;
@@ -1232,7 +1233,10 @@ INSTANCE_FACTS ExtractInstanceFacts( const SCREEN_FACTS& aFacts, const SCH_SCREE
                 for( const SCH_PIN* pin : cached.symbol->GetPins( &aPath ) )
                 {
                     if( pin->GetType() != ELECTRICAL_PINTYPE::PT_NC )
+                    {
                         cached.numbersByName[pin->GetShownName()].insert( pin->GetShownNumber() );
+                        cached.numbersByBaseName[pin->GetBaseName()].insert( pin->GetShownNumber() );
+                    }
                 }
             }
 
@@ -1276,13 +1280,17 @@ INSTANCE_FACTS ExtractInstanceFacts( const SCREEN_FACTS& aFacts, const SCH_SCREE
                     name.padNumber = libPin ? libPin->GetSmallestStackedPadNumber() : name.shownNumber;
                     name.noConnect = member.type == ELECTRICAL_PINTYPE::PT_NC;
 
-                    const auto names = cached.numbersByName.find( pin->GetShownName() );
-
-                    if( names != cached.numbersByName.end() )
+                    auto isDuplicate = [&]( const auto& aNumbersByName, const wxString& aName )
                     {
-                        const auto& numbers = names->second;
-                        name.hasDuplicateName = numbers.size() > 1 || !numbers.contains( pin->GetShownNumber() );
-                    }
+                        const auto names = aNumbersByName.find( aName );
+
+                        return names != aNumbersByName.end()
+                               && ( names->second.size() > 1 || !names->second.contains( pin->GetShownNumber() ) );
+                    };
+
+                    // The net name shows the base name, so it must be unique even if the alternates differ
+                    name.hasDuplicateName = isDuplicate( cached.numbersByName, pin->GetShownName() )
+                                            || isDuplicate( cached.numbersByBaseName, pin->GetBaseName() );
 
                     text.name = RenderPinNetName( name, reference );
                     text.ncName = RenderPinNetName( name, reference, true );
