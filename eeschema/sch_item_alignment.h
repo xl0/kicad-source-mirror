@@ -119,7 +119,8 @@ bool LineEndStaysInDrag( const SCH_SCREEN* aScreen, const SCH_LINE* aLine, const
 struct SCH_DRAG_BEND
 {
     /**
-     * Let the wire go straight out of the dragged pin to where it was before, if that way is free.
+     * Let the wire go straight out of the dragged pin to where it was before, or else out of the pin at the end that
+     * stays in place to the level of the dragged end, if that way is free.
      */
     void StraightenAtPin( SCH_SCREEN* aScreen );
 
@@ -135,6 +136,7 @@ struct SCH_DRAG_BEND
     VECTOR2I  m_corner{};  ///< Where m_bend and m_rest meet after Restore()
 
 private:
+    bool tryCorners( SCH_SCREEN* aScreen, const VECTOR2I& aJoint, const VECTOR2I& aCorner );
     void setCorners( const VECTOR2I& aJoint, const VECTOR2I& aCorner );
 };
 
