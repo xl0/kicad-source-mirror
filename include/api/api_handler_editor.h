@@ -80,7 +80,8 @@ public:
      */
     bool ReadyToEdit( const std::vector<EDA_ITEM*>& aItems, bool* aDropped = nullptr );
 
-    /// Forgets all commits, whose items are about to be freed with the document.  To be called before that.
+    /// Forgets all commits, whose items are about to be freed with the document, and which ApplyEdits were carried out in it.  To
+    /// be called before that.
     void ForgetCommits();
 
     /// Drops the commits that were begun over the connection
@@ -143,6 +144,9 @@ protected:
     HANDLER_RESULT<std::vector<commands::ItemChange>> changedSince(
         const commands::ItemsAsRead& aAsRead, const HANDLER_CONTEXT<commands::ApplyEdits>& aCtx );
 
+    /// @return the responses to the edits if these only update items to what they are already; otherwise empty
+    std::vector<google::protobuf::Any> responsesIfUnchanged( const HANDLER_CONTEXT<commands::ApplyEdits>& aCtx );
+
     /**
      * To be known for each request that ApplyEdits allows, as some succeed in part.
      *
@@ -153,9 +157,10 @@ protected:
     /// @return what differs after every change of the document, see ApplyEdits.unchanged_since; empty if the editor has no such
     virtual std::string documentRevision() const { return {}; }
 
-    /// @return the names of the nets that these edits would add to the document by naming them
+    /// @return the names of the nets that these edits would add to the document by naming them; with aAlsoUnused also of those
+    ///         that it has, but that no item is on
     virtual std::set<std::string> unknownNets(
-        const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits ) const { return {}; }
+        const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits, bool aAlsoUnused ) const { return {}; }
 
     /// Remove the nets of these names, as far as they exist.  Nothing uses them any more
     virtual void removeNets( const std::set<std::string>& aNames ) {}
