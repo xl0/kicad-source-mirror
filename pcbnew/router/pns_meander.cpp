@@ -26,6 +26,8 @@
 #include "pns_router.h"
 #include "pns_debug_decorator.h"
 
+#include <math/box2_minmax.h>
+
 namespace PNS {
 
 const long long int MEANDER_SETTINGS::DEFAULT_LENGTH_TOLERANCE( pcbIUScale.mmToIU( 0.1 ) );
@@ -394,8 +396,11 @@ void MEANDERED_LINE::MeanderSegment( const SEG& aBase, bool aSide, int aBaseInde
             int nextP = tmp.spacing() - 2 * tmp.cornerRadius() + Settings().m_step;
             VECTOR2I pn = m_last + dir.Resize( nextP );
 
+            // The first meander of a pair may only be too close to the corner, so try a bit further on
             if( aBase.Contains( pn ) && !m_dual )
                 AddCorner( pn );
+            else if( aBase.Contains( pn ) && ( pn - aBase.A ).EuclideanNorm() < 3.0 * thr )
+                m_last = pn;
             else
                 break;
         }
@@ -692,26 +697,102 @@ SHAPE_LINE_CHAIN MEANDER_SHAPE::genMeanderShape( const VECTOR2D& aP, const VECTO
 }
 
 
-bool MEANDERED_LINE::CheckSelfIntersections( MEANDER_SHAPE* aShape, int aClearance )
+bool MEANDERED_LINE::CheckSelfIntersections( MEANDER_SHAPE* aShape, int aClearance,
+                                             const std::vector<const SHAPE_LINE_CHAIN*>& aOrigin )
 {
+    const SEG& b1 = aShape->BaseSegment();
+    const int  offset = std::abs( m_baselineOffset );
+    int        minDistance = m_width + m_placer->Clearance();
+
+    // The two lines of a pair are not further apart than this
+    if( m_dual )
+        minDistance = std::min( minDistance, 2 * offset );
+
+    BOX2I bbox = aShape->CLine( 0 ).BBox();
+
+    if( m_dual )
+        bbox.Merge( aShape->CLine( 1 ).BBox() );
+
+    const BOX2I_MINMAX nearby( bbox.Inflate( minDistance ) );
+
+    // Meanders may not come closer to another part of the track than minDistance, or than the
+    // track already was before tuning.
+    auto collides =
+            [&]( const SEG& aSeg, int aOriginalDistance )
+            {
+                int limit = std::clamp( aOriginalDistance, 2 * PNS_HULL_MARGIN, minDistance ) - PNS_HULL_MARGIN;
+
+                return aShape->CLine( 0 ).Collide( aSeg, limit )
+                        || ( m_dual && aShape->CLine( 1 ).Collide( aSeg, limit ) );
+            };
+
     for( int i = m_meanders.size() - 1; i >= 0; i-- )
     {
         MEANDER_SHAPE* m = m_meanders[i];
 
-        if( m->Type() == MT_EMPTY || m->Type() == MT_CORNER )
+        if( !m->IsMeander() )
             continue;
 
-        const SEG& b1 = aShape->BaseSegment();
         const SEG& b2 = m->BaseSegment();
+        BOX2I      reach = BOX2I_MINMAX( b2 );
 
-        if( b1.ApproxParallel( b2 ) )
+        if( !nearby.Intersects( reach.Inflate( m->Amplitude() + 2 * offset + aClearance ) ) )
             continue;
 
-        int n = m->CLine( 0 ).SegmentCount();
+        const bool parallel = b1.ApproxParallel( b2 );
 
-        for( int j = n - 1; j >= 0; j-- )
+        // Meanders on the same segment are spaced by construction
+        if( parallel && b1.LineDistance( b2.A ) < m_width )
+            continue;
+
+        const int originalDistance = std::max( b1.Distance( b2 ) - 2 * offset, m_width );
+
+        for( int line = 0; line < ( m_dual ? 2 : 1 ); line++ )
         {
-            if( aShape->CLine( 0 ).Collide( m->CLine( 0 ) .CSegment( j ), aClearance ) )
+            const SHAPE_LINE_CHAIN& other = m->CLine( line );
+
+            for( int j = other.SegmentCount() - 1; j >= 0; j-- )
+            {
+                const SEG seg = other.CSegment( j );
+
+                if( !parallel && aShape->CLine( line ).Collide( seg, aClearance ) )
+                    return false;
+
+                if( nearby.Intersects( seg ) && collides( seg, originalDistance ) )
+                    return false;
+            }
+        }
+    }
+
+    for( const SHAPE_LINE_CHAIN* origin : aOrigin )
+    {
+        for( int i = 0; i < origin->SegmentCount(); i++ )
+        {
+            SEG seg = origin->CSegment( i );
+
+            if( !nearby.Intersects( seg ) )
+                continue;
+
+            // The meander replaces a part of this segment, or stays on its line
+            const int distanceA = seg.LineDistance( b1.A );
+            const int distanceB = seg.LineDistance( b1.B );
+
+            if( distanceA < offset + m_width && std::abs( distanceA - distanceB ) <= PNS_HULL_MARGIN )
+                continue;
+
+            // The next segment touches the meander at the corner, so check it only further on
+            if( seg.Distance( b1 ) <= offset + PNS_HULL_MARGIN )
+            {
+                if( seg.Length() <= m_width )
+                    continue;
+
+                if( b1.Distance( seg.B ) < b1.Distance( seg.A ) )
+                    seg.Reverse();
+
+                seg.A += ( seg.B - seg.A ).Resize( m_width );
+            }
+
+            if( collides( seg, seg.Distance( b1 ) - offset ) )
                 return false;
         }
     }
