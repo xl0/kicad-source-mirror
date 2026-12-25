@@ -247,8 +247,9 @@ message EndCommit
 
 message EndCommitResponse
 {
-  // With EndCommit.refill_zones: the changes are made, but zones are still filled as before, as the user has cancelled the filling
-  // or it failed.  The next refilling makes up for it, whatever it is asked for.
+  // With EndCommit.refill_zones: the changes are made, but zones wait to be filled again, as the user has cancelled the filling or
+  // it failed.  Also if that was at an earlier edit, and this one has changed nothing, so that nothing was filled.  The next
+  // refilling makes up for it, whatever it is asked for.
   // Since: 11.0
   bool zones_stale = 1;
 }
@@ -319,7 +320,7 @@ enum ApplyEditsStatus
   AES_UNKNOWN = 0;
   AES_OK = 1;
 
-  // This ID was carried out before.  The response is the one of that time.
+  // This ID was carried out before.  The response is the one of that time, but zones_stale tells how it is now.
   AES_ALREADY_APPLIED = 2;
 
   // See changed_items

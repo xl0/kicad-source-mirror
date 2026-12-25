@@ -189,6 +189,9 @@ protected:
         return std::nullopt;
     }
 
+    /// @return true if zones wait to be filled again, whoever has edited around them
+    virtual bool zonesStale() const { return false; }
+
     HANDLER_RESULT<commands::UndoCommitResponse> handleUndoCommit(
         const HANDLER_CONTEXT<commands::UndoCommit>& aCtx );
 
