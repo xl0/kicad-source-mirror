@@ -390,8 +390,16 @@ bool DP_MEANDER_PLACER::Move( const VECTOR2I& aP, ITEM* aEndItem )
             if( !p_ok && !n_ok )
                 break;
 
-            auto p_item = getItem( tunedP, curIndexP, aLastIndexP );
-            auto n_item = getItem( tunedN, curIndexN, aLastIndexN );
+            // A line with fewer corners stays where it is, its next one is behind the coupled segment
+            auto waitingItem =
+                    [&]( int aLine )
+                    {
+                        const VECTOR2I& pt = m_result.Meanders().back()->CLine( aLine ).CLastPoint();
+                        return GET_ITEM_RET{ std::nullopt, pt, pt };
+                    };
+
+            auto p_item = p_ok ? getItem( tunedP, curIndexP, aLastIndexP ) : waitingItem( 0 );
+            auto n_item = n_ok ? getItem( tunedN, curIndexN, aLastIndexN ) : waitingItem( 1 );
 
             if( !p_item.arc && !n_item.arc )
             {
@@ -624,7 +632,7 @@ bool DP_MEANDER_PLACER::CheckFit( MEANDER_SHAPE* aShape )
     int w = aShape->Width();
     int clearance = w + w * 3;
 
-    return m_result.CheckSelfIntersections( aShape, clearance );
+    return m_result.CheckSelfIntersections( aShape, clearance, { &m_originPair.CP(), &m_originPair.CN() } );
 }
 
 
