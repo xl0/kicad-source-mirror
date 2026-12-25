@@ -267,6 +267,38 @@ BOOST_AUTO_TEST_CASE( KeepsToRulesFromPadToPad )
 }
 
 
+BOOST_AUTO_TEST_CASE( KeepsToHardLimits )
+{
+    addNet( wxS( "A" ), 20, 3 );
+    addNet( wxS( "B" ), 17, 8 );
+    addNet( wxS( "C" ), 17, 13 );
+    setRules( "(rule least (condition \"A.NetName == 'A' || A.NetName == 'B'\") (constraint length (min 25mm) (max 30mm)))" );
+    m_board->BuildConnectivity();
+
+    // Not almost what the rule asks for
+    MatchLengths         command = matching( { { "A" }, { "B" }, { "C" } } );
+    MatchLengthsResponse response = send<MatchLengthsResponse>( command );
+
+    BOOST_REQUIRE_MESSAGE( response.matched(), response.DebugString() );
+    BOOST_CHECK_GE( lengthOf( "A" ).total().value_nm(), mm( 25 ) );
+    BOOST_CHECK_GE( lengthOf( "B" ).total().value_nm(), mm( 25 ) );
+
+    // Nor within the tolerance of a target, but against the rule
+    command = matching( { { "A" }, { "B" }, { "C" } } );
+    command.mutable_target()->set_value_nm( mm( 30.05 ) );
+    response = send<MatchLengthsResponse>( command );
+
+    BOOST_CHECK_LE( lengthOf( "A" ).total().value_nm(), mm( 30 ) );
+
+    command.mutable_target()->set_value_nm( mm( 35 ) );
+    response = send<MatchLengthsResponse>( command );
+
+    BOOST_CHECK( !response.matched() );
+    BOOST_CHECK_EQUAL( response.paths( 0 ).status(), LMS_OFF_LIMITS );
+    BOOST_CHECK_LE( lengthOf( "A" ).total().value_nm(), mm( 30 ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( MatchesToTheLongest )
 {
     addNet( wxS( "A" ), 20, 4 );
@@ -451,6 +483,7 @@ BOOST_AUTO_TEST_CASE( RefusesWhatMakesNoSense )
     BOOST_CHECK( !handle( matching( {} ) ) );
     BOOST_CHECK( !handle( matching( { { "A" }, {} } ) ) );
     BOOST_CHECK( !handle( matching( { { "A" }, { "nowhere" } } ) ) );
+    BOOST_CHECK( !handle( matching( { { "A" }, { "" } } ) ) );
     BOOST_CHECK( !handle( matching( { { "A" }, { "B", "A" } } ) ) );
 
     MatchLengths command = matching( { { "A" }, { "B" } } );

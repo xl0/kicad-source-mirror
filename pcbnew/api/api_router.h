@@ -304,8 +304,12 @@ private:
     /// The design rule a track, arc or via breaks by itself (width, size, ring, place), of those the router leaves to others
     std::optional<wxString> violationOf( const PNS::ITEM& aItem ) const;
 
+    /// Design rules, each with the name of an area where it allows no such pair; empty: outside of the areas it allows it in
+    typedef std::set<std::pair<wxString, wxString>> CLOSED;
+
     /// Add the areas where the rules allow no such track or via.
-    void addForbidden( ROUTE_SEARCH::SPEC& aSpec ) const;
+    /// @param aToPair is given for a pair, whose gap counts too, and gets what closes areas to it.
+    void addForbidden( ROUTE_SEARCH::SPEC& aSpec, CLOSED* aToPair = nullptr ) const;
 
     /// Lock the tracks that take the place of locked ones between the same ends.  True if there are any.
     bool keepLocks( PNS::NODE* aNode ) const;
@@ -355,7 +359,8 @@ private:
     PNS::ITEM* addAnchor( const VECTOR2I& aPos, int aLayer );
 
     /// Widths and sizes from m_sizes
-    ROUTE_SEARCH::SPEC searchSpec( bool aVias ) const;
+    /// @param aToPair as with addForbidden()
+    ROUTE_SEARCH::SPEC searchSpec( bool aVias, CLOSED* aToPair = nullptr ) const;
 
     struct AREAS
     {
@@ -408,13 +413,19 @@ private:
     std::vector<SHAPE_POLY_SET> maskOpenings( PCB_LAYER_ID aLayer, const PAIR_PLACE aEnds[2],
                                               NETINFO_ITEM* const aNets[2] ) const;
 
+    /// Bring width and gap of the pair into what the design rules allow at a place, which the net class may not know.
+    void fitPairToRules( const VECTOR2I& aPos );
+
+    /// The design rule that two tracks of the pair side by side break with this gap
+    std::optional<wxString> gapViolation( const SEG& aTrack, const SEG& aOther, int aLayer, int aGap ) const;
+
     /// Search a way for the pair between two places, on a grid of aStep.
     /// @param aAvoid are places to keep away from if possible, and how far.
     /// @param aEscapes is whether to try vias right at the pads, too.
-    /// @param aViolation is set to a rule that ways were dropped for.
+    /// @param aViolation is set to a rule that ways were dropped for, and aClosed to what the rules keep the pair out of.
     PAIR_SEARCH::RESULT findPair( const PAIR& aPair, const PAIR_PLACE aEnds[2], const PAIR_RESULT& aLimits,
                                   const std::vector<std::pair<ROUTE_SEARCH::POINT, int>>& aAvoid, int aStep, int aMaxLeg,
-                                  bool aEscapes, wxString& aViolation );
+                                  bool aEscapes, wxString& aViolation, CLOSED& aClosed );
 
     /// A branch of the router's world with the pair that was found
     PNS::NODE* branchWith( const PAIR_SEARCH::RESULT& aFound, NETINFO_ITEM* const aNets[2] );
@@ -456,13 +467,14 @@ private:
                                     const std::vector<MEANDER>& aPlanned,
                                     const std::function<bool( PNS::NODE* )>& aAccept );
 
-    /// The shortest part of a track that gains all of aNeed, or without aAll the one that gains most
-    std::optional<MEANDER> bestMeander( PNS::SEGMENT* aBase, int64_t aNeed, bool aAll, const MATCH& aMatch,
-                                        const std::vector<MEANDER>& aPlanned );
+    /// The shortest part of a track that gains all of aNeed but aSlack, or without that the one that gains most
+    std::optional<MEANDER> bestMeander( PNS::SEGMENT* aBase, int64_t aNeed, std::optional<int64_t> aSlack,
+                                        const MATCH& aMatch, const std::vector<MEANDER>& aPlanned );
 
-    /// What it takes to draw out nets in a row by aNeed, or as much of it as there is room for
-    std::vector<MEANDER> planMeanders( const std::vector<NETINFO_ITEM*>& aNets, int64_t aNeed, const MATCH& aMatch,
-                                       bool& aOffLimits );
+    /// What it takes to draw out nets in a row by aNeed, or as much of it as there is room for.
+    /// A way that lacks no more than aSlack will do.
+    std::vector<MEANDER> planMeanders( const std::vector<NETINFO_ITEM*>& aNets, int64_t aNeed, int64_t aSlack,
+                                       const MATCH& aMatch, bool& aOffLimits );
 
     /**
      * Match the paths in this order, and commit the meanders into the world.

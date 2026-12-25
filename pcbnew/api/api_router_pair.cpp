@@ -22,6 +22,7 @@
 #include <api/pair_search.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 
@@ -30,6 +31,7 @@
 #include <board_commit.h>
 #include <board_design_settings.h>
 #include <drc/drc_engine.h>
+#include <drc/drc_rule.h>
 #include <footprint.h>
 #include <netclass.h>
 #include <pad.h>
@@ -46,6 +48,90 @@ using namespace kiapi::board::commands;
 
 /// How far to keep from the middles of a way that would have cut a zone apart
 static const int AVOIDED = pcbIUScale.mmToIU( 0.3 );
+
+/// Ways that break a rule the maps don't know: after so many, no other will be better
+constexpr int WAYS_TO_TRY = 200;
+
+/// A difference in length that is worth telling
+static const int NOTABLE = pcbIUScale.mmToIU( 0.5 );
+
+
+/// Tracks of a pair for the design rules to be asked about
+static std::array<PCB_TRACK, 2> probesFor( BOARD* aBoard, NETINFO_ITEM* const aNets[2], const SEG& aTrack,
+                                           const SEG& aOther, PCB_LAYER_ID aLayer, int aWidth )
+{
+    std::array<PCB_TRACK, 2> probes = { PCB_TRACK( aBoard ), PCB_TRACK( aBoard ) };
+
+    for( int net : { 0, 1 } )
+    {
+        probes[net].SetFlags( ROUTER_TRANSIENT );
+        probes[net].SetNet( aNets[net] );
+        probes[net].SetStart( net ? aOther.A : aTrack.A );
+        probes[net].SetEnd( net ? aOther.B : aTrack.B );
+        probes[net].SetLayer( aLayer );
+        probes[net].SetWidth( aWidth );
+    }
+
+    return probes;
+}
+
+
+void API_ROUTER::fitPairToRules( const VECTOR2I& aPos )
+{
+    DRC_ENGINE*         engine = m_board->GetDesignSettings().m_DRCEngine.get();
+    NETINFO_ITEM* const nets[2] = { m_net, static_cast<NETINFO_ITEM*>( m_iface->GetRuleResolver()->DpCoupledNet( m_net ) ) };
+
+    for( auto& [layer, sizes] : m_sizes )
+    {
+        const auto probes = probesFor( m_board, nets, { aPos, aPos }, { aPos, aPos }, boardLayer( layer ),
+                                       sizes.DiffPairWidth() );
+
+        auto fit =
+                [&]( DRC_CONSTRAINT_T aType, const PCB_TRACK* aOther, int aValue )
+                {
+                    const DRC_CONSTRAINT rule = engine->EvalRules( aType, &probes[0], aOther, probes[0].GetLayer() );
+
+                    if( rule.IsNull() || rule.GetSeverity() == RPT_SEVERITY_IGNORE )
+                        return aValue;
+
+                    if( rule.GetValue().HasMin() )
+                        aValue = std::max( aValue, rule.GetValue().Min() );
+
+                    return rule.GetValue().HasMax() ? std::min( aValue, rule.GetValue().Max() ) : aValue;
+                };
+
+        if( engine )
+        {
+            sizes.SetDiffPairWidth( fit( TRACK_WIDTH_CONSTRAINT, nullptr, sizes.DiffPairWidth() ) );
+            sizes.SetDiffPairGap( fit( DIFF_PAIR_GAP_CONSTRAINT, &probes[1], sizes.DiffPairGap() ) );
+        }
+    }
+}
+
+
+std::optional<wxString> API_ROUTER::gapViolation( const SEG& aTrack, const SEG& aOther, int aLayer, int aGap ) const
+{
+    const BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+    NETINFO_ITEM* const nets[2] = { m_net, static_cast<NETINFO_ITEM*>( m_iface->GetRuleResolver()->DpCoupledNet( m_net ) ) };
+
+    if( !bds.m_DRCEngine )
+        return std::nullopt;
+
+    const auto            probes = probesFor( m_board, nets, aTrack, aOther, boardLayer( aLayer ),
+                                              m_sizes.at( aLayer ).DiffPairWidth() );
+    const DRC_CONSTRAINT  rule = bds.m_DRCEngine->EvalRules( DIFF_PAIR_GAP_CONSTRAINT, &probes[0], &probes[1],
+                                                             probes[0].GetLayer() );
+    const MINOPTMAX<int>& allowed = rule.GetValue();
+
+    if( rule.IsNull() || rule.GetSeverity() == RPT_SEVERITY_IGNORE
+        || ( ( !allowed.HasMin() || aGap >= allowed.Min() - bds.GetDRCEpsilon() )
+             && ( !allowed.HasMax() || aGap <= allowed.Max() + bds.GetDRCEpsilon() ) ) )
+    {
+        return std::nullopt;
+    }
+
+    return rule.GetName();
+}
 
 
 std::vector<std::pair<PNS::ITEM*, PAIR_SEARCH::PAD>> API_ROUTER::looseEnds( const std::vector<PNS::ITEM*>& aTracks ) const
@@ -180,34 +266,59 @@ tl::expected<API_ROUTER::PAIR_PLACE, wxString> API_ROUTER::resolvePairEnd( const
 
         take( net, own );
         take( 1 - net, *nearest( others, own.second.pos ) );
+
+        for( PAIR_SEARCH::PAD& pad : result.place.pads )
+        {
+            if( aEnd.layer == UNDEFINED_LAYER )
+                break;
+
+            const PNS_LAYER_RANGE asked( m_iface->GetPNSLayerFromBoardLayer( aEnd.layer ) );
+
+            if( !pad.layers.Overlaps( asked ) )
+                return tl::unexpected( _( "An end of the pair is not on the layer that is asked for there." ) );
+
+            pad.layers = asked;
+        }
+
         result.place.middle = ( result.place.pads[0].pos + result.place.pads[1].pos ) / 2;
         return result;
     }
 
-    // Two loose ends with their middle there, or nothing
-    const std::vector<SPOT> positive = looseEnds( copperOf( 0 ) );
+    // Two loose ends beside each other with their middle there, or nothing
     const std::vector<SPOT> negative = looseEnds( copperOf( 1 ) );
-    int64_t                      closest = pcbIUScale.mmToIU( 0.1 );
+    int64_t                 closest = pcbIUScale.mmToIU( 0.1 );
 
     result.place.isOpen = true;
     result.place.middle = *aEnd.position;
 
-    for( const SPOT& p : positive )
+    for( const SPOT& p : looseEnds( copperOf( 0 ) ) )
     {
-        for( const SPOT& n : negative )
-        {
-            const VECTOR2I middle = ( p.second.pos + n.second.pos ) / 2;
-            const int64_t  distance = ( middle - *aEnd.position ).EuclideanNorm();
+        std::vector<SPOT> beside;
 
-            if( !p.second.layers.Overlaps( n.second.layers ) || distance >= closest )
-                continue;
+        std::ranges::copy_if( negative, std::back_inserter( beside ),
+                              [&]( const SPOT& aOther )
+                              {
+                                  return aOther.second.layers.Overlaps( p.second.layers )
+                                         && ( aEnd.layer == UNDEFINED_LAYER
+                                              || aOther.second.layers.Overlaps(
+                                                      m_iface->GetPNSLayerFromBoardLayer( aEnd.layer ) ) );
+                              } );
 
-            closest = distance;
-            take( 0, p );
-            take( 1, n );
-            result.place.isOpen = false;
-            result.place.middle = middle;
-        }
+        if( beside.empty() )
+            continue;
+
+        const SPOT&    n = *nearest( beside, p.second.pos );
+        const VECTOR2I middle = ( p.second.pos + n.second.pos ) / 2;
+        const int64_t  distance = ( middle - *aEnd.position ).EuclideanNorm();
+
+        if( distance >= closest )
+            continue;
+
+        closest = distance;
+        take( 0, p );
+        take( 1, n );
+        result.place.isOpen = false;
+        result.place.middle = middle;
     }
 
     if( result.place.isOpen )
@@ -338,15 +449,16 @@ std::vector<SHAPE_POLY_SET> API_ROUTER::maskOpenings( PCB_LAYER_ID aLayer, const
 
 PAIR_SEARCH::RESULT API_ROUTER::findPair( const PAIR& aPair, const PAIR_PLACE aEnds[2], const PAIR_RESULT& aLimits,
                                           const std::vector<std::pair<ROUTE_SEARCH::POINT, int>>& aAvoid, int aStep,
-                                          int aMaxLeg, bool aEscapes, wxString& aViolation )
+                                          int aMaxLeg, bool aEscapes, wxString& aViolation, CLOSED& aClosed )
 {
     PNS::NODE*                 world = m_router->GetWorld();
     const PNS::SIZES_SETTINGS& sizes = m_sizes.begin()->second;
-    ROUTE_SEARCH::SPEC         wide = searchSpec( false );
+    ROUTE_SEARCH::SPEC         wide = searchSpec( true, &aClosed );
     ROUTE_SEARCH::SPEC         bends;
     ROUTE_SEARCH::SPEC         single[2];
     PAIR_SEARCH::SPEC          spec;
     PLAN                       plan;
+    int                        dropped = 0;
 
     wide.mode = PNS::RM_Walkaround;
 
@@ -363,14 +475,18 @@ PAIR_SEARCH::RESULT API_ROUTER::findPair( const PAIR& aPair, const PAIR_PLACE aE
     {
         single[net] = wide;
         single[net].net = aLimits.nets[net];
-        single[net].vias = true;
     }
 
+    wide.vias = false;
     wide.net = aLimits.nets[0];
     wide.partner = aLimits.nets[1];
 
     for( const auto& [layer, layerSizes] : m_sizes )
     {
+        // Closed to it altogether
+        if( !wide.widths.contains( layer ) )
+            continue;
+
         const int    width = layerSizes.DiffPairWidth();
         PNS::SEGMENT track( SEG( aEnds[0].place.middle, aEnds[0].place.middle ), aLimits.nets[0] );
         PNS::VIA     via( aEnds[0].place.middle, m_iface->GetViaLayerRange( sizes ), sizes.ViaDiameter(), sizes.ViaDrill(),
@@ -405,7 +521,7 @@ PAIR_SEARCH::RESULT API_ROUTER::findPair( const PAIR& aPair, const PAIR_PLACE aE
     spec.maxLeg = aMaxLeg;
     spec.maxUncoupled = aLimits.maxUncoupled;
     spec.maxSkew = aLimits.maxSkew;
-    spec.isLate = [&]() { return isLate(); };
+    spec.isLate = [&]() { return isLate() || dropped >= WAYS_TO_TRY; };
 
     for( const WAYPOINT& waypoint : aPair.waypoints )
     {
@@ -441,8 +557,19 @@ PAIR_SEARCH::RESULT API_ROUTER::findPair( const PAIR& aPair, const PAIR_PLACE aE
                 head.SetLayer( layer.id );
                 head.SetWidth( layer.width );
 
-                spec.own[net].push_back( { item->Shape( layer.id ), layer.id,
-                                           world->GetClearance( item, &head ) + layer.width / 2 } );
+                PAIR_SEARCH::OBSTACLE own = { item->Shape( layer.id ), layer.id,
+                                              world->GetClearance( item, &head ) + layer.width / 2 };
+
+                for( int end : { 0, 1 } )
+                {
+                    if( const PNS::ITEM* pad = aEnds[end].items[net];
+                        pad && pad->Parent() == item->Parent() && item->OfKind( PNS::ITEM::SOLID_T | PNS::ITEM::VIA_T ) )
+                    {
+                        own.end = end;
+                    }
+                }
+
+                spec.own[net].push_back( own );
             }
         }
     }
@@ -466,12 +593,36 @@ PAIR_SEARCH::RESULT API_ROUTER::findPair( const PAIR& aPair, const PAIR_PLACE aE
     spec.isAllowed =
             [&]( const PAIR_SEARCH::RESULT& aFound )
             {
-                const CHANGES changes = changesOf( branchWith( aFound, aLimits.nets ) );
+                CHANGES changes = changesOf( branchWith( aFound, aLimits.nets ) );
 
                 world->KillChildren();
 
+                for( const auto& [layer, lineP] : aFound.tracks[0].lines )
+                {
+                    const int gap = m_sizes.at( layer ).DiffPairGap();
+                    const int distance = gap + m_sizes.at( layer ).DiffPairWidth();
+
+                    for( const auto& [layerN, lineN] : aFound.tracks[1].lines )
+                    {
+                        for( int i = 0; layerN == layer && i < lineP.SegmentCount(); ++i )
+                        {
+                            for( int k = 0; k < lineN.SegmentCount() && changes.violation.IsEmpty(); ++k )
+                            {
+                                if( PAIR_SEARCH::Beside( lineP.CSegment( i ), lineN.CSegment( k ), distance ) > 0 )
+                                {
+                                    changes.violation = gapViolation( lineP.CSegment( i ), lineN.CSegment( k ), layer, gap )
+                                                                .value_or( wxEmptyString );
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if( !changes.violation.IsEmpty() )
+                {
                     aViolation = changes.violation;
+                    dropped++;
+                }
 
                 return changes.collisions.empty() && changes.violation.IsEmpty();
             };
@@ -582,6 +733,8 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
     if( std::optional<wxString> error = resolveSizes( sizes, ends[0].place.middle ) )
         return tl::unexpected( *error );
 
+    fitPairToRules( ends[0].place.middle );
+
     // What is connected already
     int connected = 0;
 
@@ -613,16 +766,9 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
 
     if( const DRC_ENGINE* engine = m_board->GetDesignSettings().m_DRCEngine.get() )
     {
-        PCB_TRACK probes[2] = { PCB_TRACK( m_board ), PCB_TRACK( m_board ) };
-
-        for( int net : { 0, 1 } )
-        {
-            probes[net].SetFlags( ROUTER_TRANSIENT );
-            probes[net].SetNet( result.nets[net] );
-            probes[net].SetStart( ends[0].place.middle );
-            probes[net].SetEnd( ends[0].place.middle );
-            probes[net].SetLayer( boardLayer( m_sizes.begin()->first ) );
-        }
+        const SEG  here( ends[0].place.middle, ends[0].place.middle );
+        const auto probes = probesFor( m_board, result.nets, here, here, boardLayer( m_sizes.begin()->first ),
+                                       m_sizes.begin()->second.DiffPairWidth() );
 
         auto limit =
                 [&]( DRC_CONSTRAINT_T aType ) -> std::optional<int>
@@ -643,6 +789,8 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
         result.maxSkew = limit( SKEW_CONSTRAINT );
     }
 
+    double kept = 0;    // for judging, of the time
+
     if( aPair.ignoreZones )
     {
         m_mostFills = 0;
@@ -653,7 +801,8 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
             return tl::unexpected( *error );
 
         // The search has to leave time for it
-        m_router->SetDeadline( m_end - std::chrono::milliseconds( KiROUND( 1000 * m_planes->SecondsPerFill() ) ) );
+        kept = m_planes->SecondsPerFill();
+        m_router->SetDeadline( m_end - std::chrono::milliseconds( KiROUND( 1000 * kept ) ) );
     }
 
     struct CLEANUP
@@ -665,14 +814,20 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
     auto givenUp =
             [&]()
             {
-                return wxString::Format( _( "Given up as max_seconds was %g: allow max_seconds of %d or more." ),
-                                         aPair.maxSeconds, secondsNeeded() );
+                wxString most;
+
+                if( kept > aPair.maxSeconds / 4 )
+                    most = wxString::Format( _( ", of which %.1f are kept to judge the filled zones" ), kept );
+
+                return wxString::Format( _( "Given up as max_seconds was %g%s: allow max_seconds of %d or more." ),
+                                         aPair.maxSeconds, most, secondsNeeded() );
             };
 
     PAIR_SEARCH::RESULT found;
     PNS::NODE*          node = nullptr;
     PLANE_CHECK::HARM   harm;
     wxString            violation;
+    CLOSED              closed;
 
     // Ways that would harm the zones, and what to keep away from for their sake
     std::vector<std::pair<ROUTE_SEARCH::POINT, int>> avoid;
@@ -687,7 +842,7 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
         for( const bool fine : { false, true } )
         {
             PAIR_SEARCH::RESULT next = findPair( aPair, ends, result, avoid, pcbIUScale.mmToIU( fine ? 0.05 : 0.1 ),
-                                                 pcbIUScale.mmToIU( fine ? 4.0 : 2.5 ), fine, violation );
+                                                 pcbIUScale.mmToIU( fine ? 4.0 : 2.5 ), fine, violation, closed );
 
             if( found.outcome != PAIR_SEARCH::OUTCOME::FOUND
                 || ( next.outcome == PAIR_SEARCH::OUTCOME::FOUND && next.excess < found.excess ) )
@@ -790,13 +945,53 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
             break;
 
         default:
-            result.message = violation.IsEmpty()
-                                     ? _( "There is no way for the pair on these layers." )
-                                     : wxString::Format( _( "The ways that were found violate %s." ), violation );
+            if( !violation.IsEmpty() )
+                result.message = wxString::Format( _( "The ways that were found violate %s." ), violation );
+            else if( m_wasLate )
+                result.message = _( "No way for the pair was found in the time there was." );
+            else
+                result.message = _( "There is no way for the pair on these layers." );
+
             break;
         }
 
-        const int layer = found.outcome == PAIR_SEARCH::OUTCOME::NO_PATH ? found.nearest.layer : m_sizes.begin()->first;
+        for( const auto& [rule, area] : closed )
+        {
+            addRemark( area.IsEmpty() ? wxString::Format( _( "It begins in an area with sizes that %s does not allow outside." ),
+                                                          rule )
+                                      : wxString::Format( _( "Area '%s' is closed to it by %s." ), area, rule ),
+                       result );
+        }
+
+        if( !closed.empty() )
+        {
+            const PNS::SIZES_SETTINGS& laid = m_sizes.begin()->second;
+
+            addRemark( wxString::Format( _( "The pair has the sizes that are asked for where it begins, tracks of %g mm with "
+                                            "a gap of %g mm: lay it in pieces that begin where their sizes are allowed, "
+                                            "the widest first." ),
+                                         pcbIUScale.IUTomm( laid.DiffPairWidth() ), pcbIUScale.IUTomm( laid.DiffPairGap() ) ),
+                       result );
+        }
+
+        // Which side of the straight way from end to end N is on
+        auto sideOf =
+                [&]( const PAIR_PLACE& aEnd )
+                {
+                    const VECTOR2D way = goal - ends[0].place.middle;
+                    return aEnd.place.isOpen ? 0 : way.Cross( VECTOR2D( aEnd.place.pads[1].pos - aEnd.place.pads[0].pos ) );
+                };
+
+        if( sideOf( ends[0] ) * sideOf( ends[1] ) < 0 )
+        {
+            addRemark( _( "P and N are in opposite order at the two ends: they can cross where vias are allowed, or where "
+                          "there is room for both to go around the pads of one end." ),
+                       result );
+        }
+
+        const int layer = found.outcome == PAIR_SEARCH::OUTCOME::NO_PATH && m_sizes.contains( found.nearest.layer )
+                                  ? found.nearest.layer
+                                  : m_sizes.begin()->first;
 
         result.reachedLayer = boardLayer( layer );
         result.remaining = ( goal - result.reached ).EuclideanNorm();
@@ -817,6 +1012,16 @@ tl::expected<API_ROUTER::PAIR_RESULT, wxString> API_ROUTER::RoutePair( const PAI
 
     if( nets[0].isWhole && nets[1].isWhole )
         result.netSkew = nets[0].Total() - nets[1].Total();
+
+    // A stub, say
+    if( const double before = ( nets[0].tracks - result.lengths[0] ) - ( nets[1].tracks - result.lengths[1] );
+        result.netSkew && std::abs( before ) > NOTABLE )
+    {
+        addRemark( wxString::Format( _( "Of the skew, %.2f mm are from tracks of %s that were there before." ),
+                                     pcbIUScale.IUTomm( std::abs( before ) ),
+                                     result.nets[before > 0 ? 0 : 1]->GetNetname() ),
+                   result );
+    }
 
     result.status = RTS_OK;
     result.uncoupled = found.uncoupled;

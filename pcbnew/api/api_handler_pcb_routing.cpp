@@ -486,11 +486,11 @@ HANDLER_RESULT<RouteDiffPairResponse> API_HANDLER_PCB::handleRouteDiffPair( cons
     pair.start = unpackEnd( request.start() );
     pair.end = unpackEnd( request.end() );
 
-    if( !request.net().name().empty() )
+    if( request.has_net() )
     {
         pair.net = board()->FindNet( wxString::FromUTF8( request.net().name() ) );
 
-        if( !pair.net )
+        if( !pair.net || pair.net->GetNetCode() <= 0 )
             error = fmt::format( "there is no net '{}'", request.net().name() );
     }
 
@@ -659,7 +659,7 @@ HANDLER_RESULT<NetLengthsResponse> API_HANDLER_PCB::handleGetNetLengths( const H
     {
         nets.push_back( board()->FindNet( wxString::FromUTF8( net.name() ) ) );
 
-        if( !nets.back() )
+        if( !nets.back() || nets.back()->GetNetCode() <= 0 )
             return tl::unexpected( badRequest( fmt::format( "there is no net '{}'", net.name() ) ) );
     }
 
@@ -728,7 +728,7 @@ HANDLER_RESULT<MatchLengthsResponse> API_HANDLER_PCB::handleMatchLengths( const 
         {
             nets.push_back( board()->FindNet( wxString::FromUTF8( net.name() ) ) );
 
-            if( !nets.back() )
+            if( !nets.back() || nets.back()->GetNetCode() <= 0 )
                 error = fmt::format( "there is no net '{}'", net.name() );
             else if( !known.insert( nets.back() ).second )
                 error = fmt::format( "net '{}' is there twice", net.name() );
