@@ -194,6 +194,7 @@ set( QA_PCBNEW_SRCS
     test_pns_via_without_moving.cpp
     test_pns_via_on_via.cpp
     test_pns_rule_sizes.cpp
+    test_pns_diff_pair_pth.cpp
     test_variant.cpp
     test_text_variable_resolution.cpp
     test_zone.cpp

@@ -228,7 +228,7 @@ bool DIFF_PAIR_PLACER::propagateDpHeadForces ( const VECTOR2I& aP, VECTOR2I& aNe
 
 
 bool DIFF_PAIR_PLACER::attemptWalk( NODE* aNode, DIFF_PAIR* aCurrent, DIFF_PAIR& aWalk,
-                                    bool aPFirst, bool aWindCw, bool aSolidsOnly )
+                                    bool aPFirst, bool aSolidsOnly, bool aQuick )
 {
     WALKAROUND walkaround( aNode, Router() );
     COLLISION_SEARCH_OPTIONS opts;
@@ -248,6 +248,11 @@ bool DIFF_PAIR_PLACER::attemptWalk( NODE* aNode, DIFF_PAIR* aCurrent, DIFF_PAIR&
     walkaround.SetCollisionFilter( excludeHeadDp );
     walkaround.SetDebugDecorator( Dbg() );
 
+    if( aQuick )
+    {
+        walkaround.SetIterationLimit( 10 );
+        walkaround.SetUseClustering( false );
+    }
 
     SHOVE shove( aNode, Router() );
     LINE walkP, walkN;
@@ -326,20 +331,17 @@ bool DIFF_PAIR_PLACER::attemptWalk( NODE* aNode, DIFF_PAIR* aCurrent, DIFF_PAIR&
 }
 
 
-bool DIFF_PAIR_PLACER::tryWalkDp( NODE* aNode, DIFF_PAIR &aPair, bool aSolidsOnly )
+bool DIFF_PAIR_PLACER::tryWalkDp( NODE* aNode, DIFF_PAIR &aPair, bool aSolidsOnly, bool aQuick )
 {
     DIFF_PAIR best;
     double bestScore = 100000000000000.0;
 
-    for( int attempt = 0; attempt <= 3; attempt++ )
+    for( bool pfirst : { false, true } )
     {
         DIFF_PAIR p;
         NODE *tmp = m_currentNode->Branch();
 
-        bool pfirst = ( attempt & 1 ) ? true : false;
-        bool wind_cw = ( attempt & 2 ) ? true : false;
-
-        if( attemptWalk( tmp, &aPair, p, pfirst, wind_cw, aSolidsOnly ) )
+        if( attemptWalk( tmp, &aPair, p, pfirst, aSolidsOnly, aQuick ) )
         {
             double cl   = 1 + p.CoupledLength();
             double skew = p.Skew();
@@ -361,7 +363,9 @@ bool DIFF_PAIR_PLACER::tryWalkDp( NODE* aNode, DIFF_PAIR &aPair, bool aSolidsOnl
         OPTIMIZER optimizer( m_currentNode );
 
         aPair.SetShape( best );
-        optimizer.Optimize( &aPair );
+
+        if( !aQuick )
+            optimizer.Optimize( &aPair );
 
         return true;
     }
@@ -370,12 +374,55 @@ bool DIFF_PAIR_PLACER::tryWalkDp( NODE* aNode, DIFF_PAIR &aPair, bool aSolidsOnl
 }
 
 
+std::tuple<bool, bool, double> DIFF_PAIR_PLACER::rateHead( DIFF_PAIR& aHead, int aKindMask,
+                                                           double aUncoupledWeight ) const
+{
+    constexpr int sharpAngles = DIRECTION_45::ANG_ACUTE | DIRECTION_45::ANG_RIGHT | DIRECTION_45::ANG_HALF_FULL;
+
+    bool fails = !aHead.CP().SegmentCount() || !aHead.CN().SegmentCount()
+                 || m_currentNode->CheckColliding( &aHead.PLine(), aKindMask )
+                 || m_currentNode->CheckColliding( &aHead.NLine(), aKindMask );
+    bool turnsSharply = aHead.PLine().CountCorners( sharpAngles ) || aHead.NLine().CountCorners( sharpAngles );
+
+    double uncoupled = aHead.TotalLength() - aHead.CoupledLength();
+
+    return { fails, turnsSharply, aHead.TotalLength() + aUncoupledWeight * uncoupled };
+}
+
+
+bool DIFF_PAIR_PLACER::walkHead( bool aSolidsOnly )
+{
+    if( !tryWalkDp( m_currentNode, m_currentTrace, aSolidsOnly, false ) )
+        return false;
+
+    if( !m_otherHead )
+        return true;
+
+    const int  kindMask = aSolidsOnly ? ITEM::SOLID_T : ITEM::ANY_T;
+    const auto currentRating = rateHead( m_currentTrace, kindMask, 1.0 );
+
+    // Going around obstacles is not going to make the other one better
+    if( currentRating <= std::make_tuple( false, false, std::get<2>( rateHead( *m_otherHead, kindMask, 1.0 ) ) ) )
+        return true;
+
+    // Go around everything, so that it does not take a shove to get through
+    tryWalkDp( m_currentNode, *m_otherHead, false, true );
+
+    const auto otherRating = rateHead( *m_otherHead, kindMask, 1.0 );
+
+    if( !std::get<0>( otherRating ) && otherRating < currentRating )
+        m_currentTrace = *m_otherHead;
+
+    return true;
+}
+
+
 bool DIFF_PAIR_PLACER::rhWalkOnly( const VECTOR2I& aP )
 {
     if( !routeHead ( aP ) )
         return false;
 
-    m_fitOk = tryWalkDp( m_currentNode, m_currentTrace, false );
+    m_fitOk = walkHead( false );
 
     return m_fitOk;
 }
@@ -410,7 +457,7 @@ bool DIFF_PAIR_PLACER::rhShoveOnly( const VECTOR2I& aP )
     if( !ok )
         return false;
 
-    if( !tryWalkDp( m_currentNode, m_currentTrace, true ) )
+    if( !walkHead( true ) )
         return false;
 
     LINE pLine( m_currentTrace.PLine() );
@@ -838,6 +885,39 @@ static void drawSingleGateway( DEBUG_DECORATOR* dbg, DP_GATEWAY gw, wxString grp
 }
 
 
+void DIFF_PAIR_PLACER::findOtherHead( const std::vector<const DP_GATEWAYS::FIT_RESULT*>& aFits,
+                                      const DP_GATEWAYS::FIT_RESULT* aCurrentFit )
+{
+    const int kindMask = Settings().Mode() == RM_Shove ? ITEM::SOLID_T : ITEM::ANY_T;
+
+    if( !std::get<0>( rateHead( m_currentTrace, kindMask, 1.0 ) ) )
+        return;
+
+    std::tuple<bool, bool, double> bestRating;
+
+    for( const DP_GATEWAYS::FIT_RESULT* fit : aFits )
+    {
+        if( fit->diagonal != aCurrentFit->diagonal || fit->p.CompareGeometry( aCurrentFit->p ) )
+            continue;
+
+        DIFF_PAIR head( m_currentTrace );
+        head.SetShape( fit->p, fit->n );
+
+        if( m_placingVia )
+            head.AppendVias( makeVia( fit->p.CLastPoint(), m_netP ), makeVia( fit->n.CLastPoint(), m_netN ) );
+
+        // The tracks have to come together from the pads: that alone does not make a bad head
+        const auto rating = rateHead( head, ITEM::ANY_T, 0.25 );
+
+        if( !m_otherHead || rating < bestRating )
+        {
+            m_otherHead = head;
+            bestRating = rating;
+        }
+    }
+}
+
+
 bool DIFF_PAIR_PLACER::routeHead( const VECTOR2I& aP )
 {
     std::optional<int> minClearance = 0;
@@ -848,6 +928,7 @@ bool DIFF_PAIR_PLACER::routeHead( const VECTOR2I& aP )
     DP_GATEWAYS    gwsTarget;
 
     m_fitOk = false;
+    m_otherHead.reset();
 
     auto updateMinClearance = [&minClearance, ruleResolver]( const DP_PRIMITIVE_PAIR& aTarget )
     {
@@ -981,6 +1062,7 @@ bool DIFF_PAIR_PLACER::routeHead( const VECTOR2I& aP )
 
     const DP_GATEWAYS::FIT_RESULT* bestFits[2] = { nullptr, nullptr };
     const DP_GATEWAYS::FIT_RESULT* bestestFit = nullptr;
+    std::vector<const DP_GATEWAYS::FIT_RESULT*> candidates;
 
     // The clearance between the primitives' own nets can be lower than the gap, so a fit may still come closer than
     // the gap. Such a fit is only good when there's no other, e.g. when the primitives themselves are closer.
@@ -998,6 +1080,8 @@ bool DIFF_PAIR_PLACER::routeHead( const VECTOR2I& aP )
         int bestId[2] = {-1, -1 };
         
         int current_id = 0;
+
+        candidates.clear();
 
         for( const auto& f : fits )
         {
@@ -1043,6 +1127,8 @@ bool DIFF_PAIR_PLACER::routeHead( const VECTOR2I& aP )
                 }
             }
             PNS_DBGN( Dbg(), EndGroup );
+
+            candidates.push_back( &f );
 
             int index = f.diagonal ? 1 : 0;
             int score = f.score;
@@ -1132,6 +1218,9 @@ bool DIFF_PAIR_PLACER::routeHead( const VECTOR2I& aP )
         {
             m_currentTrace.RemoveVias();
         }
+
+        if( Settings().Mode() != RM_MarkObstacles )
+            findOtherHead( candidates, bestestFit );
 
         return true;
     }

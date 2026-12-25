@@ -203,7 +203,20 @@ private:
 
 
     bool routeHead( const VECTOR2I& aP );
-    bool tryWalkDp( NODE* aNode, DIFF_PAIR& aPair, bool aSolidsOnly );
+
+    /// If the current trace collides, set #m_otherHead to the most promising other one of \a aFits in its posture.
+    void findOtherHead( const std::vector<const DP_GATEWAYS::FIT_RESULT*>& aFits,
+                        const DP_GATEWAYS::FIT_RESULT* aCurrentFit );
+
+    /// @return whether \a aHead is empty or collides, whether it turns sharply, and its length, with the uncoupled part
+    ///         counted \a aUncoupledWeight times more: the less the better.
+    std::tuple<bool, bool, double> rateHead( DIFF_PAIR& aHead, int aKindMask, double aUncoupledWeight ) const;
+
+    /// @param aQuick is to give up early, where there is no simple way around.
+    bool tryWalkDp( NODE* aNode, DIFF_PAIR& aPair, bool aSolidsOnly, bool aQuick );
+
+    /// Walk the current trace around obstacles, or replace it by #m_otherHead if that leads to a better route.
+    bool walkHead( bool aSolidsOnly );
 
     /// route step, walk around mode
     bool rhWalkOnly( const VECTOR2I& aP );
@@ -217,7 +230,7 @@ private:
     const VIA makeVia ( const VECTOR2I& aP, NET_HANDLE aNet );
 
     bool attemptWalk( NODE* aNode, DIFF_PAIR* aCurrent, DIFF_PAIR& aWalk, bool aPFirst,
-                      bool aWindCw, bool aSolidsOnly );
+                      bool aSolidsOnly, bool aQuick );
     bool propagateDpHeadForces ( const VECTOR2I& aP, VECTOR2I& aNewP );
 
     bool findDpEndingPrimitives( NODE* aWorld, const VECTOR2I& aP, ITEM* aStartItem,
@@ -285,6 +298,7 @@ private:
 
     VECTOR2I m_currentEnd, m_currentStart;
     DIFF_PAIR m_currentTrace;
+    std::optional<DIFF_PAIR> m_otherHead;
     std::optional<DP_PRIMITIVE_PAIR> m_target;
     bool m_currentTraceOk;
 
