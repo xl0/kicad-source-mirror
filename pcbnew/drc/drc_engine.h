@@ -313,6 +313,9 @@ public:
 
     bool RulesValid() { return m_rulesValid; }
 
+    /// @return all rules, implicit ones first, in the order they apply: the last that fits an item holds.
+    const std::vector<std::shared_ptr<DRC_RULE>>& GetRules() const { return m_rules; }
+
     /**
      * Report a violation to the handler.
      *

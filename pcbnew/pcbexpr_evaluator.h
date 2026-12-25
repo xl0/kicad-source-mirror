@@ -21,6 +21,7 @@
 #ifndef PCBEXPR_EVALUATOR_H
 #define PCBEXPR_EVALUATOR_H
 
+#include <functional>
 #include <set>
 #include <map>
 #include <unordered_map>
@@ -35,6 +36,8 @@
 
 class BOARD;
 class BOARD_ITEM;
+class FOOTPRINT;
+class ZONE;
 
 class PCBEXPR_VAR_REF;
 
@@ -79,7 +82,16 @@ public:
     bool ReferencesItemB() const { return m_referencesItemB; }
     bool DependsOnlyOnNets() const { return !m_readsNonNetData; }
 
+    /// Names of the functions called and the fields read, in lower case, fields with spaces for underscores.
+    const std::set<wxString>& GetFunctions() const { return m_functions; }
+    const std::set<wxString>& GetFields() const { return m_fields; }
+
+    std::set<wxString> GetStringLiterals() const;
+
 private:
+    std::set<wxString> m_functions;
+    std::set<wxString> m_fields;
+
     bool m_hasGeometryDependentFunctions = false;
     bool m_readsItemGeometry = false;
     bool m_requiresPairItems = false;
@@ -135,6 +147,14 @@ private:
     PCB_LAYER_ID                         m_layer;
     std::map<const BOARD_ITEM*, KICAD_T> m_typeOverrides;
 };
+
+
+/// Calls aFunc with the zones that the argument of an area function names, until it returns true
+bool searchAreas( BOARD* aBoard, const wxString& aArg, PCBEXPR_CONTEXT* aCtx,
+                  const std::function<bool( ZONE* )>& aFunc );
+
+/// Whether the argument of a courtyard function names this footprint
+bool testFootprintSelector( FOOTPRINT* aFp, const wxString& aSelector );
 
 
 class PCBEXPR_VAR_REF : public LIBEVAL::VAR_REF

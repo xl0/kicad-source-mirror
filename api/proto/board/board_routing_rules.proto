@@ -1,0 +1,230 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+
+syntax = "proto3";
+
+package kiapi.board.commands;
+
+import "common/types/base_types.proto";
+import "board/board_types.proto";
+import "board/board_rules.proto";
+
+/*
+ * The design rules as a table, for programs that lay tracks themselves
+ */
+
+// Asks what the rules (board setup, net classes, local overrides, custom rules) demand of new tracks and through vias:
+// their sizes, and their distance from each other and from what is on the board.  Every value is what the DRC would
+// apply.  Where a rule asks for an area or a courtyard, the board is divided in `regions`.  Rules that depend on a track's
+// coordinates, size or course can't be in a table and are named in `unresolved`.
+// Tracks and vias on the board count as new ones would: they have no items of their own in the answer.
+// Returns RoutingRules.  Fails with AS_BAD_REQUEST if the custom rules can't be read.
+// Since: 11.0
+message GetRoutingRules
+{
+  kiapi.common.types.DocumentSpecifier board = 1;
+}
+
+message RoutingRules
+{
+  // Every net is in one group.  Sides refer to a group by its place in this list.
+  repeated RoutingNetGroup groups = 1;
+
+  // Sides refer to an item group by its place in this list
+  repeated RoutingItemGroup items = 2;
+
+  repeated RoutingClearance clearances = 3;
+
+  repeated RoutingSpokes spokes = 4;
+
+  repeated UnresolvedRule unresolved = 5;
+
+  // Where new tracks and vias are told something else than elsewhere.  Sizes and sides refer to a region by its place in
+  // this list.  On no layer do two of them overlap.
+  repeated RoutingRegion regions = 6;
+}
+
+// When a track or via is in a region.  Where it's on the border of two, what is told for either may hold.
+enum RoutingRegionReach
+{
+  RRR_UNKNOWN  = 0;
+  RRR_TOUCHING = 1; // As soon as any of its copper is in the outline
+  RRR_INSIDE   = 2; // Only when all of its copper is
+  RRR_BOTH     = 3; // There are rules of both kinds.  What crosses the border has to keep to both, inside and outside.
+}
+
+message RoutingRegion
+{
+  // All copper layers if empty.  A via is in the regions of all layers it passes; those of one layer tell its diameter and
+  // its distances there.
+  repeated kiapi.board.types.BoardLayer layers = 1;
+
+  kiapi.common.types.PolySet outline = 2;
+  RoutingRegionReach reach = 3;
+}
+
+// Nets that no rule tells apart
+message RoutingNetGroup
+{
+  // By name.  The empty name stands for copper without a net.
+  repeated string nets = 1;
+
+  // One for each set of layers with sizes of its own; those without a region are together all copper layers.  A region
+  // without an entry has the sizes of outside.
+  repeated RoutingSize sizes = 2;
+}
+
+// In nanometers.  `opt` is what to use (from the net class, or a rule), `min` and `max` are the limits.
+message RoutingSize
+{
+  // All copper layers if empty
+  repeated kiapi.board.types.BoardLayer layers = 1;
+
+  // For a net of a differential pair, the pair's track width
+  kiapi.common.types.MinOptMax track_width = 2;
+  kiapi.common.types.MinOptMax via_diameter = 3;
+  kiapi.common.types.MinOptMax via_drill = 4;
+  kiapi.common.types.MinOptMax annular_width = 5;
+
+  // Only for groups with nets of a differential pair
+  kiapi.common.types.MinOptMax pair_gap = 6;
+
+  bool no_tracks = 7;
+  bool no_vias = 8;
+
+  // Not given: outside of all regions
+  optional uint32 region = 9;
+}
+
+// Pads, zones and the like that demand other distances than most of their kind and net group: by a clearance of their own,
+// or because a rule names them, their footprint, or an area they are in
+message RoutingItemGroup
+{
+  repeated kiapi.common.types.KIID items = 1;
+
+  // Nets that a net tie joins to these items: no distance from their copper is asked
+  repeated string tied_nets = 2;
+}
+
+enum RoutingItemKind
+{
+  RIK_UNKNOWN = 0;
+  RIK_TRACK   = 1; // Tracks and arcs, new or on the board
+  RIK_VIA     = 2;
+  RIK_PAD     = 3;
+  RIK_ZONE    = 4; // Its filled copper
+  RIK_SHAPE   = 5; // Graphics and texts on copper layers
+  RIK_EDGE    = 6; // What is drawn on Edge.Cuts and Margin
+  RIK_HOLE    = 7; // Unplated holes: pads without copper
+}
+
+message RoutingSide
+{
+  RoutingItemKind kind = 1;
+
+  // If neither is given, all items of the kind
+  oneof which
+  {
+    uint32 group = 2;
+    uint32 item_group = 3;
+  }
+
+  // Only for new tracks and vias: where they are.  Not given: outside of all regions.  Everything else has its place, and
+  // the entries know it.
+  optional uint32 region = 4;
+}
+
+enum RoutingNetRelation
+{
+  RNR_UNKNOWN  = 0; // Same as RNR_OTHER
+  RNR_OTHER    = 1; // Items of different nets, that aren't each other's partner in a differential pair
+  RNR_PARTNERS = 2; // The two nets of a differential pair.  Without such an entry RNR_OTHER applies to them.
+  RNR_SAME     = 3; // Items of one net.  Without such an entry only hole_to_hole applies to them, that of RNR_OTHER.
+}
+
+// How far a new track or via (`a`) has to stay from something else (`b`).  Of several entries that fit a pair, for its
+// relation and layer, the one with the most particular `b` applies: an item group, then a net group, then all of the kind.
+// With regions, take the entries for a's kind, group and region and b's kind and region.  If there are none at all, these
+// regions make no difference to the pair, and the entries without regions apply.
+message RoutingClearance
+{
+  RoutingSide a = 1;
+  RoutingSide b = 2;
+
+  // All copper layers if empty
+  repeated kiapi.board.types.BoardLayer layers = 3;
+
+  RoutingNetRelation relation = 4;
+
+  // From copper to copper, or to the edge.  Not given for unplated holes.
+  kiapi.common.types.Distance copper = 5;
+
+  // From the hole of either to the copper of the other.  Not given for RIK_EDGE.
+  kiapi.common.types.Distance hole = 6;
+
+  // From hole to hole; only if both have one
+  kiapi.common.types.Distance hole_to_hole = 7;
+
+  // The custom rule that `copper` comes from, if any.  If it's an unresolved one, that is the distance outside of all areas.
+  string rule = 8;
+}
+
+// How a zone joins the pads and vias of its net
+message RoutingSpokes
+{
+  kiapi.common.types.KIID zone = 1;
+
+  // The pads this is for.  If empty, all pads and vias that no other entry of the zone names (by pad or as `vias`).
+  repeated kiapi.common.types.KIID pads = 2;
+
+  // For vias, not pads
+  bool vias = 3;
+
+  // ZCS_NONE, ZCS_THERMAL or ZCS_FULL
+  kiapi.board.types.ZoneConnectionStyle style = 4;
+
+  // Only for ZCS_THERMAL
+  kiapi.common.types.Distance gap = 5;
+  kiapi.common.types.Distance width = 6;
+
+  // Fewer spokes than this are a DRC error
+  uint32 min_spokes = 7;
+}
+
+enum RuleDependence
+{
+  RDP_UNKNOWN = 0;
+  RDP_PLACE   = 1; // Where the track or via is, in a way that forms no regions, such as by its coordinates
+  RDP_SIZE    = 2; // Its width, diameter or hole
+  RDP_COURSE  = 3; // Where the track comes from and goes to, its angles, its length or that of its net, its partner's distance
+  RDP_NET     = 4; // The net in a way that forms no groups
+}
+
+// A constraint of a custom rule that bears on tracks or vias, but not, or not only, in the way the table can tell
+message UnresolvedRule
+{
+  string rule = 1;
+  string condition = 2;
+  kiapi.board.CustomRuleConstraintType type = 3;
+  RuleDependence depends_on = 4;
+
+  // What the rule demands where it applies.  Who keeps to the stricter of this and the table everywhere breaks neither.
+  kiapi.common.types.MinOptMax value = 5;
+}

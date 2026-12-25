@@ -255,7 +255,7 @@ bool collidesWithCourtyard( BOARD_ITEM* aItem, std::shared_ptr<SHAPE>& aItemShap
 };
 
 
-static bool testFootprintSelector( FOOTPRINT* aFp, const wxString& aSelector )
+bool testFootprintSelector( FOOTPRINT* aFp, const wxString& aSelector )
 {
     // NOTE: This code may want to be somewhat more generalized, but for now it's implemented
     // here to support functions like insersectsCourtyard where we want multiple ways to search

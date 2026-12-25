@@ -582,6 +582,9 @@ public:
 
     void SetJumpTarget( int aTarget ) { m_jumpTarget = aTarget; }
 
+    /// @return the literal this op pushes, or nullptr for any other op.
+    const VALUE* GetLiteral() const { return m_value.get(); }
+
     wxString Format() const;
 
 private:
