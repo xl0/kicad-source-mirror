@@ -53,7 +53,7 @@ KIWAY_PLAYER::KIWAY_PLAYER( KIWAY* aKiway, wxWindow* aParent, FRAME_T aFrameType
                             const EDA_IU_SCALE& aIuScale ) :
         EDA_BASE_FRAME( aParent, aFrameType, aTitle, aPos, aSize, aStyle, aFrameName, aKiway,
                         aIuScale ),
-        m_openedUnattended( false ),
+        m_openingUnattended( false ),
         m_modal( false ),
         m_modal_loop( nullptr ),
         m_modal_resultant_parent( nullptr ),
@@ -68,7 +68,7 @@ bool KIWAY_PLAYER::mayOpenUnattended( const wxString& aFileName, int aCtl )
     m_openError.clear();
 
     if( !( aCtl & KICTL_REVERT ) )
-        m_openedUnattended = aCtl & KICTL_UNATTENDED;
+        m_openingUnattended = aCtl & KICTL_UNATTENDED;
 
     if( !( aCtl & KICTL_UNATTENDED ) )
         return true;
