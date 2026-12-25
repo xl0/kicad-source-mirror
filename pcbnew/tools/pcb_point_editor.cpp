@@ -5748,9 +5748,33 @@ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
 }
 
 
+EDIT_POINT* PCB_POINT_EDITOR::ActiveCorner( const TOOL_EVENT& aEvent, EDIT_POINTS& aPoints )
+{
+    if( aEvent.HasPosition() )
+        return nullptr;
+
+    for( unsigned ii = 0; ii < aPoints.PointsSize(); ++ii )
+    {
+        if( aPoints.Point( ii ).IsActive() )
+            return &aPoints.Point( ii );
+    }
+
+    return nullptr;
+}
+
+
 int PCB_POINT_EDITOR::movePoint( const TOOL_EVENT& aEvent )
 {
-    if( !m_editPoints || !m_editPoints->GetParent() || !HasPoint() )
+    if( !m_editPoints || !m_editPoints->GetParent() )
+        return 0;
+
+    if( aEvent.IsAction( &PCB_ACTIONS::pointEditorMoveCorner ) )
+    {
+        if( EDIT_POINT* corner = ActiveCorner( aEvent, *m_editPoints ) )
+            setEditedPoint( corner );
+    }
+
+    if( !HasPoint() )
         return 0;
 
     PCB_BASE_EDIT_FRAME* editFrame = getEditFrame<PCB_BASE_EDIT_FRAME>();
@@ -6416,7 +6440,13 @@ int PCB_POINT_EDITOR::addCorner( const TOOL_EVENT& aEvent )
 
 int PCB_POINT_EDITOR::removeCorner( const TOOL_EVENT& aEvent )
 {
-    if( !m_editPoints || !m_editedPoint )
+    if( !m_editPoints )
+        return 0;
+
+    if( EDIT_POINT* corner = ActiveCorner( aEvent, *m_editPoints ) )
+        setEditedPoint( corner );
+
+    if( !m_editedPoint )
         return 0;
 
     EDA_ITEM* item = m_editPoints->GetParent();
@@ -6503,7 +6533,13 @@ int PCB_POINT_EDITOR::removeCorner( const TOOL_EVENT& aEvent )
 
 int PCB_POINT_EDITOR::chamferCorner( const TOOL_EVENT& aEvent )
 {
-    if( !m_editPoints || !m_editedPoint )
+    if( !m_editPoints )
+        return 0;
+
+    if( EDIT_POINT* corner = ActiveCorner( aEvent, *m_editPoints ) )
+        setEditedPoint( corner );
+
+    if( !m_editedPoint )
         return 0;
 
     EDA_ITEM* item = m_editPoints->GetParent();

@@ -232,8 +232,20 @@ bool MEANDER_SKEW_PLACER::Move( const VECTOR2I& aP, ITEM* aEndItem )
     // chain rather than by the meander, so subtract them here. Without this, the meander
     // over-corrects by exactly chainNarrowingOffset() whenever the diff pair belongs to a chain.
     const long long offset = chainNarrowingOffset();
+    const long long targetLength = m_coupledLength + m_settings.m_targetSkew.Opt() - offset;
 
-    return doMove( aP, aEndItem, m_coupledLength + m_settings.m_targetSkew.Opt() - offset,
+    if( m_settings.m_fitMinAmplitude )
+    {
+        // A meander adds at most twice its amplitude
+        const long long neededAmplitude = ( targetLength - origPathLength() ) / 2;
+
+        if( neededAmplitude > 0 && neededAmplitude < m_settings.m_minAmplitude )
+            m_settings.m_minAmplitude = static_cast<int>( neededAmplitude );
+
+        m_settings.m_fitMinAmplitude = false;
+    }
+
+    return doMove( aP, aEndItem, targetLength,
                    m_coupledLength + m_settings.m_targetSkew.Min() - offset,
                    m_coupledLength + m_settings.m_targetSkew.Max() - offset );
 }

@@ -70,6 +70,8 @@ protected:
 
     std::string problemIn( const google::protobuf::Any& aResponse ) const override;
 
+    void onCommitReverted() override;
+
     std::string describeView( commands::EditorViewResponse& aView ) override;
 
     HANDLER_RESULT<types::ItemRequestStatus> handleCreateUpdateItemsInternal( bool aCreate,

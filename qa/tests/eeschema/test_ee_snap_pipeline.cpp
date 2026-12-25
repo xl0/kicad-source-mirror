@@ -219,4 +219,44 @@ BOOST_AUTO_TEST_CASE( DragOriginIsWhereLineIsGrabbed )
 }
 
 
+/**
+ * With object snapping turned off (Shift held), the anchor that was snapped last must not hold the
+ * cursor through its alignment lines either.
+ *
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/11622
+ */
+BOOST_AUTO_TEST_CASE( DisabledSnapReleasesLastAnchor )
+{
+    const VECTOR2I end = mm( 259.08, 157.48 );
+    const int      pixel = KiROUND( view.ToWorld( 1.0 ) );
+    const VECTOR2I nearEnd = end + VECTOR2I( 3 * pixel, 5 * pixel );
+
+    // Put the wire end off the grid
+    gal.SetGridOrigin( VECTOR2D( end ) + gal.GetGridSize() / 2 );
+
+    for( bool useGrid : { false, true } )
+    {
+        BOOST_TEST_CONTEXT( "useGrid " << useGrid )
+        {
+            helper->SetSnap( true );
+            helper->SetUseGrid( false );
+            BOOST_REQUIRE_EQUAL( helper->ResolveSnap( nearEnd, GRID_WIRES ).position, end );
+
+            helper->SetSnap( false );
+            helper->SetUseGrid( useGrid );
+            BOOST_CHECK_EQUAL( helper->ResolveSnap( nearEnd, GRID_WIRES ).position,
+                               helper->Align( nearEnd, GRID_WIRES ) );
+        }
+    }
+
+    // The alignment lines come back with object snapping
+    helper->SetSnap( true );
+    helper->SetUseGrid( false );
+    helper->ResolveSnap( end, GRID_WIRES );
+
+    const VECTOR2I besideEnd = end + VECTOR2I( 200 * pixel, 5 * pixel );
+    BOOST_CHECK_EQUAL( helper->ResolveSnap( besideEnd, GRID_WIRES ).position, VECTOR2I( besideEnd.x, end.y ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

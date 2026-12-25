@@ -454,21 +454,21 @@ void WIDGET_DIFF_CANVAS::BeginUpdate()
 void WIDGET_DIFF_CANVAS::EndUpdate()
 {
     m_holdRebuild = false;
-    rebuildOverlay();
 
-    if( m_zoomToFitPending )
-        ZoomToFit();
+    // What the batch changed has marked its targets already
+    rebuildOverlay( /*aOverlayOnly=*/true );
+}
+
+
+void WIDGET_DIFF_CANVAS::Refresh( bool aEraseBackground, const wxRect* aRect )
+{
+    if( !m_holdRebuild )
+        EDA_DRAW_PANEL_GAL::Refresh( aEraseBackground, aRect );
 }
 
 
 void WIDGET_DIFF_CANVAS::ZoomToFit()
 {
-    if( m_holdRebuild )
-    {
-        m_zoomToFitPending = true;
-        return;
-    }
-
     BOX2I bb = m_focusBox ? *m_focusBox : m_scene.documentBBox;
     bool  haveBox = bb.GetWidth() > 0 && bb.GetHeight() > 0;
 
@@ -597,6 +597,11 @@ void WIDGET_DIFF_CANVAS::buildRenderScene()
 
 void WIDGET_DIFF_CANVAS::rebuildOverlay( bool aOverlayOnly )
 {
+    if( aOverlayOnly )
+        m_view->MarkTargetDirty( KIGFX::TARGET_OVERLAY );
+    else
+        m_view->MarkDirty();
+
     if( m_holdRebuild )
         return;
 
@@ -615,11 +620,6 @@ void WIDGET_DIFF_CANVAS::rebuildOverlay( bool aOverlayOnly )
 
     drawBox( m_hoverBox.get() );
     drawBox( m_highlightBox.get() );
-
-    if( aOverlayOnly )
-        m_view->MarkTargetDirty( KIGFX::TARGET_OVERLAY );
-    else
-        m_view->MarkDirty();
 
     Refresh();
 }

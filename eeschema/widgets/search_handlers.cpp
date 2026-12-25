@@ -28,6 +28,7 @@
 #include <schematic.h>
 #include <string_utils.h>
 #include <tool/tool_manager.h>
+#include <tools/sch_selection_tool.h>
 #include "search_handlers.h"
 
 
@@ -74,12 +75,12 @@ void SCH_SEARCH_HANDLER::FindAll( const std::function<bool( SCH_ITEM*, SCH_SHEET
 
 void SCH_SEARCH_HANDLER::Sort( int aCol, bool aAscending, std::vector<long>* aSelection )
 {
-    std::vector<SCH_ITEM*> selection;
+    std::set<std::pair<KIID_PATH, KIID>> selection;
 
-    for( long i = 0; i < (long) m_hitlist.size(); ++i )
+    for( long row : *aSelection )
     {
-        if( alg::contains( *aSelection, i ) )
-            selection.push_back( m_hitlist[i].item );
+        if( row >= 0 && row < (long) m_rowIds.size() )
+            selection.insert( m_rowIds[row] );
     }
 
     int col = std::max( 0, aCol );  // Provide a stable order by sorting on first column if no
@@ -97,11 +98,14 @@ void SCH_SEARCH_HANDLER::Sort( int aCol, bool aAscending, std::vector<long>* aSe
             } );
 
     aSelection->clear();
+    m_rowIds.clear();
 
-    for( long i = 0; i < (long) m_hitlist.size(); ++i )
+    for( const SCH_SEARCH_HIT& hit : m_hitlist )
     {
-        if( alg::contains( selection, m_hitlist[i].item ) )
-            aSelection->push_back( i );
+        m_rowIds.emplace_back( hit.sheetPath->Path(), hit.item->m_Uuid );
+
+        if( selection.contains( m_rowIds.back() ) )
+            aSelection->push_back( (long) m_rowIds.size() - 1 );
     }
 }
 
@@ -160,6 +164,16 @@ void SCH_SEARCH_HANDLER::SelectItems( std::vector<long>& aItemRows )
         }
 
         m_frame->GetCanvas()->Refresh( false );
+    }
+    else
+    {
+        std::map<KIID_PATH, std::set<KIID>> hits;
+
+        for( const SCH_SEARCH_HIT& hit : selectedHits )
+            hits[hit.sheetPath->Path()].insert( hit.item->m_Uuid );
+
+        m_frame->GetToolManager()->GetTool<SCH_SELECTION_TOOL>()->SetSearchHits( hits );
+        m_frame->UpdateProperties();
     }
 }
 

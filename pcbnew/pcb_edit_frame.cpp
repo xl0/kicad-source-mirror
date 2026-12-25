@@ -821,6 +821,8 @@ PCB_EDIT_FRAME::~PCB_EDIT_FRAME()
     if( GetBoard() )
         Kiway().LocalHistory().UnregisterSaver( GetBoard() );
 
+    Pgm().GetApiServer().DeregisterHandler( m_apiHandler.get() );
+
     // PCB_BASE_FRAME's dtor deletes m_pcb; canvas children outlive it.  Drop
     // every cached TEXT_VAR_TRACKER* before the tracker is freed.
     detachTextVarTracker();

@@ -65,8 +65,9 @@ public:
 #define KICTL_CREATE            (1<<2)   ///< caller thinks requested project files may not exist.
 #define KICTL_IMPORT_LIB        (1<<3)   ///< import all footprints into a project library.
 #define KICTL_REVERT            (1<<4)   ///< reverting to a previously-saved (KiCad) file.
-#define KICTL_UNATTENDED        (1<<5)   ///< nobody may be there: no dialogs, and don't take the focus.  What would need
-                                         ///< an answer or shows an error fails instead, see GetOpenError().
+#define KICTL_UNATTENDED        (1<<5)   ///< nobody may be there: no dialogs but one with the progress, and that not when
+                                         ///< reverting, and don't take the focus.  What would need an answer or
+                                         ///< shows an error fails instead, see GetOpenError().
 
     /**
      * Open a project or set of files given by @a aFileList.
@@ -115,6 +116,11 @@ public:
 
     /// Why the last OpenProjectFiles() with KICTL_UNATTENDED returned false.
     const wxString& GetOpenError() const { return m_openError; }
+
+    /// Whether a document is being opened with KICTL_UNATTENDED.  Ends when the window has been drawn, so that it
+    /// covers graphics that fail at first use.
+    bool IsOpeningUnattended() const { return m_openingUnattended; }
+    void EndOpeningUnattended() { m_openingUnattended = false; }
 
     /**
      * Show this wxFrame as if it were a modal dialog, with all other instantiated wxFrames
@@ -187,6 +193,7 @@ protected:
     void reportOpenError( int aCtl, const wxString& aMessage, const wxString& aDetails = wxEmptyString );
 
     wxString        m_openError;
+    bool            m_openingUnattended;
 
     // variables for modal behavior support, only used by a few derivatives.
     bool            m_modal;        // true if frame is intended to be modal, not modeless

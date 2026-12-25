@@ -305,9 +305,9 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         statusBar->ClearWarningMessages( "load" );
 
     WX_PROGRESS_REPORTER progressReporter( this, is_new ? _( "Create Schematic" ) : _( "Load Schematic" ), 1,
-                                           PR_CAN_ABORT );
+                                           ( aCtl & KICTL_UNATTENDED ) ? PR_NO_ABORT : PR_CAN_ABORT );
 
-    if( aCtl & KICTL_UNATTENDED )
+    if( ( aCtl & KICTL_UNATTENDED ) && ( aCtl & KICTL_REVERT ) )
         progressReporter.Hide();
 
     WX_STRING_REPORTER loadReporter;
@@ -625,12 +625,25 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         // It's possible the schematic parser fixed errors due to bugs, or that we reassigned
         // duplicate or blank sheet page numbers, so warn the user that the schematic has been
         // fixed (modified).
-        if( ( sheetList.IsModified() || repairedPageNumbers ) && !( aCtl & KICTL_UNATTENDED ) )
+        if( sheetList.IsModified() || repairedPageNumbers )
         {
-            DisplayInfoMessage( this, _( "An error was found when loading the schematic that has been "
-                                         "automatically fixed.  Please save the schematic to repair the "
-                                         "broken file or it may not be usable with other versions of "
-                                         "KiCad." ) );
+            msg = _( "An error was found when loading the schematic that has been "
+                     "automatically fixed.  Please save the schematic to repair the "
+                     "broken file or it may not be usable with other versions of "
+                     "KiCad." );
+
+            if( aCtl & KICTL_UNATTENDED )
+            {
+                // What LIVE_FILES has to say of the files goes first in the infobar
+                loadReporter.Report( msg, RPT_SEVERITY_WARNING );
+                m_infoBar->RemoveAllButtons();
+                m_infoBar->AddCloseButton();
+                m_infoBar->ShowMessage( msg, wxICON_WARNING, WX_INFOBAR::MESSAGE_TYPE::FILE_CONFLICT );
+            }
+            else
+            {
+                DisplayInfoMessage( this, msg );
+            }
         }
 
         UpdateFileHistory( fullFileName );
