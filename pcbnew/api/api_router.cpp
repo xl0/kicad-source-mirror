@@ -1847,21 +1847,16 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
 
             if( laid )
             {
-                PNS::NODE* node = m_router->Placer()->CurrentNode( true );
+                harm = harmDone( m_router->Placer()->CurrentNode( true ) );
 
-                harm = suspects( node );
+                if( m_planes.CanRefill() )
+                    trials--;
 
-                // Not worth a trial for a mere improvement
+                // Not worth another try for a mere improvement
                 if( !harm.IsNone() && aLimit != std::numeric_limits<double>::max() )
                 {
                     m_router->StopRouting();
                     return result;
-                }
-
-                if( !harm.IsNone() && m_planes.CanRefill() )
-                {
-                    harm = m_planes.Refill( m_router->GetWorld(), node, {}, harm );
-                    trials--;
                 }
 
                 if( isForbidden( harm ) )
@@ -1938,10 +1933,13 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
 }
 
 
-PLANE_CHECK::HARM API_ROUTER::suspects( PNS::NODE* aNode, const PLANE_CHECK::MOVE& aMove )
+PLANE_CHECK::HARM API_ROUTER::harmDone( PNS::NODE* aNode, const PLANE_CHECK::MOVE& aMove )
 {
-    const PLANE_CHECK::VERDICT verdict = m_planes.Suspects( m_router->GetWorld(), aNode, aMove );
+    const std::unique_ptr<PNS::NODE> since( m_start ? sinceStart( aNode ) : nullptr );
+    PLANE_CHECK::VERDICT             verdict = m_planes.Judge( m_start ? m_start.get() : m_router->GetWorld(),
+                                                               since ? since.get() : aNode, aMove );
 
+    std::erase_if( verdict.harm.parted, [&]( NETINFO_ITEM* aNet ) { return m_debts.count( aNet ); } );
     m_outdated |= verdict.outdated;
     return verdict.harm;
 }
@@ -2009,7 +2007,7 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
 
     if( result.status != RTS_OK && aConnection.ripUp )
     {
-        const RESULT refused = result;
+        RESULT refused = result;
 
         m_layers = aConnection.layers;
 
@@ -2018,6 +2016,12 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
 
         if( result.status != RTS_OK || !layRipped() )
             return refuse( refused );
+
+        if( const PLANE_CHECK::HARM harm = harmDone( m_router->GetWorld() ); isForbidden( harm ) )
+        {
+            refused.message = refusal( harm ).message;
+            return refuse( refused );
+        }
     }
 
     if( result.status != RTS_OK )
@@ -2149,17 +2153,6 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Drag( const std::vector<B
                 return !result.obstacles.empty();
             };
 
-    auto harmOf =
-            [&]( PNS::NODE* aNode )
-            {
-                PLANE_CHECK::HARM harm = suspects( aNode, move );
-
-                if( !harm.IsNone() && m_planes.CanRefill() )
-                    harm = m_planes.Refill( world, aNode, move, harm );
-
-                return harm;
-            };
-
     if( dragged.Empty() )
     {
         if( collidesCarried( world ) && !force )
@@ -2171,7 +2164,7 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Drag( const std::vector<B
 
         if( !force )
         {
-            const PLANE_CHECK::HARM harm = harmOf( world );
+            const PLANE_CHECK::HARM harm = harmDone( world, move );
 
             if( isForbidden( harm ) )
                 return refusal( harm );
@@ -2282,7 +2275,7 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Drag( const std::vector<B
 
         if( !force && arrived && changes.collisions.empty() )
         {
-            const PLANE_CHECK::HARM harm = harmOf( node );
+            const PLANE_CHECK::HARM harm = harmDone( node, move );
 
             if( isForbidden( harm ) )
             {

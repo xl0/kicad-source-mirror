@@ -6,12 +6,14 @@ unconnected, net by net.
     PYTHONPATH=<kipy with this tree's protocol> planes.py --kicad dist/route [--every 5] demos/openair-max/One-Air-Max.kicad_pro...
 
 First, a route is asked for on every net that is connected: "NEEDLESS" says where the router didn't know. A line "MISSED" is a
-route (with --drags, a part that was moved) that was let pass though a net came apart, "STALE" one right after a fill that took
-the fill for older than the tracks. Works on copies in a temporary directory; needs no display."""
+route (with --drags a part that was moved, with --shorten a net) that was let pass though a net came apart, "STALE" one right
+after a fill that took the fill for older than the tracks. Works on copies in a temporary directory; needs no display."""
 import argparse
 import collections
+import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -54,6 +56,35 @@ def connected(board, name):
     return asked
 
 
+def widen(project, pcb):
+    """Twice the clearance for every third net: with one for all, nobody sees that a net was taken for another."""
+    names = sorted(n for n in set(re.findall(r'\(net "([^"]+)"\)', open(pcb).read())) if not re.search(r'[][*?(){}|\\^$]', n))
+    settings = json.load(open(project))
+    nets = settings['net_settings']
+    for c in nets['classes']:
+        c['priority'] = min(c.get('priority', 0) + 1, 2 ** 31 - 1)
+    default = next(c for c in nets['classes'] if c['name'] == 'Default')
+    nets['classes'].append(default | {'name': 'wide', 'clearance': 2 * default['clearance'], 'priority': 0})
+    nets['netclass_patterns'] = (nets.get('netclass_patterns') or []) + [{'pattern': n, 'netclass': 'wide'} for n in names[::3]]
+    json.dump(settings, open(project, 'w'))
+
+
+def shortenings(board, name, count, chance):
+    """Lay the connections of some nets anew, fill, and see if a net came apart."""
+    before, answers = missing(board), collections.Counter()
+    names = sorted({t.net.name for t in board.get_tracks()} - {''})
+    for net in chance.sample(names, min(count, len(names))):
+        answer = routing.shorten(board, [net])
+        answers['shortened' if answer.items else 'not shortened'] += 1
+        board.refill_zones(poll_interval_seconds=0.05)
+        now = missing(board)
+        if worse := now - before:
+            answers['MISSED'] += 1
+            print(f'MISSED on {name}: {dict(worse)} came apart when {net} was shortened: {answer.message}', flush=True)
+        before = now
+    return answers
+
+
 def drags(board, name, count, chance):
     """Move parts a bit, fill, and see if a net came apart."""
     before, answers = missing(board), collections.Counter()
@@ -86,6 +117,8 @@ def run(project, args):
     env = dict(os.environ, KICAD_CONFIG_HOME=f'{root}/config', XDG_DATA_HOME=f'{root}/data', XDG_CACHE_HOME=f'{root}/cache')
     cli, pcb, socket = f'{args.kicad}/bin/kicad-cli', f'{directory}/{name}.kicad_pcb', f'{root}/s'
     subprocess.run([cli, 'pcb', 'upgrade', pcb], env=env, check=True, stdout=subprocess.DEVNULL)
+    if args.two_clearances:
+        widen(f'{directory}/{name}.kicad_pro', pcb)
     server = subprocess.Popen([cli, 'api-server', '--socket', socket], env=env, stdout=subprocess.DEVNULL,
                               stderr=open(args.log, 'w') if args.log else subprocess.DEVNULL)
     chance, answers, seconds, misses, since = random.Random(args.seed), collections.Counter(), [], 0, []
@@ -112,7 +145,7 @@ def run(project, args):
             t = time.time()
             try:
                 answer = routing.route(board, edge.start.item, edge.end.item, layers=layers,
-                                       waypoints=by if chance.random() < 0.5 else ())
+                                       waypoints=by if chance.random() < 0.5 else (), rip_up=args.rip_up)
             except ApiError as e:  # between two zones, for one
                 answers[str(e)] += 1
                 board.create_items([track])
@@ -138,6 +171,8 @@ def run(project, args):
                 since.clear()
         board.refill_zones(poll_interval_seconds=0.05)
         answers += drags(board, name, args.drags, chance)
+        board.refill_zones(poll_interval_seconds=0.05)
+        answers += shortenings(board, name, args.shorten, chance)
     finally:
         died = server.poll()
         server.terminate()
@@ -154,6 +189,9 @@ def main():
     p.add_argument('--kicad', required=True, help='install directory')
     p.add_argument('--routes', type=int, default=100, help='per board')
     p.add_argument('--drags', type=int, default=0, help='move so many parts, too')
+    p.add_argument('--shorten', type=int, default=0, help='call ShortenTracks for so many nets, too')
+    p.add_argument('--rip-up', action='store_true', help='let the routes take up others')
+    p.add_argument('--two-clearances', action='store_true', help='twice the clearance for every third net')
     p.add_argument('--seconds', type=float, default=120, help='per board, at most')
     p.add_argument('--every', type=int, default=1, metavar='N', help='fill the zones after every Nth route only')
     p.add_argument('--seed', type=int, default=1)

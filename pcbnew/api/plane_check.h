@@ -88,6 +88,12 @@ public:
      */
     VERDICT Suspects( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove ) const;
 
+    /**
+     * What the step from the world to the branch does to all nets, be there a reason for doubt or not: by Refill() if
+     * the board is small enough, else by Suspects() and by the tracks.
+     */
+    VERDICT Judge( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove ) const;
+
     /// How far from the middle of a starved pad a track has to pass to leave it its spokes
     int ReachOf( const THERMAL& aThermal, int aTrackWidth ) const;
 

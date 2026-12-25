@@ -117,9 +117,124 @@ std::vector<PNS::ITEM*> API_ROUTER::connectionOf( PNS::ITEM* aItem )
 }
 
 
+void API_ROUTER::addTo( PNS::NODE* aNode, std::unique_ptr<PNS::ITEM> aItem )
+{
+    switch( aItem->Kind() )
+    {
+    case PNS::ITEM::SOLID_T:
+        aNode->Add( std::unique_ptr<PNS::SOLID>( static_cast<PNS::SOLID*>( aItem.release() ) ) );
+        break;
+
+    case PNS::ITEM::SEGMENT_T:
+        aNode->Add( std::unique_ptr<PNS::SEGMENT>( static_cast<PNS::SEGMENT*>( aItem.release() ) ), true );
+        break;
+
+    case PNS::ITEM::ARC_T:
+        aNode->Add( std::unique_ptr<PNS::ARC>( static_cast<PNS::ARC*>( aItem.release() ) ), true );
+        break;
+
+    case PNS::ITEM::VIA_T:
+        aNode->Add( std::unique_ptr<PNS::VIA>( static_cast<PNS::VIA*>( aItem.release() ) ) );
+        break;
+
+    default:
+        break;
+    }
+}
+
+
+std::unique_ptr<PNS::NODE> API_ROUTER::sinceStart( PNS::NODE* aNode ) const
+{
+    typedef std::tuple<decltype( API_ROUTER_IFACE::PlaceOf( std::declval<PNS::ITEM>() ) ), int, int, int, int> SELF;
+
+    auto selfOf =
+            []( const PNS::ITEM* aItem ) -> SELF
+            {
+                const auto place = API_ROUTER_IFACE::PlaceOf( *aItem );
+
+                if( const PNS::VIA* via = dyn_cast<const PNS::VIA*>( aItem ) )
+                    return { place, via->Diameter( 0 ), via->Drill(), via->Layers().End(), 0 };
+
+                if( const PNS::ARC* arc = dyn_cast<const PNS::ARC*>( aItem ) )
+                    return { place, arc->Width(), 0, arc->CArc().GetArcMid().x, arc->CArc().GetArcMid().y };
+
+                return { place, static_cast<const PNS::SEGMENT*>( aItem )->Width(), 0, 0, 0 };
+            };
+
+    auto isTrack =
+            []( const PNS::ITEM* aItem )
+            {
+                return !aItem->IsVirtual()
+                       && aItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T );
+            };
+
+    std::map<SELF, std::vector<PNS::ITEM*>> before;
+    std::map<SELF, const PNS::ITEM*>        now;
+    PNS::NODE::ITEM_VECTOR                  removed;
+    PNS::NODE::ITEM_VECTOR                  added;
+
+    aNode->GetUpdatedItems( removed, added );
+
+    const std::set<PNS::ITEM*> gone( removed.begin(), removed.end() );
+
+    for( PNS::ITEM* item : m_start->AllItems() )
+    {
+        if( isTrack( item ) )
+            before[selfOf( item )].push_back( item );
+    }
+
+    for( PNS::ITEM* item : m_router->GetWorld()->AllItems() )
+    {
+        if( isTrack( item ) && !gone.count( item ) )
+            now.try_emplace( selfOf( item ), item );
+    }
+
+    for( PNS::ITEM* item : added )
+    {
+        if( isTrack( item ) )
+            now.try_emplace( selfOf( item ), item );
+    }
+
+    std::unique_ptr<PNS::NODE> branch( m_start->Branch() );
+
+    for( const auto& [self, items] : before )
+    {
+        for( PNS::ITEM* item : items )
+        {
+            if( !now.count( self ) )
+                branch->Remove( item );
+        }
+    }
+
+    for( const auto& [self, item] : now )
+    {
+        if( !before.count( self ) )
+            addTo( branch.get(), std::unique_ptr<PNS::ITEM>( item->Clone() ) );
+    }
+
+    return branch;
+}
+
+
 API_ROUTER::TAKEN API_ROUTER::takeUp( const std::vector<PNS::ITEM*>& aItems )
 {
     PNS::NODE* world = m_router->GetWorld();
+
+    if( !m_start )
+    {
+        m_start = std::make_unique<PNS::NODE>();
+        m_start->SetRuleResolver( m_iface->GetRuleResolver() );
+        m_start->SetMaxClearance( world->GetMaxClearance() );
+
+        for( const PNS::ITEM* item : world->AllItems() )
+        {
+            if( !item->IsVirtual() )
+                addTo( m_start.get(), std::unique_ptr<PNS::ITEM>( item->Clone() ) );
+        }
+
+        m_start->FixupVirtualVias();
+    }
+
     PNS::NODE* branch = world->Branch();
     TAKEN      taken;
 
@@ -144,25 +259,7 @@ void API_ROUTER::putBack( TAKEN& aTaken )
     PNS::NODE* branch = world->Branch();
 
     for( std::unique_ptr<PNS::ITEM>& item : aTaken )
-    {
-        switch( item->Kind() )
-        {
-        case PNS::ITEM::SEGMENT_T:
-            branch->Add( std::unique_ptr<PNS::SEGMENT>( static_cast<PNS::SEGMENT*>( item.release() ) ), true );
-            break;
-
-        case PNS::ITEM::ARC_T:
-            branch->Add( std::unique_ptr<PNS::ARC>( static_cast<PNS::ARC*>( item.release() ) ), true );
-            break;
-
-        case PNS::ITEM::VIA_T:
-            branch->Add( std::unique_ptr<PNS::VIA>( static_cast<PNS::VIA*>( item.release() ) ) );
-            break;
-
-        default:
-            break;
-        }
-    }
+        addTo( branch, std::move( item ) );
 
     world->Commit( branch );
 }
@@ -741,6 +838,16 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Shorten( const std::vecto
     }
 
     dropIdleVias();
+
+    if( m_start )
+    {
+        if( const PLANE_CHECK::HARM harm = harmDone( world ); isForbidden( harm ) )
+        {
+            result = refusal( harm );
+            addRemark( _( "So all tracks stay as they are; shorten fewer nets at a time." ), result );
+            return result;
+        }
+    }
 
     const auto [length, vias] = measure();
 

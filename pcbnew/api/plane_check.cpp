@@ -1117,6 +1117,50 @@ PLANE_CHECK::VERDICT PLANE_CHECK::Suspects( PNS::NODE* aWorld, PNS::NODE* aNode,
 }
 
 
+PLANE_CHECK::VERDICT PLANE_CHECK::Judge( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove ) const
+{
+    PNS::NODE::ITEM_VECTOR  removed;
+    PNS::NODE::ITEM_VECTOR  added;
+    std::set<NETINFO_ITEM*> changed;
+
+    aNode->GetUpdatedItems( removed, added );
+
+    for( const PNS::NODE::ITEM_VECTOR* items : { &removed, &added } )
+    {
+        for( const PNS::ITEM* item : *items )
+        {
+            if( NETINFO_ITEM* net = static_cast<NETINFO_ITEM*>( item->Net() ); net && net->GetNetCode() > 0 )
+                changed.insert( net );
+        }
+    }
+
+    const std::vector<ZONE*> zones = filledZones();
+
+    if( CanRefill() )
+    {
+        HARM all;
+        all.parted = changed;
+
+        for( const ZONE* zone : zones )
+            all.parted.insert( zone->GetNet() );
+
+        return { Refill( aWorld, aNode, aMove, all ), false };
+    }
+
+    VERDICT verdict = Suspects( aWorld, aNode, aMove );
+
+    for( NETINFO_ITEM* net : changed )
+    {
+        const std::vector<PIECE> pieces = piecesOf( zones, net->GetNetCode() );
+
+        if( isParted( partitionOf( aWorld, net, pieces ), partitionOf( aNode, net, pieces ) ) )
+            verdict.harm.parted.insert( net );
+    }
+
+    return verdict;
+}
+
+
 int PLANE_CHECK::ReachOf( const THERMAL& aThermal, int aTrackWidth ) const
 {
     const auto& [padId, zoneId, layer] = aThermal;
@@ -1229,14 +1273,25 @@ PLANE_CHECK::FILLED PLANE_CHECK::fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode, 
     copy.SetCopperLayerCount( m_board->GetCopperLayerCount() );
     copy.SetEnabledLayers( m_board->GetEnabledLayers() );
 
+    std::map<int, const NETINFO_ITEM*> nets;
+
     for( const NETINFO_ITEM* net : m_board->GetNetInfo() )
     {
-        if( net->GetNetCode() <= 0 )
-            continue;
+        if( net->GetNetCode() > 0 )
+            nets[net->GetNetCode()] = net;
+    }
 
-        NETINFO_ITEM* added = new NETINFO_ITEM( &copy, net->GetNetname(), net->GetNetCode() );
+    // Everything finds its net by the code it has on the original board, but a board gives out the codes in the order
+    // in which nets are added: hence in that order, and with a stand-in for each code that is not in use
+    for( int code = 1; !nets.empty() && code <= nets.rbegin()->first; ++code )
+    {
+        const auto     it = nets.find( code );
+        const wxString name = it == nets.end() ? wxString::Format( wxS( "\x01%d" ), code ) : it->second->GetNetname();
+        NETINFO_ITEM*  added = new NETINFO_ITEM( &copy, name, code );
+
         copy.Add( added );
-        added->SetNetClass( settings.m_NetSettings->GetEffectiveNetClass( net->GetNetname() ) );
+        added->SetNetClass( settings.m_NetSettings->GetEffectiveNetClass( name ) );
+        wxASSERT( added->GetNetCode() == code );
     }
 
     auto add =
