@@ -156,7 +156,9 @@ enum RoutingNetRelation
   RNR_UNKNOWN  = 0; // Same as RNR_OTHER
   RNR_OTHER    = 1; // Items of different nets, that aren't each other's partner in a differential pair
   RNR_PARTNERS = 2; // The two nets of a differential pair.  Without such an entry RNR_OTHER applies to them.
-  RNR_SAME     = 3; // Items of one net.  Without such an entry only hole_to_hole applies to them, that of RNR_OTHER.
+  // Items of one net, or two without a net; text is never one of them.  Without such an entry only hole_to_hole applies to
+  // them, that of RNR_OTHER.
+  RNR_SAME     = 3;
 }
 
 // How far a new track or via (`a`) has to stay from something else (`b`).  Of several entries that fit a pair, for its
