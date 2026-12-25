@@ -278,6 +278,15 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
 }
 
 
+void ZONE_FILLER_TOOL::ZoneRestored( const ZONE& aZone )
+{
+    if( aZone.NeedRefill() && !aZone.GetIsRuleArea() )
+        m_dirtyZoneIDs.insert( aZone.m_Uuid );
+    else
+        m_dirtyZoneIDs.erase( aZone.m_Uuid );
+}
+
+
 bool ZONE_FILLER_TOOL::HasDirtyZones() const
 {
     return std::ranges::any_of( board()->Zones(),
@@ -364,9 +373,15 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     }
     else
     {
-        // Cancelled: they still need it
+        // Cancelled: they still need it.  The mark goes with them into the images of later undo steps, see ZoneRestored()
         m_dirtyZoneIDs.merge( dirtyZoneIDs );
         commit.Revert();
+
+        for( ZONE* zone : board()->Zones() )
+        {
+            if( m_dirtyZoneIDs.contains( zone->m_Uuid ) )
+                zone->SetNeedRefill( true );
+        }
     }
 
     if( filled )

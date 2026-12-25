@@ -78,6 +78,9 @@ public:
         m_dirtyZoneIDs.insert( aZone->m_Uuid );
     }
 
+    /// Undo or redo has put this zone back as it was, with its fill: that is out of date if it was so then.
+    void ZoneRestored( const ZONE& aZone );
+
     /// @return true if zones wait to be filled again, such as after the user has cancelled that
     bool HasDirtyZones() const;
 

@@ -418,6 +418,7 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
 
         ApplyEditsResponse response = *it->second;
         response.set_status( ApplyEditsStatus::AES_ALREADY_APPLIED );
+        response.set_zones_stale( aCtx.Request.refill_zones() && zonesStale() );
         return response;
     }
 
@@ -523,6 +524,7 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
         for( const google::protobuf::Any& unchanged : responses )
             *response.add_responses() = unchanged;
 
+        response.set_zones_stale( aCtx.Request.refill_zones() && zonesStale() );
         response.set_status( ApplyEditsStatus::AES_OK );
         remember( response );
         return response;
