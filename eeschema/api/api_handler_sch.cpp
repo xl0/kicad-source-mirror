@@ -594,7 +594,8 @@ HANDLER_RESULT<google::protobuf::Empty> API_HANDLER_SCH::handleSaveDocument( con
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
-    if( project().IsNullProject() || schematic()->GetFileName().IsEmpty() )
+    // An empty schematic has a placeholder for its name, which would become a new sheet of the project
+    if( project().IsNullProject() || !wxFileName( schematic()->GetFileName() ).IsAbsolute() )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );

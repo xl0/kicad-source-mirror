@@ -404,7 +404,12 @@ public:
                                  file );
     }
 
-    void SyncProject() override { SCH_API_SAVE::SyncProjectFile( m_frame.Schematic(), m_frame.Prj() ); }
+    void SyncProject() override
+    {
+        // The empty schematic a failed load leaves would replace the project's sheets and ERC exclusions
+        if( wxFileName( m_frame.Schematic().GetFileName() ).IsAbsolute() )
+            SCH_API_SAVE::SyncProjectFile( m_frame.Schematic(), m_frame.Prj() );
+    }
 
     wxString HistoryType() const override { return wxS( "sch" ); }
 
