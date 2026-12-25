@@ -22,6 +22,7 @@
 #ifndef __PNS_ROUTER_H
 #define __PNS_ROUTER_H
 
+#include <chrono>
 #include <list>
 #include <memory>
 #include <optional>
@@ -191,6 +192,9 @@ public:
 
     static ROUTER* GetInstance();
 
+    /// For a router that lives beside an editor tool's: puts the tool's back when it is done.
+    static void SetInstance( ROUTER* aRouter );
+
     void ClearWorld();
     void SyncWorld();
 
@@ -264,6 +268,21 @@ public:
     void SetFailureReason( const wxString& aReason ) { m_failureReason = aReason; }
     const wxString& FailureReason() const { return m_failureReason; }
 
+    /// An algorithm was cut short by the clock, so that its result depends on the speed and load of the machine.
+    void SetTimedOut() { m_timedOut = true; }
+    bool TimedOut() const { return m_timedOut; }
+
+    /// Algorithms give up at the next step after this time, as they do at their own limits.  None unless set.
+    void SetDeadline( const std::chrono::steady_clock::time_point& aDeadline ) { m_deadline = aDeadline; }
+
+    bool IsPastDeadline()
+    {
+        const bool late = m_deadline && std::chrono::steady_clock::now() > *m_deadline;
+
+        m_timedOut |= late;
+        return late;
+    }
+
     PLACEMENT_ALGO* Placer() { return m_placer.get(); }
 
     ROUTER_IFACE* GetInterface() const { return m_iface; }
@@ -331,6 +350,9 @@ private:
 
     wxString          m_toolStatusbarName;
     wxString          m_failureReason;
+    bool              m_timedOut = false;
+
+    std::optional<std::chrono::steady_clock::time_point> m_deadline;
 
     CLUSTER_OVERFLOW_SET m_clusterOverflowCache;
 };

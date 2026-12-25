@@ -46,11 +46,14 @@
 #include <settings/settings_manager.h>
 #include <tracked_files.h>
 #include <tool/tool_manager.h>
+#include <widgets/kistatusbar.h>
 #include <wildcards_and_files_ext.h>
+#include <wx_log_utils.h>
 #include <wx/app.h>
 #include <wx/evtloop.h>
 #include <wx/filename.h>
 #include <wx/string.h>
+#include <wx/utils.h>
 
 using namespace kiapi::common::commands;
 using namespace kiapi::common::types;
@@ -888,6 +891,115 @@ static HANDLER_RESULT<EDA_BASE_FRAME*> projectManager()
 }
 
 
+/// False for an editor left untitled, as after a load that failed: only a document of the project has a full path.
+static bool holdsDocument( const KIWAY_PLAYER& aEditor )
+{
+    return wxFileName( aEditor.GetCurrentFileName() ).IsAbsolute();
+}
+
+
+/**
+ * Show the board or schematic editor with the project's document.  Unlike the project manager's action this asks nothing,
+ * as nobody may be there to answer.
+ *
+ * @return why it did not open, or an empty string.
+ */
+static wxString openUnattended( KIWAY& aKiway, const EDITOR_WINDOW& aEditor )
+{
+    KIWAY_PLAYER* player = aKiway.Player( aEditor.frame, false );
+    const bool    created = !player;
+
+    // One that KiCad has loaded without showing it holds the lock on the file, and maybe edits
+    if( player && holdsDocument( *player ) )
+    {
+        player->Show( true );
+        return wxEmptyString;
+    }
+
+    /// Messages that would come up in a dialog once KiCad is idle
+    class COLLECTOR : public wxLog
+    {
+    public:
+        wxString m_text;
+
+    protected:
+        void DoLogTextAtLevel( wxLogLevel aLevel, const wxString& aText ) override
+        {
+            if( aLevel <= wxLOG_Message )
+                m_text << aText << wxS( "\n" );
+            else if( aLevel >= wxLOG_Debug )
+                wxLog::DoLogTextAtLevel( aLevel, aText );
+        }
+    };
+
+    wxFileName file( aKiway.Prj().GetProjectFullName() );
+    file.SetExt( aEditor.extension );
+
+    wxFileName legacy( file );
+    legacy.SetExt( FILEEXT::LegacyPcbFileExtension );
+
+    if( aEditor.frame == FRAME_SCH )
+    {
+        file = aKiway.Prj().GetSchematicFullName();
+        legacy = file;
+        legacy.SetExt( FILEEXT::LegacySchematicFileExtension );
+    }
+
+    if( legacy.FileExists() && ( file == legacy || !file.FileExists() ) )
+    {
+        return wxString::Format( _( "'%s' is in the format of KiCad 5 or older. Open it in KiCad's window, and save it "
+                                    "to convert it." ),
+                                 legacy.GetFullPath() );
+    }
+
+    if( !file.FileExists() )
+        return wxString::Format( _( "The project has no '%s'." ), file.GetFullName() );
+
+    if( player && player->IsContentModified() )
+    {
+        return wxString::Format( _( "The editor is open without the project's '%s', and what is in it is not saved. "
+                                    "Close it first." ),
+                                 file.GetFullName() );
+    }
+
+    COLLECTOR           collector;
+    SCOPED_WXLOG_TARGET logTarget( &collector );
+
+    if( created )
+        player = aKiway.Player( aEditor.frame, true );
+
+    if( !player )
+        return _( "The editor did not open." ) + wxS( " " ) + collector.m_text;
+
+    {
+        // The load lets events through
+        wxWindowDisabler disabler;
+
+        if( !player->OpenProjectFiles( { file.GetFullPath() }, KICTL_KICAD_ONLY | KICTL_UNATTENDED ) )
+        {
+            const wxString error = player->GetOpenError();
+
+            // Not closed, which would save the settings of its empty document as the project's.  Deleted at once,
+            // since it holds the lock on the file until then.
+            if( created )
+            {
+                player->Destroy();
+                delete player;
+            }
+
+            return error.IsEmpty() ? _( "The editor did not open." ) + wxS( " " ) + collector.m_text : error;
+        }
+    }
+
+    player->Show( true );
+
+    if( KISTATUSBAR* statusBar = dynamic_cast<KISTATUSBAR*>( player->GetStatusBar() ) )
+        statusBar->AddWarningMessages( "load", collector.m_text );
+
+    return wxEmptyString;
+}
+
+
 HANDLER_RESULT<OpenEditorResponse> API_HANDLER_COMMON::handleOpenEditor( const HANDLER_CONTEXT<OpenEditor>& aCtx )
 {
     HANDLER_RESULT<EDITOR_WINDOW> editor = editorWindow( aCtx.Request.frame() );
@@ -914,17 +1026,27 @@ HANDLER_RESULT<OpenEditorResponse> API_HANDLER_COMMON::handleOpenEditor( const H
 
     if( hasDocument && !player )
     {
-        wxFileName fn( project.GetProjectFullName() );
-        fn.SetExt( editor->extension );
-
-        if( !fn.FileExists() )
+        // A closed window waits for idle time to be deleted, and holds the lock on its file until then
+        for( wxWindow* window : wxTopLevelWindows )
         {
-            return tl::unexpected( kiapi::common::MakeResponseStatus(
-                    ApiStatusCode::AS_BAD_REQUEST,
-                    fmt::format( "the project has no {}", fn.GetFullName().ToStdString( wxConvUTF8 ) ) ) );
+            if( EDA_BASE_FRAME* frame = dynamic_cast<EDA_BASE_FRAME*>( window ); frame && frame->IsType( editor->frame ) )
+            {
+                return tl::unexpected( kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BUSY,
+                                                                          "KiCad is busy: the editor is closing" ) );
+            }
         }
     }
 
+    if( hasDocument && ( !player || !player->IsVisible() || !holdsDocument( *player ) ) )
+    {
+        if( wxString error = openUnattended( ( *manager )->Kiway(), *editor ); !error.IsEmpty() )
+        {
+            return tl::unexpected( kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST,
+                                                                      error.Trim().ToStdString( wxConvUTF8 ) ) );
+        }
+    }
+
+    // Raises it
     ( *manager )->GetToolManager()->RunAction( editor->openAction );
     player = ( *manager )->Kiway().Player( editor->frame, false );
 
@@ -984,7 +1106,7 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleCloseEditor( const HANDLER_CONTE
     }
 
     // Closed, the window waits for idle time to be deleted, and holds the lock on its file until then: an
-    // OpenEditor coming first would ask the user whether to override it
+    // OpenEditor coming first would find it locked
     delete player;
 
     return Empty();

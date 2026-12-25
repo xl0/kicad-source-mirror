@@ -47,14 +47,15 @@ API_HANDLER_EDITOR::API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame ) :
 {
     registerHandler<BeginCommit, BeginCommitResponse>( &API_HANDLER_EDITOR::handleBeginCommit );
     registerHandler<EndCommit, EndCommitResponse>( &API_HANDLER_EDITOR::handleEndCommit );
+    registerHandler<ApplyEdits, ApplyEditsResponse>( &API_HANDLER_EDITOR::handleApplyEdits );
     registerHandler<UndoCommit, UndoCommitResponse>( &API_HANDLER_EDITOR::handleUndoCommit );
     registerHandler<RedoCommit, RedoCommitResponse>( &API_HANDLER_EDITOR::handleRedoCommit );
     registerHandler<GetUnsavedChanges, UnsavedChangesResponse>( &API_HANDLER_EDITOR::handleGetUnsavedChanges );
     registerHandler<SetHighlightedNets, SetHighlightedNetsResponse>( &API_HANDLER_EDITOR::handleSetHighlightedNets );
     registerHandler<GetEditorView, EditorViewResponse>( &API_HANDLER_EDITOR::handleGetEditorView );
-    registerHandler<CreateItems, CreateItemsResponse>( &API_HANDLER_EDITOR::handleCreateItems );
-    registerHandler<UpdateItems, UpdateItemsResponse>( &API_HANDLER_EDITOR::handleUpdateItems );
-    registerHandler<DeleteItems, DeleteItemsResponse>( &API_HANDLER_EDITOR::handleDeleteItems );
+    registerHandler<CreateItems, CreateItemsResponse>( &API_HANDLER_EDITOR::handleCreateItems, false, true );
+    registerHandler<UpdateItems, UpdateItemsResponse>( &API_HANDLER_EDITOR::handleUpdateItems, false, true );
+    registerHandler<DeleteItems, DeleteItemsResponse>( &API_HANDLER_EDITOR::handleDeleteItems, false, true );
     registerHandler<HitTest, HitTestResponse>( &API_HANDLER_EDITOR::handleHitTest );
     registerHandler<GetDocumentModifiedState, GetDocumentModifiedStateResponse>(
             &API_HANDLER_EDITOR::handleGetDocumentModifiedState );
@@ -90,22 +91,27 @@ HANDLER_RESULT<BeginCommitResponse> API_HANDLER_EDITOR::handleBeginCommit(
 
     wxASSERT( !m_activeClients.count( aCtx.ClientName ) );
 
-    BeginCommitResponse response;
+    KIID id;
+    beginCommit( aCtx.ClientName, id );
 
+    BeginCommitResponse response;
+    response.mutable_id()->set_value( id.AsStdString() );
+    return response;
+}
+
+
+void API_HANDLER_EDITOR::beginCommit( const std::string& aClientName, const KIID& aId )
+{
     if( m_frame )
         m_frame->NoteChangesSoFar();
 
-    KIID id;
-    m_commits[aCtx.ClientName] = std::make_pair( id, createCommit() );
-    m_commitTimesUnmodified[aCtx.ClientName] = timesUnmodified();
-    response.mutable_id()->set_value( id.AsStdString() );
+    m_commits[aClientName] = std::make_pair( aId, createCommit() );
+    m_commitTimesUnmodified[aClientName] = timesUnmodified();
 
-    m_activeClients.insert( aCtx.ClientName );
-    m_endedCommits.erase( { aCtx.ClientName, connection() } );
-    m_commitUsed[aCtx.ClientName] = std::chrono::steady_clock::now();
-    m_commitConnections[aCtx.ClientName] = connection();
-
-    return response;
+    m_activeClients.insert( aClientName );
+    m_endedCommits.erase( { aClientName, connection() } );
+    m_commitUsed[aClientName] = std::chrono::steady_clock::now();
+    m_commitConnections[aClientName] = connection();
 }
 
 
@@ -177,7 +183,11 @@ HANDLER_RESULT<EndCommitResponse> API_HANDLER_EDITOR::handleEndCommit(
         {
             pushCurrentCommit( aCtx.ClientName, message );
         }
-        else if( !pushAndRefillZones( aCtx.ClientName, message ) )
+        else if( std::optional<bool> filled = pushAndRefillZones( aCtx.ClientName, message ) )
+        {
+            response.set_zones_stale( !*filled );
+        }
+        else
         {
             ApiResponseStatus e;
             e.set_status( ApiStatusCode::AS_BAD_REQUEST );
@@ -398,6 +408,7 @@ void API_HANDLER_EDITOR::ForgetCommits()
     m_commits.clear();
     m_activeClients.clear();
     m_commitTimesUnmodified.clear();
+    m_appliedEdits.clear();     // They may not be in the document that comes next
 }
 
 
@@ -466,7 +477,17 @@ void API_HANDLER_EDITOR::pushCurrentCommit( const std::string& aClientName,
     // Before the push, or it would pass for a part of the new command: undoing that does not change the file
     noteSavedEdit( aClientName, !commit->Empty() );
 
-    commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, aCommitFlags | commitFlags() );
+    try
+    {
+        commit->Push( aMessage.IsEmpty() ? m_defaultCommitMessage : aMessage, aCommitFlags | commitFlags() );
+    }
+    catch( const std::exception& ex )
+    {
+        // What was pushed until then stays, so a save must not pass it by
+        onEditSavedEarly();
+        throw std::runtime_error( fmt::format( "{}.  This came in the middle of the push: a part of the changes may be in the "
+                                               "document, without an undo step.  Read it again", ex.what() ) );
+    }
 }
 
 
@@ -852,8 +873,8 @@ std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkRequest( const std::st
 {
     // One missing here is not lost: the document's files are not written in any case
     static const std::set<std::string> changes = {
-        "AddEmbeddedFiles", "AddVariant", "AutoplaceFields", "BeginCommit", "ConnectPins", "CopyVariant", "CreateItems",
-        "DeleteItems", "DeleteVariant", "FlipItems", "ImportNetlist", "ImportSpecctraSession", "InteractiveMoveItems",
+        "AddEmbeddedFiles", "AddVariant", "ApplyEdits", "AutoplaceFields", "BeginCommit", "ConnectPins", "CopyVariant",
+        "CreateItems", "DeleteItems", "DeleteVariant", "FlipItems", "ImportNetlist", "ImportSpecctraSession", "InteractiveMoveItems",
         "MoveItems", "ParseAndCreateItemsFromString", "PlaceFootprintFromLibrary", "PlaceSymbolFromLibrary",
         "RefillZones", "RenameVariant", "SetBoardDesignRules", "SetBoardEnabledLayers", "SetBoardOrigin",
         "SetBoardPlotSettings", "SetCustomDesignRules", "SetEmbeddedFiles", "SetPageSettings", "SetTitleBlockInfo",

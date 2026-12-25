@@ -821,6 +821,8 @@ PCB_EDIT_FRAME::~PCB_EDIT_FRAME()
     if( GetBoard() )
         Kiway().LocalHistory().UnregisterSaver( GetBoard() );
 
+    Pgm().GetApiServer().DeregisterHandler( m_apiHandler.get() );
+
     // PCB_BASE_FRAME's dtor deletes m_pcb; canvas children outlive it.  Drop
     // every cached TEXT_VAR_TRACKER* before the tracker is freed.
     detachTextVarTracker();
@@ -898,6 +900,10 @@ void PCB_EDIT_FRAME::detachTextVarTracker()
 
 void PCB_EDIT_FRAME::SetBoard( BOARD* aBoard, bool aBuildConnectivity, PROGRESS_REPORTER* aReporter )
 {
+    // Not yet there when the frame is being made
+    if( m_apiHandler )
+        m_apiHandler->ForgetCommits();
+
     // PCB_BASE_FRAME::SetBoard() deletes m_pcb; detach tracker consumers first.
     if( m_pcb )
     {
@@ -2575,6 +2581,7 @@ void PCB_EDIT_FRAME::OnModify()
 {
     PCB_BASE_FRAME::OnModify();
     Kiway().LocalHistory().NoteFileChange( GetBoard()->GetFileName() );
+    GetBoard()->NoteChange();   // Settings, which no item tells of
     m_ZoneFillsDirty = true;
 
     if( m_isClosing )

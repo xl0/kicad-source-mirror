@@ -30,6 +30,7 @@
 #include <pcbnew/pcbexpr_evaluator.h>
 #include <pcbnew/generators/pcb_via_stack.h>
 
+#include <core/kicad_algo.h>
 #include <lset.h>
 #include <padstack.h>
 
@@ -44,6 +45,7 @@
 #include <router/pns_line.h>
 #include <router/pns_item.h>
 #include <router/pns_kicad_iface.h>
+#include <router/pns_line_placer.h>
 #include <router/pns_node.h>
 #include <router/pns_router.h>
 #include <router/pns_segment.h>
@@ -2378,4 +2380,94 @@ BOOST_FIXTURE_TEST_CASE( PNSNearestObstacleTieIgnoresAddresses, PNS_TEST_FIXTURE
     BOOST_CHECK( nearestToInside[0] == nearestToInside[1] );
     BOOST_CHECK_MESSAGE( walked[0].CompareGeometry( walked[1] ),
                          walked[0].Format() << " differs from " << walked[1].Format() );
+}
+
+
+/**
+ * A via that touches several items has to end up in the same place whichever of them is found first.
+ */
+BOOST_FIXTURE_TEST_CASE( PNSViaPushoutIgnoresOrder, PNS_TEST_FIXTURE )
+{
+    PNS::NET_HANDLE net = reinterpret_cast<PNS::NET_HANDLE>( 1 );
+    PNS::NET_HANDLE obstacleNet = reinterpret_cast<PNS::NET_HANDLE>( 2 );
+
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    m_router->LoadSettings( &settings );
+
+    // The way out of one leads along the other, so that the order matters
+    const SEG upright( VECTOR2I( 350000, -3000000 ), VECTOR2I( 350000, 3000000 ) );
+    const SEG slanted( VECTOR2I( -3000000, -2400000 ), VECTOR2I( 3000000, 3300000 ) );
+
+    std::vector<VECTOR2I> forces;
+
+    for( bool swapAddresses : { false, true } )
+    {
+        for( bool swapOrder : { false, true } )
+        {
+            std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+            PNS::SEGMENT* tracks[2] = { makeTestTrack( upright.A, upright.B, obstacleNet ),
+                                        makeTestTrack( upright.A, upright.B, obstacleNet ) };
+
+            std::sort( std::begin( tracks ), std::end( tracks ), std::less<PNS::SEGMENT*>() );
+            tracks[swapAddresses ? 0 : 1]->SetEnds( slanted.A, slanted.B );
+
+            if( swapOrder )
+                std::swap( tracks[0], tracks[1] );
+
+            for( PNS::SEGMENT* track : tracks )
+            {
+                track->SetWidth( 200000 );
+                world->AddRaw( track );
+            }
+
+            PNS::VIA via( VECTOR2I( 0, 0 ), PNS_LAYER_RANGE( F_Cu, B_Cu ), 600000, 300000, net );
+            VECTOR2I force;
+
+            BOOST_REQUIRE( via.PushoutForce( world.get(), VECTOR2I( -1000000, 0 ), force, PNS::ITEM::ANY_T, 50 ) );
+            BOOST_CHECK( force != VECTOR2I( 0, 0 ) );
+            forces.push_back( force );
+        }
+    }
+
+    for( const VECTOR2I& force : forces )
+        BOOST_CHECK_EQUAL( force, forces.front() );
+}
+
+
+struct TIDY_LINE_PLACER : public PNS::LINE_PLACER
+{
+    using PNS::LINE_PLACER::LINE_PLACER;
+    using PNS::PLACEMENT_ALGO::simplifyNewLine;
+};
+
+
+// A track whose last bit runs back along the one before, from a junction.  That bit goes, and with it what the line was to
+// be assembled from.
+BOOST_FIXTURE_TEST_CASE( PNSSimplifyRemovesTheLatestSegment, PNS_TEST_FIXTURE )
+{
+    std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+    PNS::NODE*                 branch = world->Branch();
+    PNS::NET_HANDLE            net = reinterpret_cast<PNS::NET_HANDLE>( 1 );
+    PNS::SEGMENT*              latest = nullptr;
+
+    for( const SEG& seg : { SEG( VECTOR2I( 0, 0 ), VECTOR2I( 1000000, 0 ) ),
+                            SEG( VECTOR2I( 1000000, 0 ), VECTOR2I( 1000000, 1000000 ) ),
+                            SEG( VECTOR2I( 1000000, 0 ), VECTOR2I( 700000, 0 ) ) } )
+    {
+        auto segment = std::make_unique<PNS::SEGMENT>( seg, net );
+        segment->SetWidth( 200000 );
+        segment->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+        latest = segment.get();
+        BOOST_REQUIRE( branch->Add( std::move( segment ) ) );
+    }
+
+    TIDY_LINE_PLACER placer( m_router );
+    BOOST_CHECK( !placer.simplifyNewLine( branch, latest ) );
+
+    PNS::NODE::ITEM_VECTOR removed;
+    PNS::NODE::ITEM_VECTOR added;
+    branch->GetUpdatedItems( removed, added );
+
+    BOOST_CHECK_EQUAL( added.size(), 2 );
+    BOOST_CHECK( !alg::contains( added, latest ) );
 }

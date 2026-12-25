@@ -24,6 +24,7 @@
 #include <api/api_handler_board.h>
 #include <api/pcb_context.h>
 #include <api/board/board_jobs.pb.h>
+#include <api/board/board_routing.pb.h>
 #include <api/board/board_routing_rules.pb.h>
 #include <api/board/board_tasks.pb.h>
 #include <api/common/commands/annotation_commands.pb.h>
@@ -137,6 +138,17 @@ private:
 
     HANDLER_RESULT<NetClassForNetsResponse> handleGetNetClassForNets(
             const HANDLER_CONTEXT<GetNetClassForNets>& aCtx );
+
+    HANDLER_RESULT<RatsnestResponse> handleGetRatsnest( const HANDLER_CONTEXT<GetRatsnest>& aCtx );
+
+    HANDLER_RESULT<RouteConnectionResponse> handleRouteConnection( const HANDLER_CONTEXT<RouteConnection>& aCtx );
+
+    HANDLER_RESULT<ShortenTracksResponse> handleShortenTracks( const HANDLER_CONTEXT<ShortenTracks>& aCtx );
+
+    /// The open commits of all other clients
+    std::vector<const BOARD_COMMIT*> commitsOfOthers( const std::string& aClientName ) const;
+
+    HANDLER_RESULT<DragItemsResponse> handleDragItems( const HANDLER_CONTEXT<DragItems>& aCtx );
 
     /// In api_handler_pcb_routing_rules.cpp
     HANDLER_RESULT<RoutingRules> handleGetRoutingRules( const HANDLER_CONTEXT<GetRoutingRules>& aCtx );
@@ -273,7 +285,15 @@ protected:
 
     unsigned timesUnmodified() override { return pcbContext()->GetTimesUnmodified(); }
 
-    bool pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
+    std::optional<bool> pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
+
+    std::string documentRevision() const override;
+
+    std::set<std::string>
+    unknownNets( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits,
+                 bool aAlsoUnused ) const override;
+
+    void removeNets( const std::set<std::string>& aNames ) override;
 
     void onNetSettingsChanged() override;
 

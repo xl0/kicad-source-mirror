@@ -24,6 +24,7 @@
 #include <magic_enum.hpp>
 
 #include <common.h>
+#include <api/api_change_scope.h>
 #include <api/api_handler_board.h>
 #include <api/api_pcb_utils.h>
 #include <api/api_enums.h>
@@ -40,6 +41,7 @@
 #include <generators/pcb_tuning_pattern.h>
 #include <tools/generator_tool.h>
 #include <pcb_track.h>
+#include <router/pns_helpers.h>
 #include <board_tables/generated_table_refresh.h>
 #include <pcb_generated_table.h>
 #include <pcb_table.h>
@@ -54,6 +56,7 @@
 #include <tools/pcb_selection_tool.h>
 #include <widgets/appearance_controls.h>
 #include <widgets/mdw_member_index.h>
+#include <zone.h>
 
 #include <api/common/types/base_types.pb.h>
 
@@ -98,7 +101,7 @@ API_HANDLER_BOARD::API_HANDLER_BOARD( std::shared_ptr<BOARD_CONTEXT> aContext,
             &API_HANDLER_BOARD::handleExpandTextVariables );
 
     registerHandler<InteractiveMoveItems, Empty>( &API_HANDLER_BOARD::handleInteractiveMoveItems );
-    registerHandler<FlipItems, FlipItemsResponse>( &API_HANDLER_BOARD::handleFlipItems );
+    registerHandler<FlipItems, FlipItemsResponse>( &API_HANDLER_BOARD::handleFlipItems, false, true );
 
     registerHandler<SaveDocumentToString, SavedDocumentResponse>(
             &API_HANDLER_BOARD::handleSaveDocumentToString );
@@ -139,10 +142,63 @@ void API_HANDLER_BOARD::pushCurrentCommit( const std::string& aClientName,
     auto       it = m_commits.find( aClientName );
     const bool changed = it != m_commits.end() && !it->second.second->Empty();
 
+    PCB_SELECTION_TOOL* selectionTool = toolManager()->GetTool<PCB_SELECTION_TOOL>();
+    std::vector<KIID>   selected;
+
+    if( selectionTool )
+    {
+        for( const EDA_ITEM* item : selectionTool->GetSelection() )
+            selected.push_back( item->m_Uuid );
+    }
+
     API_HANDLER_EDITOR::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
+
+    // An update puts a new footprint in the place of the old one.  What the user had selected of that is selected in the new one
+    bool replaced = false;
+
+    for( const KIID& id : selected )
+    {
+        if( BOARD_ITEM* item = board()->ResolveItem( id, true ); item && !selectionTool->GetSelection().Contains( item ) )
+        {
+            selectionTool->AddItemToSel( item, true );
+            replaced = true;
+        }
+    }
+
+    if( replaced )
+        toolManager()->PostEvent( EVENTS::SelectedEvent );   // After what the push has posted
 
     if( changed )
         onModified();
+}
+
+
+std::string API_HANDLER_BOARD::problemIn( const google::protobuf::Any& aResponse ) const
+{
+    FlipItemsResponse flipped;
+
+    if( !aResponse.UnpackTo( &flipped ) )
+        return API_HANDLER_EDITOR::problemIn( aResponse );
+
+    for( const ItemFlipResult& result : flipped.flipped_items() )
+    {
+        if( result.status().code() != ItemStatusCode::ISC_OK )
+            return result.status().error_message();
+    }
+
+    return {};
+}
+
+
+void API_HANDLER_BOARD::onCommitReverted()
+{
+    if( !m_frame )
+        return;
+
+    // The revert has posted events about the selection.  Without another one they would wait for the
+    // person's next move of the mouse, and the point editor's handles stay on items that are gone
+    toolManager()->ProcessEvent( { TC_MESSAGE, TA_MODEL_CHANGE, AS_GLOBAL } );
+    m_frame->Refresh();
 }
 
 
@@ -195,22 +251,146 @@ static PCB_GROUP* modifyParentGroup( BOARD_COMMIT* aCommit, BOARD_ITEM* aItem )
 }
 
 
-/// @return true if aItem is a tuning pattern whose tracks aCommit has yet to put on the board.  The router works on
-///         what is there: it can neither replace nor remove them, and would lay others over them.
-static bool isStagedPattern( BOARD_COMMIT* aCommit, BOARD_ITEM* aItem )
+/**
+ * While it lives, the board has the tracks, footprints, drawings and zones that it will have after the push of a commit.
+ *
+ * The router works on what is on the board.  Without this, a tuning pattern could neither be laid on what the commit adds nor
+ * around it, and two patterns of one commit on the same track would each replace it.
+ *
+ * What the router takes out of the commit again, such as the tracks of a pattern laid before, is freed at the end: nobody has
+ * it any more.
+ */
+class STAGED_BOARD
 {
-    PCB_TUNING_PATTERN* pattern = dynamic_cast<PCB_TUNING_PATTERN*>( aItem );
-
-    if( !pattern )
-        return false;
-
-    for( BOARD_ITEM* member : pattern->GetBoardItems() )
+public:
+    STAGED_BOARD( BOARD* aBoard, BOARD_COMMIT* aCommit ) :
+            m_board( aBoard ),
+            m_commit( aCommit )
     {
-        if( isStagedAdd( aCommit, member ) )
-            return true;
+        std::unordered_set<const BOARD_ITEM*> removed;
+
+        for( const auto& [staged, change] : aCommit->StagedItems() )
+        {
+            if( change == CHT_ADD )
+                m_added.push_back( static_cast<BOARD_ITEM*>( staged ) );
+            else if( change == CHT_REMOVE )
+                removed.insert( static_cast<BOARD_ITEM*>( staged ) );
+        }
+
+        m_swapped = !m_added.empty() || !removed.empty();
+
+        if( !m_swapped )
+            return;
+
+        auto isRemoved =
+                [&]( const BOARD_ITEM* aItem )
+                {
+                    return removed.contains( aItem );
+                };
+
+        // In the order that BOARD::Add() gives them in a push: of two tracks that are as near, a pattern takes the first
+        std::ranges::remove_copy_if( aBoard->Tracks(), std::back_inserter( m_tracks ), isRemoved );
+        std::ranges::remove_copy_if( aBoard->Footprints(), std::back_inserter( m_footprints ), isRemoved );
+        std::ranges::remove_copy_if( aBoard->Drawings(), std::back_inserter( m_drawings ), isRemoved );
+        std::ranges::remove_copy_if( aBoard->Zones(), std::back_inserter( m_zones ), isRemoved );
+
+        for( BOARD_ITEM* item : m_added )
+        {
+            switch( item->Type() )
+            {
+            case PCB_TRACE_T:
+            case PCB_ARC_T:
+            case PCB_VIA_T:       m_tracks.push_front( static_cast<PCB_TRACK*>( item ) );     break;
+            case PCB_FOOTPRINT_T: m_footprints.push_front( static_cast<FOOTPRINT*>( item ) ); break;
+            case PCB_ZONE_T:      m_zones.push_back( static_cast<ZONE*>( item ) );            break;
+
+            // The board has these in other lists, which the router doesn't look at
+            case PCB_GROUP_T:
+            case PCB_GENERATOR_T:
+            case PCB_CONSTRAINT_T:
+            case PCB_MARKER_T:
+            case PCB_POINT_T:
+            case PCB_NETINFO_T:   break;
+
+            default:              m_drawings.push_front( item );                              break;
+            }
+        }
+
+        m_board->SwapItemLists( m_tracks, m_footprints, m_drawings, m_zones );
     }
 
-    return false;
+    ~STAGED_BOARD()
+    {
+        if( !m_swapped )
+            return;
+
+        m_board->SwapItemLists( m_tracks, m_footprints, m_drawings, m_zones );
+
+        std::unordered_set<const EDA_ITEM*> staged;
+
+        for( const auto& [item, change] : m_commit->StagedItems() )
+            staged.insert( item );
+
+        std::erase_if( m_added,
+                       [&]( const BOARD_ITEM* aItem )
+                       {
+                           return staged.contains( aItem );
+                       } );
+
+        for( BOARD_ITEM* item : m_added )
+        {
+            if( EDA_GROUP* parentGroup = item->GetParentGroup() )
+                parentGroup->RemoveItem( item );
+
+            if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( item ) )
+                group->RemoveAll();
+        }
+
+        for( BOARD_ITEM* item : m_added )
+            delete item;
+    }
+
+    STAGED_BOARD( const STAGED_BOARD& ) = delete;
+    STAGED_BOARD& operator=( const STAGED_BOARD& ) = delete;
+
+private:
+    BOARD*                   m_board;
+    BOARD_COMMIT*            m_commit;
+    std::vector<BOARD_ITEM*> m_added;             ///< What the commit added before
+    bool                     m_swapped = false;
+
+    /// Those of the board as it will be, and while that has them, its own
+    TRACKS                   m_tracks;
+    FOOTPRINTS               m_footprints;
+    DRAWINGS                 m_drawings;
+    ZONES                    m_zones;
+};
+
+
+std::string API_HANDLER_BOARD::problemForRouter( BOARD_ITEM* aItem, BOARD_COMMIT* aCommit ) const
+{
+    PCB_TUNING_PATTERN* pattern = dynamic_cast<PCB_TUNING_PATTERN*>( aItem );
+    GENERATOR_TOOL*     tool = pattern ? ensureGeneratorTool() : nullptr;
+
+    if( !tool )
+        return {};
+
+    const STAGED_BOARD stagedBoard( board(), aCommit );
+    PCB_TRACK*         track = nullptr;
+    const VECTOR2I     origin = pattern->GetPosition();
+    const VECTOR2I     snapped = PNS::HELPERS::SnapToNearestTrack( origin, board(), nullptr, &track, pattern->GetLayer() );
+
+    // It would go to the nearest track, however far away.  The meanders of one that is there already aren't further from its
+    // baseline than this
+    const PNS::MEANDER_SETTINGS& settings = pattern->GetSettings();
+
+    if( !track || origin.Distance( snapped ) > std::max( { track->GetWidth(), settings.m_maxAmplitude, settings.m_spacing } ) )
+    {
+        return "there is no track at the origin of this tuning pattern, on its layer";
+    }
+
+    tool->Router()->SyncWorld();
+    return API_CHANGE_SCOPE::TakeProblem().utf8_string();
 }
 
 
@@ -218,7 +398,18 @@ std::optional<BOARD_ITEM*> API_HANDLER_BOARD::getItemById( const KIID& aId, BOAR
 {
     std::optional<BOARD_ITEM*> item = getItemById( aId );
 
-    if( !item || !isStagedRemoval( aCommit, *item ) )
+    // Added in this commit: it comes to the board with the push
+    if( !item )
+    {
+        KIID id( aId );
+
+        if( EDA_ITEM* added = aCommit->ResolveItem( id ) )
+            item = static_cast<BOARD_ITEM*>( added );
+
+        return item;
+    }
+
+    if( !isStagedRemoval( aCommit, *item ) )
         return item;
 
     BOARD_ITEM* replaced = ( *item )->GetParentFootprint() ? ( *item )->GetParentFootprint() : *item;
@@ -335,7 +526,8 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
                 continue;
             }
 
-            if( isStagedPattern( commit, item ) )
+            // Undo would need the pattern as it was before the commit changed it, the router as it is now
+            if( dynamic_cast<PCB_TUNING_PATTERN*>( item ) && ( commit->GetStatus( item ) & CHT_TYPE ) == CHT_MODIFY )
             {
                 aItemsToDelete[pair.first] = ItemDeletionStatus::IDS_IMMUTABLE;
                 continue;
@@ -390,8 +582,9 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
 
             if( item->Type() == PCB_GENERATOR_T && ensureGeneratorTool() )
             {
-                PCB_GENERATOR*           generator = static_cast<PCB_GENERATOR*>( item );
-                std::vector<BOARD_ITEM*> made;
+                PCB_GENERATOR*              generator = static_cast<PCB_GENERATOR*>( item );
+                std::vector<BOARD_ITEM*>    made;
+                std::optional<STAGED_BOARD> stagedBoard;
 
                 // An update of it in this commit goes first, with the vias that made
                 for( BOARD_ITEM* member : generator->GetBoardItems() )
@@ -404,8 +597,16 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
 
                 commit->RestoreItem( generator );
 
-                for( BOARD_ITEM* member : made )
-                    commit->RemoveOrDiscard( member );
+                if( dynamic_cast<PCB_TUNING_PATTERN*>( generator ) )
+                {
+                    // It puts the straight track in the place of the ones it made
+                    stagedBoard.emplace( board(), commit );
+                }
+                else
+                {
+                    for( BOARD_ITEM* member : made )
+                        commit->RemoveOrDiscard( member );
+                }
 
                 toolManager()->RunSynchronousAction<PCB_GENERATOR*>( PCB_ACTIONS::genRemove, commit, generator );
             }
@@ -479,18 +680,29 @@ void API_HANDLER_BOARD::regenerateGenerators( GENERATOR_TOOL* aTool, BOARD_COMMI
 
     for( PCB_GENERATOR* generator : aGenerators )
     {
-        ItemStatus status;
+        ItemStatus                  status;
+        std::optional<STAGED_BOARD> stagedBoard;
+
+        if( dynamic_cast<PCB_TUNING_PATTERN*>( generator ) )
+            stagedBoard.emplace( board, aCommit );
 
         try
         {
             generator->EditStart( aTool, board, aCommit );
             bool ok = generator->Update( aTool, board, aCommit );
-            generator->EditFinish( aTool, board, aCommit );
+
+            if( ok )
+                generator->EditFinish( aTool, board, aCommit );
+            else
+                generator->EditCancel( aTool, board, aCommit );
 
             status.set_code( ok ? ItemStatusCode::ISC_OK : ItemStatusCode::ISC_INVALID_DATA );
 
             if( !ok )
-                status.set_error_message( "the generator reported an update failure" );
+            {
+                status.set_error_message( "the generator reported an update failure; a tuning pattern needs a track from its "
+                                          "origin to its end, on its layer" );
+            }
         }
         catch( const std::exception& exc )
         {
@@ -695,6 +907,27 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
         }
     }
 
+    // What the commit has yet to put on the board, with its children: a search through the commit for each item takes long
+    std::unordered_set<KIID> stagedIds;
+
+    auto noteStaged =
+            [&]( BOARD_ITEM* aItem )
+            {
+                stagedIds.insert( aItem->m_Uuid );
+                aItem->RunOnChildren(
+                        [&]( BOARD_ITEM* aChild )
+                        {
+                            stagedIds.insert( aChild->m_Uuid );
+                        },
+                        RECURSE_MODE::RECURSE );
+            };
+
+    for( const auto& [staged, change] : commit->StagedItems() )
+    {
+        if( ( change & CHT_TYPE ) == CHT_ADD )
+            noteStaged( static_cast<BOARD_ITEM*>( staged ) );
+    }
+
     for( int ii = 0; ii < aItems.size(); ++ii )
     {
         const google::protobuf::Any& anyItem = aItems[ii];
@@ -730,10 +963,13 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
             continue;
         }
 
-        std::optional<BOARD_ITEM*> optItem = getItemById( item->m_Uuid, commit );
+        std::optional<BOARD_ITEM*> optItem = getItemById( item->m_Uuid );
 
-        // Deleted earlier in this commit: staging a modification would cancel that
-        if( !aCreate && optItem && isStagedRemoval( commit, *optItem ) )
+        if( optItem || stagedIds.contains( item->m_Uuid ) )
+            optItem = getItemById( item->m_Uuid, commit );
+
+        // Deleted earlier in this commit: staging a modification would cancel that, and its ID is free again
+        if( optItem && isStagedRemoval( commit, *optItem ) )
             optItem.reset();
 
         if( aCreate && optItem )
@@ -787,6 +1023,12 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
 
         status.set_code( ItemStatusCode::ISC_OK );
         google::protobuf::Any newItem;
+
+        auto noteResult =
+                [&]( const KIID&, const ItemStatus& aResult )
+                {
+                    status = aResult;
+                };
 
         if( item->Type() == PCB_GROUP_T )
         {
@@ -868,6 +1110,13 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
 
                 SerializeApiItem( *child, newItem, aActiveCapabilities );
             }
+            else if( std::string problem = problemForRouter( item.get(), commit ); !problem.empty() )
+            {
+                status.set_code( ItemStatusCode::ISC_INVALID_DATA );
+                status.set_error_message( problem );
+                aItemHandler( status, anyItem );
+                continue;
+            }
             else
             {
                 if( item->Type() == PCB_FOOTPRINT_T || BaseType( item->Type() ) == PCB_TABLE_T )
@@ -897,11 +1146,19 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 BOARD_ITEM* newBoardItem = item.get();
                 SerializeApiItem( *item, newItem, aActiveCapabilities );
                 commit->Add( item.release() );
+                noteStaged( newBoardItem );
 
                 if( newBoardItem->Type() == PCB_GENERATOR_T )
                 {
                     if( GENERATOR_TOOL* genTool = ensureGeneratorTool() )
-                        regenerateGenerators( genTool, commit, { static_cast<PCB_GENERATOR*>( newBoardItem ) }, {} );
+                        regenerateGenerators( genTool, commit, { static_cast<PCB_GENERATOR*>( newBoardItem ) }, noteResult );
+
+                    if( status.code() != ItemStatusCode::ISC_OK )
+                    {
+                        commit->RemoveOrDiscard( newBoardItem );
+                        aItemHandler( status, anyItem );
+                        continue;
+                    }
 
                     // The regeneration may have added members
                     newBoardItem->Serialize( newItem );
@@ -919,27 +1176,45 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 // Regenerating replaces its tracks: not for a generator that is sent back as it was read
                 if( newItem.value() != anyItem.value() )
                 {
-                    if( isStagedPattern( commit, boardItem ) )
+                    if( std::string problem = problemForRouter( item.get(), commit ); !problem.empty() )
                     {
                         status.set_code( ItemStatusCode::ISC_INVALID_DATA );
-                        status.set_error_message( "the open commit has changed this tuning pattern already: "
-                                                  "push it before changing the pattern again" );
+                        status.set_error_message( problem );
                         aItemHandler( status, anyItem );
                         continue;
                     }
 
                     PCB_GENERATOR*                  generator = static_cast<PCB_GENERATOR*>( boardItem );
                     std::unordered_set<BOARD_ITEM*> members = generator->GetBoardItems();
+                    const google::protobuf::Any     before = newItem;
+                    const bool                      isStaged = commit->GetStatus( generator ) != 0;
+
+                    auto setTo =
+                            [&]( const google::protobuf::Any& aState )
+                            {
+                                generator->Deserialize( aState );
+
+                                // It replaces the members it had, also those that are not on the board yet
+                                for( BOARD_ITEM* member : members )
+                                    generator->AddItem( member );
+                            };
 
                     commit->Modify( generator );
-                    generator->Deserialize( anyItem );
-
-                    // It replaces the members it had, also those that are not on the board yet
-                    for( BOARD_ITEM* member : members )
-                        generator->AddItem( member );
+                    setTo( anyItem );
 
                     if( GENERATOR_TOOL* genTool = ensureGeneratorTool() )
-                        regenerateGenerators( genTool, commit, { generator }, {} );
+                        regenerateGenerators( genTool, commit, { generator }, noteResult );
+
+                    if( status.code() != ItemStatusCode::ISC_OK )
+                    {
+                        if( isStaged )
+                            setTo( before );
+                        else
+                            commit->RestoreItem( generator );
+
+                        aItemHandler( status, anyItem );
+                        continue;
+                    }
 
                     generator->Serialize( newItem );
                 }
@@ -970,6 +1245,48 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 if( parentGroup )
                     parentGroup->RemoveItem( boardItem );
 
+                // The message of a copy may still have the children's ids of the footprint it was made from
+                std::set<KIID>       own;
+                std::map<KIID, KIID> newIds;
+
+                boardItem->RunOnChildren(
+                        [&]( BOARD_ITEM* aChild )
+                        {
+                            own.insert( aChild->m_Uuid );
+                        },
+                        RECURSE );
+
+                item->RunOnChildren(
+                        [&]( BOARD_ITEM* aChild )
+                        {
+                            const KIID id = aChild->m_Uuid;
+
+                            if( own.contains( id ) )
+                                return;
+
+                            const BOARD_ITEM* used = getItemById( id ).value_or( nullptr );
+                            const FOOTPRINT*  user = used ? used->GetParentFootprint() : nullptr;
+
+                            // One that this commit has deleted may come back
+                            if( used ? !user || user->m_Uuid != boardItem->m_Uuid : stagedIds.contains( id ) )
+                            {
+                                aChild->ResetUuid();
+                                newIds[id] = aChild->m_Uuid;
+                            }
+                        },
+                        RECURSE );
+
+                if( !newIds.empty() )
+                {
+                    item->RunOnChildren(
+                            [&]( BOARD_ITEM* aChild )
+                            {
+                                aChild->RemapKIIDs( newIds );
+                            },
+                            RECURSE );
+                }
+
+                noteStaged( item.get() );
                 commit->RestoreItem( boardItem );
                 commit->RemoveOrDiscard( boardItem );
                 SerializeApiItem( *item, newItem, aActiveCapabilities );

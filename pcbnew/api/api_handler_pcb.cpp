@@ -29,6 +29,7 @@
 #include <fmt.h>
 #include <api/api_change_scope.h>
 #include <api/api_handler_pcb.h>
+#include <api/api_item_diff.h>
 #include <api/api_pcb_annotation.h>
 #include <api/api_pcb_utils.h>
 #include <api/api_enums.h>
@@ -166,6 +167,10 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
     registerHandler<GetItemsByNetClass, GetItemsResponse>( &API_HANDLER_PCB::handleGetItemsByNetClass );
     registerHandler<GetNetClassForNets, NetClassForNetsResponse>(
             &API_HANDLER_PCB::handleGetNetClassForNets );
+    registerHandler<GetRatsnest, RatsnestResponse>( &API_HANDLER_PCB::handleGetRatsnest );
+    registerHandler<RouteConnection, RouteConnectionResponse>( &API_HANDLER_PCB::handleRouteConnection );
+    registerHandler<ShortenTracks, ShortenTracksResponse>( &API_HANDLER_PCB::handleShortenTracks );
+    registerHandler<DragItems, DragItemsResponse>( &API_HANDLER_PCB::handleDragItems );
     registerHandler<GetRoutingRules, RoutingRules>( &API_HANDLER_PCB::handleGetRoutingRules );
     registerHandler<RefillZones, Empty>( &API_HANDLER_PCB::handleRefillZones );
     registerHandler<ImportNetlist, ImportNetlistResponse>( &API_HANDLER_PCB::handleImportNetlist );
@@ -244,7 +249,7 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
     registerHandler<HighlightNets, HighlightNetsResponse>( &API_HANDLER_PCB::handleHighlightNets );
 
     registerHandler<PlaceFootprintFromLibrary, PlaceFromLibraryResponse>(
-            &API_HANDLER_PCB::handlePlaceFootprintFromLibrary );
+            &API_HANDLER_PCB::handlePlaceFootprintFromLibrary, false, true );
 }
 
 
@@ -632,6 +637,8 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRevertDocument(
                                              : "could not revert: " + error.utf8_string() );
         return tl::unexpected( e );
     }
+
+    ForgetCommits();    // Without a window nobody else does
 
     return Empty();
 }
@@ -1668,6 +1675,7 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
         return tl::unexpected( *busy );
 
     wxString rulesPath = board()->GetDesignRulesPath();
+    board()->NoteChange();
 
     if( aCtx.Request.rules_size() == 0 )
     {
@@ -1958,7 +1966,15 @@ void API_HANDLER_PCB::onModified()
     else
     {
         pcbContext()->SetContentModified();
+        board()->NoteChange();
     }
+}
+
+
+std::string API_HANDLER_PCB::documentRevision() const
+{
+    // The board is another object after it was opened again
+    return fmt::format( "{}/{}", board()->m_Uuid.AsStdString(), board()->GetChangeCount() );
 }
 
 
@@ -1972,6 +1988,8 @@ void API_HANDLER_PCB::pushCurrentCommit( const std::string& aClientName, const w
 
 void API_HANDLER_PCB::onCommitReverted()
 {
+    API_HANDLER_BOARD::onCommitReverted();
+
     if( !m_filledInCommit )
         return;
 
@@ -2021,6 +2039,7 @@ API_HANDLER_PCB::handleGetDocumentModifiedState( const HANDLER_CONTEXT<GetDocume
     GetDocumentModifiedStateResponse response;
     response.set_state( documentState( documentFiles(), pcbContext()->IsContentModified() ) );
     response.set_read_only( isReadOnly() );
+    response.set_revision( documentRevision() );
     return response;
 }
 
@@ -2347,7 +2366,7 @@ bool API_HANDLER_PCB::mayHaveUnsavedChanges()
 }
 
 
-bool API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
+std::optional<bool> API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
 {
     auto       it = m_commits.find( aClientName );
     const bool changed = it != m_commits.end() && !it->second.second->Empty();
@@ -2359,12 +2378,93 @@ bool API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const 
         return true;
 
     // Should the filling fail, the edits stand all the same and the zones are still marked as stale
-    if( frame() )
-        toolManager()->RunAction( PCB_ACTIONS::zoneFillDirty );
-    else
-        refillStaleZones();
+    if( !frame() )
+        return !refillStaleZones();
 
-    return true;
+    toolManager()->RunAction( PCB_ACTIONS::zoneFillDirty );
+    return !toolManager()->GetTool<ZONE_FILLER_TOOL>()->HasDirtyZones();
+}
+
+
+/// Collects the names of all nets in a message and in those packed in it
+static void collectNets( const google::protobuf::Message& aMessage, std::set<std::string>& aNames )
+{
+    using namespace google::protobuf;
+
+    if( const auto* any = dynamic_cast<const Any*>( &aMessage ) )
+    {
+        if( std::unique_ptr<Message> inner = kiapi::common::UnpackAny( *any ) )
+            collectNets( *inner, aNames );
+
+        return;
+    }
+
+    if( const auto* net = dynamic_cast<const kiapi::board::types::Net*>( &aMessage ) )
+    {
+        aNames.insert( net->name() );
+        return;
+    }
+
+    const Reflection*                   reflection = aMessage.GetReflection();
+    std::vector<const FieldDescriptor*> fields;
+    reflection->ListFields( aMessage, &fields );
+
+    for( const FieldDescriptor* field : fields )
+    {
+        if( field->cpp_type() != FieldDescriptor::CPPTYPE_MESSAGE )
+            continue;
+
+        if( !field->is_repeated() )
+        {
+            collectNets( reflection->GetMessage( aMessage, field ), aNames );
+            continue;
+        }
+
+        for( int ii = 0; ii < reflection->FieldSize( aMessage, field ); ++ii )
+            collectNets( reflection->GetRepeatedMessage( aMessage, field, ii ), aNames );
+    }
+}
+
+
+std::set<std::string>
+API_HANDLER_PCB::unknownNets( const google::protobuf::RepeatedPtrField<google::protobuf::Any>& aEdits,
+                              bool aAlsoUnused ) const
+{
+    std::set<std::string> names;
+
+    for( const google::protobuf::Any& edit : aEdits )
+        collectNets( edit, names );
+
+    std::set<const NETINFO_ITEM*> used;
+
+    if( aAlsoUnused && !names.empty() )
+    {
+        for( const BOARD_CONNECTED_ITEM* item : board()->AllConnectedItems() )
+            used.insert( item->GetNet() );
+    }
+
+    std::erase_if( names,
+                   [&]( const std::string& aName )
+                   {
+                       const NETINFO_ITEM* net = board()->FindNet( wxString::FromUTF8( aName ) );
+
+                       return aName.empty() || ( net && ( !aAlsoUnused || used.contains( net ) ) );
+                   } );
+
+    return names;
+}
+
+
+void API_HANDLER_PCB::removeNets( const std::set<std::string>& aNames )
+{
+    for( const std::string& name : aNames )
+    {
+        if( NETINFO_ITEM* net = board()->FindNet( wxString::FromUTF8( name ) ) )
+        {
+            board()->Remove( net );
+            delete net;
+        }
+    }
 }
 
 

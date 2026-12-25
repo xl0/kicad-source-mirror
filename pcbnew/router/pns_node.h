@@ -554,6 +554,9 @@ public:
 
     void AllItemsInNet( NET_HANDLE aNet, std::set<ITEM*>& aItems, int aKindMask = -1 );
 
+    /// Everything in the index of the root node, holes and unroutable items included.
+    std::vector<ITEM*> AllItems() const;
+
     void ClearRanks( int aMarkerMask = MK_HEAD | MK_VIOLATION );
 
     void RemoveByMarker( int aMarker );

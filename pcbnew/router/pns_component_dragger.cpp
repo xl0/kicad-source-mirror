@@ -55,6 +55,22 @@ bool COMPONENT_DRAGGER::Start( const VECTOR2I& aP, ITEM_SET& aPrimitives )
 
     std::unordered_set<LINKED_ITEM*> seenItems;
 
+    auto endsInPrimitive =
+            [&]( const VECTOR2I& aEnd, const LINKED_ITEM* aItem )
+            {
+                for( const ITEM* primitive : aPrimitives.CItems() )
+                {
+                    if( primitive->OfKind( ITEM::SOLID_T ) && primitive->IsRoutable() && primitive->Net() == aItem->Net()
+                        && primitive->Layers().Overlaps( aItem->Layer() )
+                        && primitive->Shape( aItem->Layer() )->Collide( aEnd ) )
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            };
+
     auto addLinked =
             [&]( SOLID* aSolid, const JOINT* aJoint, LINKED_ITEM* aItem, VECTOR2I aOffset = {} )
             {
@@ -78,6 +94,13 @@ bool COMPONENT_DRAGGER::Start( const VECTOR2I& aP, ITEM_SET& aPrimitives )
                             return;
                         }
                     }
+                }
+
+                // The other end may lie on a linked pad without being at its center
+                if( otherJoint && otherJoint->LinkCount() == 1 && endsInPrimitive( otherEnd, aItem ) )
+                {
+                    m_fixedItems.insert( aItem );
+                    return;
                 }
 
                 int segIndex;
@@ -107,6 +130,17 @@ bool COMPONENT_DRAGGER::Start( const VECTOR2I& aP, ITEM_SET& aPrimitives )
                             return;
                         }
                     }
+                }
+
+                if( jSearch && jSearch->LinkCount() == 1 && endsInPrimitive( jSearch->Pos(), aItem ) )
+                {
+                    for( LINKED_ITEM* item : cn.origLine.Links() )
+                    {
+                        seenItems.insert( item );
+                        m_fixedItems.insert( item );
+                    }
+
+                    return;
                 }
 
                 m_conns.push_back( std::move( cn ) );
@@ -143,7 +177,8 @@ bool COMPONENT_DRAGGER::Start( const VECTOR2I& aP, ITEM_SET& aPrimitives )
             {
                 LINKED_ITEM* li = static_cast<LINKED_ITEM*>( extraJoint->LinkList().front() );
 
-                if( li->Collide( solid, m_world, solid->Layer() ) )
+                // Not ITEM::Collide(), which finds nothing between items of one net
+                if( solid->Shape( li->Layer() )->Collide( extraJoint->Pos() ) )
                     addLinked( solid, extraJoint, li, extraJoint->Pos() - solid->Pos() );
             }
         }

@@ -19,6 +19,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
+
 #include "pns_via.h"
 #include "pns_node.h"
 #include "pns_utils.h"
@@ -169,28 +171,36 @@ bool VIA::PushoutForce( NODE* aNode, const VECTOR2I& aDirection, VECTOR2I& aForc
     while( iter < aMaxIterations )
     {
         COLLISION_SEARCH_OPTIONS opt;
-        opt.m_limitCount = 1;
         opt.m_kindMask = aCollisionMask;
         opt.m_useClearanceEpsilon = false;
 
-        NODE::OPT_OBSTACLE obs = aNode->CheckColliding( &mv, opt );
+        NODE::OBSTACLES obstacles;
 
-        if( !obs )
+        if( !aNode->QueryColliding( &mv, obstacles, opt ) )
             break;
 
+        // Where several collide, which one is pushed away from first decides where the via ends up. Neither the order of
+        // the search nor that of OBSTACLES is the same from run to run.
+        auto orderOf =
+                [&]( const OBSTACLE& aObstacle )
+                {
+                    return ITEM_ORDER_KEY( aObstacle.m_item, aObstacle.m_item->Layers().Start(), aNode->GetRuleResolver() );
+                };
+
+        auto first = std::min_element( obstacles.begin(), obstacles.end(),
+                                       [&]( const OBSTACLE& aA, const OBSTACLE& aB )
+                                       {
+                                           return orderOf( aA ) < orderOf( aB );
+                                       } );
+
         VECTOR2I force;
-        bool     collFound = mv.PushoutForce( aNode, obs->m_item, force );
+        bool     collFound = mv.PushoutForce( aNode, first->m_item, force );
 
         if( !collFound )
         {
-            if( obs )
-            {
-                // might happen (although rarely) that we see a collision, but the MTV
-                // is zero... Assume force propagation has failed in such case.
-                return false;
-            }
-            PNS_DBG( dbg, Message, wxString::Format( "no-coll %d", iter ) );
-            break;
+            // might happen (although rarely) that we see a collision, but the MTV
+            // is zero... Assume force propagation has failed in such case.
+            return false;
         }
 
         // TODO(JE) padstacks -- what is the correct logic here?

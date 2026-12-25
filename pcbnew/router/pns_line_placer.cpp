@@ -1549,15 +1549,11 @@ bool LINE_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinis
     if( !Settings().AllowDRCViolations() )
     {
         NODE* checkNode = ( Settings().Mode() == RM_Shove ) ? m_shove->CurrentNode() : m_world;
-        std::optional<OBSTACLE> obs = checkNode->CheckColliding( &pl );
 
-        if( obs )
-        {
-            // TODO: Determine why the shove node sometimes reports collisions against shoved objects.
-            // For now, to work around this issue, we consider only solids in shove mode.
-            if( Settings().Mode() != RM_Shove || obs->m_item->OfKind( ITEM::SOLID_T ) )
-                return false;
-        }
+        // TODO: Determine why the shove node sometimes reports collisions against shoved objects.
+        // For now, to work around this issue, we consider only solids in shove mode.
+        if( checkNode->CheckColliding( &pl, Settings().Mode() == RM_Shove ? ITEM::SOLID_T : ITEM::ANY_T ) )
+            return false;
     }
 
     const SHAPE_LINE_CHAIN& l = pl.CLine();
@@ -1880,6 +1876,10 @@ bool PLACEMENT_ALGO::simplifyNewLine( NODE* aNode, LINKED_ITEM* aLatest )
 
     for( ITEM* seg : cleanup )
         aNode->Remove( seg );
+
+    // It ran back along another segment, and there is no line to assemble from it any more
+    if( cleanup.count( aLatest ) )
+        return false;
 
     // And now we can proceed with assembling the final line and optimizing it.
 

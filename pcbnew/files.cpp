@@ -622,9 +622,10 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     if( KISTATUSBAR* statusBar = dynamic_cast<KISTATUSBAR*>( GetStatusBar() ) )
         statusBar->ClearWarningMessages( "load" );
 
-    WX_PROGRESS_REPORTER progressReporter( this, is_new ? _( "Create PCB" ) : _( "Load PCB" ), 1, PR_CAN_ABORT );
+    WX_PROGRESS_REPORTER progressReporter( this, is_new ? _( "Create PCB" ) : _( "Load PCB" ), 1,
+                                           ( aCtl & KICTL_UNATTENDED ) ? PR_NO_ABORT : PR_CAN_ABORT );
 
-    if( aCtl & KICTL_UNATTENDED )
+    if( ( aCtl & KICTL_UNATTENDED ) && ( aCtl & KICTL_REVERT ) )
         progressReporter.Hide();
 
     WX_STRING_REPORTER loadReporter;
@@ -793,6 +794,10 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
                             chooser_pi->RegisterCallback( chooseProjectCallback );
                         }
 
+                        // The load fails then
+                        if( aCtl & KICTL_UNATTENDED )
+                            return;
+
                         aPlugin.SetQueryUserCallback(
                                 [&]( wxString aTitle, int aIcon, wxString aMessage, wxString aAction ) -> bool
                                 {
@@ -860,9 +865,14 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
 
         if( failedLoad || !loadedBoard )
         {
+            // The blank board shows all layers, but the project's own is still the one that did not load
+            const LSET visibleLayers = Prj().GetLocalSettings().m_VisibleLayers;
+
             // We didn't create a new blank board above, so do that now
             if( Clear_Pcb( false ) && m_netInspectorPanel )
                 m_netInspectorPanel->OnBoardChanged( false );
+
+            Prj().GetLocalSettings().m_VisibleLayers = visibleLayers;
 
             // Show any messages collected before the failure
             if( KISTATUSBAR* statusBar = dynamic_cast<KISTATUSBAR*>( GetStatusBar() ) )
