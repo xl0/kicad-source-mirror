@@ -22,6 +22,7 @@
 
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -154,6 +155,7 @@ public:
         LSET                  layers;
         std::vector<WAYPOINT> waypoints;
         bool                  vias = true;
+        bool                  ignoreZones = false;      ///< the client looks after them itself
         double                maxSeconds;
     };
 
@@ -302,8 +304,12 @@ private:
     /// The design rule a track, arc or via breaks by itself (width, size, ring, place), of those the router leaves to others
     std::optional<wxString> violationOf( const PNS::ITEM& aItem ) const;
 
+    /// Design rules, each with the name of an area where it allows no such pair; empty: outside of the areas it allows it in
+    typedef std::set<std::pair<wxString, wxString>> CLOSED;
+
     /// Add the areas where the rules allow no such track or via.
-    void addForbidden( ROUTE_SEARCH::SPEC& aSpec ) const;
+    /// @param aToPair is given for a pair, whose gap counts too, and gets what closes areas to it.
+    void addForbidden( ROUTE_SEARCH::SPEC& aSpec, CLOSED* aToPair = nullptr ) const;
 
     /// Lock the tracks that take the place of locked ones between the same ends.  True if there are any.
     bool keepLocks( PNS::NODE* aNode ) const;
@@ -353,7 +359,8 @@ private:
     PNS::ITEM* addAnchor( const VECTOR2I& aPos, int aLayer );
 
     /// Widths and sizes from m_sizes
-    ROUTE_SEARCH::SPEC searchSpec( bool aVias ) const;
+    /// @param aToPair as with addForbidden()
+    ROUTE_SEARCH::SPEC searchSpec( bool aVias, CLOSED* aToPair = nullptr ) const;
 
     struct AREAS
     {
@@ -402,13 +409,23 @@ private:
     /// The ends of a net's tracks that nothing is connected to, or both ends of one track, as places to go on from
     std::vector<std::pair<PNS::ITEM*, PAIR_SEARCH::PAD>> looseEnds( const std::vector<PNS::ITEM*>& aTracks ) const;
 
+    /// Openings in the solder mask over an outer layer, but for those at the pair's own pads: solder would join the two.
+    std::vector<SHAPE_POLY_SET> maskOpenings( PCB_LAYER_ID aLayer, const PAIR_PLACE aEnds[2],
+                                              NETINFO_ITEM* const aNets[2] ) const;
+
+    /// Bring width and gap of the pair into what the design rules allow at a place, which the net class may not know.
+    void fitPairToRules( const VECTOR2I& aPos );
+
+    /// The design rule that two tracks of the pair side by side break with this gap
+    std::optional<wxString> gapViolation( const SEG& aTrack, const SEG& aOther, int aLayer, int aGap ) const;
+
     /// Search a way for the pair between two places, on a grid of aStep.
     /// @param aAvoid are places to keep away from if possible, and how far.
     /// @param aEscapes is whether to try vias right at the pads, too.
-    /// @param aViolation is set to a rule that ways were dropped for.
+    /// @param aViolation is set to a rule that ways were dropped for, and aClosed to what the rules keep the pair out of.
     PAIR_SEARCH::RESULT findPair( const PAIR& aPair, const PAIR_PLACE aEnds[2], const PAIR_RESULT& aLimits,
                                   const std::vector<std::pair<ROUTE_SEARCH::POINT, int>>& aAvoid, int aStep, int aMaxLeg,
-                                  bool aEscapes, wxString& aViolation );
+                                  bool aEscapes, wxString& aViolation, CLOSED& aClosed );
 
     /// A branch of the router's world with the pair that was found
     PNS::NODE* branchWith( const PAIR_SEARCH::RESULT& aFound, NETINFO_ITEM* const aNets[2] );
@@ -439,22 +456,33 @@ private:
      */
     std::vector<PNS::SEGMENT*> meanderBases( NETINFO_ITEM* aNet, const MATCH& aMatch, bool& aOffLimits );
 
-    /// Draw out a part of a track by at most aNeed.  None if that gains less than aEnough, or does harm.
+    /**
+     * Draw out a part of a track by at most aNeed.
+     *
+     * @param aAccept has the last word on the branch with the meander, which is then committed; if null, it is but tried.
+     * @return none if that gains less than aEnough, or does not fit.
+     */
     std::optional<MEANDER> meander( PNS::SEGMENT* aBase, const VECTOR2I& aStart, const VECTOR2I& aEnd,
                                     PNS::MEANDER_SIDE aSide, int64_t aNeed, int64_t aEnough, const MATCH& aMatch,
-                                    const std::vector<MEANDER>& aPlanned, bool aCommit );
+                                    const std::vector<MEANDER>& aPlanned,
+                                    const std::function<bool( PNS::NODE* )>& aAccept );
 
-    /// The shortest part of a track that gains all of aNeed, or without aAll the one that gains most
-    std::optional<MEANDER> bestMeander( PNS::SEGMENT* aBase, int64_t aNeed, bool aAll, const MATCH& aMatch,
-                                        const std::vector<MEANDER>& aPlanned );
+    /// The shortest part of a track that gains all of aNeed but aSlack, or without that the one that gains most
+    std::optional<MEANDER> bestMeander( PNS::SEGMENT* aBase, int64_t aNeed, std::optional<int64_t> aSlack,
+                                        const MATCH& aMatch, const std::vector<MEANDER>& aPlanned );
 
-    /// What it takes to draw out nets in a row by aNeed, or as much of it as there is room for
-    std::vector<MEANDER> planMeanders( const std::vector<NETINFO_ITEM*>& aNets, int64_t aNeed, const MATCH& aMatch,
-                                       bool& aOffLimits );
+    /// What it takes to draw out nets in a row by aNeed, or as much of it as there is room for.
+    /// A way that lacks no more than aSlack will do.
+    std::vector<MEANDER> planMeanders( const std::vector<NETINFO_ITEM*>& aNets, int64_t aNeed, int64_t aSlack,
+                                       const MATCH& aMatch, bool& aOffLimits );
 
-    /// Match the paths in this order, and commit the meanders into the world.
-    std::vector<MATCHED> matchInOrder( const MATCH& aMatch, const std::vector<int>& aOrder, int64_t& aTarget,
-                                       std::vector<MEANDER>& aMeanders );
+    /**
+     * Match the paths in this order, and commit the meanders into the world.
+     *
+     * @param aCareful is whether to judge what each meander does to the zones, and to leave out what does harm.
+     */
+    std::vector<MATCHED> matchInOrder( const MATCH& aMatch, const std::vector<int>& aOrder, bool aCareful,
+                                       int64_t& aTarget, std::vector<MEANDER>& aMeanders );
 
     // Taking up tracks, in api_router_rip.cpp
 
@@ -474,6 +502,9 @@ private:
     std::vector<PNS::ITEM*> connectionOf( PNS::ITEM* aItem );
 
     static void addTo( PNS::NODE* aNode, std::unique_ptr<PNS::ITEM> aItem );
+
+    /// Make m_start of the world as it is now.
+    void rememberStart();
 
     /// A branch of m_start with the tracks and vias of the world, or of a branch of it
     std::unique_ptr<PNS::NODE> sinceStart( PNS::NODE* aNode ) const;
@@ -500,6 +531,7 @@ private:
     std::optional<wxString> tooSlowToJudge( int aFills = 1 ) const;
 
     /// How much time the client should give instead.  Who does so gets an answer, after one or two repeats.
+    int      secondsNeeded() const;
     wxString timeAdvice() const;
 
     /// Whether the client's time is up; noted, as what isn't tried for that reason may change the result.
@@ -542,6 +574,8 @@ private:
     std::shared_ptr<PLANE_CHECK>             m_planes;    ///< shared by the tries of Shorten()
     std::vector<const BOARD_COMMIT*>         m_others;
     double                                   m_maxSeconds = 0;
+    int                                      m_mostFills = 4;     ///< it may take to judge the request, if there is harm:
+                                                                  ///< as it was before, laid, and for two other ways
     std::chrono::steady_clock::time_point    m_end;       ///< when the client's time is up; the router's may be sooner
     bool                                     m_judgeLater = false;    ///< lay() leaves the zones to its caller
     int                                      m_followed = 0;       ///< how often the router was led along a path
@@ -566,6 +600,7 @@ private:
     LSET                             m_layers;            ///< to lay them on again
     bool                             m_relaying = false;  ///< laying anew what was taken up, not what the client asked for
     std::vector<VECTOR2I>            m_loosened;          ///< ends of what was taken up
+    std::vector<MEANDER>             m_harmful;           ///< that would harm the zones: none at their tracks again
 
     std::set<const EDA_ITEM*>        m_held;              ///< by other clients' commits
 };
