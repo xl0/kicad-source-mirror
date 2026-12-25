@@ -20,6 +20,7 @@
 #ifndef KICAD_PLANE_CHECK_H
 #define KICAD_PLANE_CHECK_H
 
+#include <chrono>
 #include <map>
 #include <optional>
 #include <set>
@@ -48,8 +49,7 @@ class ZONE;
 class PLANE_CHECK
 {
 public:
-    /// How many corners the board's fills may have together for Refill(): about what takes a second.  Tests lower it.
-    inline static int s_maxCorners = 60'000;
+    typedef std::chrono::steady_clock::time_point TIME;
 
     /// A pad's thermal relief: pad, zone and layer.  By id, to compare the board with a copy.
     typedef std::tuple<KIID, KIID, PCB_LAYER_ID> THERMAL;
@@ -59,14 +59,9 @@ public:
     {
         std::set<NETINFO_ITEM*> parted;     ///< nets whose pads come apart
         std::set<THERMAL>       starved;    ///< those left with fewer spokes than the rules ask for
+        bool                    unknown = false;    ///< there was no time to find out
 
-        bool IsNone() const { return parted.empty() && starved.empty(); }
-    };
-
-    struct VERDICT
-    {
-        HARM harm;
-        bool outdated = false;      ///< fills looked at are older than tracks or pads near them
+        bool IsNone() const { return parted.empty() && starved.empty() && !unknown; }
     };
 
     /// Footprints on their way.  Their pads may be in the router's branch already, the rest of them is not.
@@ -80,33 +75,29 @@ public:
     PLANE_CHECK( BOARD* aBoard, BOARD_COMMIT* aCommit, const API_ROUTER_IFACE* aIface );
 
     /**
-     * Take the clearances around the new items out of the fills as they are, and around older ones they don't know yet.
+     * What the step from the world to the branch does to all nets: fills a copy of the board, with the tracks as in the
+     * branch, and tests it as the DRC does.
      *
-     * Errs on the side of caution.
+     * Takes as long as filling all zones does, the first time that harm is suspected twice that.  There is no quicker
+     * way that is right: a single via can bring an island back that the filler had dropped, and that cut another zone.
      *
-     * @return what may come of the step from the world to the branch.
+     * @param aWorld is the board to compare with: the same in all calls.
+     * @param aEnd is when it has to be done: a fill that can't be is not started, one that isn't is broken off.
      */
-    VERDICT Suspects( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove ) const;
+    HARM Judge( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove, TIME aEnd );
 
-    /**
-     * What the step from the world to the branch does to all nets, be there a reason for doubt or not: by Refill() if
-     * the board is small enough, else by Suspects() and by the tracks.
-     */
-    VERDICT Judge( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove ) const;
+    /// How long filling this board's zones should take: as the last time, but no more than a cautious guess by their
+    /// size, as the machine may have been busy then; 0 without zones
+    double SecondsPerFill() const;
+
+    /// What the client is told: how long the last fill took, the least it takes if that was broken off
+    double SecondsLastFill() const;
+
+    /// How long all of Judge() took so far
+    double SecondsSpent() const { return m_secondsSpent; }
 
     /// How far from the middle of a starved pad a track has to pass to leave it its spokes
     int ReachOf( const THERMAL& aThermal, int aTrackWidth ) const;
-
-    /// Whether the board is small enough for Refill().  By its size and not by the time it takes, so that the answer is
-    /// the same each time.
-    bool CanRefill() const;
-
-    /**
-     * Fill a copy of the board, with the tracks as in the branch, and test it as the DRC does.
-     *
-     * @return what of aSuspected.parted does come true, and all pads that starve.
-     */
-    HARM Refill( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove, const HARM& aSuspected ) const;
 
 private:
     /// A piece of copper on one layer
@@ -132,91 +123,16 @@ private:
 
     static bool isParted( const PARTITION& aBefore, const PARTITION& aAfter );
 
-    /// Zones that are filled with a net's copper, teardrops aside
-    std::vector<ZONE*> filledZones() const;
-
-    /// The clearance the filler keeps between a zone and a track or via of another net, or its hole
-    int gapOf( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aItem, bool aHole ) const;
-
-    /// The clearances the filler keeps around a pad's copper and its hole; negative for none
-    struct PAD_GAPS
-    {
-        int copper = -1;
-        int hole = -1;
-    };
-
-    PAD_GAPS gapsOf( const ZONE* aZone, PCB_LAYER_ID aLayer, const PAD* aPad ) const;
-
-    /// What a zone's fill keeps clear of around a pad, where the router has it, and aMargin more
-    void addPadClearance( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aSolid, int aMargin,
-                          ERROR_LOC aErrorLoc, SHAPE_POLY_SET& aHoles ) const;
-
-    /// Whether an item lies closer to a zone's fill than the filler would have left it
-    bool isUnknownTo( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aItem ) const;
-
-    /// Look up the pads that a zone's fill clearly knows, all at once: one by one takes ten times as long
-    void findKnownPads( const ZONE* aZone, PCB_LAYER_ID aLayer, const std::vector<const PNS::ITEM*>& aSolids ) const;
-
-    /**
-     * What a zone's fill keeps clear of because of a footprint, besides its pads: graphics, text, edges, rule areas and
-     * maybe the courtyard.
-     *
-     * @return each by itself.
-     */
-    std::vector<SHAPE_POLY_SET> clearancesOf( const ZONE* aZone, PCB_LAYER_ID aLayer, const FOOTPRINT* aFootprint ) const;
-
-    /// Whether a fill reaches into what it should keep clear of
-    bool isUnknownTo( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aClearance ) const;
-
-    /// What a zone's fill keeps clear of around an item of another net
-    void addClearance( const ZONE* aZone, PCB_LAYER_ID aLayer, const PNS::ITEM* aItem, SHAPE_POLY_SET& aHoles ) const;
-
-    /**
-     * What is left of a fill without aHoles.
-     *
-     * @param aStarved gets the pads that lose spokes and have fewer than they need then.
-     */
-    SHAPE_POLY_SET cut( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aHoles, PNS::NODE* aNode,
-                        std::set<THERMAL>& aStarved ) const;
-
-    int thermalGapOf( const PAD* aPad, const ZONE* aZone, PCB_LAYER_ID aLayer ) const;
-
-    /// Spokes that join a pad to a fill.  The DRC counts those to pieces that are not isolated: something in between.
-    struct SPOKES
-    {
-        int all = 0;
-        int fewest = 0;     ///< to one of the pieces they lead to
-    };
-
-    SPOKES spokesOf( const PAD* aPad, const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aFill ) const;
-
-    /// How many the rules ask for
-    int spokesNeeded( const PAD* aPad, const ZONE* aZone, PCB_LAYER_ID aLayer ) const;
-
-    /**
-     * What is left of a net's fills at least.
-     *
-     * @param aNew are items the fills can't know.
-     * @param aOld are items they may know.
-     * @param aMove are footprints to look at in their new place; all others may be known.
-     * @param aOthersGrow whether zones of other nets that come first may take up all their outline, as where tracks
-     *                    went away; by default if the fill is outdated.
-     * @param aOutdated is set if a fill doesn't know one of aOld.
-     * @param aStarved see cut().
-     */
-    std::vector<PIECE> estimate( NETINFO_ITEM* aNet, PNS::NODE* aNode, const std::vector<PNS::ITEM*>& aNew,
-                                 const std::vector<PNS::ITEM*>& aOld, const MOVE& aMove,
-                                 std::optional<bool> aOthersGrow, bool& aOutdated, std::set<THERMAL>& aStarved ) const;
-
     struct FILLED
     {
+        /// Of all nets that have zones
         std::map<NETINFO_ITEM*, PARTITION> partitions;
         std::set<THERMAL>                  starved;
     };
 
-    /// Fill the zones of a copy of the board that has the tracks of a branch
-    FILLED fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode, const PNS::NODE::ITEM_VECTOR& aRemoved,
-                     const PNS::NODE::ITEM_VECTOR& aAdded, const MOVE& aMove, const HARM& aSuspected ) const;
+    /// Fill the zones of a copy of the board that has the tracks of a branch.  None if that didn't end in time.
+    std::optional<FILLED> fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode, const PNS::NODE::ITEM_VECTOR& aRemoved,
+                                    const PNS::NODE::ITEM_VECTOR& aAdded, const MOVE& aMove, TIME aEnd );
 
     /// The pads of a filled board that the DRC finds starved
     static std::set<THERMAL> starvedOf( BOARD& aBoard );
@@ -225,18 +141,8 @@ private:
     BOARD_COMMIT*           m_commit;
     const API_ROUTER_IFACE* m_iface;
 
-    /// Clearances looked up already, by all of a track or via that a rule can ask for but its place
-    typedef std::tuple<const ZONE*, PNS::NET_HANDLE, std::vector<int>> GAP_KEY;
-    mutable std::map<GAP_KEY, int> m_gaps;
-
-    /// What was looked up already of pads, by where they are
-    typedef std::tuple<const ZONE*, PCB_LAYER_ID, VECTOR2I, const BOARD_ITEM*> PAD_KEY;
-    mutable std::map<PAD_KEY, PAD_GAPS> m_padGaps;
-    mutable std::map<PAD_KEY, bool>     m_unknownPads;
-
-    /// What of a footprint that stays in its place a fill doesn't know
-    typedef std::tuple<const ZONE*, PCB_LAYER_ID, const FOOTPRINT*> PART_KEY;
-    mutable std::map<PART_KEY, std::vector<SHAPE_POLY_SET>>         m_unknownParts;
+    std::optional<FILLED> m_before;     ///< the board to compare with
+    double                m_secondsSpent = 0;
 };
 
 #endif

@@ -133,10 +133,12 @@ message RouteWaypoint
 // 100 mm off the board.
 //
 // Zones are not filled again, but what is laid never leaves pads apart that a net's tracks and filled zones join, nor a
-// pad with fewer thermal spokes than the rules ask for.  To know it, the zones are filled on trial before a result is
-// accepted, which takes as long as filling them does, and all nets compared with the board as the request found it.
-// On a large board (some 60000 corners in the fills) this is estimated: a doubt whether pads stay together is enough to
-// refuse, one about spokes is only told in the message.  Zones that are not filled can't be judged; the message says so.
+// pad with fewer thermal spokes than the rules ask for.  To know it, all zones are filled on trial before a result is
+// accepted, and all nets compared with the board as the request found it, filled the same way.  That takes as long as
+// filling the zones does, at times twice or more: below a second on most boards, but 6 s on one with half a million
+// corners in its fills, 15 s on one with 1.3 million.  See judging_seconds in the response.  A fill for which
+// max_seconds leaves no time is not started, or broken off, and the request refused.  KiCad stands still meanwhile: on
+// such a board better work on a copy, in a KiCad without a window.
 // Rules that ask for the group of a via or track (memberOfGroup) are not known to this check.
 //
 // What other clients hold in an open commit stays as it is, in every mode, and what they add there is in the way.
@@ -182,8 +184,8 @@ message RouteConnection
   bool rip_up = 13;
 
   // Give up after this time, as if no way had been found, and change nothing.  May take longer by a search for a
-  // path and by filling the zones twice, which are not cut short.  20 if not given, at most 3600; keep it below the
-  // client's own timeout.
+  // path, which is not cut short.  5 if not given, at most 3600; keep it below the client's own timeout.
+  // Fails with AS_BAD_REQUEST if the zones of this board can't be filled in that time; the error says what it takes.
   optional double max_seconds = 14;
 }
 
@@ -227,17 +229,20 @@ message RouteConnectionResponse
 
   // With rip_up: the connections that were taken up.  What was laid for them is among shoved_items.
   repeated RippedConnection ripped_up = 12;
+
+  // How much of the time went into filling zones on trial, to judge what the route does to them
+  double judging_seconds = 13;
 }
 
 // Lays connections anew where that makes them shorter, now that the others are in place: from one pad, junction or plane to
 // the next, each by itself, at the width it has.  It may arrive elsewhere on its net, and push others aside.  A via counts as
 // half a millimeter.  Tracks that rip_up of RouteConnection would leave alone stay.
 //
-// Filled zones are looked after as with RouteConnection, for each connection and for the result as a whole.  If that
-// does not hold, which is rare, all tracks stay as they are and the message says why.  A stub that leads to no pad may
+// Filled zones are looked after as with RouteConnection, but for all connections with one trial.  If that shows harm,
+// it is tried again with half of the nets, and so on; what does harm stays as it was.  A stub that leads to no pad may
 // be left where the connection to it was laid elsewhere.
 //
-// Returns ShortenTracksResponse.  Takes about a twentieth of a second per connection.
+// Returns ShortenTracksResponse.  Takes about a twentieth of a second per connection, and the filling.
 // Fails with AS_BAD_REQUEST if a net does not exist or a layer is not an enabled copper layer.
 // One undo step, or part of the client's open commit.
 message ShortenTracks
@@ -253,8 +258,9 @@ message ShortenTracks
   // RM_SHOVE or RM_WALK_AROUND
   RouterMode mode = 4;
 
-  // Stop after this time; what is shorter by then stays, and the message says how far it came.  May take a few seconds more,
-  // as single steps are not cut short.  20 if not given, at most 3600; keep it below the client's own timeout.
+  // Stop after this time, half of which is kept for judging the zones; what is shorter by then stays, and the message
+  // says how far it came.  May take a few seconds more, as single steps are not cut short.  5 if not given, at most
+  // 3600; keep it below the client's own timeout.  Fails with AS_BAD_REQUEST as with RouteConnection.
   optional double max_seconds = 5;
 }
 
@@ -270,6 +276,9 @@ message ShortenTracksResponse
 
   // For a person: something worth knowing, usually nothing
   string message = 5;
+
+  // How much of the time went into filling zones on trial
+  double judging_seconds = 6;
 }
 
 // Moves footprints, tracks and vias, the tracks connected to them following, as the editor's Drag does.
@@ -277,8 +286,8 @@ message ShortenTracksResponse
 // A single track (its segment is moved, its neighbours stay connected) or via goes by the router's mode: it may push others
 // aside.  Footprints, and several items at once, move as a block that pushes nothing: it fits or it doesn't.
 // Returns DragItemsResponse; that the place is taken is no error but the status RTS_COLLISION, and changes nothing;
-// so with RTS_BLOCKED.  Filled zones are looked after as with RouteConnection; on a large board, the spokes of the
-// moved pads are not.  Tracks that follow may be left with no length, or lie beside older ones of their net.
+// so with RTS_BLOCKED.  Filled zones are looked after as with RouteConnection.  Tracks that follow may be left with
+// no length, or lie beside older ones of their net.
 // Fails with AS_BAD_REQUEST if an item does not exist, is locked, is part of another client's open commit, or is not a
 // footprint, track, arc or via.
 // One undo step, or part of the client's open commit.
@@ -293,6 +302,9 @@ message DragItems
 
   // For a single track or via.  RM_HIGHLIGHT_COLLISIONS moves anything regardless and reports the collisions.
   RouterMode mode = 4;
+
+  // As with RouteConnection: 5 if not given
+  optional double max_seconds = 5;
 }
 
 message DragItemsResponse
@@ -300,7 +312,7 @@ message DragItemsResponse
   RouteStatus status = 1;
 
   // For a person: why it failed.  With RTS_OK what to look at: parts that now overlap or are off the board, which is
-  // allowed, locked tracks that followed, and zones that are not filled or were filled before the last changes.
+  // allowed, and locked tracks that followed.
   string message = 2;
 
   // Items that kept their id, as they are now
@@ -312,4 +324,7 @@ message DragItemsResponse
 
   // What the moved items or their tracks collide with
   repeated kiapi.common.types.KIID obstacles = 6;
+
+  // How much of the time went into filling zones on trial
+  double judging_seconds = 7;
 }

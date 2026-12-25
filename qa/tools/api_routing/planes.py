@@ -6,8 +6,8 @@ unconnected, net by net.
     PYTHONPATH=<kipy with this tree's protocol> planes.py --kicad dist/route [--every 5] demos/openair-max/One-Air-Max.kicad_pro...
 
 First, a route is asked for on every net that is connected: "NEEDLESS" says where the router didn't know. A line "MISSED" is a
-route (with --drags a part that was moved, with --shorten a net) that was let pass though a net came apart, "STALE" one right
-after a fill that took the fill for older than the tracks. Works on copies in a temporary directory; needs no display."""
+route (with --drags a part that was moved, with --shorten some nets) that was let pass though a net came apart. "LATE" is a
+request that took more than half as long again as --max-seconds. Works on copies in a temporary directory; needs no display."""
 import argparse
 import collections
 import json
@@ -69,31 +69,46 @@ def widen(project, pcb):
     json.dump(settings, open(project, 'w'))
 
 
-def shortenings(board, name, count, chance):
+def late(seconds, name, what, args):
+    if args.max_seconds and seconds > 1.5 * args.max_seconds:
+        print(f'LATE on {name}: {what} took {seconds:.1f} s', flush=True)
+    return seconds
+
+
+def shortenings(board, name, args, chance):
     """Lay the connections of some nets anew, fill, and see if a net came apart."""
     before, answers = missing(board), collections.Counter()
     names = sorted({t.net.name for t in board.get_tracks()} - {''})
-    for net in chance.sample(names, min(count, len(names))):
-        answer = routing.shorten(board, [net])
+    for _ in range(args.shorten if names else 0):
+        nets = chance.sample(names, min(chance.choice((1, 4, 16)), len(names)))
+        t = time.time()
+        try:
+            answer = routing.shorten(board, nets, max_seconds=args.max_seconds)
+        except ApiError as e:
+            answers[str(e)] += 1
+            continue
+        late(time.time() - t, name, 'shortening', args)
         answers['shortened' if answer.items else 'not shortened'] += 1
         board.refill_zones(poll_interval_seconds=0.05)
         now = missing(board)
         if worse := now - before:
             answers['MISSED'] += 1
-            print(f'MISSED on {name}: {dict(worse)} came apart when {net} was shortened: {answer.message}', flush=True)
+            print(f'MISSED on {name}: {dict(worse)} came apart when {nets} were shortened: {answer.message}', flush=True)
         before = now
     return answers
 
 
-def drags(board, name, count, chance):
+def drags(board, name, args, chance):
     """Move parts a bit, fill, and see if a net came apart."""
     before, answers = missing(board), collections.Counter()
     parts = sorted(board.get_footprints(), key=lambda f: str(f.id))
-    for _ in range(count if parts else 0):
+    for _ in range(args.drags if parts else 0):
         part = chance.choice(parts)
         by = Vector2.from_xy(*(chance.randint(-4, 4) * MM // 4 for _ in 'xy'))
+        t = time.time()
         try:
-            answer = routing.drag(board, [part], by)
+            answer = routing.drag(board, [part], by, max_seconds=args.max_seconds)
+            late(time.time() - t, name, 'a drag', args)
         except ApiError as e:
             answers[str(e)] += 1
             continue
@@ -121,7 +136,7 @@ def run(project, args):
         widen(f'{directory}/{name}.kicad_pro', pcb)
     server = subprocess.Popen([cli, 'api-server', '--socket', socket], env=env, stdout=subprocess.DEVNULL,
                               stderr=open(args.log, 'w') if args.log else subprocess.DEVNULL)
-    chance, answers, seconds, misses, since = random.Random(args.seed), collections.Counter(), [], 0, []
+    chance, answers, seconds, judging, misses, since = random.Random(args.seed), collections.Counter(), [], [], 0, []
     try:
         while not os.path.exists(socket) and server.poll() is None:
             time.sleep(0.1)
@@ -130,7 +145,7 @@ def run(project, args):
         board = kicad.get_board()
         board.refill_zones(poll_interval_seconds=0.05)
         asked = connected(board, name)
-        before, started, stale = missing(board), time.time(), 0
+        before, started = missing(board), time.time()
         layers = {routing.F, routing.B, *(t.layer for t in board.get_tracks())}
 
         while board.get_tracks() and sum(answers.values()) < args.routes and time.time() - started < args.seconds:
@@ -145,16 +160,15 @@ def run(project, args):
             t = time.time()
             try:
                 answer = routing.route(board, edge.start.item, edge.end.item, layers=layers,
-                                       waypoints=by if chance.random() < 0.5 else (), rip_up=args.rip_up)
+                                       waypoints=by if chance.random() < 0.5 else (), rip_up=args.rip_up, max_seconds=args.max_seconds)
             except ApiError as e:  # between two zones, for one
                 answers[str(e)] += 1
                 board.create_items([track])
                 continue
-            seconds.append(time.time() - t)
+            seconds.append(late(time.time() - t, name, 'a route', args))
             zones = 'filled zones' in answer.message
-            if args.every == 1 and 'filled before' in answer.message:
-                stale += 1
-                print(f'STALE on {name}: right after a fill, near {track.start} on {track.net.name}: {answer.message}', flush=True)
+            judging.append(answer.judging_seconds)
+            answers['ripped up'] += bool(answer.ripped_up)
             answers[pb.RouteStatus.Name(answer.status) + (' for the zones' if zones and answer.status != pb.RTS_OK else '')] += 1
             if answer.status != pb.RTS_OK:
                 board.create_items([track])
@@ -170,16 +184,16 @@ def run(project, args):
                 before = now
                 since.clear()
         board.refill_zones(poll_interval_seconds=0.05)
-        answers += drags(board, name, args.drags, chance)
+        answers += drags(board, name, args, chance)
         board.refill_zones(poll_interval_seconds=0.05)
-        answers += shortenings(board, name, args.shorten, chance)
+        answers += shortenings(board, name, args, chance)
     finally:
         died = server.poll()
         server.terminate()
         server.wait()
         shutil.rmtree(root)
     s = sorted(seconds) or [0]
-    print(f'{name}: {asked} connected nets asked for; {dict(answers)}, {misses} missed, {stale} stale; per route median {s[len(s) // 2]:.2f} s, 90 % {s[len(s) * 9 // 10]:.2f}, '
+    print(f'{name}: {asked} connected nets asked for; {dict(answers)}, {misses} missed, judged in {sum(judging) / max(1, len(judging)):.2f} s on average; per route median {s[len(s) // 2]:.2f} s, 90 % {s[len(s) * 9 // 10]:.2f}, '
           f'max {s[-1]:.2f}' + (f'; THE SERVER DIED with {died}' if died is not None else ''), flush=True)
 
 
@@ -192,6 +206,7 @@ def main():
     p.add_argument('--shorten', type=int, default=0, help='call ShortenTracks for so many nets, too')
     p.add_argument('--rip-up', action='store_true', help='let the routes take up others')
     p.add_argument('--two-clearances', action='store_true', help='twice the clearance for every third net')
+    p.add_argument('--max-seconds', type=float, help='for each request, instead of 5')
     p.add_argument('--seconds', type=float, default=120, help='per board, at most')
     p.add_argument('--every', type=int, default=1, metavar='N', help='fill the zones after every Nth route only')
     p.add_argument('--seed', type=int, default=1)
