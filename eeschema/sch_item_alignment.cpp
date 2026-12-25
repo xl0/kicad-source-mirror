@@ -19,15 +19,162 @@
 
 #include "sch_item_alignment.h"
 
+#include <connectivity/conn_text.h>
 #include <sch_item.h>
 #include <sch_line.h>
 #include <sch_sheet.h>
 #include <sch_sheet_pin.h>
 #include <sch_screen.h>
+#include <sch_symbol.h>
 #include <tools/ee_grid_helper.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
+
+
+void MoveBendsOffOtherNets( SCH_SCREEN* aScreen, const SCH_SHEET_PATH& aSheet,
+                            const std::vector<SCH_BENT_WIRE>& aWires, const VECTOR2I& aGrid )
+{
+    // A wire, or a connection point as a segment of zero length
+    struct OBSTACLE
+    {
+        const SCH_ITEM*         m_item;
+        SEG                     m_seg;
+        std::optional<wxString> m_net;
+    };
+
+    // The nets as they were before the drag
+    SCH_CONNECTIVITY::RENDER_SCOPE renderScope;
+    std::vector<OBSTACLE>          obstacles;
+
+    auto addObstacle =
+            [&]( const SCH_ITEM* aItem, const VECTOR2I& aStart, const VECTOR2I& aEnd )
+            {
+                const SCH_ITEM* source = aItem;
+
+                // The parts added by the drag have no net yet
+                for( const SCH_BENT_WIRE& wire : aWires )
+                {
+                    if( aItem == wire.m_bend || aItem == wire.m_rest )
+                        source = wire.m_line;
+                }
+
+                std::optional<wxString> net;
+
+                // Bus entries belong to the wire as well as to the bus
+                if( aItem->Type() != SCH_BUS_WIRE_ENTRY_T )
+                    net = source->GetConnectionName( &aSheet );
+
+                obstacles.push_back( { aItem, SEG( aStart, aEnd ), net } );
+            };
+
+    for( SCH_ITEM* item : aScreen->Items() )
+    {
+        // A wire that ends on a bus is not connected to it
+        if( !item->IsConnectable() || item->GetLayer() == LAYER_BUS )
+            continue;
+
+        if( item->Type() == SCH_SYMBOL_T )
+        {
+            for( const SCH_PIN* pin : static_cast<SCH_SYMBOL*>( item )->GetPins( &aSheet ) )
+                addObstacle( pin, pin->GetPosition(), pin->GetPosition() );
+        }
+        else if( item->Type() == SCH_SHEET_T )
+        {
+            for( const SCH_SHEET_PIN* pin : static_cast<SCH_SHEET*>( item )->GetPins() )
+                addObstacle( pin, pin->GetPosition(), pin->GetPosition() );
+        }
+        else if( const std::vector<VECTOR2I> pts = item->GetConnectionPoints(); !pts.empty() )
+        {
+            addObstacle( item, pts.front(), pts.back() );
+        }
+    }
+
+    // Wires are connected where one of them ends on the other
+    auto touch =
+            []( const SEG& a, const SEG& b )
+            {
+                return a.Contains( b.A ) || a.Contains( b.B ) || b.Contains( a.A ) || b.Contains( a.B );
+            };
+
+    for( const SCH_BENT_WIRE& wire : aWires )
+    {
+        const std::optional<wxString> net = wire.m_line->GetConnectionName( &aSheet );
+        const VECTOR2I                joint = wire.m_bend->GetStartPoint();
+        const VECTOR2I                corner = wire.m_bend->GetEndPoint();
+        const bool                    startIsDragged = wire.m_line->GetEndPoint() == joint;
+        const VECTOR2I draggedEnd = startIsDragged ? wire.m_line->GetStartPoint() : wire.m_line->GetEndPoint();
+        const VECTOR2I fixedEnd = wire.m_rest->GetEndPoint();
+
+        if( !net || joint == corner || !wire.m_line->IsWire() )
+            continue;
+
+        auto touches =
+                [&]( const SEG& aSeg, const VECTOR2I& aShift )
+                {
+                    return touch( aSeg, SEG( draggedEnd, joint + aShift ) )
+                           || touch( aSeg, SEG( joint + aShift, corner + aShift ) )
+                           || touch( aSeg, SEG( corner + aShift, fixedEnd ) );
+                };
+
+        // Off all other nets, with the other connections as they are now
+        auto isGood =
+                [&]( const VECTOR2I& aShift )
+                {
+                    for( const auto& [item, seg, itemNet] : obstacles )
+                    {
+                        if( item == wire.m_line || item == wire.m_bend || item == wire.m_rest )
+                            continue;
+
+                        const bool otherNet = itemNet && *itemNet != *net;
+
+                        if( touches( seg, aShift ) != ( !otherNet && touches( seg, VECTOR2I( 0, 0 ) ) ) )
+                            return false;
+                    }
+
+                    return true;
+                };
+
+        if( isGood( VECTOR2I( 0, 0 ) ) )
+            continue;
+
+        const bool vertical = joint.x == corner.x;
+        const int  grid = vertical ? aGrid.x : aGrid.y;
+        const auto [low, high] = vertical ? std::minmax( { draggedEnd.x, fixedEnd.x } )
+                                          : std::minmax( { draggedEnd.y, fixedEnd.y } );
+        VECTOR2I shift;
+
+        for( int distance = grid; distance < high - low && shift == VECTOR2I( 0, 0 ); distance += grid )
+        {
+            for( int offset : { distance, -distance } )
+            {
+                const VECTOR2I candidate = vertical ? VECTOR2I( offset, 0 ) : VECTOR2I( 0, offset );
+                const int      position = vertical ? joint.x + offset : joint.y + offset;
+
+                if( position > low && position < high && isGood( candidate ) )
+                {
+                    shift = candidate;
+                    break;
+                }
+            }
+        }
+
+        if( startIsDragged )
+            wire.m_line->SetEndPoint( joint + shift );
+        else
+            wire.m_line->SetStartPoint( joint + shift );
+
+        wire.m_bend->Move( shift );
+        wire.m_rest->SetStartPoint( corner + shift );
+
+        for( OBSTACLE& obstacle : obstacles )
+        {
+            if( obstacle.m_item->Type() == SCH_LINE_T )
+                obstacle.m_seg = static_cast<const SCH_LINE*>( obstacle.m_item )->GetSeg();
+        }
+    }
+}
 
 
 void MoveSchematicItem( EDA_ITEM* aItem, const VECTOR2I& aDelta )
