@@ -1510,6 +1510,20 @@ BOOST_AUTO_TEST_CASE( FullWidthCustomBorderName )
 }
 
 
+// Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26023
+BOOST_AUTO_TEST_CASE( BorderNameWithSuffix )
+{
+    std::vector<uint8_t> bytes = loadMinimalV13();
+    const std::string    name = "SIZEA3_TEST";
+
+    std::ranges::copy( name, bytes.begin() + outerControllerOffset( bytes, 5 ) + 264 );
+
+    const PADS_SCH_MODEL model = PADS_SCH_BINARY_PARSER().Parse( bytes, wxS( "border-suffix.sch" ) );
+    BOOST_CHECK_EQUAL( model.settings.pageSize.x, 33071 );
+    BOOST_CHECK_EQUAL( model.settings.pageSize.y, 23386 );
+}
+
+
 BOOST_AUTO_TEST_CASE( VariableTitleFields )
 {
     std::vector<uint8_t>                                     bytes = loadBinaryFixture( "minimal_v13.sch" );

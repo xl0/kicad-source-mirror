@@ -4863,6 +4863,9 @@ namespace
         else if( pageField.starts_with( "WDITBSIZE" ) && pageField.size() > 9 )
             pageDesignator = pageField.substr( 9 );
 
+        // Ignore a suffix, as in SIZEA3_TEST
+        pageDesignator = pageDesignator.substr( 0, pageDesignator.find_first_of( "-_" ) );
+
         // The field is the border template name, not the sheet size, so it is only a hint
         if( std::optional<SOURCE_POINT> extent = pageExtent( pageDesignator, pageSource ) )
         {
