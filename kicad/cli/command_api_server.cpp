@@ -710,6 +710,15 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
     commonHandler.SetCreateDocumentHandler( createDocument );
     commonHandler.SetCloseDocumentHandler( closeDocument );
     commonHandler.SetCloseAllDocumentsHandler( closeAllDocuments );
+    commonHandler.SetDocumentTypeOpenQuery(
+            [&]( types::DocumentType aType )
+            {
+                return std::ranges::any_of( openDocuments,
+                                            [&]( const OPEN_DOCUMENT& d )
+                                            {
+                                                return d.type == aType;
+                                            } );
+            } );
     commonHandler.SetQuitHandler(
             []()
             {
