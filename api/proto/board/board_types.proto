@@ -1591,7 +1591,9 @@ message JumperSettings
   repeated JumperGroup groups = 2;
 }
 
-// A footprint definition (i.e. what would be in a library)
+// A footprint definition (i.e. what would be in a library).  One read from a library or saved to one also has
+// what a footprint on a board keeps in its FootprintInstance: the four mandatory fields, all attributes, the
+// overrides, and the fields from 16 on.  Within a FootprintInstance those of the instance count, not these.
 message Footprint
 {
   kiapi.common.types.LibraryIdentifier id         = 1;
@@ -1621,6 +1623,29 @@ message Footprint
 
   // Since: 11.0
   bool embed_fonts = 15;
+
+  // Library footprints only, as in FootprintInstance
+  // Since: 11.0
+  kiapi.common.types.EmbeddedFiles embedded_files = 16;
+
+  // Since: 11.0
+  repeated FootprintUnitInfo symbol_units = 17;
+
+  // Since: 11.0
+  kiapi.common.types.LockedState locked = 18;
+
+  // What a footprint taken from a board into a library keeps of its symbol and variants
+  // Since: 11.0
+  string symbol_sheet_name = 19;
+
+  // Since: 11.0
+  string symbol_sheet_filename = 20;
+
+  // Since: 11.0
+  string symbol_footprint_filters = 21;
+
+  // Since: 11.0
+  repeated FootprintVariant variants = 22;
 }
 
 // An instance of a footprint on a board
