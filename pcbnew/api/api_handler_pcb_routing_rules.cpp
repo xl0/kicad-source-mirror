@@ -21,8 +21,9 @@
  * GetRoutingRules: the design rules as a table.  Every value is asked of DRC_ENGINE::EvalRules(), with placeholder tracks and
  * vias as the interactive router does it.  What is worked out here is only which nets and items need to be asked for: one
  * for all that no rule can tell apart.  Rules with an area or a courtyard get their answer with the placeholders put into it:
- * the outlines divide the board into regions, and any place in one stands for all of it.  That a table answers as EvalRules() does for the items themselves is what
- * qa/tests/api/test_api_routing_rules.cpp checks.
+ * the outlines divide the board into regions, and any place in one stands for all of it.  Rules that ask for what a
+ * placeholder can't have, such as a width, are passed over.  That a table answers as EvalRules() does for the items
+ * themselves is what qa/tests/api/test_api_routing_rules.cpp checks.
  */
 
 #include <api/api_handler_pcb.h>
@@ -43,8 +44,11 @@
 #include <zone.h>
 
 #include <array>
+#include <functional>
 #include <map>
+#include <optional>
 #include <set>
+#include <unordered_map>
 
 using kiapi::common::types::MinOptMax;
 
@@ -68,6 +72,8 @@ struct PLACE
 struct NET_GROUP
 {
     std::vector<NETINFO_ITEM*>            nets;
+    wxString                              netclass;
+    std::vector<bool>                     answers;  ///< To the questions that the rules' words lead to
     std::vector<std::vector<RoutingSize>> sizes;    ///< By place, then by index of the copper layer
 
     /// By group of the partners: a net with its partner in a differential pair
@@ -141,12 +147,32 @@ struct ITEM_CLASS
 };
 
 
+/// A custom rule with a constraint that the table holds
+struct RULE
+{
+    DRC_RULE_CONDITION*           condition = nullptr;
+    std::optional<RuleDependence> unresolved;           ///< Why the table can't hold it
+    bool                          byViaType = false;    ///< It can tell vias on the board from new ones
+    bool                          onlyNets = false;
+
+    std::vector<int>              kindOf;               ///< By net group; the condition can't tell those of one kind apart
+    std::vector<int>              examples;             ///< By kind, a net group
+
+    /// With onlyNets, whether it holds: by index of what the other item is, then by relation and the kinds of both.  -1: not known.
+    std::vector<std::vector<int8_t>> holds;
+};
+
+
 /// Constraints that the table holds
 const std::set<DRC_CONSTRAINT_T> TOLD = {
     CLEARANCE_CONSTRAINT, HOLE_CLEARANCE_CONSTRAINT, HOLE_TO_HOLE_CONSTRAINT, EDGE_CLEARANCE_CONSTRAINT,
     PHYSICAL_CLEARANCE_CONSTRAINT, PHYSICAL_HOLE_CLEARANCE_CONSTRAINT, TRACK_WIDTH_CONSTRAINT, VIA_DIAMETER_CONSTRAINT,
     HOLE_SIZE_CONSTRAINT, ANNULAR_WIDTH_CONSTRAINT, DIFF_PAIR_GAP_CONSTRAINT, DISALLOW_CONSTRAINT
 };
+
+/// Those between two items of the board
+const std::set<DRC_CONSTRAINT_T> OF_PAIRS = { CLEARANCE_CONSTRAINT, HOLE_CLEARANCE_CONSTRAINT, HOLE_TO_HOLE_CONSTRAINT,
+                                              PHYSICAL_CLEARANCE_CONSTRAINT, PHYSICAL_HOLE_CLEARANCE_CONSTRAINT };
 
 /// Constraints on pads that are on the board: what they depend on is known
 const std::set<DRC_CONSTRAINT_T> TOLD_OF_PADS = { ZONE_CONNECTION_CONSTRAINT, THERMAL_RELIEF_GAP_CONSTRAINT,
@@ -157,7 +183,7 @@ const std::set<DRC_CONSTRAINT_T> NOT_TOLD = {
     CREEPAGE_CONSTRAINT, TRACK_SEGMENT_LENGTH_CONSTRAINT, TRACK_ANGLE_CONSTRAINT, CONNECTION_WIDTH_CONSTRAINT,
     LENGTH_CONSTRAINT, NET_CHAIN_LENGTH_CONSTRAINT, NET_CHAIN_STUB_LENGTH_CONSTRAINT, NET_CHAIN_RETURN_PATH_CONSTRAINT,
     SKEW_CONSTRAINT, DIFF_PAIR_INTRA_SKEW_CONSTRAINT, MAX_UNCOUPLED_CONSTRAINT, VIA_COUNT_CONSTRAINT,
-    VIA_DANGLING_CONSTRAINT, HOLE_ASPECT_RATIO_CONSTRAINT
+    VIA_DANGLING_CONSTRAINT, HOLE_ASPECT_RATIO_CONSTRAINT, MICROVIA_STACK_DEPTH_CONSTRAINT, ASSERTION_CONSTRAINT
 };
 
 const std::set<wxString> AREA_FUNCTIONS = { wxS( "insidearea" ), wxS( "intersectsarea" ), wxS( "intersectskeepout" ),
@@ -184,6 +210,7 @@ private:
     void readRules();
     void findPlaces();
     void groupNets();
+    void studyRules();
     void findSizes();
     void classifyItems();
     void mergeClasses();
@@ -192,7 +219,11 @@ private:
     void            addItem( const BOARD_ITEM* aItem );
     bool            formsRegions( const PCBEXPR_UCODE* aCode ) const;
     void            moveTo( int aPlaceholder, int aPlace );
-    RuleDependence  dependence( const DRC_RULE_CONDITION* aCondition ) const;
+    std::optional<RuleDependence> dependence( const DRC_RULE_CONDITION* aCondition ) const;
+
+    /// EvalRules(), but of the custom rules only with those that the table can hold
+    DRC_CONSTRAINT  eval( DRC_CONSTRAINT_T aType, const BOARD_ITEM* aFirst, const BOARD_ITEM* aSecond, PCB_LAYER_ID aLayer );
+    bool            heeds( const DRC_RULE* aRule );
     NETINFO_ITEM*   pick( int aGroup, NETINFO_ITEM* aFrom, const std::set<int>& aTied ) const;
 
     /// Fills in the answer to a new track or via of aNet, which is in aGroup, at aPlace
@@ -249,7 +280,24 @@ private:
     std::map<const NETINFO_ITEM*, int>                      m_groupOf;
     std::set<wxString>                                      m_netLiterals;
     std::set<wxString>                                      m_netFunctions;
-    std::vector<std::pair<DRC_RULE_CONDITION*, DRC_CONSTRAINT_T>> m_itemConditions;
+    std::map<wxString, std::vector<size_t>>                 m_questionsOf;    ///< By literal, indices in NET_GROUP::answers
+
+    std::unordered_map<const DRC_RULE*, RULE>               m_rules;
+    std::vector<std::pair<const RULE*, DRC_CONSTRAINT_T>>   m_itemConditions; ///< That look at more than ITEM_KEY holds
+
+    /// What is being asked, for heeds(); no matter of nets if the group is -1
+    struct
+    {
+        DRC_CONSTRAINT_T  type = NULL_CONSTRAINT;
+        int               group = -1;
+        int               otherGroup = -1;
+        RELATION          relation = OTHER;
+        size_t            other = 0;             ///< Index in m_others
+        const BOARD_ITEM* items[2] = {};
+    } m_asked;
+
+    std::map<std::tuple<KICAD_T, int, RoutingItemKind>, size_t> m_others;
+    std::function<bool( const DRC_RULE* )>                  m_heeds = [this]( const DRC_RULE* aRule ) { return heeds( aRule ); };
 
     std::map<ITEM_KEY, std::vector<const BOARD_ITEM*>>      m_items;
 
@@ -299,6 +347,7 @@ ROUTING_RULES_TABLE::ROUTING_RULES_TABLE( BOARD* aBoard, DRC_ENGINE* aEngine ) :
     readRules();
     findPlaces();
     groupNets();
+    studyRules();
     findSizes();
     classifyItems();
     mergeClasses();
@@ -310,7 +359,7 @@ void ROUTING_RULES_TABLE::moveTo( int aPlaceholder, int aPlace )
 {
     const PLACE& place = m_places[aPlace];
 
-    // Their size matters only in that they are all inside: rules that ask for it are unresolved
+    // Their size matters only in that they are all inside: rules that ask for it are passed over
     m_tracks[aPlaceholder].SetStart( place.at );
     m_tracks[aPlaceholder].SetEnd( place.at + VECTOR2I( place.radius / 2, 0 ) );
     m_tracks[aPlaceholder].SetWidth( place.radius / 2 );
@@ -377,11 +426,15 @@ void ROUTING_RULES_TABLE::findPlaces()
                         if( !testFootprintSelector( footprint, aArgument ) )
                             continue;
 
+                        // Front and back are the footprint's own
+                        const PCB_LAYER_ID front = footprint->IsFlipped() ? B_CrtYd : F_CrtYd;
+                        const PCB_LAYER_ID back = footprint->IsFlipped() ? F_CrtYd : B_CrtYd;
+
                         if( !aFunction.Contains( wxS( "back" ) ) )
-                            area.outline.BooleanAdd( footprint->GetCourtyard( F_CrtYd ) );
+                            area.outline.BooleanAdd( footprint->GetCourtyard( front ) );
 
                         if( !aFunction.Contains( wxS( "front" ) ) )
-                            area.outline.BooleanAdd( footprint->GetCourtyard( B_CrtYd ) );
+                            area.outline.BooleanAdd( footprint->GetCourtyard( back ) );
                     }
 
                     keep( std::move( area ) );
@@ -541,12 +594,12 @@ void ROUTING_RULES_TABLE::findPlaces()
 }
 
 
-RuleDependence ROUTING_RULES_TABLE::dependence( const DRC_RULE_CONDITION* aCondition ) const
+std::optional<RuleDependence> ROUTING_RULES_TABLE::dependence( const DRC_RULE_CONDITION* aCondition ) const
 {
     const PCBEXPR_UCODE* code = aCondition ? aCondition->GetUcode() : nullptr;
 
     if( !code )
-        return RDP_UNKNOWN;
+        return std::nullopt;
 
     if( code->HasGeometryDependentFunctions() && !formsRegions( code ) )
         return RDP_PLACE;
@@ -559,8 +612,8 @@ RuleDependence ROUTING_RULES_TABLE::dependence( const DRC_RULE_CONDITION* aCondi
                                               wxS( "layer" ),   wxS( "layer top" ), wxS( "layer bottom" ), wxS( "via type" ),
                                               wxS( "parent" ),  wxS( "locked" ),    wxS( "componentclass" ) };
 
-    PROPERTY_MANAGER& properties = PROPERTY_MANAGER::Instance();
-    RuleDependence    result = RDP_UNKNOWN;
+    PROPERTY_MANAGER&             properties = PROPERTY_MANAGER::Instance();
+    std::optional<RuleDependence> result;
 
     for( const wxString& field : code->GetFields() )
     {
@@ -586,17 +639,55 @@ RuleDependence ROUTING_RULES_TABLE::dependence( const DRC_RULE_CONDITION* aCondi
 }
 
 
+DRC_CONSTRAINT ROUTING_RULES_TABLE::eval( DRC_CONSTRAINT_T aType, const BOARD_ITEM* aFirst, const BOARD_ITEM* aSecond,
+                                          PCB_LAYER_ID aLayer )
+{
+    m_asked.type = aType;
+    m_asked.items[0] = aFirst;
+    m_asked.items[1] = aSecond;
+    return m_engine->EvalRules( aType, aFirst, aSecond, aLayer, nullptr, nullptr, &m_heeds );
+}
+
+
+bool ROUTING_RULES_TABLE::heeds( const DRC_RULE* aRule )
+{
+    auto it = m_rules.find( aRule );
+
+    if( it == m_rules.end() )
+        return true;
+
+    RULE& rule = it->second;
+
+    if( rule.unresolved || ( rule.byViaType && OF_PAIRS.contains( m_asked.type ) ) )
+        return false;
+
+    if( !rule.onlyNets || m_asked.group < 0 )
+        return true;
+
+    // With many rules that name nets nearly all the time would go into finding again that a rule names others
+    const size_t kinds = rule.examples.size();
+
+    if( rule.holds.size() <= m_asked.other )
+        rule.holds.resize( m_asked.other + 1 );
+
+    std::vector<int8_t>& holds = rule.holds[m_asked.other];
+
+    if( holds.empty() )
+        holds.resize( RELATIONS * kinds * kinds, -1 );
+
+    int8_t& known = holds[( m_asked.relation * kinds + rule.kindOf[m_asked.group] ) * kinds + rule.kindOf[m_asked.otherGroup]];
+
+    if( known < 0 )
+        known = rule.condition->EvaluateFor( m_asked.items[0], m_asked.items[1], m_asked.type, UNDEFINED_LAYER );
+
+    return known;
+}
+
+
 void ROUTING_RULES_TABLE::readRules()
 {
     static const std::set<wxString> netFunctions = { wxS( "indiffpair" ), wxS( "innetchain" ), wxS( "innetchainclass" ),
                                                      wxS( "hasnetchain" ) };
-
-    // What ITEM_KEY holds, or what depends on the nets of both items only
-    static const std::set<wxString> keyFunctions = { wxS( "indiffpair" ),  wxS( "innetchain" ),  wxS( "innetchainclass" ),
-                                                     wxS( "hasnetchain" ), wxS( "hasnetclass" ), wxS( "hasexactnetclass" ),
-                                                     wxS( "iscoupleddiffpair" ) };
-    static const std::set<wxString> keyFields = { wxS( "netname" ), wxS( "netclass" ), wxS( "type" ), wxS( "layer" ),
-                                                  wxS( "pad type" ), wxS( "via type" ) };
 
     // The implicit rules for differential pairs
     m_netFunctions.insert( wxS( "indiffpair" ) );
@@ -606,13 +697,15 @@ void ROUTING_RULES_TABLE::readRules()
     {
         const PCBEXPR_UCODE* code = rule->m_Condition ? rule->m_Condition->GetUcode() : nullptr;
 
-        if( rule->IsImplicit() || !code )
+        if( rule->IsImplicit() || !code
+            || std::ranges::none_of( rule->m_Constraints, []( const DRC_CONSTRAINT& c ) { return TOLD.contains( c.m_Type ); } ) )
+        {
             continue;
+        }
 
-        auto it = std::find_if( rule->m_Constraints.begin(), rule->m_Constraints.end(),
-                                []( const DRC_CONSTRAINT& c ) { return TOLD.contains( c.m_Type ); } );
+        m_rules[rule.get()].condition = rule->m_Condition;
 
-        if( it == rule->m_Constraints.end() )
+        if( dependence( rule->m_Condition ) )
             continue;
 
         m_netLiterals.merge( code->GetStringLiterals() );
@@ -622,11 +715,94 @@ void ROUTING_RULES_TABLE::readRules()
             if( netFunctions.contains( function ) )
                 m_netFunctions.insert( function );
         }
+    }
+}
+
+
+void ROUTING_RULES_TABLE::studyRules()
+{
+    // What ITEM_KEY holds, or what depends on the nets of both items only
+    static const std::set<wxString> keyFunctions = { wxS( "indiffpair" ),  wxS( "innetchain" ),  wxS( "innetchainclass" ),
+                                                     wxS( "hasnetchain" ), wxS( "hasnetclass" ), wxS( "hasexactnetclass" ),
+                                                     wxS( "iscoupleddiffpair" ) };
+    static const std::set<wxString> keyFields = { wxS( "netname" ), wxS( "netclass" ), wxS( "type" ), wxS( "layer" ),
+                                                  wxS( "pad type" ), wxS( "via type" ) };
+
+    static const std::set<wxString> viaFunctions = { wxS( "ismicrovia" ), wxS( "isblindvia" ), wxS( "isburiedvia" ),
+                                                     wxS( "isblindburiedvia" ), wxS( "isstackedvia" ) };
+    static const std::set<wxString> viaFields = { wxS( "via type" ), wxS( "layer top" ), wxS( "layer bottom" ) };
+
+    auto meet =
+            []( const std::set<wxString>& a, const std::set<wxString>& b )
+            {
+                return std::ranges::any_of( a, [&]( const wxString& s ) { return b.contains( s ); } );
+            };
+
+    const bool otherVias = std::ranges::any_of( m_board->Tracks(),
+                                                []( const PCB_TRACK* t )
+                                                {
+                                                    return t->Type() == PCB_VIA_T
+                                                           && static_cast<const PCB_VIA*>( t )->GetViaType() != VIATYPE::THROUGH;
+                                                } );
+
+    for( const std::shared_ptr<DRC_RULE>& drcRule : m_engine->GetRules() )
+    {
+        auto it = m_rules.find( drcRule.get() );
+
+        if( it == m_rules.end() )
+            continue;
+
+        RULE&                rule = it->second;
+        const PCBEXPR_UCODE* code = rule.condition->GetUcode();
+
+        rule.unresolved = dependence( rule.condition );
+
+        if( rule.unresolved )
+            continue;
+
+        rule.byViaType = otherVias && ( meet( code->GetFunctions(), viaFunctions ) || meet( code->GetFields(), viaFields ) );
+        rule.onlyNets = rule.condition->DependsOnlyOnNets();
+
+        const bool byClass = !rule.onlyNets || code->GetFields().contains( wxS( "netclass" ) )
+                             || code->GetFunctions().contains( wxS( "hasnetclass" ) )
+                             || code->GetFunctions().contains( wxS( "hasexactnetclass" ) );
+        std::map<std::tuple<bool, wxString, std::vector<bool>>, int> kinds;
+
+        for( size_t ii = 0; ii < m_groups.size(); ++ii )
+        {
+            const NET_GROUP&  group = m_groups[ii];
+            std::vector<bool> answers;
+
+            // Of the net chains it is asked without a literal
+            for( const wxString& literal : code->GetStringLiterals() )
+            {
+                for( size_t question : m_questionsOf[literal] )
+                    answers.push_back( group.answers[question] );
+            }
+
+            for( size_t question : m_questionsOf[wxEmptyString] )
+                answers.push_back( group.answers[question] );
+
+            auto [kind, isNew] = kinds.try_emplace( { group.nets.front()->GetNetCode() <= 0, byClass ? group.netclass : wxString(),
+                                                      std::move( answers ) }, (int) rule.examples.size() );
+
+            if( isNew )
+                rule.examples.push_back( ii );
+
+            rule.kindOf.push_back( kind->second );
+        }
 
         if( !std::ranges::includes( keyFunctions, code->GetFunctions() )
             || !std::ranges::includes( keyFields, code->GetFields() ) )
         {
-            m_itemConditions.emplace_back( rule->m_Condition, it->m_Type );
+            for( const DRC_CONSTRAINT& constraint : drcRule->m_Constraints )
+            {
+                if( TOLD.contains( constraint.m_Type ) )
+                {
+                    m_itemConditions.emplace_back( &rule, constraint.m_Type );
+                    break;
+                }
+            }
         }
     }
 }
@@ -638,8 +814,9 @@ void ROUTING_RULES_TABLE::groupNets()
     std::vector<std::unique_ptr<DRC_RULE_CONDITION>> questions;
 
     auto addQuestion =
-            [&]( const wxString& aExpression )
+            [&]( const wxString& aLiteral, const wxString& aExpression )
             {
+                m_questionsOf[aLiteral].push_back( questions.size() );
                 questions.push_back( std::make_unique<DRC_RULE_CONDITION>( aExpression ) );
                 questions.back()->Compile( nullptr );
             };
@@ -651,17 +828,17 @@ void ROUTING_RULES_TABLE::groupNets()
         if( !literal )
             continue;
 
-        addQuestion( wxString::Format( wxS( "A.NetName == '%s'" ), *literal ) );
+        addQuestion( text, wxString::Format( wxS( "A.NetName == '%s'" ), *literal ) );
 
         for( const wxString& function : m_netFunctions )
         {
             if( function != wxS( "hasnetchain" ) )
-                addQuestion( wxString::Format( wxS( "A.%s('%s')" ), function, *literal ) );
+                addQuestion( text, wxString::Format( wxS( "A.%s('%s')" ), function, *literal ) );
         }
     }
 
     if( m_netFunctions.contains( wxS( "hasnetchain" ) ) )
-        addQuestion( wxS( "A.hasNetChain()" ) );
+        addQuestion( wxEmptyString, wxS( "A.hasNetChain()" ) );
 
     std::map<std::pair<wxString, std::vector<bool>>, int> known;
     PCB_TRACK&                                            track = m_tracks[0];
@@ -678,7 +855,10 @@ void ROUTING_RULES_TABLE::groupNets()
         auto [it, isNew] = known.try_emplace( std::move( key ), (int) m_groups.size() );
 
         if( isNew )
-            m_groups.emplace_back();
+        {
+            NET_GROUP& group = m_groups.emplace_back();
+            std::tie( group.netclass, group.answers ) = it->first;
+        }
 
         m_groups[it->second].nets.push_back( net );
         m_groupOf[net] = it->second;
@@ -708,7 +888,7 @@ void ROUTING_RULES_TABLE::findSizes()
     auto pack =
             [&]( DRC_CONSTRAINT_T aType, BOARD_ITEM* aItem, BOARD_ITEM* aOther, PCB_LAYER_ID aLayer, MinOptMax* aOutput )
             {
-                DRC_CONSTRAINT constraint = m_engine->EvalRules( aType, aItem, aOther, aLayer );
+                DRC_CONSTRAINT constraint = eval( aType, aItem, aOther, aLayer );
 
                 if( constraint.GetSeverity() == RPT_SEVERITY_IGNORE )
                     return;
@@ -727,7 +907,7 @@ void ROUTING_RULES_TABLE::findSizes()
     auto disallowed =
             [&]( BOARD_ITEM* aItem )
             {
-                DRC_CONSTRAINT constraint = m_engine->EvalRules( DISALLOW_CONSTRAINT, aItem, nullptr, UNDEFINED_LAYER );
+                DRC_CONSTRAINT constraint = eval( DISALLOW_CONSTRAINT, aItem, nullptr, UNDEFINED_LAYER );
                 return constraint.m_DisallowFlags && constraint.GetSeverity() != RPT_SEVERITY_IGNORE
                        && !( constraint.GetParentRule() && constraint.GetParentRule()->IsImplicit() );
             };
@@ -825,10 +1005,15 @@ void ROUTING_RULES_TABLE::ask( std::vector<PROFILE>& aProfiles, RELATION aRelati
     m_vias[0].SetNet( aNet );
     m_tracks[0].SetNet( aNet );
 
+    m_asked.group = aGroup;
+    m_asked.otherGroup = aKey.group;
+    m_asked.relation = aRelation;
+    m_asked.other = m_others.try_emplace( { aKey.type, aKey.padType, aKey.kind }, m_others.size() ).first->second;
+
     DISTANCES everywhere;
 
     if( aVia && aKey.hole && ( aRelation != SAME || m_drillRules ) && !known( HOLE_TO_HOLE_CONSTRAINT ) )
-        everywhere.holeToHole = value( m_engine->EvalRules( HOLE_TO_HOLE_CONSTRAINT, item, aOther, UNDEFINED_LAYER ) );
+        everywhere.holeToHole = value( eval( HOLE_TO_HOLE_CONSTRAINT, item, aOther, UNDEFINED_LAYER ) );
 
     std::vector<int> asked( m_layers.size(), -1 );
 
@@ -856,30 +1041,13 @@ void ROUTING_RULES_TABLE::ask( std::vector<PROFILE>& aProfiles, RELATION aRelati
         if( known( HOLE_TO_HOLE_CONSTRAINT ) )
             out.holeToHole = ( *outside )[ii].holeToHole;
 
-        if( aKey.kind == RIK_EDGE )
-        {
-            if( known( EDGE_CLEARANCE_CONSTRAINT ) )
-            {
-                out = ( *outside )[ii];
-                continue;
-            }
-
-            DRC_CONSTRAINT constraint = m_engine->EvalRules( EDGE_CLEARANCE_CONSTRAINT, aOther, item, UNDEFINED_LAYER );
-            out.copper = value( constraint );
-
-            if( DRC_RULE* rule = constraint.GetMinRule(); rule && !rule->IsImplicit() )
-                out.rule = rule;
-
-            continue;
-        }
-
         if( aOther == &m_tracks[1] )
             m_tracks[1].SetLayer( layer );
 
         auto apply =
                 [&]( DRC_CONSTRAINT_T aType, int& aValue, const DRC_RULE** aRule )
                 {
-                    DRC_CONSTRAINT constraint = m_engine->EvalRules( aType, item, aOther, layer );
+                    DRC_CONSTRAINT constraint = eval( aType, item, aOther, layer );
                     int            distance = value( constraint );
 
                     if( distance > aValue )
@@ -893,6 +1061,34 @@ void ROUTING_RULES_TABLE::ask( std::vector<PROFILE>& aProfiles, RELATION aRelati
                         }
                     }
                 };
+
+        if( aKey.kind == RIK_EDGE )
+        {
+            if( known( EDGE_CLEARANCE_CONSTRAINT ) && known( PHYSICAL_CLEARANCE_CONSTRAINT )
+                && known( PHYSICAL_HOLE_CLEARANCE_CONSTRAINT ) )
+            {
+                out = ( *outside )[ii];
+                continue;
+            }
+
+            DRC_CONSTRAINT constraint = eval( EDGE_CLEARANCE_CONSTRAINT, aOther, item, UNDEFINED_LAYER );
+            out.copper = value( constraint );
+
+            if( DRC_RULE* rule = constraint.GetMinRule(); rule && !rule->IsImplicit() )
+                out.rule = rule;
+
+            // The board's outline goes through all layers, what is on Margin does not
+            if( aOther->IsOnLayer( Edge_Cuts ) )
+            {
+                if( m_physical )
+                    apply( PHYSICAL_CLEARANCE_CONSTRAINT, out.copper, &out.rule );
+
+                if( m_physicalHole && aVia )
+                    apply( PHYSICAL_HOLE_CLEARANCE_CONSTRAINT, out.hole, nullptr );
+            }
+
+            continue;
+        }
 
         if( known( CLEARANCE_CONSTRAINT ) && known( PHYSICAL_CLEARANCE_CONSTRAINT ) )
         {
@@ -921,6 +1117,8 @@ void ROUTING_RULES_TABLE::ask( std::vector<PROFILE>& aProfiles, RELATION aRelati
                 apply( PHYSICAL_HOLE_CLEARANCE_CONSTRAINT, out.hole, nullptr );
         }
     }
+
+    m_asked.group = -1;
 }
 
 
@@ -1022,8 +1220,9 @@ void ROUTING_RULES_TABLE::addItem( const BOARD_ITEM* aItem )
     if( const FOOTPRINT* footprint = aItem->GetParentFootprint(); footprint && footprint->IsNetTie() )
         key.tied = footprint->GetNetTieCache( aItem );
 
-    for( auto& [condition, type] : m_itemConditions )
+    for( auto& [rule, type] : m_itemConditions )
     {
+        DRC_RULE_CONDITION*  condition = rule->condition;
         const PCBEXPR_UCODE* code = condition->GetUcode();
         BOARD_ITEM*          item = const_cast<BOARD_ITEM*>( aItem );
         const bool           onePerLayer = code->GetFields().contains( wxS( "layer" ) );
@@ -1047,10 +1246,10 @@ void ROUTING_RULES_TABLE::addItem( const BOARD_ITEM* aItem )
                     moveTo( 0, place );
                     m_tracks[0].SetLayer( m_layers[ii] );
 
-                    for( NET_GROUP& group : m_groups )
+                    for( int group : rule->examples )
                     {
-                        m_tracks[0].SetNet( group.nets.front() );
-                        m_vias[0].SetNet( group.nets.front() );
+                        m_tracks[0].SetNet( m_groups[group].nets.front() );
+                        m_vias[0].SetNet( m_groups[group].nets.front() );
                         key.conditions.push_back( condition->EvaluateFor( &m_tracks[0], item, type, m_layers[ii] ) );
                         key.conditions.push_back( condition->EvaluateFor( &m_vias[0], item, type, m_layers[ii] ) );
                     }
@@ -1456,29 +1655,43 @@ void ROUTING_RULES_TABLE::packUnresolved( RoutingRules& aOutput ) const
 {
     for( const std::shared_ptr<DRC_RULE>& rule : m_engine->GetRules() )
     {
-        if( rule->IsImplicit() || rule->m_Severity == RPT_SEVERITY_IGNORE )
+        if( rule->IsImplicit() )
             continue;
+
+        const bool ignored = rule->m_Severity == RPT_SEVERITY_IGNORE;
+        auto       it = m_rules.find( rule.get() );
 
         for( const DRC_CONSTRAINT& constraint : rule->m_Constraints )
         {
-            RuleDependence reason = RDP_UNKNOWN;
+            std::optional<RuleDependence> reason;
 
-            if( NOT_TOLD.contains( constraint.m_Type ) )
-                reason = RDP_COURSE;
-            else if( TOLD.contains( constraint.m_Type ) )
-                reason = dependence( rule->m_Condition );
+            if( NOT_TOLD.contains( constraint.m_Type ) && !ignored )
+            {
+                const bool other = constraint.m_Type == ASSERTION_CONSTRAINT || constraint.m_Type == MICROVIA_STACK_DEPTH_CONSTRAINT;
+                reason = other ? RDP_UNKNOWN : RDP_COURSE;
+            }
+            else if( TOLD.contains( constraint.m_Type ) && it != m_rules.end() )
+            {
+                reason = it->second.unresolved;
 
-            if( reason == RDP_UNKNOWN )
+                if( !reason && it->second.byViaType && OF_PAIRS.contains( constraint.m_Type ) )
+                    reason = RDP_VIA;
+            }
+
+            if( !reason )
                 continue;
 
             UnresolvedRule* out = aOutput.add_unresolved();
 
             out->set_rule( rule->m_Name.ToUTF8() );
             out->set_type( ToProtoEnum<DRC_CONSTRAINT_T, kiapi::board::CustomRuleConstraintType>( constraint.m_Type ) );
-            out->set_depends_on( reason );
+            out->set_depends_on( *reason );
 
             if( rule->m_Condition )
                 out->set_condition( rule->m_Condition->GetExpression().ToUTF8() );
+
+            if( ignored )
+                continue;
 
             if( constraint.GetValue().HasMin() )
                 out->mutable_value()->set_min( constraint.GetValue().Min() );
@@ -1738,6 +1951,12 @@ HANDLER_RESULT<RoutingRules> API_HANDLER_PCB::handleGetRoutingRules( const HANDL
 {
     if( HANDLER_RESULT<bool> validation = validateDocument( aCtx.Request.board() ); !validation )
         return tl::unexpected( validation.error() );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
+        return tl::unexpected( *busy );
+
+    if( std::optional<ApiResponseStatus> busy = bringRulesUpToDate() )
+        return tl::unexpected( *busy );
 
     std::shared_ptr<DRC_ENGINE> engine = board()->GetDesignSettings().m_DRCEngine;
 

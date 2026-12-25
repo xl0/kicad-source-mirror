@@ -1572,6 +1572,7 @@ HANDLER_RESULT<BoardDesignRulesResponse> API_HANDLER_PCB::handleSetBoardDesignRu
     board()->SetDesignSettings( newSettings );
 
     onModified();
+    onRulesChanged();
 
     HANDLER_CONTEXT<GetBoardDesignRules> getCtx = { aCtx.ClientName, GetBoardDesignRules(),
                                                     aCtx.ActiveCapabilities };
@@ -1706,8 +1707,7 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
             if( tracked.IsTracked( rulesPath ) )
                 tracked.Track( rulesPath, std::nullopt );
 
-            if( frame() && frame()->GetLiveFiles() )
-                frame()->GetLiveFiles()->RulesChanged();
+            onRulesChanged();
         }
 
         CustomRulesResponse response;
@@ -1764,8 +1764,7 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
         return response;
     }
 
-    if( frame() && frame()->GetLiveFiles() )
-        frame()->GetLiveFiles()->RulesChanged();
+    onRulesChanged();
 
     HANDLER_CONTEXT<GetCustomDesignRules> getCtx = { aCtx.ClientName, GetCustomDesignRules(),
                                                      aCtx.ActiveCapabilities };
@@ -2023,10 +2022,57 @@ void API_HANDLER_PCB::onCommitReverted()
 }
 
 
+void API_HANDLER_PCB::onRulesChanged()
+{
+    m_rulesOutdated = true;
+    bringRulesUpToDate();
+}
+
+
+std::optional<ApiResponseStatus> API_HANDLER_PCB::bringRulesUpToDate()
+{
+    if( m_rulesOutdated )
+    {
+        if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+            return busy;
+
+        if( frame() && frame()->GetLiveFiles() )
+        {
+            frame()->GetLiveFiles()->RulesChanged();
+        }
+        else if( std::shared_ptr<DRC_ENGINE> engine = board()->GetDesignSettings().m_DRCEngine )
+        {
+            try
+            {
+                engine->InitEngine( board()->GetDesignRulesPath() );
+            }
+            catch( const PARSE_ERROR& )
+            {
+                // The engine knows: RulesValid()
+            }
+        }
+
+        m_rulesOutdated = false;
+    }
+
+    // Otherwise only the DRC and the zone filler do this
+    for( FOOTPRINT* footprint : board()->Footprints() )
+    {
+        if( footprint->IsNetTie() )
+            footprint->BuildNetTieCache();
+    }
+
+    return std::nullopt;
+}
+
+
 void API_HANDLER_PCB::onNetSettingsChanged()
 {
     if( BOARD* brd = board() )
+    {
         brd->SynchronizeNetsAndNetClasses( false );
+        onRulesChanged();
+    }
 
     // Refresh UI that depends on netclasses, such as the properties panel
     if( TOOL_MANAGER* mgr = toolManager() )
