@@ -419,7 +419,7 @@ struct ROUTING_RULES_FIXTURE
             NETINFO_ITEM*      partner = m_board->DpCoupledNet( net );
             RoutingNetRelation relation = RNR_OTHER;
 
-            if( otherNet == netName( first ) && !otherNet.empty() )
+            if( otherNet == netName( first ) && second->IsConnected() && kind != RIK_EDGE )
                 relation = RNR_SAME;
             else if( partner && otherNet == std::string( partner->GetNetname().ToUTF8() ) )
                 relation = RNR_PARTNERS;
@@ -746,6 +746,59 @@ BOOST_AUTO_TEST_CASE( ManyKindsOfRules )
 
 
 // Areas that overlap, are on some layers only, and are asked for in all ways; and courtyards
+// As in the rule sets that are published for board makers
+BOOST_AUTO_TEST_CASE( SameAndDifferentNets )
+{
+    const std::vector<std::pair<wxString, wxString>> rules = {
+        { wxS( "clearance (min 0.23mm)" ), wxS( "A.Pad_Type == 'Through-hole' && B.Type == 'Track' && A.Net != B.Net" ) },
+        { wxS( "clearance (min 0.29mm)" ), wxS( "A.Type == 'Via' && B.Layer == 'F.Cu' && A.NetName != B.NetName" ) },
+        { wxS( "clearance (min 0.33mm)" ), wxS( "(A.Type == 'Pad' || A.Type == 'Via') && B.Type == 'Zone' && !(A.Net == B.Net)" ) },
+        { wxS( "clearance (min 0.41mm)" ), wxS( "A.Net == B.Net" ) },
+        { wxS( "hole_clearance (min 0.37mm)" ), wxS( "A.isPlated() && B.Type == 'track' && B.net!=A.net" ) },
+        { wxS( "hole_to_hole (min 0.61mm)" ), wxS( "A.Net != B.Net" ) },
+        { wxS( "hole_to_hole (min 0.31mm)" ), wxS( "A.Type == 'Via' && B.Type == A.Type && B.Net==A.Net" ) },
+        { wxS( "hole_to_hole (min 0.35mm)" ), wxS( "A.Type == 'Pad' && B.Type == 'Via' && A.NetName == B.NetName" ) },
+        { wxS( "physical_clearance (min 0.12mm)" ), wxS( "A.Type == 'Via' && B.Type == 'Pad' && A.Net == B.Net" ) },
+        { wxS( "edge_clearance (min 0.44mm)" ), wxS( "A.Net != B.Net" ) }
+    };
+
+    load( wxS( "video/video" ) );
+
+    // Some of the copper without a net
+    for( size_t ii = 0; ii < m_board->Tracks().size(); ii += 5 )
+        m_board->Tracks()[ii]->SetNetCode( 0 );
+
+    wxString all = wxS( "(version 1)\n" );
+
+    for( size_t ii = 0; ii < rules.size(); ++ii )
+    {
+        const wxString rule = wxString::Format( wxS( "(rule r%zu (constraint %s) (condition \"%s\"))\n" ), ii, rules[ii].first,
+                                                rules[ii].second );
+        all += rule;
+
+        // Alone too: a later rule hides an earlier one
+        BOOST_TEST_CONTEXT( rule.ToStdString() )
+        {
+            setRules( wxS( "(version 1)\n" ) + rule );
+            ask();
+            BOOST_CHECK( m_unresolved.empty() );
+            comparePairs( 20000 );
+
+            // The board's edge has no net that could be the same
+            for( const RoutingClearance& row : m_rules.clearances() )
+                BOOST_REQUIRE( row.relation() != RNR_SAME || row.b().kind() != RIK_EDGE );
+        }
+    }
+
+    // Not of whether both are of one net
+    setRules( all + wxString::Format( wxS( "(rule named (constraint clearance (min 0.9mm)) (condition \"A.Net != B.Net && A.Net == '%s'\"))\n" ),
+                                      someNets( 1 ).front() ) );
+    ask();
+    BOOST_CHECK( m_unresolved == std::set<std::string>( { "named" } ) );
+    comparePairs( 60000 );
+}
+
+
 BOOST_AUTO_TEST_CASE( Regions )
 {
     load( wxS( "video/video" ) );

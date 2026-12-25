@@ -43,6 +43,8 @@
 #include <pcbexpr_evaluator.h>
 #include <zone.h>
 
+#include <wx/regex.h>
+
 #include <array>
 #include <functional>
 #include <map>
@@ -621,7 +623,22 @@ std::optional<RuleDependence> ROUTING_RULES_TABLE::dependence( const DRC_RULE_CO
             continue;
 
         if( field == wxS( "net" ) )
-            return RDP_NET;
+        {
+            // Whether two items are of one net is asked for each relation.  Groups don't tell nets apart by any other use of it
+            static const wxString  end = wxS( "\\.Net(?![A-Za-z_])" );
+            static const wxString  equals = wxS( "[[:space:]]*[!=]=[[:space:]]*" );
+            static const wxRegEx   anyNet( end, wxRE_ADVANCED | wxRE_ICASE );
+            static const wxRegEx   sameNet( wxS( "A" ) + end + equals + wxS( "B" ) + end + wxS( "|B" ) + end + equals + wxS( "A" ) + end,
+                                            wxRE_ADVANCED | wxRE_ICASE );
+
+            wxString rest = aCondition->GetExpression();
+            sameNet.ReplaceAll( &rest, wxEmptyString );
+
+            if( anyNet.Matches( rest ) )
+                return RDP_NET;
+
+            continue;
+        }
 
         for( TYPE_ID type : { TYPE_HASH( PCB_TRACK ), TYPE_HASH( PCB_ARC ), TYPE_HASH( PCB_VIA ) } )
         {
@@ -1148,7 +1165,7 @@ std::vector<PROFILE> ROUTING_RULES_TABLE::askAll( const ITEM_KEY& aKey, const BO
             if( partner )
                 ask( profiles, PARTNERS, aKey.partnerGroup, via, place, partner, other, aKey );
 
-            if( net->GetNetCode() > 0 && ( m_physical || m_physicalHole || m_drillRules ) )
+            if( other->IsConnected() && aKey.kind != RIK_EDGE && ( m_physical || m_physicalHole || m_drillRules ) )
                 ask( profiles, SAME, aKey.group, via, place, net, other, aKey );
         }
     }
