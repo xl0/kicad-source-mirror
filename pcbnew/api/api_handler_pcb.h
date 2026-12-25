@@ -325,6 +325,16 @@ private:
     /// @return an error if they could not be, and the board must not be written
     std::optional<ApiResponseStatus> refillStaleZones();
 
+    /// Has net classes, board settings or custom rules just changed taken up by the design rules, at once or, if KiCad is busy,
+    /// by the next bringRulesUpToDate()
+    void onRulesChanged();
+
+    /// For what asks the DRC engine for rules: has it know of all changes and of the net ties
+    /// @return an error if the rules have changed and can't be compiled now, as an operation may be using them
+    std::optional<ApiResponseStatus> bringRulesUpToDate();
+
+    bool m_rulesOutdated = false;
+
     /// Zones were filled around edits of a commit that is still open: its revert leaves them stale
     bool m_filledInCommit = false;
 

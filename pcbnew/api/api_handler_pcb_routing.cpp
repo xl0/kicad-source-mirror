@@ -221,6 +221,9 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    if( std::optional<ApiResponseStatus> busy = bringRulesUpToDate() )
+        return tl::unexpected( *busy );
+
     const RouteConnection&                         request = aCtx.Request;
     tl::expected<PNS::PNS_MODE, ApiResponseStatus> mode = routerMode( request.mode() );
 
@@ -563,6 +566,9 @@ HANDLER_RESULT<ShortenTracksResponse> API_HANDLER_PCB::handleShortenTracks( cons
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    if( std::optional<ApiResponseStatus> busy = bringRulesUpToDate() )
+        return tl::unexpected( *busy );
+
     tl::expected<PNS::PNS_MODE, ApiResponseStatus> mode = routerMode( aCtx.Request.mode() );
 
     if( !mode )
@@ -842,6 +848,9 @@ HANDLER_RESULT<DragItemsResponse> API_HANDLER_PCB::handleDragItems( const HANDLE
         return tl::unexpected( container.error() );
 
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    if( std::optional<ApiResponseStatus> busy = bringRulesUpToDate() )
         return tl::unexpected( *busy );
 
     tl::expected<PNS::PNS_MODE, ApiResponseStatus> mode = routerMode( aCtx.Request.mode() );

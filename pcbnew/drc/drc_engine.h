@@ -240,10 +240,12 @@ public:
     /**
      * @param aInvariantConditions optional condition results to share with other calls on the same
      *                             items and layer that differ only in item geometry.
+     * @param aHeeds optional, tells of a rule whether it counts.  The answer is as if the others weren't there.
      */
     DRC_CONSTRAINT EvalRules( DRC_CONSTRAINT_T aConstraintType, const BOARD_ITEM* a, const BOARD_ITEM* b,
                               PCB_LAYER_ID aLayer, REPORTER* aReporter = nullptr,
-                              DRC_GEOMETRY_INVARIANT_CONDITIONS* aInvariantConditions = nullptr );
+                              DRC_GEOMETRY_INVARIANT_CONDITIONS* aInvariantConditions = nullptr,
+                              const std::function<bool( const DRC_RULE* )>* aHeeds = nullptr );
 
     DRC_CONSTRAINT EvalZoneConnection( const BOARD_ITEM* a, const BOARD_ITEM* b, PCB_LAYER_ID aLayer,
                                        REPORTER* aReporter = nullptr );
