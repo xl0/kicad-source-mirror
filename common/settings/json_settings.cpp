@@ -281,24 +281,26 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
         bool parsed = parseAndMigrate(
                 [&]( nlohmann::json& aDoc )
                 {
-                    std::string content;
+                    std::string contents;
 
                     try
                     {
-                        content = TRACKED_FILES::ReadForLoading( path.GetFullPath() );
+                        contents = TRACKED_FILES::ReadForLoading( path.GetFullPath() );
                     }
                     catch( const std::exception& )
                     {
-                        wxLogTrace( traceSettings, wxT( "%s exists but can't be read" ), GetFullFilename() );
+                        // The file may be intact
+                        wxLogTrace( traceSettings, wxT( "%s exists but can't be opened for read" ),
+                                    GetFullFilename() );
                         m_parseError = _( "Cannot open the file." );
                         return false;
                     }
 
                     // The parser rejects an empty file, but there is nothing in it to protect
-                    if( content.empty() )
+                    if( contents.empty() )
                         return false;
 
-                    aDoc = nlohmann::json::parse( content, nullptr, ALLOW_EXCEPTIONS, IGNORE_COMMENTS );
+                    aDoc = nlohmann::json::parse( contents, nullptr, ALLOW_EXCEPTIONS, IGNORE_COMMENTS );
                     return true;
                 },
                 migrated, m_parseError );

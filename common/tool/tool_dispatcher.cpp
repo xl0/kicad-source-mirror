@@ -41,7 +41,6 @@
 #include <eda_draw_frame.h>
 #include <hotkeys_basic.h>
 #include <core/kicad_algo.h>
-#include <hotkeys_basic.h>
 
 #include <kiplatform/app.h>
 #include <kiplatform/ui.h>
