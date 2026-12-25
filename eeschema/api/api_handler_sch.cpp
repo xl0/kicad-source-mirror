@@ -860,6 +860,8 @@ API_HANDLER_SCH::handleRevertDocument( const HANDLER_CONTEXT<RevertDocument>& aC
         return tl::unexpected( e );
     }
 
+    ForgetCommits();    // Without a window nobody else does
+
     return google::protobuf::Empty();
 }
 
@@ -1706,6 +1708,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
     SCH_COMMIT* commit = static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) );
     bool        connectivityChanged = false;   // an in-place symbol update invalidated the net graph
     bool        groupsChanged = false;
+    bool        onScreens = false;             // PutOnScreens() was called
     EDA_ITEM*   container = targetScreen;
 
     const USER_SELECTION selection = userSelection();
@@ -1713,6 +1716,14 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
     if( containerResult->has_value() )
     {
         SCH_ITEM* containerItem = hierarchy.ResolveItem( **containerResult, nullptr, true );
+
+        if( !containerItem )
+        {
+            commit->PutOnScreens();
+            onScreens = true;
+            hierarchy = schematic()->Hierarchy();
+            containerItem = hierarchy.ResolveItem( **containerResult, nullptr, true );
+        }
 
         if( !containerItem )
         {
@@ -1848,6 +1859,14 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
         SCH_SHEET_PATH existingPath;
 
         existingItem = targetPath.ResolveItem( item->m_Uuid );
+
+        // One that this commit made comes onto the sheet with the push, unless it is needed there before
+        if( KIID id = item->m_Uuid;
+            !existingItem && ( aCreate ? commit->ResolveItem( id ) != nullptr : !std::exchange( onScreens, true ) ) )
+        {
+            commit->PutOnScreens();
+            existingItem = targetPath.ResolveItem( id );
+        }
 
         // Deleted earlier in this commit: staging a modification would cancel that
         if( !aCreate && existingItem
@@ -1994,6 +2013,35 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
 
             SCH_SHEET* existingSheet = static_cast<SCH_SHEET*>( existingItem );
             wxString   rawFilename = sheet->GetFileName();
+
+            if( !aCreate )
+            {
+                // As with symbols: the message of a copy may still have the pins' ids of the sheet it was made from
+                std::map<wxString, std::vector<KIID>> own;
+                std::set<KIID>                        foreign;
+
+                for( const SCH_SHEET_PIN* pin : sheet->GetPins() )
+                    foreign.insert( pin->m_Uuid );
+
+                for( const SCH_SHEET_PIN* pin : existingSheet->GetPins() )
+                {
+                    if( !foreign.erase( pin->m_Uuid ) )
+                        own[pin->GetText()].push_back( pin->m_Uuid );
+                }
+
+                for( SCH_SHEET_PIN* pin : sheet->GetPins() )
+                {
+                    if( !foreign.contains( pin->m_Uuid ) || !hierarchy.ResolveItem( pin->m_Uuid, nullptr, true ) )
+                        continue;
+
+                    std::vector<KIID>& ids = own[pin->GetText()];
+
+                    const_cast<KIID&>( pin->m_Uuid ) = ids.empty() ? KIID() : ids.back();
+
+                    if( !ids.empty() )
+                        ids.pop_back();
+                }
+            }
 
             if( aCreate || rawFilename != existingSheet->GetFileName() )
             {
@@ -2249,7 +2297,11 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                 if( sharesScreen )
                 {
                     // The symbols and sheets below get an instance here, not annotated yet.  They still have one if
-                    // the client puts back a sheet that was deleted, and then keep their references.
+                    // the client puts back a sheet that was deleted, and then keep their references.  They change with
+                    // the commit, so that these instances are gone again without the sheet.  Not those that it deletes:
+                    // staging a modification would cancel that.
+                    commit->PutOnScreens();
+
                     SCH_SHEET_LIST                                      sheetHierarchy( sheet );
                     std::vector<std::pair<SCH_SYMBOL*, SCH_SHEET_PATH>> added;
 
@@ -2257,8 +2309,13 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                     {
                         SCH_SHEET_PATH newPath = SCH_SHEET_PATH( targetPath ) + below;
 
+                        for( SCH_ITEM* sheetItem : newPath.LastScreen()->Items().OfType( SCH_SHEET_T ) )
+                            commit->Modify( sheetItem, newPath.LastScreen() );
+
                         for( SCH_ITEM* symbolItem : newPath.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
                         {
+                            commit->Modify( symbolItem, newPath.LastScreen() );
+
                             SCH_SYMBOL*         symbol = static_cast<SCH_SYMBOL*>( symbolItem );
                             SCH_SYMBOL_INSTANCE existing;
 
@@ -2399,11 +2456,20 @@ void API_HANDLER_SCH::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& a
     SCH_SHEET_LIST hierarchy = schematic()->Hierarchy();
     SCH_COMMIT*    commit = static_cast<SCH_COMMIT*>( getCurrentCommit( aClientName ) );
     bool           groupsChanged = false;
+    bool           onScreens = false;
 
     for( auto& [id, status] : aItemsToDelete )
     {
         SCH_SHEET_PATH path;
         SCH_ITEM* item = hierarchy.ResolveItem( id, &path, true );
+
+        // One that this commit made comes onto its sheet with the push, unless it is needed there before
+        if( !item && !std::exchange( onScreens, true ) )
+        {
+            commit->PutOnScreens();
+            hierarchy = schematic()->Hierarchy();
+            item = hierarchy.ResolveItem( id, &path, true );
+        }
 
         if( !item )
             continue;

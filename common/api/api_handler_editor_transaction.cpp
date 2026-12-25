@@ -19,11 +19,13 @@
 
 #include <api/api_handler_editor.h>
 
+#include <api/api_enums.h>
 #include <api/api_item_diff.h>
 #include <api/api_utils.h>
 #include <api/common/commands/library_commands.pb.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <google/protobuf/util/message_differencer.h>
 
 #include <wx/modalhook.h>
 #include <wx/msgdlg.h>
@@ -155,6 +157,42 @@ API_HANDLER_EDITOR::changedSince( const ItemsAsRead& aAsRead, const HANDLER_CONT
             now[ItemId( *item )] = &packed;
     }
 
+    // Some files have several items with one ID, of which GetItemsById finds one
+    std::map<KICAD_T, GetItemsResponse> all;
+
+    auto isOneOfSeveral =
+            [&]( const Message& aItem, const google::protobuf::Any& aPacked )
+            {
+                const std::optional<KICAD_T> type = TypeNameFromAny( aPacked );
+
+                if( !type )
+                    return false;
+
+                auto [it, isNew] = all.try_emplace( *type );
+
+                if( isNew )
+                {
+                    GetItems   ofType;
+                    ApiRequest request = innerRequest( aCtx );
+
+                    *ofType.mutable_header() = aAsRead.header();
+                    ofType.add_types( ToProtoEnum<KICAD_T, types::KiCadObjectType>( *type ) );
+                    request.mutable_message()->PackFrom( ofType );
+
+                    if( API_RESULT result = Handle( request ) )
+                        result->message().UnpackTo( &it->second );
+                }
+
+                return std::ranges::any_of( it->second.items(),
+                                            [&]( const google::protobuf::Any& aOther )
+                                            {
+                                                const std::unique_ptr<Message> other = UnpackAny( aOther );
+
+                                                return other && ItemId( *other ) == ItemId( aItem )
+                                                       && DiffItems( aItem, *other ).empty();
+                                            } );
+            };
+
     std::vector<ItemChange> changes;
 
     for( int ii = 0; ii < aAsRead.items_size(); ++ii )
@@ -181,7 +219,7 @@ API_HANDLER_EDITOR::changedSince( const ItemsAsRead& aAsRead, const HANDLER_CONT
 
             const std::vector<FieldChange> fields = DiffItems( asRead, *UnpackAny( *current->second ) );
 
-            if( fields.empty() )
+            if( fields.empty() || isOneOfSeveral( asRead, aAsRead.items( ii ) ) )
                 continue;
 
             for( size_t jj = 0; jj < std::min( fields.size(), TOLD_CHANGES ); ++jj )
@@ -268,6 +306,90 @@ std::string API_HANDLER_EDITOR::problemIn( const google::protobuf::Any& aRespons
 }
 
 
+std::vector<google::protobuf::Any> API_HANDLER_EDITOR::responsesIfUnchanged( const HANDLER_CONTEXT<ApplyEdits>& aCtx )
+{
+    using google::protobuf::Message;
+    using google::protobuf::util::MessageDifferencer;
+
+    std::vector<google::protobuf::Any> responses;
+
+    // The answer to the update of the first aCount items, if they all are what the document has
+    auto answer =
+            [&]( const UpdateItems& aUpdate, int aCount ) -> std::optional<UpdateItemsResponse>
+            {
+                std::vector<std::unique_ptr<Message>> items;
+                GetItemsById                          query;
+
+                *query.mutable_header() = aUpdate.header();
+
+                for( int ii = 0; ii < aCount; ++ii )
+                {
+                    items.push_back( UnpackAny( aUpdate.items( ii ) ) );
+
+                    if( !items.back() || ItemId( *items.back() ).empty() )
+                        return std::nullopt;
+
+                    query.add_items()->set_value( ItemId( *items.back() ) );
+                }
+
+                ApiRequest request = innerRequest( aCtx );
+                request.mutable_message()->PackFrom( query );
+
+                API_RESULT       result = Handle( request );
+                GetItemsResponse found;
+
+                if( !result || !result->message().UnpackTo( &found ) )
+                    return std::nullopt;
+
+                std::map<std::string, std::unique_ptr<Message>> now;
+
+                for( const google::protobuf::Any& packed : found.items() )
+                {
+                    if( std::unique_ptr<Message> item = UnpackAny( packed ) )
+                        now[ItemId( *item )] = std::move( item );
+                }
+
+                UpdateItemsResponse response;
+                response.set_status( types::ItemRequestStatus::IRS_OK );
+
+                for( int ii = 0; ii < aCount; ++ii )
+                {
+                    auto current = now.find( ItemId( *items[ii] ) );
+
+                    if( current == now.end() || current->second->GetDescriptor() != items[ii]->GetDescriptor()
+                        || !MessageDifferencer::Equals( *current->second, *items[ii] ) )
+                    {
+                        return std::nullopt;
+                    }
+
+                    ItemUpdateResult* updated = response.add_updated_items();
+                    updated->mutable_status()->set_code( ItemStatusCode::ISC_OK );
+                    *updated->mutable_item() = aUpdate.items( ii );
+                }
+
+                return response;
+            };
+
+    for( const google::protobuf::Any& edit : aCtx.Request.edits() )
+    {
+        UpdateItems update;
+
+        // Most edits change the first item already: no need to read all then
+        if( !edit.UnpackTo( &update ) || update.items().empty() || !answer( update, 1 ) )
+            return {};
+
+        std::optional<UpdateItemsResponse> response = answer( update, update.items_size() );
+
+        if( !response )
+            return {};
+
+        responses.emplace_back().PackFrom( *response );
+    }
+
+    return responses;
+}
+
+
 HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const HANDLER_CONTEXT<ApplyEdits>& aCtx )
 {
     if( HANDLER_RESULT<std::optional<KIID>> valid = validateItemHeaderDocument( aCtx.Request.header() ); !valid )
@@ -330,15 +452,18 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
 
     ApplyEditsResponse response;
 
-    for( const ItemsAsRead& asRead : aCtx.Request.as_read() )
+    for( int ii = 0; ii < aCtx.Request.as_read_size(); ++ii )
     {
-        HANDLER_RESULT<std::vector<ItemChange>> changes = changedSince( asRead, aCtx );
+        HANDLER_RESULT<std::vector<ItemChange>> changes = changedSince( aCtx.Request.as_read( ii ), aCtx );
 
         if( !changes )
             return tl::unexpected( changes.error() );
 
-        for( const ItemChange& change : *changes )
+        for( ItemChange& change : *changes )
+        {
+            change.set_as_read( ii );
             *response.add_changed_items() = change;
+        }
     }
 
     if( response.changed_items_size() )
@@ -367,17 +492,42 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
         }
     }
 
-    const std::set<std::string> newNets = unknownNets( aCtx.Request.edits() );
-
-    if( !newNets.empty() && !aCtx.Request.allow_new_nets() )
+    if( !aCtx.Request.allow_new_nets() )
     {
-        for( const std::string& net : newNets )
-            response.add_unknown_nets( net );
+        const std::set<std::string> unknown = unknownNets( aCtx.Request.edits(), true );
 
-        response.set_status( ApplyEditsStatus::AES_UNKNOWN_NETS );
-        response.set_message( fmt::format( "not nets of the document: {}", fmt::join( newNets, ", " ) ) );
+        if( !unknown.empty() )
+        {
+            for( const std::string& net : unknown )
+                response.add_unknown_nets( net );
+
+            response.set_status( ApplyEditsStatus::AES_UNKNOWN_NETS );
+            response.set_message( fmt::format( "nothing in the document is on these nets: {}", fmt::join( unknown, ", " ) ) );
+            return response;
+        }
+    }
+
+    auto remember =
+            [&]( const std::optional<ApplyEditsResponse>& aResponse )
+            {
+                m_appliedEdits.emplace_back( id, aResponse );
+
+                if( m_appliedEdits.size() > REMEMBERED_EDITS )
+                    m_appliedEdits.pop_front();
+            };
+
+    // An undo step in which nothing changes would cost the person what they could redo
+    if( std::vector<google::protobuf::Any> responses = responsesIfUnchanged( aCtx ); !responses.empty() )
+    {
+        for( const google::protobuf::Any& unchanged : responses )
+            *response.add_responses() = unchanged;
+
+        response.set_status( ApplyEditsStatus::AES_OK );
+        remember( response );
         return response;
     }
+
+    const std::set<std::string> newNets = unknownNets( aCtx.Request.edits(), false );
 
     beginCommit( client, id );
 
@@ -440,10 +590,7 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
     response.set_changed( !m_commits.at( client ).second->Empty() );
 
     // The same request that comes in while this one shows its progress is told so
-    m_appliedEdits.emplace_back( id, std::nullopt );
-
-    if( m_appliedEdits.size() > REMEMBERED_EDITS )
-        m_appliedEdits.pop_front();
+    remember( std::nullopt );
 
     const wxString message = wxString::FromUTF8( aCtx.Request.message() );
 

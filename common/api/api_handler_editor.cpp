@@ -355,6 +355,8 @@ void API_HANDLER_EDITOR::ForgetCommits()
 
     m_commits.clear();
     m_activeClients.clear();
+    m_commitTimesUnmodified.clear();
+    m_appliedEdits.clear();     // They may not be in the document that comes next
 }
 
 

@@ -107,8 +107,9 @@ protected:
     /// Creates the generator tool if needed (e.g. in headless mode); returns it if available.
     GENERATOR_TOOL* ensureGeneratorTool() const;
 
-    /// @return why the router can't work on the board as it is, empty if it can or if the item doesn't need it.
-    std::string problemForRouter( const BOARD_ITEM* aItem ) const;
+    /// @return why the router can't lay an item as it is described, given what the commit has staged; empty if it can or if the
+    ///         item doesn't need it.
+    std::string problemForRouter( BOARD_ITEM* aItem, BOARD_COMMIT* aCommit ) const;
 
     void regenerateGenerators( GENERATOR_TOOL* aTool, BOARD_COMMIT* aCommit,
                                const std::vector<PCB_GENERATOR*>& aGenerators,
