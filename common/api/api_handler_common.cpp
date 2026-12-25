@@ -891,6 +891,13 @@ static HANDLER_RESULT<EDA_BASE_FRAME*> projectManager()
 }
 
 
+/// False for an editor left untitled, as after a load that failed: only a document of the project has a full path.
+static bool holdsDocument( const KIWAY_PLAYER& aEditor )
+{
+    return wxFileName( aEditor.GetCurrentFileName() ).IsAbsolute();
+}
+
+
 /**
  * Show the board or schematic editor with the project's document.  Unlike the project manager's action this asks nothing,
  * as nobody may be there to answer.
@@ -899,6 +906,16 @@ static HANDLER_RESULT<EDA_BASE_FRAME*> projectManager()
  */
 static wxString openUnattended( KIWAY& aKiway, const EDITOR_WINDOW& aEditor )
 {
+    KIWAY_PLAYER* player = aKiway.Player( aEditor.frame, false );
+    const bool    created = !player;
+
+    // One that KiCad has loaded without showing it holds the lock on the file, and maybe edits
+    if( player && holdsDocument( *player ) )
+    {
+        player->Show( true );
+        return wxEmptyString;
+    }
+
     /// Messages that would come up in a dialog once KiCad is idle
     class COLLECTOR : public wxLog
     {
@@ -938,28 +955,37 @@ static wxString openUnattended( KIWAY& aKiway, const EDITOR_WINDOW& aEditor )
     if( !file.FileExists() )
         return wxString::Format( _( "The project has no '%s'." ), file.GetFullName() );
 
+    if( player && player->IsContentModified() )
+    {
+        return wxString::Format( _( "The editor is open without the project's '%s', and what is in it is not saved. "
+                                    "Close it first." ),
+                                 file.GetFullName() );
+    }
+
     COLLECTOR           collector;
     SCOPED_WXLOG_TARGET logTarget( &collector );
-    const bool          created = !aKiway.Player( aEditor.frame, false );
-    KIWAY_PLAYER*       player = aKiway.Player( aEditor.frame, true );
+
+    if( created )
+        player = aKiway.Player( aEditor.frame, true );
 
     if( !player )
         return _( "The editor did not open." ) + wxS( " " ) + collector.m_text;
 
-    // One that KiCad has loaded without showing it may hold edits
-    if( created || !player->IsContentModified() )
     {
         // The load lets events through
-        wxWindowDisabler disabler( player );
+        wxWindowDisabler disabler;
 
         if( !player->OpenProjectFiles( { file.GetFullPath() }, KICTL_KICAD_ONLY | KICTL_UNATTENDED ) )
         {
-            const wxString          error = player->GetOpenError();
-            DISCARD_UNSAVED_CHANGES discard;
+            const wxString error = player->GetOpenError();
 
-            // At once: until it is deleted it holds the lock on the file
-            if( created && aKiway.PlayerClose( aEditor.frame, true ) )
+            // Not closed, which would save the settings of its empty document as the project's.  Deleted at once,
+            // since it holds the lock on the file until then.
+            if( created )
+            {
+                player->Destroy();
                 delete player;
+            }
 
             return error.IsEmpty() ? _( "The editor did not open." ) + wxS( " " ) + collector.m_text : error;
         }
@@ -998,7 +1024,20 @@ HANDLER_RESULT<OpenEditorResponse> API_HANDLER_COMMON::handleOpenEditor( const H
 
     KIWAY_PLAYER* player = ( *manager )->Kiway().Player( editor->frame, false );
 
-    if( hasDocument && ( !player || !player->IsVisible() ) )
+    if( hasDocument && !player )
+    {
+        // A closed window waits for idle time to be deleted, and holds the lock on its file until then
+        for( wxWindow* window : wxTopLevelWindows )
+        {
+            if( EDA_BASE_FRAME* frame = dynamic_cast<EDA_BASE_FRAME*>( window ); frame && frame->IsType( editor->frame ) )
+            {
+                return tl::unexpected( kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BUSY,
+                                                                          "KiCad is busy: the editor is closing" ) );
+            }
+        }
+    }
+
+    if( hasDocument && ( !player || !player->IsVisible() || !holdsDocument( *player ) ) )
     {
         if( wxString error = openUnattended( ( *manager )->Kiway(), *editor ); !error.IsEmpty() )
         {

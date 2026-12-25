@@ -392,7 +392,24 @@ public:
         return true;
     }
 
-    void SyncProject() override { SCH_API_SAVE::SyncProjectFile( m_frame.Schematic(), m_frame.Prj() ); }
+    wxString SaveError() const override
+    {
+        const wxString file = SCH_SCREENS( m_frame.Schematic().Root() ).FindFileWrittenTwice();
+
+        if( file.IsEmpty() )
+            return wxEmptyString;
+
+        return wxString::Format( _( "Your edits could not be saved: two sheets with different contents are both to be "
+                                    "saved to '%s'." ),
+                                 file );
+    }
+
+    void SyncProject() override
+    {
+        // The empty schematic a failed load leaves would replace the project's sheets and ERC exclusions
+        if( wxFileName( m_frame.Schematic().GetFileName() ).IsAbsolute() )
+            SCH_API_SAVE::SyncProjectFile( m_frame.Schematic(), m_frame.Prj() );
+    }
 
     wxString HistoryType() const override { return wxS( "sch" ); }
 
