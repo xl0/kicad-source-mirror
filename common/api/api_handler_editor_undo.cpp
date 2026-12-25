@@ -19,6 +19,7 @@
 
 #include <api/api_handler_editor.h>
 
+#include <document_changes.h>
 #include <eda_base_frame.h>
 #include <fmt/format.h>
 #include <tool/actions.h>
@@ -187,5 +188,70 @@ API_HANDLER_EDITOR::handleGetUnsavedChanges( const HANDLER_CONTEXT<GetUnsavedCha
     response.set_other_api_changes( unsaved.otherByApi );
     response.set_other_user_changes( unsaved.otherByUser );
     response.set_other_opening_changes( unsaved.otherOnOpening );
+    return response;
+}
+
+
+HANDLER_RESULT<ChangesSinceResponse>
+API_HANDLER_EDITOR::handleGetChangesSince( const HANDLER_CONTEXT<GetChangesSince>& aCtx )
+{
+    if( HANDLER_RESULT<bool> valid = validateDocument( aCtx.Request.document() ); !valid )
+        return tl::unexpected( valid.error() );
+
+    DOCUMENT_CHANGES* happened = m_frame ? m_frame->GetDocumentChanges() : nullptr;
+
+    if( !happened )
+        return tl::unexpected( errorStatus( ApiStatusCode::AS_UNIMPLEMENTED,
+                                            "GetChangesSince is for boards and schematics that are open in a window" ) );
+
+    ChangesSinceResponse response;
+    response.set_now( happened->Now() );
+    response.set_complete( true );
+
+    if( aCtx.Request.since().empty() )
+        return response;
+
+    bool complete = true;
+
+    for( const DOCUMENT_CHANGES::ENTRY* entry : happened->Since( aCtx.Request.since(), complete ) )
+    {
+        DocumentChange* change = response.add_changes();
+
+        switch( entry->kind )
+        {
+        case DOCUMENT_CHANGES::KIND::MADE:     change->set_kind( DocumentChangeKind::DCHK_MADE );         break;
+        case DOCUMENT_CHANGES::KIND::UNDONE:   change->set_kind( DocumentChangeKind::DCHK_UNDONE );       break;
+        case DOCUMENT_CHANGES::KIND::REDONE:   change->set_kind( DocumentChangeKind::DCHK_REDONE );       break;
+        case DOCUMENT_CHANGES::KIND::EXTENDED: change->set_kind( DocumentChangeKind::DCHK_EXTENDED );     break;
+        case DOCUMENT_CHANGES::KIND::NO_STEP:  change->set_kind( DocumentChangeKind::DCHK_WITHOUT_UNDO ); break;
+        }
+
+        if( entry->step != niluuid )
+            change->mutable_step()->set_value( entry->step.AsStdString() );
+
+        change->set_message( entry->message.utf8_string() );
+        change->set_by_api( entry->byApi );
+        change->set_client_name( entry->client );
+        change->set_step_by_api( entry->madeByApi );
+        change->set_added_count( entry->added );
+        change->set_changed_count( entry->changed );
+        change->set_removed_count( entry->removed );
+
+        for( const DOCUMENT_CHANGES::ITEM& item : entry->items )
+        {
+            ChangedItem* changed = change->add_items();
+
+            if( item.id != niluuid )
+                changed->mutable_id()->set_value( item.id.AsStdString() );
+
+            changed->set_fate( item.change == UNDO_REDO::NEWITEM   ? ItemFate::IFA_ADDED
+                               : item.change == UNDO_REDO::DELETED ? ItemFate::IFA_REMOVED
+                                                                   : ItemFate::IFA_CHANGED );
+            changed->set_type( item.type.utf8_string() );
+            changed->set_description( item.description.utf8_string() );
+        }
+    }
+
+    response.set_complete( complete );
     return response;
 }

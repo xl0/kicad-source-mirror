@@ -1084,6 +1084,7 @@ set( COMMON_SRCS
     draw_panel_gal.cpp
     gal_display_options_common.cpp
     gr_text.cpp
+    document_changes.cpp
     eda_base_frame.cpp
     live_files.cpp
     eda_draw_frame.cpp

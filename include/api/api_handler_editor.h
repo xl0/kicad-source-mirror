@@ -192,6 +192,9 @@ protected:
         return std::nullopt;
     }
 
+    /// @return true if zones wait to be filled again, whoever has edited around them
+    virtual bool zonesStale() const { return false; }
+
     HANDLER_RESULT<commands::UndoCommitResponse> handleUndoCommit(
         const HANDLER_CONTEXT<commands::UndoCommit>& aCtx );
 
@@ -210,6 +213,9 @@ protected:
 
     HANDLER_RESULT<commands::UnsavedChangesResponse> handleGetUnsavedChanges(
         const HANDLER_CONTEXT<commands::GetUnsavedChanges>& aCtx );
+
+    HANDLER_RESULT<commands::ChangesSinceResponse> handleGetChangesSince(
+        const HANDLER_CONTEXT<commands::GetChangesSince>& aCtx );
 
     HANDLER_RESULT<commands::SetHighlightedNetsResponse> handleSetHighlightedNets(
         const HANDLER_CONTEXT<commands::SetHighlightedNets>& aCtx );

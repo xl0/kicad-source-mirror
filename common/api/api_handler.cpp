@@ -73,7 +73,7 @@ API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
             return tl::unexpected( *refused );
 
         REQUEST_HANDLER& handler = it->second.Handler;
-        API_CHANGE_SCOPE changeScope;
+        API_CHANGE_SCOPE changeScope( niluuid, aMsg.header().client_name() );
 
         // An exception must end the request with an error, not the program
         try
