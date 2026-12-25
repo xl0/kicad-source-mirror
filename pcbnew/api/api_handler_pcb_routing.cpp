@@ -109,9 +109,9 @@ static PCB_LAYER_ID copperLayer( const BOARD& aBoard, BoardLayer aInput, std::st
 
 /// How long a request may take.  Sets aError if the client asks for nonsense.
 template <typename REQUEST>
-static double maxSeconds( const REQUEST& aRequest, std::string& aError, double aDefault = 20 )
+static double maxSeconds( const REQUEST& aRequest, std::string& aError )
 {
-    const double seconds = aRequest.has_max_seconds() ? aRequest.max_seconds() : aDefault;
+    const double seconds = aRequest.has_max_seconds() ? aRequest.max_seconds() : 5;
 
     if( !( seconds > 0 && seconds <= 3600 ) )
         aError = "max_seconds is from 0 to 3600";
@@ -495,13 +495,14 @@ HANDLER_RESULT<RouteDiffPairResponse> API_HANDLER_PCB::handleRouteDiffPair( cons
     }
 
     pair.vias = !request.no_vias();
-    pair.maxSeconds = maxSeconds( request, error, 5 );
+    pair.maxSeconds = maxSeconds( request, error );
+    pair.ignoreZones = request.ignore_zones();
 
     if( !error.empty() )
         return tl::unexpected( badRequest( error ) );
 
-    tl::expected<API_ROUTER::PAIR_RESULT, wxString> result =
-            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), PNS::RM_Walkaround ).RoutePair( pair );
+    API_ROUTER router( board(), commit, commitsOfOthers( aCtx.ClientName ), PNS::RM_Walkaround );
+    tl::expected<API_ROUTER::PAIR_RESULT, wxString> result = router.RoutePair( pair );
 
     if( !result )
         return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
@@ -509,6 +510,7 @@ HANDLER_RESULT<RouteDiffPairResponse> API_HANDLER_PCB::handleRouteDiffPair( cons
     RouteDiffPairResponse response;
     response.set_status( result->status );
     response.set_message( result->message.ToUTF8() );
+    response.set_judging_seconds( router.SecondsJudging() );
 
     for( int i : { 0, 1 } )
     {
@@ -798,14 +800,15 @@ HANDLER_RESULT<MatchLengthsResponse> API_HANDLER_PCB::handleMatchLengths( const 
 
     BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
 
-    tl::expected<API_ROUTER::MATCH_RESULT, wxString> result =
-            API_ROUTER( board(), commit, commitsOfOthers( aCtx.ClientName ), PNS::RM_Walkaround ).Match( match );
+    API_ROUTER router( board(), commit, commitsOfOthers( aCtx.ClientName ), PNS::RM_Walkaround );
+    tl::expected<API_ROUTER::MATCH_RESULT, wxString> result = router.Match( match );
 
     if( !result )
         return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
 
     MatchLengthsResponse response;
     response.set_matched( true );
+    response.set_judging_seconds( router.SecondsJudging() );
 
     for( const API_ROUTER::MATCHED& path : result->paths )
     {
