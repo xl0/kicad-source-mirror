@@ -131,6 +131,25 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
 
     std::vector<OPEN_DOCUMENT> openDocuments;
 
+    // Loading another project unloads the one the open documents hold on to, library documents opened
+    // without a project included: those must be closed first
+    auto otherProjectOpen = [&]( const wxFileName& aProject ) -> std::optional<ApiResponseStatus>
+    {
+        if( openProjectPath ? aProject.GetFullPath() == openProjectPath->GetFullPath() : openDocuments.empty() )
+            return std::nullopt;
+
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( wxString::Format( "%s is open, and %s would replace it: close it first "
+                                               "(CloseAllDocuments)",
+                                               openProjectPath ? wxString::Format( "project '%s'",
+                                                                                   openProjectPath->GetFullName() )
+                                                               : wxString( "a library document without a project" ),
+                                               aProject.GetFullName() )
+                                     .ToStdString() );
+        return e;
+    };
+
     auto faceForDocument = []( types::DocumentType aType ) -> KIWAY::FACE_T
     {
         switch( aType )
@@ -275,15 +294,11 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
         projectPath.SetExt( FILEEXT::ProjectFileExtension );
         projectPath.MakeAbsolute();
 
-        if( openProjectPath && projectPath.GetFullPath() != openProjectPath->GetFullPath() )
+        // Opening a project alone closes the library documents open without one
+        if( requestType != types::DOCTYPE_PROJECT || openProjectPath )
         {
-            ApiResponseStatus e;
-            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-            e.set_error_message( wxString::Format( "cannot open a document from project '%s' because project "
-                                                   "'%s' is already open.",
-                                                   projectPath.GetFullName(), openProjectPath->GetFullName() )
-                                         .ToStdString() );
-            return tl::unexpected( e );
+            if( std::optional<ApiResponseStatus> other = otherProjectOpen( projectPath ) )
+                return tl::unexpected( *other );
         }
 
         if( requestType == types::DOCTYPE_PROJECT )
@@ -518,6 +533,22 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
         docPath.MakeAbsolute();
         docPath.SetExt( requestType == types::DOCTYPE_PCB ? FILEEXT::KiCadPcbFileExtension
                                                           : FILEEXT::KiCadSchematicFileExtension );
+
+        wxFileName projectPath( docPath );
+        projectPath.SetExt( FILEEXT::ProjectFileExtension );
+
+        if( std::optional<ApiResponseStatus> other = otherProjectOpen( projectPath ) )
+            return tl::unexpected( *other );
+
+        // An empty document in its place would be written over it by the next save
+        if( docPath.FileExists() )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( wxString::Format( "%s exists: open it instead (OpenDocument)", docPath.GetFullPath() )
+                                         .ToStdString() );
+            return tl::unexpected( e );
+        }
 
         KIFACE::DOCUMENT_SPEC spec;
         spec.kind = KIFACE::DOCUMENT_SPEC::KIND::CREATE_KIND;
