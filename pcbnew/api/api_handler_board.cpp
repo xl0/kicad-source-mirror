@@ -55,6 +55,7 @@
 #include <tools/pcb_selection_tool.h>
 #include <widgets/appearance_controls.h>
 #include <widgets/mdw_member_index.h>
+#include <zone.h>
 
 #include <api/common/types/base_types.pb.h>
 
@@ -237,75 +238,120 @@ static PCB_GROUP* modifyParentGroup( BOARD_COMMIT* aCommit, BOARD_ITEM* aItem )
 }
 
 
-/// @return true if aItem is a tuning pattern whose tracks aCommit has yet to put on the board.  The router works on
-///         what is there: it can neither replace nor remove them, and would lay others over them.
-static bool isStagedPattern( BOARD_COMMIT* aCommit, BOARD_ITEM* aItem )
+/**
+ * While it lives, the board has the tracks, footprints, drawings and zones that it will have after the push of a commit.
+ *
+ * The router works on what is on the board.  Without this, a tuning pattern could neither be laid on what the commit adds nor
+ * around it, and two patterns of one commit on the same track would each replace it.
+ *
+ * What the router takes out of the commit again, such as the tracks of a pattern laid before, is freed at the end: nobody has
+ * it any more.
+ */
+class STAGED_BOARD
 {
-    PCB_TUNING_PATTERN* pattern = dynamic_cast<PCB_TUNING_PATTERN*>( aItem );
-
-    if( !pattern )
-        return false;
-
-    for( BOARD_ITEM* member : pattern->GetBoardItems() )
+public:
+    STAGED_BOARD( BOARD* aBoard, BOARD_COMMIT* aCommit ) :
+            m_board( aBoard ),
+            m_commit( aCommit )
     {
-        if( isStagedAdd( aCommit, member ) )
-            return true;
-    }
+        std::unordered_set<const BOARD_ITEM*> removed;
 
-    return false;
-}
+        for( const auto& [staged, change] : aCommit->StagedItems() )
+        {
+            if( change == CHT_ADD )
+                m_added.push_back( static_cast<BOARD_ITEM*>( staged ) );
+            else if( change == CHT_REMOVE )
+                removed.insert( static_cast<BOARD_ITEM*>( staged ) );
+        }
 
+        m_swapped = !m_added.empty() || !removed.empty();
 
-/// @return true if aCommit has yet to put copper on the board, or take it off, that is on the net of aTrack, which the tuning
-///         pattern is for, or in its area: the router would lay the pattern as if nothing had changed
-static bool isUnseenByRouter( BOARD* aBoard, BOARD_COMMIT* aCommit, PCB_TUNING_PATTERN* aPattern, const PCB_TRACK* aTrack )
-{
-    std::set<const NETINFO_ITEM*> nets;
+        if( !m_swapped )
+            return;
 
-    if( aTrack && aTrack->GetNetCode() > 0 )
-        nets = { aTrack->GetNet(), aBoard->DpCoupledNet( aTrack->GetNet() ) };
+        auto isRemoved =
+                [&]( const BOARD_ITEM* aItem )
+                {
+                    return removed.contains( aItem );
+                };
 
-    const PNS::MEANDER_SETTINGS& settings = aPattern->GetSettings();
-    BOX2I                        area( aPattern->GetPosition(), aPattern->GetEnd() - aPattern->GetPosition() );
+        // In the order that BOARD::Add() gives them in a push: of two tracks that are as near, a pattern takes the first
+        std::ranges::remove_copy_if( aBoard->Tracks(), std::back_inserter( m_tracks ), isRemoved );
+        std::ranges::remove_copy_if( aBoard->Footprints(), std::back_inserter( m_footprints ), isRemoved );
+        std::ranges::remove_copy_if( aBoard->Drawings(), std::back_inserter( m_drawings ), isRemoved );
+        std::ranges::remove_copy_if( aBoard->Zones(), std::back_inserter( m_zones ), isRemoved );
 
-    area.Normalize();
-    area.Inflate( settings.m_maxAmplitude + settings.m_spacing );
-
-    auto matters =
-            [&]( BOARD_ITEM* aItem )
+        for( BOARD_ITEM* item : m_added )
+        {
+            switch( item->Type() )
             {
-                if( !( aItem->GetLayerSet() & LSET::AllCuMask() ).any() )
-                    return false;
+            case PCB_TRACE_T:
+            case PCB_ARC_T:
+            case PCB_VIA_T:       m_tracks.push_front( static_cast<PCB_TRACK*>( item ) );     break;
+            case PCB_FOOTPRINT_T: m_footprints.push_front( static_cast<FOOTPRINT*>( item ) ); break;
+            case PCB_ZONE_T:      m_zones.push_back( static_cast<ZONE*>( item ) );            break;
 
-                const auto* connected = dynamic_cast<const BOARD_CONNECTED_ITEM*>( aItem );
+            // The board has these in other lists, which the router doesn't look at
+            case PCB_GROUP_T:
+            case PCB_GENERATOR_T:
+            case PCB_CONSTRAINT_T:
+            case PCB_MARKER_T:
+            case PCB_POINT_T:
+            case PCB_NETINFO_T:   break;
 
-                return ( connected && connected->GetNetCode() > 0 && nets.contains( connected->GetNet() ) )
-                       || area.Intersects( aItem->GetBoundingBox() );
-            };
-
-    for( const auto& [staged, change] : aCommit->StagedItems() )
-    {
-        if( change != CHT_ADD && change != CHT_REMOVE )
-            continue;
-
-        BOARD_ITEM* item = static_cast<BOARD_ITEM*>( staged );
-
-        if( item->Type() == PCB_GROUP_T || item->Type() == PCB_GENERATOR_T )
-            continue;
-
-        if( item->Type() == PCB_FOOTPRINT_T )
-        {
-            if( std::ranges::any_of( static_cast<FOOTPRINT*>( item )->Pads(), matters ) )
-                return true;
+            default:              m_drawings.push_front( item );                              break;
+            }
         }
-        else if( matters( item ) )
-        {
-            return true;
-        }
+
+        m_board->SwapItemLists( m_tracks, m_footprints, m_drawings, m_zones );
     }
 
-    return false;
-}
+    ~STAGED_BOARD()
+    {
+        if( !m_swapped )
+            return;
+
+        m_board->SwapItemLists( m_tracks, m_footprints, m_drawings, m_zones );
+
+        std::unordered_set<const EDA_ITEM*> staged;
+
+        for( const auto& [item, change] : m_commit->StagedItems() )
+            staged.insert( item );
+
+        std::erase_if( m_added,
+                       [&]( const BOARD_ITEM* aItem )
+                       {
+                           return staged.contains( aItem );
+                       } );
+
+        for( BOARD_ITEM* item : m_added )
+        {
+            if( EDA_GROUP* parentGroup = item->GetParentGroup() )
+                parentGroup->RemoveItem( item );
+
+            if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( item ) )
+                group->RemoveAll();
+        }
+
+        for( BOARD_ITEM* item : m_added )
+            delete item;
+    }
+
+    STAGED_BOARD( const STAGED_BOARD& ) = delete;
+    STAGED_BOARD& operator=( const STAGED_BOARD& ) = delete;
+
+private:
+    BOARD*                   m_board;
+    BOARD_COMMIT*            m_commit;
+    std::vector<BOARD_ITEM*> m_added;             ///< What the commit added before
+    bool                     m_swapped = false;
+
+    /// Those of the board as it will be, and while that has them, its own
+    TRACKS                   m_tracks;
+    FOOTPRINTS               m_footprints;
+    DRAWINGS                 m_drawings;
+    ZONES                    m_zones;
+};
 
 
 std::string API_HANDLER_BOARD::problemForRouter( BOARD_ITEM* aItem, BOARD_COMMIT* aCommit ) const
@@ -316,15 +362,10 @@ std::string API_HANDLER_BOARD::problemForRouter( BOARD_ITEM* aItem, BOARD_COMMIT
     if( !tool )
         return {};
 
-    PCB_TRACK*     track = nullptr;
-    const VECTOR2I origin = pattern->GetPosition();
-    const VECTOR2I snapped = PNS::HELPERS::SnapToNearestTrack( origin, board(), nullptr, &track, pattern->GetLayer() );
-
-    if( isUnseenByRouter( board(), aCommit, pattern, track ) )
-    {
-        return "tracks, vias, pads or zones that this tuning pattern depends on were added or deleted by the same commit and are "
-               "not on the board yet: make the pattern after the commit, in a request of its own";
-    }
+    const STAGED_BOARD stagedBoard( board(), aCommit );
+    PCB_TRACK*         track = nullptr;
+    const VECTOR2I     origin = pattern->GetPosition();
+    const VECTOR2I     snapped = PNS::HELPERS::SnapToNearestTrack( origin, board(), nullptr, &track, pattern->GetLayer() );
 
     // It would go to the nearest track, however far away.  The meanders of one that is there already aren't further from its
     // baseline than this
@@ -472,7 +513,8 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
                 continue;
             }
 
-            if( isStagedPattern( commit, item ) )
+            // Undo would need the pattern as it was before the commit changed it, the router as it is now
+            if( dynamic_cast<PCB_TUNING_PATTERN*>( item ) && ( commit->GetStatus( item ) & CHT_TYPE ) == CHT_MODIFY )
             {
                 aItemsToDelete[pair.first] = ItemDeletionStatus::IDS_IMMUTABLE;
                 continue;
@@ -513,8 +555,9 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
 
             if( item->Type() == PCB_GENERATOR_T && ensureGeneratorTool() )
             {
-                PCB_GENERATOR*           generator = static_cast<PCB_GENERATOR*>( item );
-                std::vector<BOARD_ITEM*> made;
+                PCB_GENERATOR*              generator = static_cast<PCB_GENERATOR*>( item );
+                std::vector<BOARD_ITEM*>    made;
+                std::optional<STAGED_BOARD> stagedBoard;
 
                 // An update of it in this commit goes first, with the vias that made
                 for( BOARD_ITEM* member : generator->GetBoardItems() )
@@ -527,8 +570,16 @@ void API_HANDLER_BOARD::deleteItemsInternal( std::map<KIID, ItemDeletionStatus>&
 
                 commit->RestoreItem( generator );
 
-                for( BOARD_ITEM* member : made )
-                    commit->RemoveOrDiscard( member );
+                if( dynamic_cast<PCB_TUNING_PATTERN*>( generator ) )
+                {
+                    // It puts the straight track in the place of the ones it made
+                    stagedBoard.emplace( board(), commit );
+                }
+                else
+                {
+                    for( BOARD_ITEM* member : made )
+                        commit->RemoveOrDiscard( member );
+                }
 
                 toolManager()->RunSynchronousAction<PCB_GENERATOR*>( PCB_ACTIONS::genRemove, commit, generator );
             }
@@ -567,7 +618,11 @@ void API_HANDLER_BOARD::regenerateGenerators( GENERATOR_TOOL* aTool, BOARD_COMMI
 
     for( PCB_GENERATOR* generator : aGenerators )
     {
-        ItemStatus status;
+        ItemStatus                  status;
+        std::optional<STAGED_BOARD> stagedBoard;
+
+        if( dynamic_cast<PCB_TUNING_PATTERN*>( generator ) )
+            stagedBoard.emplace( board, aCommit );
 
         try
         {
@@ -851,8 +906,8 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
         if( optItem || stagedIds.contains( item->m_Uuid ) )
             optItem = getItemById( item->m_Uuid, commit );
 
-        // Deleted earlier in this commit: staging a modification would cancel that
-        if( !aCreate && optItem && isStagedRemoval( commit, *optItem ) )
+        // Deleted earlier in this commit: staging a modification would cancel that, and its ID is free again
+        if( optItem && isStagedRemoval( commit, *optItem ) )
             optItem.reset();
 
         if( aCreate && optItem )
@@ -1059,15 +1114,6 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 // Regenerating replaces its tracks: not for a generator that is sent back as it was read
                 if( newItem.value() != anyItem.value() )
                 {
-                    if( isStagedPattern( commit, boardItem ) )
-                    {
-                        status.set_code( ItemStatusCode::ISC_INVALID_DATA );
-                        status.set_error_message( "the open commit has changed this tuning pattern already: "
-                                                  "push it before changing the pattern again" );
-                        aItemHandler( status, anyItem );
-                        continue;
-                    }
-
                     if( std::string problem = problemForRouter( item.get(), commit ); !problem.empty() )
                     {
                         status.set_code( ItemStatusCode::ISC_INVALID_DATA );

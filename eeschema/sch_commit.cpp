@@ -1012,7 +1012,7 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
 
         // ApplyStaged() lets others see the hierarchy without a sheet that is back now, or with one that is gone
         if( std::ranges::any_of( bulkAddedItems, isSheet ) || std::ranges::any_of( bulkRemovedItems, isSheet ) )
-            sheetsChanged( schematic );
+            SheetsChanged( schematic );
     }
 
     if( selTool )
