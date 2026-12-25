@@ -27,6 +27,7 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
 #include <lib_symbol.h>
+#include <sch_bus_entry.h>
 #include <sch_item_alignment.h>
 #include <sch_label.h>
 #include <sch_line.h>
@@ -241,6 +242,91 @@ BOOST_FIXTURE_TEST_CASE( TurnedSymbol, DRAG_BEND_FIXTURE )
     symbol->SetOrientation( SYM_ORIENT_180 );
     m_bend.m_line->SetStartPoint( CENTER - toPin );
     m_bend.Restore();
+    checkStub();
+}
+
+
+/**
+ * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/19621
+ *
+ * The wire goes straight out of the pin that stays in place, too, instead of having the bend near the dragged end.
+ */
+struct FIXED_PIN_FIXTURE : public DRAG_BEND_FIXTURE
+{
+    FIXED_PIN_FIXTURE()
+    {
+        addSymbol( CENTER, SYM_ORIENT_90 );
+        m_pin = CENTER + VECTOR2I( 0, 3 * GRID );
+    }
+
+    /// Drag the end of a horizontal wire, 12 grid units left of the pin, by aDelta
+    void drag( const VECTOR2I& aDelta )
+    {
+        const VECTOR2I oldEnd = m_pin - VECTOR2I( 12 * GRID, 0 );
+
+        bendWire( oldEnd, oldEnd + VECTOR2I( 0, aDelta.y ), VECTOR2I( 1, 0 ) );
+        m_bend.m_line->SetStartPoint( oldEnd + aDelta );
+    }
+
+    void checkStraightAtFixedPin()
+    {
+        m_bend.StraightenAtPin( &m_screen );
+        checkCorners( VECTOR2I( m_pin.x, m_joint.y ), m_pin );
+        m_bend.Restore();
+        checkCorners( m_joint, m_corner );
+    }
+
+    VECTOR2I m_pin;
+};
+
+
+BOOST_FIXTURE_TEST_CASE( FixedPin, FIXED_PIN_FIXTURE )
+{
+    // Up to the bend, to below the pin and beyond it
+    for( int x : { 0, 1, 12, 15 } )
+    {
+        BOOST_TEST_CONTEXT( "dragged by " << x )
+        {
+            drag( VECTOR2I( x * GRID, 5 * GRID ) );
+            checkStraightAtFixedPin();
+            m_screen.Remove( m_bend.m_line );
+            m_screen.Remove( m_bend.m_bend );
+            m_screen.Remove( m_bend.m_rest );
+        }
+    }
+
+    // Here the wire would go through the symbol
+    drag( VECTOR2I( 0, -2 * GRID ) );
+    checkStub();
+}
+
+
+BOOST_FIXTURE_TEST_CASE( FixedPinKeepsBusEntry, FIXED_PIN_FIXTURE )
+{
+    drag( VECTOR2I( 0, 5 * GRID ) );
+    m_screen.Append( new SCH_BUS_WIRE_ENTRY( m_pin - VECTOR2I( 4 * GRID, 0 ) ) );
+    checkStub();
+}
+
+
+BOOST_FIXTURE_TEST_CASE( FixedPinKeepsClearOfSheet, FIXED_PIN_FIXTURE )
+{
+    SCH_SHEET* sheet = new SCH_SHEET( nullptr, m_pin + VECTOR2I( -8 * GRID, 2 * GRID ),
+                                      VECTOR2I( 4 * GRID, 6 * GRID ) );
+    m_screen.Append( sheet );
+    drag( VECTOR2I( 0, 5 * GRID ) );
+    checkStub();
+}
+
+
+/// The dragged sheet is below the pin that stays in place, the RTree has it at its old place
+BOOST_FIXTURE_TEST_CASE( FixedPinKeepsClearOfDraggedSheet, FIXED_PIN_FIXTURE )
+{
+    SCH_SHEET* sheet = new SCH_SHEET( nullptr, m_pin + VECTOR2I( 20 * GRID, 0 ), VECTOR2I( 8 * GRID, 6 * GRID ) );
+    m_screen.Append( sheet );
+    sheet->SetFlags( IS_MOVING );
+    sheet->Move( VECTOR2I( -24 * GRID, 2 * GRID ) );
+    drag( VECTOR2I( 12 * GRID, 10 * GRID ) );
     checkStub();
 }
 
