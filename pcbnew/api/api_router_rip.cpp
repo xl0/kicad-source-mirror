@@ -217,24 +217,30 @@ std::unique_ptr<PNS::NODE> API_ROUTER::sinceStart( PNS::NODE* aNode ) const
 }
 
 
+void API_ROUTER::rememberStart()
+{
+    const PNS::NODE* world = m_router->GetWorld();
+
+    m_start = std::make_unique<PNS::NODE>();
+    m_start->SetRuleResolver( m_iface->GetRuleResolver() );
+    m_start->SetMaxClearance( world->GetMaxClearance() );
+
+    for( const PNS::ITEM* item : world->AllItems() )
+    {
+        if( !item->IsVirtual() )
+            addTo( m_start.get(), std::unique_ptr<PNS::ITEM>( item->Clone() ) );
+    }
+
+    m_start->FixupVirtualVias();
+}
+
+
 API_ROUTER::TAKEN API_ROUTER::takeUp( const std::vector<PNS::ITEM*>& aItems )
 {
     PNS::NODE* world = m_router->GetWorld();
 
     if( !m_start )
-    {
-        m_start = std::make_unique<PNS::NODE>();
-        m_start->SetRuleResolver( m_iface->GetRuleResolver() );
-        m_start->SetMaxClearance( world->GetMaxClearance() );
-
-        for( const PNS::ITEM* item : world->AllItems() )
-        {
-            if( !item->IsVirtual() )
-                addTo( m_start.get(), std::unique_ptr<PNS::ITEM>( item->Clone() ) );
-        }
-
-        m_start->FixupVirtualVias();
-    }
+        rememberStart();
 
     PNS::NODE* branch = world->Branch();
     TAKEN      taken;

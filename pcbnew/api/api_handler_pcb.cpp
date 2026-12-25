@@ -167,7 +167,6 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
     registerHandler<GetItemsByNetClass, GetItemsResponse>( &API_HANDLER_PCB::handleGetItemsByNetClass );
     registerHandler<GetNetClassForNets, NetClassForNetsResponse>(
             &API_HANDLER_PCB::handleGetNetClassForNets );
-    registerHandler<GetRoutingRules, RoutingRules>( &API_HANDLER_PCB::handleGetRoutingRules );
     registerHandler<GetRatsnest, RatsnestResponse>( &API_HANDLER_PCB::handleGetRatsnest );
     registerHandler<RouteConnection, RouteConnectionResponse>( &API_HANDLER_PCB::handleRouteConnection );
     registerHandler<RouteDiffPair, RouteDiffPairResponse>( &API_HANDLER_PCB::handleRouteDiffPair );
@@ -175,6 +174,7 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
     registerHandler<GetNetLengths, NetLengthsResponse>( &API_HANDLER_PCB::handleGetNetLengths );
     registerHandler<MatchLengths, MatchLengthsResponse>( &API_HANDLER_PCB::handleMatchLengths );
     registerHandler<DragItems, DragItemsResponse>( &API_HANDLER_PCB::handleDragItems );
+    registerHandler<GetRoutingRules, RoutingRules>( &API_HANDLER_PCB::handleGetRoutingRules );
     registerHandler<RefillZones, Empty>( &API_HANDLER_PCB::handleRefillZones );
     registerHandler<ImportNetlist, ImportNetlistResponse>( &API_HANDLER_PCB::handleImportNetlist );
     registerHandler<kiapi::common::commands::UpdateBoardFromSchematic,
