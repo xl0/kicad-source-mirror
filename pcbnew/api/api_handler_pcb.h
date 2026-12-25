@@ -24,6 +24,7 @@
 #include <api/api_handler_board.h>
 #include <api/pcb_context.h>
 #include <api/board/board_jobs.pb.h>
+#include <api/board/board_routing_rules.pb.h>
 #include <api/board/board_tasks.pb.h>
 #include <api/common/commands/annotation_commands.pb.h>
 #include <api/common/tasks.pb.h>
@@ -136,6 +137,9 @@ private:
 
     HANDLER_RESULT<NetClassForNetsResponse> handleGetNetClassForNets(
             const HANDLER_CONTEXT<GetNetClassForNets>& aCtx );
+
+    /// In api_handler_pcb_routing_rules.cpp
+    HANDLER_RESULT<RoutingRules> handleGetRoutingRules( const HANDLER_CONTEXT<GetRoutingRules>& aCtx );
 
     HANDLER_RESULT<Empty> handleRefillZones( const HANDLER_CONTEXT<RefillZones>& aCtx );
 

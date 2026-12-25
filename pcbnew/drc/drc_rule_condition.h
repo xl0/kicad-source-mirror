@@ -56,6 +56,9 @@ public:
     bool RequiresPairItems() const;
     bool ReferencesItemB() const;
 
+    /// @return the compiled condition, or nullptr if it is empty or in error.
+    const PCBEXPR_UCODE* GetUcode() const { return m_ucode.get(); }
+
 private:
     wxString                       m_expression;
     std::unique_ptr<PCBEXPR_UCODE> m_ucode;
