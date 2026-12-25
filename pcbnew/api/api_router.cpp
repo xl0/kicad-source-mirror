@@ -300,7 +300,7 @@ std::optional<wxString> API_ROUTER::violationOf( const PNS::ITEM& aItem ) const
 }
 
 
-void API_ROUTER::addForbidden( ROUTE_SEARCH::SPEC& aSpec ) const
+void API_ROUTER::addForbidden( ROUTE_SEARCH::SPEC& aSpec, CLOSED* aToPair ) const
 {
     const DRC_ENGINE* engine = m_board->GetDesignSettings().m_DRCEngine.get();
 
@@ -320,7 +320,8 @@ void API_ROUTER::addForbidden( ROUTE_SEARCH::SPEC& aSpec ) const
     if( std::ranges::any_of( std::initializer_list<DRC_CONSTRAINT_T>{ DISALLOW_CONSTRAINT, TRACK_WIDTH_CONSTRAINT,
                                                                       VIA_DIAMETER_CONSTRAINT, HOLE_SIZE_CONSTRAINT,
                                                                       ANNULAR_WIDTH_CONSTRAINT },
-                             [&]( DRC_CONSTRAINT_T aType ) { return engine->HasGeometryDependentRules( aType ); } ) )
+                             [&]( DRC_CONSTRAINT_T aType ) { return engine->HasGeometryDependentRules( aType ); } )
+        || ( aToPair && engine->HasGeometryDependentRules( DIFF_PAIR_GAP_CONSTRAINT ) ) )
     {
         for( const ZONE* zone : m_board->Zones() )
             add( zone );
@@ -334,13 +335,18 @@ void API_ROUTER::addForbidden( ROUTE_SEARCH::SPEC& aSpec ) const
 
     const VECTOR2I off = m_board->GetBoundingBox().GetOrigin() - VECTOR2I( 1, 1 ) * pcbIUScale.mmToIU( 10 );
 
-    // aProbe makes the item at a place.  Areas where it is not allowed; the whole layer if it is allowed nowhere.
+    // aProbe tells the rule that such an item breaks at a place.  Areas where it is not allowed; the whole layer if it is
+    // allowed nowhere.
     auto forbid =
-            [&]( int aLayer, const auto& aProbe ) -> std::pair<std::vector<SHAPE_POLY_SET>, bool>
+            [&]( int aLayer, const auto& aProbe, CLOSED* aClosed ) -> std::pair<std::vector<SHAPE_POLY_SET>, bool>
             {
-                std::vector<SHAPE_POLY_SET> forbidden;
-                const bool                  elsewhere = !violationOf( aProbe( off ) );
-                bool                        somewhere = elsewhere;
+                std::vector<SHAPE_POLY_SET>   forbidden;
+                const std::optional<wxString> atLarge = aProbe( off );
+                const bool                    elsewhere = !atLarge;
+                bool                          somewhere = elsewhere;
+
+                if( atLarge && aClosed )
+                    aClosed->emplace( *atLarge, wxEmptyString );
 
                 for( auto& [zone, outline] : areas )
                 {
@@ -358,10 +364,17 @@ void API_ROUTER::addForbidden( ROUTE_SEARCH::SPEC& aSpec ) const
                     VECTOR2I a, b, c;
                     outline.TriangulatedPolygon( 0 )->GetTriangle( 0, a, b, c );
 
-                    if( violationOf( aProbe( a / 3 + b / 3 + c / 3 ) ) )
+                    if( const std::optional<wxString> rule = aProbe( a / 3 + b / 3 + c / 3 ) )
+                    {
                         forbidden.push_back( outline );
+
+                        if( aClosed && elsewhere )
+                            aClosed->emplace( *rule, zone->GetZoneName() );
+                    }
                     else
+                    {
                         somewhere = true;
+                    }
                 }
 
                 // Allowed in some areas only: the router will tell
@@ -374,11 +387,19 @@ void API_ROUTER::addForbidden( ROUTE_SEARCH::SPEC& aSpec ) const
         auto [forbidden, everywhere] = forbid( layer,
                 [&, layer = layer, width = width]( const VECTOR2I& aPos )
                 {
-                    PNS::SEGMENT track( SEG( aPos, aPos + VECTOR2I( 1000, 0 ) ), m_net );
+                    const SEG    seg( aPos, aPos + VECTOR2I( 1000, 0 ) );
+                    PNS::SEGMENT track( seg, m_net );
                     track.SetLayer( layer );
                     track.SetWidth( width );
-                    return track;
-                } );
+
+                    std::optional<wxString> rule = violationOf( track );
+
+                    if( !rule && aToPair )
+                        rule = gapViolation( seg, seg, layer, m_sizes.at( layer ).DiffPairGap() );
+
+                    return rule;
+                },
+                aToPair );
 
         aSpec.noTracks[layer] = std::move( forbidden );
         it = everywhere ? aSpec.widths.erase( it ) : std::next( it );
@@ -389,7 +410,8 @@ void API_ROUTER::addForbidden( ROUTE_SEARCH::SPEC& aSpec ) const
 
     auto [forbidden, everywhere] = forbid( -1,
             [&]( const VECTOR2I& aPos )
-            { return PNS::VIA( aPos, aSpec.viaLayers, aSpec.viaDiameter, aSpec.viaDrill, m_net ); } );
+            { return violationOf( PNS::VIA( aPos, aSpec.viaLayers, aSpec.viaDiameter, aSpec.viaDrill, m_net ) ); },
+            nullptr );
 
     aSpec.noVias = std::move( forbidden );
     aSpec.vias = !everywhere;
@@ -1626,7 +1648,7 @@ API_ROUTER::RESULT API_ROUTER::refusal( const PLANE_CHECK::HARM& aHarm ) const
 }
 
 
-ROUTE_SEARCH::SPEC API_ROUTER::searchSpec( bool aVias ) const
+ROUTE_SEARCH::SPEC API_ROUTER::searchSpec( bool aVias, CLOSED* aToPair ) const
 {
     const PNS::SIZES_SETTINGS& sizes = m_sizes.begin()->second;
     ROUTE_SEARCH::SPEC         spec;
@@ -1639,9 +1661,9 @@ ROUTE_SEARCH::SPEC API_ROUTER::searchSpec( bool aVias ) const
     spec.mode = m_settings->Mode();
 
     for( const auto& [layer, layerSizes] : m_sizes )
-        spec.widths[layer] = layerSizes.TrackWidth();
+        spec.widths[layer] = aToPair ? layerSizes.DiffPairWidth() : layerSizes.TrackWidth();
 
-    addForbidden( spec );
+    addForbidden( spec, aToPair );
     return spec;
 }
 

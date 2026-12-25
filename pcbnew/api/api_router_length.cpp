@@ -332,8 +332,9 @@ std::optional<API_ROUTER::MEANDER> API_ROUTER::meander( PNS::SEGMENT* aBase, con
 }
 
 
-std::optional<API_ROUTER::MEANDER> API_ROUTER::bestMeander( PNS::SEGMENT* aBase, int64_t aNeed, bool aAll,
-                                                            const MATCH& aMatch, const std::vector<MEANDER>& aPlanned )
+std::optional<API_ROUTER::MEANDER> API_ROUTER::bestMeander( PNS::SEGMENT* aBase, int64_t aNeed,
+                                                            std::optional<int64_t> aSlack, const MATCH& aMatch,
+                                                            const std::vector<MEANDER>& aPlanned )
 {
     const PNS::MEANDER_SETTINGS& settings = aMatch.settings;
 
@@ -384,9 +385,7 @@ std::optional<API_ROUTER::MEANDER> API_ROUTER::bestMeander( PNS::SEGMENT* aBase,
     if( length < shortest )
         return std::nullopt;
 
-    const int64_t enough = aAll ? aNeed - std::clamp<int64_t>( aMatch.tolerance, 2 * NOTHING,
-                                                               PNS::MEANDER_SETTINGS::DEFAULT_LENGTH_TOLERANCE )
-                                : 1;
+    const int64_t enough = aSlack ? aNeed - *aSlack : 1;
 
     // The best of this size
     auto bestOf =
@@ -419,7 +418,7 @@ std::optional<API_ROUTER::MEANDER> API_ROUTER::bestMeander( PNS::SEGMENT* aBase,
     // No part gains what the whole does not, unless the whole does harm: then take what a part gains
     std::optional<MEANDER> whole = bestOf( length );
 
-    if( aAll && whole )
+    if( aSlack && whole )
     {
         for( int size = 2 * shortest; size < length; size *= 2 )
         {
@@ -431,7 +430,7 @@ std::optional<API_ROUTER::MEANDER> API_ROUTER::bestMeander( PNS::SEGMENT* aBase,
                 return part;
         }
     }
-    else if( !aAll )
+    else if( !aSlack )
     {
         for( int size = length / 2; !whole && size >= shortest; size /= 2 )
             whole = bestOf( size );
@@ -442,7 +441,7 @@ std::optional<API_ROUTER::MEANDER> API_ROUTER::bestMeander( PNS::SEGMENT* aBase,
 
 
 std::vector<API_ROUTER::MEANDER> API_ROUTER::planMeanders( const std::vector<NETINFO_ITEM*>& aNets, int64_t aNeed,
-                                                           const MATCH& aMatch, bool& aOffLimits )
+                                                           int64_t aSlack, const MATCH& aMatch, bool& aOffLimits )
 {
     std::vector<PNS::SEGMENT*> bases;
     std::vector<MEANDER>       plan;
@@ -453,19 +452,19 @@ std::vector<API_ROUTER::MEANDER> API_ROUTER::planMeanders( const std::vector<NET
     // In one piece, the smallest that will do
     for( PNS::SEGMENT* base : bases )
     {
-        if( std::optional<MEANDER> all = bestMeander( base, aNeed, true, aMatch, {} ) )
+        if( std::optional<MEANDER> all = bestMeander( base, aNeed, aSlack, aMatch, {} ) )
             return { *all };
     }
 
     for( PNS::SEGMENT* base : bases )
     {
-        if( std::optional<MEANDER> some = bestMeander( base, aNeed, false, aMatch, plan ) )
+        if( std::optional<MEANDER> some = bestMeander( base, aNeed, std::nullopt, aMatch, plan ) )
         {
             plan.push_back( *some );
             aNeed -= some->gain;
         }
 
-        if( aNeed <= std::min<int64_t>( aMatch.tolerance, PNS::MEANDER_SETTINGS::DEFAULT_LENGTH_TOLERANCE ) )
+        if( aNeed <= aSlack )
             break;
     }
 
@@ -529,25 +528,56 @@ std::vector<API_ROUTER::MATCHED> API_ROUTER::matchInOrder( const MATCH& aMatch, 
 
     aTarget = aMatch.target.value_or( std::min( longest, allowed ) );
 
+    // What a path may be; the tolerance doesn't soften the rules
+    auto rangeOf =
+            [&]( int aPath, int64_t aTolerance ) -> std::pair<int64_t, int64_t>
+            {
+                int64_t from = aTarget - aTolerance;
+                int64_t to = aTarget + aTolerance;
+
+                if( aMatch.paths[aPath].size() == 1 )
+                {
+                    const MINOPTMAX<int> rule = lengthOf( aMatch.paths[aPath].front() ).allowed;
+
+                    if( rule.HasMin() )
+                        from = std::max<int64_t>( from, rule.Min() );
+
+                    if( rule.HasMax() )
+                        to = std::min<int64_t>( to, rule.Max() );
+                }
+
+                return { from, to };
+            };
+
     for( int i : aOrder )
     {
-        MATCHED&      path = paths[i];
-        const int64_t need = aTarget - path.before;
+        MATCHED& path = paths[i];
 
         if( path.status == LMS_NOT_CONNECTED )
             continue;
 
-        if( std::abs( need ) <= aMatch.tolerance )
+        if( const auto [from, to] = rangeOf( i, aMatch.tolerance ); path.before >= from && path.before <= to )
         {
             path.status = LMS_WITHIN;
             continue;
         }
 
-        if( need < 0 )
+        const auto [from, to] = rangeOf( i, std::max( aMatch.tolerance, 2 * NOTHING ) );
+
+        if( from > to )
+        {
+            path.status = LMS_OFF_LIMITS;
+            path.message = wxString::Format( _( "The design rules don't allow it a length of %s." ), inMm( aTarget ) );
+            continue;
+        }
+
+        if( path.before > std::max( from, aTarget ) )
         {
             path.status = LMS_TOO_LONG;
             continue;
         }
+
+        const int64_t need = std::max( aTarget, from ) - path.before;
 
         if( std::ranges::any_of( aMatch.paths[i], [&]( NETINFO_ITEM* aNet )
                                  { return m_iface->GetRuleResolver()->DpCoupledNet( aNet ) != nullptr; } ) )
@@ -566,19 +596,37 @@ std::vector<API_ROUTER::MATCHED> API_ROUTER::matchInOrder( const MATCH& aMatch, 
         bool                 offLimits = false;
         PLANE_CHECK::HARM    harm;
         std::vector<MEANDER> plan;
-        int64_t              left = need;
+        int64_t              done = path.before;
         int64_t              gain = 0;
 
+        // Meanders never add more than is asked for, and mostly just that, else a little less.  So where the target is the
+        // least that is allowed, more is asked for: just enough first.
         auto planRest =
                 [&]()
                 {
-                    plan = planMeanders( aMatch.paths[i], left, aMatch, offLimits );
-                    gain = 0;
+                    const int64_t most = std::clamp<int64_t>( aMatch.tolerance, 2 * NOTHING,
+                                                              PNS::MEANDER_SETTINGS::DEFAULT_LENGTH_TOLERANCE );
+                    int64_t       aimBefore = 0;
 
-                    for( const MEANDER& piece : plan )
-                        gain += piece.gain;
+                    for( const int64_t slack : { (int64_t) 2 * NOTHING, most } )
+                    {
+                        const int64_t aim = std::min( std::max( aTarget, from + slack ), to );
 
-                    return left - gain <= aMatch.tolerance;
+                        if( aim == aimBefore )
+                            break;
+
+                        aimBefore = aim;
+                        plan = planMeanders( aMatch.paths[i], aim - done, std::min( most, aim - from ), aMatch, offLimits );
+                        gain = 0;
+
+                        for( const MEANDER& piece : plan )
+                            gain += piece.gain;
+
+                        if( done + gain >= from )
+                            return true;
+                    }
+
+                    return false;
                 };
 
         const std::function<bool( PNS::NODE* )> isHarmless =
@@ -610,7 +658,7 @@ std::vector<API_ROUTER::MATCHED> API_ROUTER::matchInOrder( const MATCH& aMatch, 
                 if( std::optional<MEANDER> laid = meander( base, piece.start, piece.end, piece.settings.m_initialSide,
                                                            piece.need, 1, aMatch, {}, isHarmless ) )
                 {
-                    left -= laid->gain;
+                    done += laid->gain;
                     aMeanders.push_back( std::move( *laid ) );
                 }
 
@@ -686,7 +734,7 @@ std::vector<API_ROUTER::MATCHED> API_ROUTER::matchInOrder( const MATCH& aMatch, 
         }
 
         path.message.clear();
-        path.status = std::abs( aTarget - path.after ) <= std::max( aMatch.tolerance, 2 * NOTHING ) ? LMS_TUNED : LMS_NO_ROOM;
+        path.status = path.after >= from && path.after <= to ? LMS_TUNED : LMS_NO_ROOM;
 
         if( path.status == LMS_NO_ROOM )
             path.message = _( "The meanders came out shorter than planned." );
@@ -694,16 +742,24 @@ std::vector<API_ROUTER::MATCHED> API_ROUTER::matchInOrder( const MATCH& aMatch, 
 
     for( size_t i = 0; i < paths.size(); ++i )
     {
-        if( aMatch.paths[i].size() != 1 || paths[i].status == LMS_NOT_CONNECTED )
-            continue;
-
-        const LENGTH length = lengthOf( aMatch.paths[i].front() );
-
-        if( ( length.allowed.HasMin() && length.Total() < length.allowed.Min() )
-            || ( length.allowed.HasMax() && length.Total() > length.allowed.Max() ) )
+        for( NETINFO_ITEM* net : aMatch.paths[i] )
         {
+            const LENGTH length = lengthOf( net );
+
+            if( paths[i].status == LMS_NOT_CONNECTED
+                || ( ( !length.allowed.HasMin() || length.Total() >= length.allowed.Min() )
+                     && ( !length.allowed.HasMax() || length.Total() <= length.allowed.Max() ) ) )
+            {
+                continue;
+            }
+
             paths[i].message += ( paths[i].message.IsEmpty() ? wxS( "" ) : wxS( "  " ) )
-                                + _( "It is out of the range that the design rules ask for." );
+                                + wxString::Format( _( "%s is out of the range that the design rules ask for." ),
+                                                    net->GetNetname() );
+
+            // One of several in a row
+            if( paths[i].status == LMS_WITHIN || paths[i].status == LMS_TUNED )
+                paths[i].status = LMS_OFF_LIMITS;
         }
     }
 

@@ -50,6 +50,7 @@ public:
         const SHAPE* shape;
         int          layer;
         int          distance;                   ///< to the center line of a track
+        int          end = -1;                   ///< of the pad or via where the pair begins (0) or ends (1)
     };
 
     struct WAYPOINT
@@ -144,6 +145,9 @@ public:
 
     RESULT Find( const PLACE& aStart, const PLACE& aEnd ) const;
 
+    /// How long two tracks are beside each other with that distance between their center lines
+    static double Beside( const SEG& aTrack, const SEG& aOther, int aDistance );
+
 private:
     /// The ways of a single track from a pad to anywhere near, by node and heading
     struct LEGS
@@ -231,6 +235,18 @@ private:
     bool     isOpen( int aLayer, int aNode, int aDir, int aSide ) const;
 
     const ROUTE_SEARCH& single( int aNet ) const { return aNet ? m_maps.n : m_maps.p; }
+
+    /// Whether a track is on, or right beside, its own pad: that is left once at the start and entered once at the end.
+    bool isAtPad( const OBSTACLE& aPad, int aLayer, const VECTOR2I& aPos ) const;
+
+    /// Whether any of a piece of track is
+    bool touchesPad( const OBSTACLE& aPad, int aLayer, const SEG& aPiece ) const;
+
+    /// Whether the pair, going in aDir, gets back to a pad that it has left, or leaves one where it was to end
+    bool passesPad( int aLayer, int aFrom, int aTo, int aDir, int aSide ) const;
+
+    /// The same for one track of it on a layer
+    bool passesPad( int aNet, int aLayer, const SHAPE_LINE_CHAIN& aLine ) const;
 
     /// The node some steps on, or -1 if the pair can't get there straight
     int go( int aLayer, int aNode, int aDir, int aSide, int aSteps ) const;
