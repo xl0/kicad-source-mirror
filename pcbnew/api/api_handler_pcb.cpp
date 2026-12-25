@@ -1953,6 +1953,8 @@ void API_HANDLER_PCB::pushCurrentCommit( const std::string& aClientName, const w
 
 void API_HANDLER_PCB::onCommitReverted()
 {
+    API_HANDLER_BOARD::onCommitReverted();
+
     if( !m_filledInCommit )
         return;
 

@@ -240,7 +240,7 @@ public:
      * Rebuild the selection from the EDA_ITEMs' selection flags.
      *
      * Commonly called after rolling back an undo state to make sure there aren't any stale
-     * pointers.
+     * pointers.  Other tools are told if the selection then holds other items than before.
      */
     void RebuildSelection();
 
