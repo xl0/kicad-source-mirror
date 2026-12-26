@@ -25,21 +25,18 @@
 #include <widgets/wx_progress_reporters.h>
 
 /**
- * A WX_PROGRESS_REPORTER for GUI-session async API tasks.  Serves queued API requests during UI updates,
+ * A progress reporter for GUI-session async API tasks.  Serves queued API requests during UI updates,
  * which lets the API server answer status and result queries from API clients while a task runs.
  */
-class API_TASK_GUI_PROGRESS_REPORTER : public WX_PROGRESS_REPORTER
+class API_TASK_GUI_PROGRESS_REPORTER : public STATUSBAR_PROGRESS_REPORTER
 {
 public:
-    API_TASK_GUI_PROGRESS_REPORTER( wxWindow* aParent, const wxString& aTitle, int aNumPhases,
-                                    int aCanAbort ) :
-            WX_PROGRESS_REPORTER( aParent, aTitle, aNumPhases, aCanAbort )
-    {}
+    using STATUSBAR_PROGRESS_REPORTER::STATUSBAR_PROGRESS_REPORTER;
 
 protected:
     bool updateUI() override
     {
-        const bool result = WX_PROGRESS_REPORTER::updateUI();
+        const bool result = STATUSBAR_PROGRESS_REPORTER::updateUI();
 
         // Directly: a yield filtered by category never runs wx's pending events, where requests wait.
         // While a task runs the server answers only what is allowed during one.

@@ -66,6 +66,14 @@ namespace KIPLATFORM
         bool IsWindowActive( wxWindow* aWindow );
 
         /**
+         * Check for an Esc that waits to be handled, while a long operation holds back the user's input.
+         *
+         * @param aTopLevel is the window that Esc must have been pressed in
+         * @return true if there was one.  It is taken where the platform allows it, all other input keeps waiting.
+         */
+        bool TakeWaitingEscape( wxWindow* aTopLevel );
+
+        /**
          * Run a function that may change the focus inside a window's top-level window.
          *
          * On Wayland, wxWidgets presents an inactive top-level window when one of its children

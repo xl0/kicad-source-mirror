@@ -27,6 +27,7 @@
 #include <wx/dialog.h>
 #include <wx/display.h>
 #include <wx/nonownedwnd.h>
+#include <wx/utils.h>
 #include <wx/window.h>
 #include <wx/msw/registry.h>
 
@@ -82,6 +83,12 @@ bool KIPLATFORM::UI::IsWindowActive( wxWindow* aWindow )
     }
 
     return ( aWindow->GetHWND() == GetForegroundWindow() );
+}
+
+
+bool KIPLATFORM::UI::TakeWaitingEscape( wxWindow* aTopLevel )
+{
+    return IsWindowActive( aTopLevel ) && wxGetKeyState( WXK_ESCAPE );
 }
 
 

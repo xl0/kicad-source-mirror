@@ -170,6 +170,16 @@ void ZONE_FILLER_TOOL::CheckAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRep
 }
 
 
+std::unique_ptr<PROGRESS_REPORTER> ZONE_FILLER_TOOL::createReporter( wxWindow* aParent, const wxString& aTitle,
+                                                                     bool aByClient )
+{
+    if( aByClient )
+        return std::make_unique<STATUSBAR_PROGRESS_REPORTER>( frame(), aTitle, 5, PR_CAN_ABORT );
+
+    return std::make_unique<WX_PROGRESS_REPORTER>( aParent, aTitle, 5, PR_CAN_ABORT );
+}
+
+
 void ZONE_FILLER_TOOL::singleShotRefocus( wxIdleEvent& )
 {
     canvas()->SetFocus();
@@ -190,7 +200,7 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
 
     const bool                         byClient = API_CHANGE_SCOPE::KeepsWindows();
     BOARD_COMMIT                       commit( this );
-    std::unique_ptr<WX_PROGRESS_REPORTER> reporter;
+    std::unique_ptr<PROGRESS_REPORTER> reporter;
     TEARDROP_MANAGER                   teardropMgr( board(), m_toolMgr );
     std::vector<ZONE*>                 toFill;
 
@@ -226,7 +236,7 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
     }
     else if( !aHeadless )
     {
-        reporter = std::make_unique<WX_PROGRESS_REPORTER>( aCaller, _( "Fill All Zones" ), 5, PR_CAN_ABORT );
+        reporter = createReporter( aCaller, _( "Fill All Zones" ), byClient );
         m_filler->SetProgressReporter( reporter.get() );
     }
 
@@ -324,7 +334,7 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     board()->IncrementTimeStamp();    // Clear caches
 
     BOARD_COMMIT                       commit( this );
-    std::unique_ptr<WX_PROGRESS_REPORTER> reporter;
+    std::unique_ptr<PROGRESS_REPORTER> reporter;
     int                                pts = 0;
 
     m_filler = std::make_unique<ZONE_FILLER>( board(), &commit );
@@ -357,7 +367,7 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
         {
             wxString title = wxString::Format( _( "Refill %d Zones" ), (int) toFill.size() );
 
-            reporter = std::make_unique<WX_PROGRESS_REPORTER>( frame, title, 5, PR_CAN_ABORT );
+            reporter = createReporter( frame, title, byClient );
             m_filler->SetProgressReporter( reporter.get() );
             break;
         }
