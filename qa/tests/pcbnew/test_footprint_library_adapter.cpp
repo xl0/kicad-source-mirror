@@ -46,6 +46,7 @@
 #include <pcb_io/pcb_io_mgr.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <project.h>
+#include <project_pcb.h>
 #include <pgm_base.h>
 #include <reporter.h>
 #include <scoped_set_reset.h>
@@ -1044,6 +1045,54 @@ BOOST_AUTO_TEST_CASE( NetlistUsesFootprintsChangedOnDisk )
                                       std::filesystem::last_write_time( libPath / fpFile ) + std::chrono::seconds( 10 ) );
 
     BOOST_CHECK( hasLifecycleField() );
+
+    manager.LoadProjectTables( { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+}
+
+
+/**
+ * Without a window a netlist update loads the libraries it names, and all of them only for a footprint that names none.
+ */
+BOOST_AUTO_TEST_CASE( NetlistLoadsOnlyTheLibrariesItNames )
+{
+    KI_TEST::SCOPED_TEMP_DIR    tmp( "kicad_qa_named_libs" );
+    const std::filesystem::path source =
+            std::filesystem::path( getResistorLibPath().ToStdString() ) / "R_0402_1005Metric.kicad_mod";
+
+    std::filesystem::copy_file( source, tmp.CreateChildDir( "named.pretty" ) / "Named.kicad_mod" );
+    std::filesystem::copy_file( source, tmp.CreateChildDir( "other.pretty" ) / "Other.kicad_mod" );
+
+    std::ofstream( tmp.Path() / "fp-lib-table" )
+            << "(fp_lib_table (version 7)\n"
+            << "  (lib (name \"QaNamed\")(type \"KiCad\")(uri \"" << ( tmp.Path() / "named.pretty" ).generic_string()
+            << "\"))\n  (lib (name \"QaOther\")(type \"KiCad\")(uri \""
+            << ( tmp.Path() / "other.pretty" ).generic_string() << "\")))\n";
+
+    LIBRARY_MANAGER& manager = Pgm().GetLibraryManager();
+    manager.LoadProjectTables( tmp.PathStr(), { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+
+    FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( nullptr );
+    BOARD                      board;
+
+    BOOST_REQUIRE( !Pgm().IsGUI() );
+
+    auto found =
+            [&]( const LIB_ID& aId )
+            {
+                NETLIST netlist;
+                netlist.AddComponent( new COMPONENT( aId, wxS( "R1" ), wxS( "1k" ), KIID_PATH(), {} ) );
+                LoadNetlistFootprints( &board, netlist, NULL_REPORTER::GetInstance() );
+                return netlist.GetComponent( 0 )->GetFootprint() != nullptr;
+            };
+
+    BOOST_CHECK( found( LIB_ID( wxS( "QaNamed" ), wxS( "Named" ) ) ) );
+    BOOST_CHECK( adapter->IsLibraryLoaded( wxS( "QaNamed" ) ) );
+    BOOST_CHECK( !adapter->IsLibraryLoaded( wxS( "QaOther" ) ) );
+
+    BOOST_CHECK( !found( LIB_ID( wxS( "QaMissing" ), wxS( "Named" ) ) ) );
+
+    BOOST_CHECK( found( LIB_ID( wxEmptyString, wxS( "Other" ) ) ) );
+    BOOST_CHECK( adapter->IsLibraryLoaded( wxS( "QaOther" ) ) );
 
     manager.LoadProjectTables( { LIBRARY_TABLE_TYPE::FOOTPRINT } );
 }
