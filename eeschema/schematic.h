@@ -731,6 +731,9 @@ public:
     void CleanUpConnections( SCH_COMMIT* aCommit, SCH_CLEANUP_FLAGS aCleanupFlags,
                              const std::set<SCH_SCREEN*>& aLocalScreens = {} );
 
+    /// @return true if the nets are known for all sheets as they are now.  Always false with the old connection graph.
+    bool IsConnectivityCurrent() const;
+
     // Fully rebuild the selected connectivity backend without changing source geometry.
     void RebuildConnectivity( std::function<void( SCH_ITEM* )>* aChangedItemHandler = nullptr,
                               PROGRESS_REPORTER* aProgressReporter = nullptr,

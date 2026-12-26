@@ -20,6 +20,7 @@
 #include <api/api_handler_editor.h>
 
 #include <api/api_utils.h>
+#include <api/person_at_work.h>
 #include <class_draw_panel_gal.h>
 #include <eda_draw_frame.h>
 #include <fmt/format.h>
@@ -141,6 +142,14 @@ API_HANDLER_EDITOR::handleGetEditorView( const HANDLER_CONTEXT<GetEditorView>& a
         details += fmt::format( "Active tool: {}\n", tool->GetFriendlyName().utf8_string() );
 
     const EDA_IU_SCALE& scale = getIuScale();
+
+    EDA_BASE_FRAME* where = m_frame;
+
+    if( const std::optional<BEGUN_WORK> work = whatIsInTheWay( where ) )
+    {
+        response.set_busy_with( work->clause );
+        details += fmt::format( "No edit can go in now: {}\n", work->clause );
+    }
 
     response.set_text( fmt::format( "{}Visible area: x {:.2f} to {:.2f} mm, y {:.2f} to {:.2f} mm\nZoom: {:.2f}\n{}",
                                     details, scale.IUTomm( area.GetLeft() ), scale.IUTomm( area.GetRight() ),

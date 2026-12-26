@@ -3087,6 +3087,28 @@ void SCHEMATIC::CleanUpConnections( SCH_COMMIT* aCommit, SCH_CLEANUP_FLAGS aClea
 }
 
 
+bool SCHEMATIC::IsConnectivityCurrent() const
+{
+    if( !ADVANCED_CFG::GetCfg().m_ConnectivityEngine )
+        return false;
+
+    const auto&          revisions = Connectivity().Published().Auxiliary().ScreenRevisions();
+    const SCH_SHEET_LIST sheets = Hierarchy();
+
+    return std::all_of( sheets.begin(), sheets.end(),
+                        [&]( const SCH_SHEET_PATH& aSheet )
+                        {
+                            const SCH_SCREEN* screen = aSheet.LastScreen();
+
+                            if( !screen )
+                                return true;
+
+                            const auto revision = revisions.find( screen->ConnectivityId() );
+                            return revision != revisions.end() && revision->second == screen->ConnectivityRevision();
+                        } );
+}
+
+
 void SCHEMATIC::RebuildConnectivity( std::function<void( SCH_ITEM* )>* aChangedItemHandler,
                                       PROGRESS_REPORTER* aProgressReporter,
                                       KIGFX::SCH_VIEW* aSchView )

@@ -3084,22 +3084,13 @@ API_HANDLER_SCH::handleGetSchematicNetlist( const HANDLER_CONTEXT<kiapi::schemat
 {
     const bool engine = ADVANCED_CFG::GetCfg().m_ConnectivityEngine;
 
-    // The engine rebuilds before answering, which an interactive tool must not observe
-    if( engine && m_frame && !m_frame->ToolStackIsEmpty() )
-    {
-        ApiResponseStatus status;
-        status.set_status( ApiStatusCode::AS_BUSY );
-        status.set_error_message( "Cannot rebuild connectivity during an interactive operation" );
-        return tl::unexpected( status );
-    }
-
     HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.document() );
 
     if( !documentValidation )
         return tl::unexpected( documentValidation.error() );
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
-        return tl::unexpected( *busy );
+    if( std::optional<ApiResponseStatus> error = prepareToReadNets() )
+        return tl::unexpected( *error );
 
     std::vector<KICAD_T> types = parseRequestedItemTypes( aCtx.Request.types() );
     const bool filterByType = aCtx.Request.types_size() > 0;
@@ -3143,12 +3134,6 @@ API_HANDLER_SCH::handleGetSchematicNetlist( const HANDLER_CONTEXT<kiapi::schemat
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
         e.set_error_message( "schematic has no connection graph" );
         return tl::unexpected( e );
-    }
-
-    if( engine )
-    {
-        if( std::optional<ApiResponseStatus> error = rebuildConnectivity() )
-            return tl::unexpected( *error );
     }
 
     kiapi::schematic::commands::SchematicNetlistResponse response;

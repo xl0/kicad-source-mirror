@@ -988,6 +988,10 @@ message EditorViewResponse
 
   // Boards and footprints only: the name of the active layer, as the user sees it
   string active_layer = 7;
+
+  // What keeps an edit out now, and how the user ends it, such as "the PCB editor has a zone outline begun ('Draw Filled
+  // Zones'): finish it or press Esc there".  Empty if an edit can go in, also while a tool is on with nothing begun
+  string busy_with = 8;
 }
 
 // Tests if a certain point falls within tolerance of an item's geometry

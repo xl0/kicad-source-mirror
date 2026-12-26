@@ -575,7 +575,7 @@ public:
 
     wxString GetCurrentFileName() const override;
 
-    bool CanAcceptApiCommands() override;
+    std::optional<BEGUN_WORK> BegunWork() const override;
 
     /**
      * Check if any of the screens has unsaved changes and asks the user whether to save or
@@ -1085,7 +1085,7 @@ protected:
 
     /**
      * Return true when a tool other than passive selection or an idle point editor is active.
-     * Used to gate both API command acceptance and autosave so neither stomps on a live edit.
+     * Used to gate autosave so that it doesn't stomp on a live edit.
      */
     bool interactiveOperationInProgress() const;
 

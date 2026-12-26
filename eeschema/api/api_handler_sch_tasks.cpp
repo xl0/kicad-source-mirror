@@ -41,6 +41,7 @@
 
 #include <api/api_enums.h>
 #include <api/api_utils.h>
+#include <api/person_at_work.h>
 #include <api/common/tasks.pb.h>
 #include <api/schematic/schematic_tasks.pb.h>
 
@@ -71,6 +72,7 @@ public:
     void Run() override
     {
         SCH_EDIT_FRAME* frame = m_handler->frame();
+        TOOL_PUT_DOWN   putDown( frame );
 
         if( frame )
             frame->ClearErcMarkers();

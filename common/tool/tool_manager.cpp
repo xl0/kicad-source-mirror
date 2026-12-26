@@ -220,7 +220,8 @@ TOOL_MANAGER::TOOL_MANAGER() :
         m_menuOwner( -1 ),
         m_activeState( nullptr ),
         m_shuttingDown( false ),
-        m_dispatchBlockers( 0 )
+        m_dispatchBlockers( 0 ),
+        m_synchronousWaits( 0 )
 {
     m_actionMgr = new ACTION_MANAGER( this );
 }
@@ -371,7 +372,9 @@ bool TOOL_MANAGER::doRunAction( const TOOL_ACTION& aAction, bool aNow, const ki:
 
             while( synchronousControl == STS_RUNNING )
             {
+                m_synchronousWaits++;
                 wxYield();          // Needed to honor mouse (and other) events during editing
+                m_synchronousWaits--;
                 wxMilliSleep( 1 );  // Needed to avoid 100% use of one cpu core.
                                     // The sleeping time must be must be small to avoid
                                     // noticeable lag in mouse and editing events
@@ -1147,6 +1150,28 @@ const KIGFX::VC_SETTINGS& TOOL_MANAGER::GetCurrentToolVC() const
         return active->vcSettings;
 
     return m_viewControls->GetSettings();
+}
+
+
+const ACTION_MENU* TOOL_MANAGER::GetOpenContextMenu() const
+{
+    auto it = m_toolIdIndex.find( m_menuOwner );
+    return m_menuActive && it != m_toolIdIndex.end() ? it->second->contextMenu : nullptr;
+}
+
+
+std::vector<std::pair<TOOL_BASE*, KIGFX::VC_SETTINGS>> TOOL_MANAGER::GetRunningTools() const
+{
+    std::vector<std::pair<TOOL_BASE*, KIGFX::VC_SETTINGS>> tools;
+
+    for( TOOL_ID id : m_activeTools )
+    {
+        const TOOL_STATE* state = m_toolIdIndex.at( id );
+        const bool        current = state == m_activeState && m_viewControls;
+        tools.emplace_back( state->theTool, current ? m_viewControls->GetSettings() : state->vcSettings );
+    }
+
+    return tools;
 }
 
 

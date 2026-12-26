@@ -26,15 +26,18 @@
 #include <api/api_enums.h>
 #include <api/api_server.h>
 #include <api/api_utils.h>
+#include <api/person_at_work.h>
 #include <api/board/board_types.pb.h>
 #include <api/schematic/schematic_types.pb.h>
 #include <base_screen.h>
+#include <dialog_shim.h>
 #include <eda_draw_frame.h>
 #include <eda_group.h>
 #include <eda_item.h>
 #include <live_files.h>
 #include <fmt/ranges.h>
 #include <title_block.h>
+#include <tool/tool_manager.h>
 #include <tracked_files.h>
 #include <wx/wx.h>
 
@@ -64,6 +67,9 @@ API_HANDLER_EDITOR::API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame ) :
     registerHandler<GetTitleBlockInfo, types::TitleBlockInfo>( &API_HANDLER_EDITOR::handleGetTitleBlockInfo );
     registerHandler<SetTitleBlockInfo, google::protobuf::Empty>( &API_HANDLER_EDITOR::handleSetTitleBlockInfo );
 }
+
+
+API_HANDLER_EDITOR::~API_HANDLER_EDITOR() = default;
 
 
 HANDLER_RESULT<BeginCommitResponse> API_HANDLER_EDITOR::handleBeginCommit(
@@ -234,6 +240,7 @@ bool API_HANDLER_EDITOR::onConnectionClosed( std::uint32_t aConnection )
             if( checkForBusy() )
                 return false;
 
+            TOOL_PUT_DOWN putDown( m_frame );
             m_activeClients.erase( client );
             onRequestFailed( client );      // Reverts the commit, as it is no longer an active client's
         }
@@ -530,31 +537,111 @@ HANDLER_RESULT<std::optional<KIID>> API_HANDLER_EDITOR::validateItemHeaderDocume
 }
 
 
+std::optional<BEGUN_WORK> API_HANDLER_EDITOR::whatIsInTheWay( EDA_BASE_FRAME*& aWhere ) const
+{
+    if( m_frame->GetLiveFiles() && m_frame->GetLiveFiles()->IsLoading() )
+        return BEGUN_WORK{ "KiCad is busy loading the document, which ends by itself", {} };
+
+    // A modal dialog runs an event loop of its own, and on GTK a plain wxDialog does not disable the
+    // frame: an edit would land under it. A quasi-modal dialog disables the frame.
+    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+
+    if( ( !loop || !wxTheApp || loop == wxTheApp->GetMainLoop() ) && m_frame->IsEnabled() )
+        return static_cast<const EDA_DRAW_FRAME*>( m_frame )->BegunWork();
+
+    const bool working = loop && loop->IsYielding();
+
+    if( working )
+    {
+        if( std::optional<BEGUN_WORK> begun = static_cast<const EDA_DRAW_FRAME*>( m_frame )->BegunWork() )
+            return begun;
+    }
+
+    BEGUN_WORK work{ "KiCad is busy and cannot respond to API requests right now", {} };
+
+    // The last one that was opened is the one that can be used
+    for( wxWindow* window : wxTopLevelWindows )
+    {
+        const DIALOG_SHIM* shim = dynamic_cast<DIALOG_SHIM*>( window );
+        const wxDialog*    dialog = dynamic_cast<wxDialog*>( window );
+
+        if( !dialog || !dialog->IsShown() )
+            continue;
+
+        const wxString title = dialog->GetTitle();
+
+        if( working )
+        {
+            work.clause = fmt::format( "KiCad is busy ('{}'), which ends by itself", title.utf8_string() );
+        }
+        else if( dialog->IsModal() || ( shim && shim->IsQuasiModal() ) )
+        {
+            work.clause = fmt::format( "the dialog '{}' is open in KiCad: close it there", title.utf8_string() );
+            work.until = wxString::Format( _( "the dialog '%s' is closed" ), title );
+
+            for( wxWindow* parent = dialog->GetParent(); parent; parent = parent->GetParent() )
+            {
+                if( EDA_BASE_FRAME* frame = dynamic_cast<EDA_BASE_FRAME*>( parent ) )
+                    aWhere = frame;
+            }
+        }
+    }
+
+    return work;
+}
+
+
 std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkForBusy( bool aReadOnly )
 {
     if( !m_frame )
         return std::nullopt;
 
-    // A modal dialog runs an event loop of its own, and on GTK a plain wxDialog does not disable the
-    // frame: an edit would land under it. A quasi-modal dialog disables the frame.
-    wxEventLoopBase* loop = wxEventLoopBase::GetActive();
-    const bool       dialog = ( loop && wxTheApp && loop != wxTheApp->GetMainLoop() ) || !m_frame->IsEnabled();
+    EDA_BASE_FRAME*                 where = m_frame;
+    const std::optional<BEGUN_WORK> work = whatIsInTheWay( where );
+    REQUEST*                        request = m_requests.empty() ? nullptr : &m_requests.back();
 
-    if( !dialog && m_frame->CanAcceptApiCommands() )
+    if( !work )
+    {
+        if( !aReadOnly && request && !request->leavesItems )
+        {
+            if( !request->putDown )
+                request->putDown = std::make_unique<TOOL_PUT_DOWN>( m_frame );
+        }
+
+        return std::nullopt;
+    }
+
+    // While a dialog waits in its loop, or a tool for the next event, the document is consistent: a read may go
+    // through, not while an operation yields from inside its work.  Nor is there a whole document during a load.
+    const bool          loading = m_frame->GetLiveFiles() && m_frame->GetLiveFiles()->IsLoading();
+    wxEventLoopBase*    loop = wxEventLoopBase::GetActive();
+    const TOOL_MANAGER* tools = m_frame->GetToolManager();
+    const bool          waiting = loop && ( !loop->IsYielding() || ( m_frame->IsEnabled() && tools && tools->IsWaitingForTool() ) );
+
+    if( aReadOnly && !loading && waiting )
         return std::nullopt;
 
-    // While a dialog waits in its loop the document is consistent: a read may go through, not while
-    // an operation yields from inside its work. An enabled frame that refuses is in the middle of an
-    // operation (a drag, a route): no reads then either.  Nor is there a whole document during a load.
-    const bool loading = m_frame->GetLiveFiles() && m_frame->GetLiveFiles()->IsLoading();
+    return MakeResponseStatus( ApiStatusCode::AS_BUSY, work->clause );
+}
 
-    if( aReadOnly && dialog && !loading && loop && !loop->IsYielding() )
-        return std::nullopt;
 
-    ApiResponseStatus e;
-    e.set_status( ApiStatusCode::AS_BUSY );
-    e.set_error_message( "KiCad is busy and cannot respond to API requests right now" );
-    return e;
+void API_HANDLER_EDITOR::onRequestBegins( const std::string& aTypeName )
+{
+    // One missing here does no harm: the person's tool is put down and taken up again for nothing
+    static const std::set<std::string> leavesItems = {
+        "AddToSelection", "BeginCommit", "ClearSelection", "FocusOnItems", "InteractiveMoveItems", "RemoveFromSelection",
+        "RunAction", "SetActiveLayer", "SetBoardEditorAppearanceSettings", "SetHighlightedNets", "SetVisibleLayers"
+    };
+
+    m_requests.push_back( { aTypeName.starts_with( "Get" ) || leavesItems.contains( aTypeName ), nullptr } );
+}
+
+
+void API_HANDLER_EDITOR::onRequestEnds()
+{
+    // First off the list, as this takes up the person's tool, which can handle events
+    const REQUEST ended = std::move( m_requests.back() );
+    m_requests.pop_back();
 }
 
 
@@ -782,7 +869,7 @@ HANDLER_RESULT<HitTestResponse> API_HANDLER_EDITOR::handleHitTest(
         return tl::unexpected( e );
     }
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+    if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
         return tl::unexpected( *busy );
 
     HitTestResponse response;

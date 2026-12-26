@@ -149,13 +149,19 @@ std::optional<ApiResponseStatus> API_HANDLER_SCH::checkEditRequest( const Docume
     if( HANDLER_RESULT<bool> valid = validateDocument( aDocument ); !valid )
         return valid.error();
 
+    return checkForBusy();
+}
+
+
+std::optional<ApiResponseStatus> API_HANDLER_SCH::prepareToReadNets()
+{
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
-        return busy;
+    {
+        // What the person has half done must not get into the nets, but mostly they are known from before
+        return !checkForBusy( true ) && schematic()->IsConnectivityCurrent() ? std::nullopt : busy;
+    }
 
-    if( m_frame && !m_frame->ToolStackIsEmpty() )
-        return MakeResponseStatus( ApiStatusCode::AS_BUSY, "an interactive operation is in progress" );
-
-    return std::nullopt;
+    return ADVANCED_CFG::GetCfg().m_ConnectivityEngine ? rebuildConnectivity() : std::nullopt;
 }
 
 
@@ -1527,10 +1533,10 @@ HANDLER_RESULT<ItemNetsResponse> API_HANDLER_SCH::handleGetItemNets( const HANDL
 {
     const DocumentSpecifier& document = aCtx.Request.header().document();
 
-    if( std::optional<ApiResponseStatus> error = checkEditRequest( document ) )
-        return tl::unexpected( *error );
+    if( HANDLER_RESULT<bool> valid = validateDocument( document ); !valid )
+        return tl::unexpected( valid.error() );
 
-    if( std::optional<ApiResponseStatus> error = rebuildConnectivity() )
+    if( std::optional<ApiResponseStatus> error = prepareToReadNets() )
         return tl::unexpected( *error );
 
     std::set<KIID> ids;

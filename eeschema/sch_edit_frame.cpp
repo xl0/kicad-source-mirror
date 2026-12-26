@@ -43,6 +43,7 @@
 #include <api/api_handler_libraries.h>
 #include <api/api_plugin_manager.h>
 #include <api/api_utils.h>
+#include <api/person_at_work.h>
 #include <local_history.h>
 #include <eeschema_id.h>
 #include <executable_names.h>
@@ -3779,12 +3780,15 @@ bool SCH_EDIT_FRAME::interactiveOperationInProgress() const
 }
 
 
-bool SCH_EDIT_FRAME::CanAcceptApiCommands()
+std::optional<BEGUN_WORK> SCH_EDIT_FRAME::BegunWork() const
 {
-    if( interactiveOperationInProgress() )
-        return false;
+    if( m_hierarchy && m_hierarchy->IsTyping() )
+    {
+        return BEGUN_WORK{ "a name is being typed in the schematic hierarchy: enter it or press Esc there",
+                           _( "the name you are typing in the hierarchy is entered" ) };
+    }
 
-    return EDA_BASE_FRAME::CanAcceptApiCommands();
+    return SCH_BASE_FRAME::BegunWork();
 }
 
 

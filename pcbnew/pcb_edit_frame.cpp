@@ -50,6 +50,7 @@
 #include <api/api_plugin_manager.h>
 #include <api/api_server.h>
 #include <api/api_utils.h>
+#include <api/person_at_work.h>
 #include <geometry/geometry_utils.h>
 #include <bitmaps.h>
 #include <confirm.h>
@@ -155,6 +156,7 @@
 #include <widgets/wx_infobar.h>
 #include <widgets/panel_selection_filter.h>
 #include <widgets/pcb_properties_panel.h>
+#include <widgets/vertex_editor_pane.h>
 #include <widgets/git_commit_pane.h>
 #include <widgets/pcb_net_inspector_panel.h>
 #include <widgets/wx_aui_utils.h>
@@ -3116,12 +3118,20 @@ bool PCB_EDIT_FRAME::interactiveOperationInProgress() const
 }
 
 
-bool PCB_EDIT_FRAME::CanAcceptApiCommands()
+std::optional<BEGUN_WORK> PCB_EDIT_FRAME::BegunWork() const
 {
-    if( interactiveOperationInProgress() )
-        return false;
+    TOOL_MANAGER* mgr = GetToolManager();
 
-    return EDA_BASE_FRAME::CanAcceptApiCommands();
+    if( ZONE_FILLER_TOOL* filler = mgr ? mgr->GetTool<ZONE_FILLER_TOOL>() : nullptr; filler && filler->IsBusy() )
+        return BEGUN_WORK{ "KiCad is busy filling zones, which ends by itself", {} };
+
+    if( m_vertexEditorPane && m_vertexEditorPane->IsTyping() )
+    {
+        return BEGUN_WORK{ "a value is being typed in the table of corners: enter it or press Esc there",
+                           _( "the value you are typing in the table of corners is entered" ) };
+    }
+
+    return PCB_BASE_EDIT_FRAME::BegunWork();
 }
 
 
