@@ -260,8 +260,9 @@ void WX_VIEW_CONTROLS::onMotion( wxMouseEvent& aEvent )
         }
     }
 
-    // Automatic focus switching between SCH and PCB windows on canvas mouse motion
-    if( m_settings.m_focusFollowSchPcb )
+    // Automatic focus switching between SCH and PCB windows on canvas mouse motion.  Not when the pointer leaves:
+    // it does when the other window comes over this one, and the two would raise each other for ever.
+    if( m_settings.m_focusFollowSchPcb && !aEvent.Leaving() )
     {
         if( EDA_DRAW_FRAME* frame = m_parentPanel->GetParentEDAFrame() )
         {
