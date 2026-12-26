@@ -20,6 +20,7 @@
 
 #include <footprint_library_adapter.h>
 
+#include <algorithm>
 #include <chrono>
 #include <env_vars.h>
 #include <footprint_info_impl.h>
@@ -217,12 +218,33 @@ std::vector<wxString> FOOTPRINT_LIBRARY_ADAPTER::GetFootprintNames( const wxStri
     {
         const LIB_DATA* lib = *maybeLib;
         std::map<std::string, UTF8> options = lib->row->GetOptionsMap();
+        const wxString  uri = getUri( lib->row );
+        const long long timestamp = pcbplugin( lib )->GetLibraryTimestamp( uri );
+
+        // A plugin with a cache would parse every file again to list them, and keep a second copy of all footprints
+        if( pcbplugin( lib )->CachesEnumeratedFootprints() )
+        {
+            std::shared_lock lock( PreloadedFootprintsMutex );
+            auto             it = PreloadedFootprints.Get().find( preloadKey( lib->row ) );
+            auto             tsIt = PreloadedTimestamps.Get().find( preloadKey( lib->row ) );
+
+            if( it != PreloadedFootprints.Get().end() && tsIt != PreloadedTimestamps.Get().end()
+                && tsIt->second == timestamp )
+            {
+                for( const std::unique_ptr<FOOTPRINT>& fp : it->second )
+                    names.emplace_back( fp->GetFPID().GetUniStringLibItemName() );
+
+                std::sort( names.begin(), names.end() );
+                return names;
+            }
+        }
 
         try
         {
             std::lock_guard pluginGuard( pluginMutex( aNickname ) );
 
-            pcbplugin( lib )->FootprintEnumerate( namesAS, getUri( lib->row ), aBestEfforts, &options );
+            pcbplugin( lib )->FootprintEnumerate( namesAS, uri, aBestEfforts, &options );
+            pcbplugin( lib )->ClearCachedFootprints( uri );
         }
         catch( IO_ERROR& e )
         {

@@ -390,9 +390,17 @@ BOOST_AUTO_TEST_CASE( RefreshChangedLibrariesPicksUpExternalAddition )
     adapter.RefreshLibraryIfChanged( nickname );
     BOOST_REQUIRE_EQUAL( adapter.GetFootprints( nickname, true ).size(), 1u );
 
+    const std::vector<wxString> before = { wxS( "R_0402_1005Metric" ) };
+    BOOST_CHECK( adapter.GetFootprintNames( nickname ) == before );
+
     std::filesystem::copy_file( source, libPath / "ZZ_PulledFootprint.kicad_mod" );
 
+    // The names come from the loaded footprints only as long as the files are those
+    const std::vector<wxString> after = { wxS( "R_0402_1005Metric" ), wxS( "ZZ_PulledFootprint" ) };
+    BOOST_CHECK( adapter.GetFootprintNames( nickname ) == after );
+
     adapter.RefreshChangedLibraries();
+    BOOST_CHECK( adapter.GetFootprintNames( nickname ) == after );
 
     bool found = false;
 
