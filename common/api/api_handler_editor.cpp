@@ -604,6 +604,9 @@ std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkForBusy( bool aReadOnl
     {
         if( !aReadOnly && request && !request->leavesItems )
         {
+            if( m_waitsNotice )
+                m_waitsNotice->Done();
+
             if( !request->putDown )
                 request->putDown = std::make_unique<TOOL_PUT_DOWN>( m_frame );
         }
@@ -620,6 +623,14 @@ std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkForBusy( bool aReadOnl
 
     if( aReadOnly && !loading && waiting )
         return std::nullopt;
+
+    if( !aReadOnly && request && !request->leavesItems && !work->until.IsEmpty() )
+    {
+        if( !m_waitsNotice )
+            m_waitsNotice = std::make_unique<AGENT_WAITS_NOTICE>();
+
+        m_waitsNotice->Refused( *where, work->until );
+    }
 
     return MakeResponseStatus( ApiStatusCode::AS_BUSY, work->clause );
 }

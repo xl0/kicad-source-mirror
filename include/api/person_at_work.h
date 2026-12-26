@@ -25,6 +25,7 @@
 #include <string>
 
 #include <wx/string.h>
+#include <wx/timer.h>
 #include <wx/weakref.h>
 
 class EDA_BASE_FRAME;
@@ -59,6 +60,34 @@ public:
 private:
     wxWeakRef<EDA_BASE_FRAME> m_frame;
     std::string               m_action;     ///< The one that starts the tool
+};
+
+/**
+ * Says in the editor's status bar that an agent waits for the person, while its requests are being refused.
+ * Not in the info bar: that moves the canvas under the pointer.
+ */
+class AGENT_WAITS_NOTICE : public wxTimer
+{
+public:
+    ~AGENT_WAITS_NOTICE() override;
+
+    /// An edit was refused.  Shown from the second on that this goes on.
+    void Refused( EDA_BASE_FRAME& aFrame, const wxString& aUntil );
+
+    /// An edit has gone through.
+    void Done();
+
+    void Notify() override;
+
+private:
+    void hide();
+
+    wxWeakRef<EDA_BASE_FRAME> m_frame;
+    wxLongLong                m_first = 0;      ///< When the refusals began, 0 if there are none
+    wxLongLong                m_last = 0;
+    wxString                  m_text;
+    wxString                  m_covered;        ///< What the status bar said before
+    bool                      m_shown = false;
 };
 
 #endif // PERSON_AT_WORK_H
