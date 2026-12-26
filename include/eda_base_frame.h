@@ -264,6 +264,12 @@ public:
      */
     void Raise() override;
 
+    // These and Raise() leave the user's windows and keyboard alone when an API client is at work, see
+    // API_CHANGE_SCOPE::KeepsWindows().  A frame that was not shown opens without the keyboard focus.
+    void SetFocus() override;
+    void Iconize( bool aIconize = true ) override;
+    bool Show( bool aShow = true ) override;
+
     int GetAutoSaveInterval() const;
 
     bool IsType( FRAME_T aType ) const { return m_ident == aType; }
@@ -1007,6 +1013,7 @@ private:
     /// prompt pumps messages, so a second close event can be dispatched before m_isClosing is
     /// set; running the teardown re-entrantly corrupts the frame.
     bool            m_closeInProgress;
+    bool            m_showingInactive = false;
 
     /// Set by #NonUserClose() to indicate that the user did not request the current close.
     bool            m_isNonUserClose;

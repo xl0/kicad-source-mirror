@@ -50,6 +50,14 @@ public:
     /// @return the name of the client whose work it is; empty if it is the user's, or if the client is not known
     static std::string GetClient();
 
+    /// @return true if the windows, the keyboard focus and the pointer must stay where they are: a client's work is no
+    /// reason to take them from what the user is doing, maybe in another program.  Not so for what the user does in
+    /// another KiCad process, which comes as a request too.
+    static bool KeepsWindows();
+
+    /// The client asks for a window to come to the front: KeepsWindows() is false for the rest of its work.
+    static void AllowRaise();
+
     /// Tell that a dialog waits for the user.  In a scope, all that is done after it is the user's
     /// work: many tools apply what was entered only when the dialog is closed.
     static void NoteDialog();
@@ -77,6 +85,7 @@ private:
     bool              m_yielding;
     bool              m_hasCommand = false;     ///< Kept in m_outermost
     bool              m_handedToUser = false;   ///< Kept in m_outermost
+    bool              m_mayRaise = false;       ///< Kept in m_outermost
     wxString          m_problem;                ///< Kept in m_outermost
     KIID              m_commit;
     std::string       m_client;                 ///< Kept in m_outermost

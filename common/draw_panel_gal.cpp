@@ -24,6 +24,7 @@
 
 #include <chrono>
 
+#include <api/api_change_scope.h>
 #include <eda_draw_frame.h>
 #include <kiface_base.h>
 #include <macros.h>
@@ -346,6 +347,15 @@ EDA_DRAW_PANEL_GAL::~EDA_DRAW_PANEL_GAL()
 
 void EDA_DRAW_PANEL_GAL::SetFocus()
 {
+    // On GTK this also raises the window
+    if( API_CHANGE_SCOPE::KeepsWindows() )
+    {
+#ifdef __WXGTK__
+        KIPLATFORM::UI::SetFocusInWindow( this );
+#endif
+        return;
+    }
+
     KIPLATFORM::UI::ImeNotifyCancelComposition( this );
     wxScrolledCanvas::SetFocus();
     m_lostFocus = false;

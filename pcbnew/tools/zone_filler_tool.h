@@ -23,6 +23,7 @@
 #ifndef ZONE_FILLER_TOOL_H
 #define ZONE_FILLER_TOOL_H
 
+#include <api/api_change_scope.h>
 #include <tools/pcb_tool_base.h>
 #include <zone.h>
 
@@ -76,6 +77,7 @@ public:
     void DirtyZone( ZONE* aZone )
     {
         m_dirtyZoneIDs.insert( aZone->m_Uuid );
+        m_dirtiedByClient = API_CHANGE_SCOPE::KeepsWindows();
     }
 
     /// Undo or redo has put this zone back as it was, with its fill: that is out of date if it was so then.
@@ -111,6 +113,7 @@ private:
     bool                         m_fillInProgress;
 
     std::set<KIID>               m_dirtyZoneIDs;
+    bool                         m_dirtiedByClient = false; ///< By the last change, if its fill waits in the event queue
 };
 
 #endif

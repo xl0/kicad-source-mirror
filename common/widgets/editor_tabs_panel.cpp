@@ -28,6 +28,7 @@
 #include <wx/menu.h>
 #include <wx/sizer.h>
 
+#include <api/api_change_scope.h>
 #include <class_draw_panel_gal.h>
 
 
@@ -39,6 +40,23 @@ enum
     ID_TAB_CLOSE_TO_RIGHT,
     ID_TAB_CLOSE_ALL,
     ID_TAB_PIN
+};
+
+
+/// The notebook gives the focus to the page it selects, which on GTK raises the window.
+class TAB_PAGE : public wxWindow
+{
+public:
+    TAB_PAGE( wxWindow* aParent ) :
+            wxWindow( aParent, wxID_ANY )
+    {
+    }
+
+    void SetFocus() override
+    {
+        if( !API_CHANGE_SCOPE::KeepsWindows() )
+            wxWindow::SetFocus();
+    }
 };
 
 
@@ -334,7 +352,7 @@ int EDITOR_TABS_PANEL::ActivateOrCreateTab( const wxString& aKey, const wxString
     }
     else
     {
-        wxWindow* key = new wxWindow( m_tabs, wxID_ANY );
+        wxWindow* key = new TAB_PAGE( m_tabs );
         key->Hide();
 
         // The notebook force-selects its first page, so swallow that change event and drive activation
@@ -493,8 +511,10 @@ void EDITOR_TABS_PANEL::SelectTab( int aIdx )
         return;
 
     // ChangeSelection moves the strip without firing a change event, so activation is driven once,
-    // here, rather than also arriving through onPageChanged.
-    m_tabs->ChangeSelection( static_cast<size_t>( aIdx ) );
+    // here, rather than also arriving through onPageChanged.  To the tab that is selected already it gives the focus.
+    if( m_tabs->GetSelection() != aIdx || !API_CHANGE_SCOPE::KeepsWindows() )
+        m_tabs->ChangeSelection( static_cast<size_t>( aIdx ) );
+
     m_tabs->Refresh();
     activateTab( aIdx );
 }

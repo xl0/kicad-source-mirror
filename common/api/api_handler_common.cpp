@@ -23,6 +23,7 @@
 #include <set>
 #include <tuple>
 
+#include <api/api_change_scope.h>
 #include <api/api_handler_common.h>
 #include <api/api_server.h>
 #include <api/api_task_scheduler.h>
@@ -1017,6 +1018,9 @@ HANDLER_RESULT<OpenEditorResponse> API_HANDLER_COMMON::handleOpenEditor( const H
     if( !manager )
         return tl::unexpected( manager.error() );
 
+    if( aCtx.Request.to_front() )
+        API_CHANGE_SCOPE::AllowRaise();
+
     PROJECT&   project = Pgm().GetSettingsManager().Prj();
     const bool hasDocument = !editor->extension.empty();
 
@@ -1051,7 +1055,7 @@ HANDLER_RESULT<OpenEditorResponse> API_HANDLER_COMMON::handleOpenEditor( const H
         }
     }
 
-    // Raises it
+    // Raises it, if that is asked for
     ( *manager )->GetToolManager()->RunAction( editor->openAction );
     player = ( *manager )->Kiway().Player( editor->frame, false );
 

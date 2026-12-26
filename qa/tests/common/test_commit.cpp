@@ -20,6 +20,7 @@
 #include <boost/test/unit_test.hpp>
 #include <wx/evtloop.h>
 #include <api/api_change_scope.h>
+#include <api/api_utils.h>
 #include <commit.h>
 #include <undo_redo_container.h>
 #include <eda_item.h>
@@ -158,6 +159,37 @@ BOOST_AUTO_TEST_CASE( ChangeScopeEndsAtDialogs )
 
     API_CHANGE_SCOPE next;
     BOOST_CHECK( API_CHANGE_SCOPE::IsActive() );
+}
+
+
+// Only a client's own work leaves the windows alone, and only as long as it does not ask for one
+BOOST_AUTO_TEST_CASE( ChangeScopeKeepsWindows )
+{
+    BOOST_CHECK( !API_CHANGE_SCOPE::KeepsWindows() );
+
+    {
+        API_CHANGE_SCOPE request( niluuid, "agent" );
+        BOOST_CHECK( API_CHANGE_SCOPE::KeepsWindows() );
+
+        API_CHANGE_SCOPE commit;
+        API_CHANGE_SCOPE::AllowRaise();
+        BOOST_CHECK( !API_CHANGE_SCOPE::KeepsWindows() );
+        BOOST_CHECK( API_CHANGE_SCOPE::IsActive() );
+    }
+
+    {
+        // The user clicks in an editor that runs as another process
+        API_CHANGE_SCOPE request( niluuid, kiapi::common::StandaloneCrossProbeClientName );
+        BOOST_CHECK( !API_CHANGE_SCOPE::KeepsWindows() );
+    }
+
+    {
+        API_CHANGE_SCOPE request( niluuid, "agent" );
+        API_CHANGE_SCOPE::NoteDialog();
+        BOOST_CHECK( !API_CHANGE_SCOPE::KeepsWindows() );
+    }
+
+    BOOST_CHECK( !API_CHANGE_SCOPE::KeepsWindows() );
 }
 
 

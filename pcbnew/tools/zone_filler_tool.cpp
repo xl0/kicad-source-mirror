@@ -188,10 +188,11 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
     if( !aHeadless )
         frame = getEditFrame<PCB_EDIT_FRAME>();
 
-    BOARD_COMMIT                          commit( this );
+    const bool                         byClient = API_CHANGE_SCOPE::KeepsWindows();
+    BOARD_COMMIT                       commit( this );
     std::unique_ptr<WX_PROGRESS_REPORTER> reporter;
-    TEARDROP_MANAGER                      teardropMgr( board(), m_toolMgr );
-    std::vector<ZONE*>                    toFill;
+    TEARDROP_MANAGER                   teardropMgr( board(), m_toolMgr );
+    std::vector<ZONE*>                 toFill;
 
     // Zone-connected pads are judged after the fill, never by the fill being replaced
     teardropMgr.SetDeferZoneTest( true );
@@ -269,7 +270,7 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
     m_fillInProgress = false;
     m_filler.reset( nullptr );
 
-    if( !aHeadless )
+    if( !aHeadless && !byClient )
         // wxWidgets has keyboard focus issues after the progress reporter.  Re-setting the focus
         // here doesn't work, so we delay it to an idle event.
         canvas()->Bind( wxEVT_IDLE, &ZONE_FILLER_TOOL::singleShotRefocus, this );
@@ -300,6 +301,7 @@ bool ZONE_FILLER_TOOL::HasDirtyZones() const
 int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
 {
     PCB_EDIT_FRAME*    frame = getEditFrame<PCB_EDIT_FRAME>();
+    const bool         byClient = std::exchange( m_dirtiedByClient, false ) || API_CHANGE_SCOPE::KeepsWindows();
     std::vector<ZONE*> toFill;
 
     for( ZONE* zone : board()->Zones() )
@@ -321,9 +323,9 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
 
     board()->IncrementTimeStamp();    // Clear caches
 
-    BOARD_COMMIT                          commit( this );
+    BOARD_COMMIT                       commit( this );
     std::unique_ptr<WX_PROGRESS_REPORTER> reporter;
-    int                                   pts = 0;
+    int                                pts = 0;
 
     m_filler = std::make_unique<ZONE_FILLER>( board(), &commit );
 
@@ -393,7 +395,7 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     WX_INFOBAR* infobar = frame->GetInfoBar();
 
     // Only hint after a completed fill, and never over another tool's message and links
-    if( filled && !infobar->IsShownOnScreen() && GetRunningMicroSecs() - startTime > 3000000 )   // 3 seconds
+    if( filled && !byClient && !infobar->IsShownOnScreen() && GetRunningMicroSecs() - startTime > 3000000 )   // 3 seconds
     {
         infobar->RemoveAllButtons();
         infobar->AddLink( _( "Open Preferences" ),
@@ -415,7 +417,8 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
 
     // wxWidgets has keyboard focus issues after the progress reporter.  Re-setting the focus
     // here doesn't work, so we delay it to an idle event.
-    canvas()->Bind( wxEVT_IDLE, &ZONE_FILLER_TOOL::singleShotRefocus, this );
+    if( !byClient )
+        canvas()->Bind( wxEVT_IDLE, &ZONE_FILLER_TOOL::singleShotRefocus, this );
 
     return 0;
 }

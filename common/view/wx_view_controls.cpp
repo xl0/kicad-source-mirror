@@ -22,6 +22,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_change_scope.h>
 #include <pgm_base.h>
 #include <core/profile.h>
 #include <view/view.h>
@@ -1040,6 +1041,13 @@ void WX_VIEW_CONTROLS::SetCrossHairCursorPosition( const VECTOR2D& aPosition, bo
 }
 
 
+// The pointer is the user's: what an API client asks for moves the view and the cursor only
+static bool warpPointer( wxWindow* aWindow, int aX, int aY )
+{
+    return !API_CHANGE_SCOPE::KeepsWindows() && KIPLATFORM::UI::WarpPointer( aWindow, aX, aY );
+}
+
+
 void WX_VIEW_CONTROLS::WarpMouseCursor( const VECTOR2D& aPosition, bool aWorldCoordinates, bool aWarpView )
 {
     if( aWorldCoordinates )
@@ -1054,17 +1062,17 @@ void WX_VIEW_CONTROLS::WarpMouseCursor( const VECTOR2D& aPosition, bool aWorldCo
             if( aWarpView )
             {
                 m_view->SetCenter( clampedPosition );
-                KIPLATFORM::UI::WarpPointer( m_parentPanel, screenSize.x / 2, screenSize.y / 2 );
+                warpPointer( m_parentPanel, screenSize.x / 2, screenSize.y / 2 );
             }
         }
         else
         {
-            KIPLATFORM::UI::WarpPointer( m_parentPanel, screenPos.x, screenPos.y );
+            warpPointer( m_parentPanel, screenPos.x, screenPos.y );
         }
     }
     else
     {
-        KIPLATFORM::UI::WarpPointer( m_parentPanel, aPosition.x, aPosition.y );
+        warpPointer( m_parentPanel, aPosition.x, aPosition.y );
     }
 
     // If we are not refreshing because of mouse movement, don't set the modifiers because we
@@ -1082,7 +1090,7 @@ void WX_VIEW_CONTROLS::CenterOnCursor()
     {
         VECTOR2D newCenter = GetCursorPosition();
 
-        if( KIPLATFORM::UI::WarpPointer( m_parentPanel, screenCenter.x, screenCenter.y ) )
+        if( warpPointer( m_parentPanel, screenCenter.x, screenCenter.y ) )
         {
             m_view->SetCenter( newCenter );
             m_dragStartPoint = screenCenter;

@@ -523,6 +523,9 @@ void DIALOG_SHIM::focusParentCanvas( bool aDeferUntilFrameActive )
 
 void DIALOG_SHIM::Raise()
 {
+    if( API_CHANGE_SCOPE::KeepsWindows() )
+        return;
+
     if( !KIPLATFORM::UI::ActivateWithoutPresenting( this ) )
         wxDialog::Raise();
 }
