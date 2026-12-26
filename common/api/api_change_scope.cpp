@@ -18,6 +18,7 @@
  */
 
 #include <api/api_change_scope.h>
+#include <api/api_utils.h>
 
 #include <utility>
 
@@ -66,6 +67,20 @@ bool API_CHANGE_SCOPE::IsActive()
 std::string API_CHANGE_SCOPE::GetClient()
 {
     return IsActive() ? s_innermost->m_outermost->m_client : std::string();
+}
+
+
+bool API_CHANGE_SCOPE::KeepsWindows()
+{
+    return IsActive() && !s_innermost->m_outermost->m_mayRaise
+           && s_innermost->m_outermost->m_client != kiapi::common::StandaloneCrossProbeClientName;
+}
+
+
+void API_CHANGE_SCOPE::AllowRaise()
+{
+    if( s_innermost )
+        s_innermost->m_outermost->m_mayRaise = true;
 }
 
 

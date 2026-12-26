@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_change_scope.h>
 #include <widgets/lib_tree.h>
 #include <widgets/bitmap_button.h>
 #include <widgets/wx_debounced_action.h>
@@ -596,7 +597,7 @@ wxWindow* LIB_TREE::GetFocusTarget()
 
 void LIB_TREE::FocusSearchFieldIfExists()
 {
-    if( m_query_ctrl )
+    if( m_query_ctrl && !API_CHANGE_SCOPE::KeepsWindows() )
         m_query_ctrl->SetFocus();
 }
 

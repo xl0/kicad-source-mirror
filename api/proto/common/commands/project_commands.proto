@@ -213,7 +213,7 @@ message CreateDocument
 }
 
 
-// Opens an editor window from the project manager, or raises the one that is open.  The schematic and
+// Opens an editor window from the project manager, unless it is open.  The schematic and
 // board editors load the open project's file, which must exist, and ask the user nothing about it:
 // a file in an older format is opened read-only (see ConvertDocument).  It is an error, which says why, if
 // the file can't be loaded, is locked by somebody else, if an earlier session left unsaved changes to it
@@ -224,6 +224,11 @@ message OpenEditor
 {
   // The schematic, board, symbol or footprint editor
   kiapi.common.types.FrameType frame = 1;
+
+  // Bring the window to the front and give it the keyboard, as when the user opens the editor.  Otherwise a window that is
+  // open stays where it is, also minimized, and a new one opens without taking the keyboard, behind others if the window
+  // manager does so.
+  bool to_front = 2;
 }
 
 // Since: 11.0

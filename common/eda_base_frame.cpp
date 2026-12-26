@@ -2363,8 +2363,41 @@ void EDA_BASE_FRAME::ChangeUserUnits( EDA_UNITS aUnits )
 
 void EDA_BASE_FRAME::Raise()
 {
+    if( API_CHANGE_SCOPE::KeepsWindows() )
+        return;
+
     if( !KIPLATFORM::UI::ActivateWithoutPresenting( this ) )
         wxFrame::Raise();
+}
+
+
+void EDA_BASE_FRAME::SetFocus()
+{
+    // On GTK this raises the window
+    if( !API_CHANGE_SCOPE::KeepsWindows() )
+        wxFrame::SetFocus();
+}
+
+
+void EDA_BASE_FRAME::Iconize( bool aIconize )
+{
+    if( aIconize || !API_CHANGE_SCOPE::KeepsWindows() )
+        wxFrame::Iconize( aIconize );
+}
+
+
+bool EDA_BASE_FRAME::Show( bool aShow )
+{
+    if( aShow && !IsShown() && !m_showingInactive && API_CHANGE_SCOPE::KeepsWindows() )
+    {
+        // Comes back here
+        SCOPED_SET_RESET<bool> guard( m_showingInactive, true );
+        ShowWithoutActivating();
+        CallAfter( [this]() { Lower(); } );
+        return IsShown();
+    }
+
+    return wxFrame::Show( aShow );
 }
 
 

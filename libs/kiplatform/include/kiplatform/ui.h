@@ -122,6 +122,12 @@ namespace KIPLATFORM
          * Neither raises nor activates the window.
          */
         void RestoreFocusWidget( wxWindow* aTopLevel );
+
+        /**
+         * Make a control the one that gets the keys once the user goes to its top-level window, unless another one there
+         * is by now.  Unlike wxWindow::SetFocus() it neither raises nor activates the window.
+         */
+        void SetFocusInWindow( wxWindow* aControl );
 #endif
 
         /**

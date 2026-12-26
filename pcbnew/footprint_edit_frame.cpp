@@ -41,6 +41,7 @@
 #include "tools/pcb_point_editor.h"
 #include "tools/pcb_selection_tool.h"
 #include <bitmaps.h>
+#include <api/api_change_scope.h>
 #include <api/api_handler_common.h>
 #include <api/api_handler_footprint.h>
 #include <api/api_handler_libraries.h>
@@ -457,14 +458,14 @@ FOOTPRINT_EDIT_FRAME::FOOTPRINT_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     // Register a call to update the toolbar sizes. It can't be done immediately because
     // it seems to require some sizes calculated that aren't yet (at least on GTK).
     CallAfter(
-            [this]()
+            [this, byClient = API_CHANGE_SCOPE::KeepsWindows()]()
             {
                 // Ensure the controls on the toolbars all are correctly sized
                 UpdateToolbarControlSizes();
 
                 // With a footprint already open (restored, or sent by the board editor) the keys
                 // belong to the canvas, which cannot take the focus back from a text field on hover.
-                if( !GetBoard()->GetFirstFootprint() )
+                if( !GetBoard()->GetFirstFootprint() && !byClient )
                     m_treePane->FocusSearchFieldIfExists();
 
                 // Update the angle snap mode toolbar button to reflect the current preference
