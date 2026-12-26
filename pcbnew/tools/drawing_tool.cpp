@@ -2664,7 +2664,7 @@ int DRAWING_TOOL::SetAnchor( const TOOL_EVENT& aEvent )
     Activate();
     // Must be done after Activate() so that it gets set into the correct context
     m_controls->ShowCursor( true );
-    m_controls->SetAutoPan( true );
+    m_controls->SetAutoPan( false );
     m_controls->CaptureCursor( false );
     m_controls->ForceCursorPosition( false );
     // Set initial cursor
@@ -2753,7 +2753,7 @@ int DRAWING_TOOL::PlaceSubGrid( const TOOL_EVENT& aEvent )
     Activate();
     // Must be done after Activate() so that it gets set into the correct context
     m_controls->ShowCursor( true );
-    m_controls->SetAutoPan( true );
+    m_controls->SetAutoPan( false );
     m_controls->CaptureCursor( false );
     m_controls->ForceCursorPosition( false );
     // Set initial cursor
@@ -2846,8 +2846,14 @@ int DRAWING_TOOL::PlaceSubGrid( const TOOL_EVENT& aEvent )
         {
             evt->SetPassEvent();
         }
+
+        // Enable autopanning and cursor capture only when there is a sub-grid to be sized
+        m_controls->SetAutoPan( griditem != nullptr );
+        m_controls->CaptureCursor( griditem != nullptr );
     }
 
+    m_controls->SetAutoPan( false );
+    m_controls->CaptureCursor( false );
     m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
     m_controls->ForceCursorPosition( false );
 
