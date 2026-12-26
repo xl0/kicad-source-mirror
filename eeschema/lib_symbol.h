@@ -948,6 +948,12 @@ public:
     int Compare( const LIB_SYMBOL& aRhs, int aCompareFlags = ~COMPARE_FLAGS::UNIT,
                  REPORTER* aReporter = nullptr ) const;
 
+    /**
+     * Whether a file would hold the same for both, their names apart.  Compare() leaves out what the symbol checks have no
+     * interest in, such as the names of pins and which of them are joined by jumpers.
+     */
+    bool IsSameInFile( const LIB_SYMBOL& aOther ) const;
+
     const LIB_SYMBOL& operator=( const LIB_SYMBOL& aSymbol );
 
     /**

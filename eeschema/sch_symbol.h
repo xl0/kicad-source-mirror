@@ -185,6 +185,13 @@ public:
     std::unique_ptr< LIB_SYMBOL >& GetLibSymbolRef() { return m_part; }
     const std::unique_ptr< LIB_SYMBOL >& GetLibSymbolRef() const { return m_part; }
 
+    /// @return whether both have equal copies of one library symbol, known to their screen by the same name
+    bool HasSameLibSymbol( const SCH_SYMBOL& aOther ) const;
+
+    /// The sheet's copies of alternate symbols of design variants, by name, that go with this image of a symbol in a commit or
+    /// undo list, or with a symbol that was removed: those that were there before its variants were updated.  Not copied.
+    std::map<wxString, std::unique_ptr<LIB_SYMBOL>>& ReplacedVariantSymbols() { return m_replacedVariantSymbols; }
+
     bool HasEffectiveAssociatedFootprint() const;
 
     /**
@@ -1248,6 +1255,7 @@ private:
     std::unordered_map<KIID_PATH, size_t>  m_instancePathIndex;
 
     mutable std::map<wxString, std::unique_ptr<LIB_SYMBOL>> m_variantSymbolCache;
+    std::map<wxString, std::unique_ptr<LIB_SYMBOL>>         m_replacedVariantSymbols;
 
     /// @see SCH_SYMBOL::GetOrientation
     static std::unordered_map<TRANSFORM, int> s_transformToOrientationCache;

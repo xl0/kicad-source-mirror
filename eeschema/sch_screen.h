@@ -364,6 +364,22 @@ public:
     void IncludeVariantSymbols( const SCH_SYMBOL& aSymbol, bool aRefresh = false );
 
     /**
+     * Exchange the copy of an alternate symbol, unless a symbol on this screen has it as its base symbol: that one keeps
+     * its own copy.
+     */
+    void ReplaceVariantSymbol( const wxString& aName, std::unique_ptr<LIB_SYMBOL> aLibSymbol );
+
+    /// Let an undo image keep the copies of the alternate symbols of its variants, before they are updated.
+    void KeepVariantSymbols( SCH_SYMBOL& aImage ) const;
+
+    /**
+     * Give an undo image the present copies of the alternate symbols that it goes with.
+     *
+     * @return those it had, for ReplaceVariantSymbol() when all symbols are back on the screen.
+     */
+    std::map<wxString, std::unique_ptr<LIB_SYMBOL>> TakeVariantSymbols( SCH_SYMBOL& aImage ) const;
+
+    /**
      * Remove \a aItem from the linked list and deletes the object.
      *
      * If \a aItem is a schematic sheet label, it is removed from the screen associated with

@@ -1654,31 +1654,61 @@ void SCH_SCREEN::IncludeVariantSymbols( const SCH_SYMBOL& aSymbol, bool aRefresh
 
         wxString key = alternate.Format().wx_str();
 
-        if( m_libSymbols.contains( key ) )
-        {
-            if( !aRefresh )
-                continue;
-
-            // A base symbol sharing the key keeps its own copy
-            bool usedAsBase = false;
-
-            for( SCH_ITEM* item : Items().OfType( SCH_SYMBOL_T ) )
-                usedAsBase |= static_cast<SCH_SYMBOL*>( item )->GetSchSymbolLibraryName() == key;
-
-            if( usedAsBase )
-                continue;
-        }
+        if( m_libSymbols.contains( key ) && !aRefresh )
+            continue;
 
         if( std::unique_ptr<LIB_SYMBOL> libSymbol = aSymbol.LoadAlternateFromLibrary( alternate ) )
         {
             libSymbol->SetParent();
-            AddLibSymbol( key, std::move( libSymbol ) );
-
-            // Other instances may hold the replaced definition in their resolved cache
-            for( SCH_ITEM* item : Items().OfType( SCH_SYMBOL_T ) )
-                item->ClearCaches();
+            ReplaceVariantSymbol( key, std::move( libSymbol ) );
         }
     }
+}
+
+
+void SCH_SCREEN::ReplaceVariantSymbol( const wxString& aName, std::unique_ptr<LIB_SYMBOL> aLibSymbol )
+{
+    if( m_libSymbols.contains( aName ) )
+    {
+        // A base symbol sharing the key keeps its own copy
+        for( SCH_ITEM* item : Items().OfType( SCH_SYMBOL_T ) )
+        {
+            if( static_cast<SCH_SYMBOL*>( item )->GetSchSymbolLibraryName() == aName )
+                return;
+        }
+    }
+
+    AddLibSymbol( aName, std::move( aLibSymbol ) );
+
+    // Other instances may hold the replaced definition in their resolved cache
+    for( SCH_ITEM* item : Items().OfType( SCH_SYMBOL_T ) )
+        item->ClearCaches();
+}
+
+
+void SCH_SCREEN::KeepVariantSymbols( SCH_SYMBOL& aImage ) const
+{
+    for( const LIB_ID& alternate : aImage.GetVariantSymbolOverrides() )
+    {
+        const wxString name = alternate.Format().wx_str();
+
+        if( auto it = m_libSymbols.find( name ); alternate != aImage.GetLibId() && it != m_libSymbols.end() && it->second )
+            aImage.ReplacedVariantSymbols()[name] = std::make_unique<LIB_SYMBOL>( *it->second );
+    }
+}
+
+
+std::map<wxString, std::unique_ptr<LIB_SYMBOL>> SCH_SCREEN::TakeVariantSymbols( SCH_SYMBOL& aImage ) const
+{
+    std::map<wxString, std::unique_ptr<LIB_SYMBOL>> former = std::exchange( aImage.ReplacedVariantSymbols(), {} );
+
+    for( const auto& [name, libSymbol] : former )
+    {
+        if( auto it = m_libSymbols.find( name ); it != m_libSymbols.end() )
+            aImage.ReplacedVariantSymbols()[name] = std::make_unique<LIB_SYMBOL>( *it->second );
+    }
+
+    return former;
 }
 
 
