@@ -97,6 +97,17 @@ public:
      */
     virtual void onNetSettingsChanged() {}
 
+    /**
+     * Those settings are in the project file, which is written with any of its documents.  So one is to count as modified, and
+     * only one, as saving that is enough.
+     *
+     * @return how well this one's document does for that; 0 if not at all.
+     */
+    virtual int CanKeepNetSettings() const { return 0; }
+
+    /// Called on the handler that does best, after onNetSettingsChanged().
+    virtual void KeepNetSettings() {}
+
     virtual bool HandleInternalApiRequest( const std::string& aRequest, std::string& aResponse )
     {
         return false;

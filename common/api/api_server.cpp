@@ -18,6 +18,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
+#include <functional>
+
 #include <fmt/format.h>
 #include <wx/app.h>
 #include <wx/datetime.h>
@@ -27,6 +30,7 @@
 
 #include <advanced_config.h>
 #include <api/api_capabilities.h>
+#include <api/api_change_scope.h>
 #include <api/api_handler.h>
 #include <api/api_task_scheduler.h>
 #include <api/api_utils.h> // traceApi
@@ -472,7 +476,16 @@ void KICAD_API_SERVER::handleApiRequestString( std::string& aRequestString )
     }
 
     if( notifyNetSettings )
+    {
+        // Still the client's work, not the user's
+        API_CHANGE_SCOPE changeScope( niluuid, request.header().client_name() );
         NotifyNetSettingsChanged();
+
+        const auto keeper = std::ranges::max_element( m_handlers, {}, &API_HANDLER::CanKeepNetSettings );
+
+        if( keeper != m_handlers.end() && ( *keeper )->CanKeepNetSettings() > 0 )
+            ( *keeper )->KeepNetSettings();
+    }
 
     // Note: at the point we call Reply(), we no longer own requestString.
 
