@@ -1097,7 +1097,7 @@ public:
 
     void ClearZoneLayerOverrides();
 
-    const ZONE_LAYER_OVERRIDE& GetZoneLayerOverride( PCB_LAYER_ID aLayer ) const;
+    ZONE_LAYER_OVERRIDE GetZoneLayerOverride( PCB_LAYER_ID aLayer ) const;
 
     void SetZoneLayerOverride( PCB_LAYER_ID aLayer, ZONE_LAYER_OVERRIDE aOverride );
 
@@ -1267,5 +1267,6 @@ private:
     mutable bool m_polyDirty[2];
     mutable bool m_shapesDirty;
 
+    /// Only what was set; a layer without an entry has ZLO_NONE.  Most pads are in libraries and have none.
     std::map<PCB_LAYER_ID, ZONE_LAYER_OVERRIDE> m_zoneLayerOverrides;
 };
