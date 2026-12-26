@@ -22,6 +22,7 @@
 #define KICAD_API_SERVER_H
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -176,7 +177,8 @@ private:
     void handleApiRequestString( std::string& aRequestString );
 
     /// @return true if an edit is to wait a little, as the person is at work with the mouse: the next click would meet a
-    ///         program that does not answer.  For a second at most, and then not again for a while.
+    ///         program that does not answer.  Until half a second after it came at most, or after the first of those that
+    ///         kept it waiting did, and then not again for a while.
     bool waitsForHand( const kiapi::common::ApiRequest& aRequest );
 
     void log( const std::string& aOutput );
@@ -188,10 +190,9 @@ private:
 
     std::unique_ptr<wxTimer> m_closedConnectionsTimer;
 
-    std::string*             m_waitingRequest = nullptr;    ///< See waitsForHand()
-    std::unique_ptr<wxTimer> m_waitingTimer;
-    wxLongLong               m_waitingSince = 0;            ///< 0 if none waits
-    wxLongLong               m_lastWait = 0;                ///< When it ended
+    std::string*                          m_waitingRequest = nullptr;   ///< See waitsForHand(); null if none waits
+    std::unique_ptr<wxTimer>              m_waitingTimer;
+    std::chrono::steady_clock::time_point m_waitUntil;                  ///< At the latest; when it ended if none waits
 
     std::unique_ptr<KINNG_REQUEST_SERVER> m_server;
 
