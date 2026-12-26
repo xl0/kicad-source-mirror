@@ -1014,6 +1014,7 @@ private:
     /// set; running the teardown re-entrantly corrupts the frame.
     bool            m_closeInProgress;
     bool            m_showingInactive = false;
+    void            onShownInactive( wxShowEvent& aEvent );
 
     /// Set by #NonUserClose() to indicate that the user did not request the current close.
     bool            m_isNonUserClose;

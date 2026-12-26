@@ -136,6 +136,11 @@ namespace KIPLATFORM
          * is by now.  Unlike wxWindow::SetFocus() it neither raises nor activates the window.
          */
         void SetFocusInWindow( wxWindow* aControl );
+
+        /**
+         * Put a top-level window behind the others.  wxWindow::Lower() lowers what is inside of it only.
+         */
+        void LowerTopLevel( wxWindow* aTopLevel );
 #endif
 
         /**
