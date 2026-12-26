@@ -509,6 +509,7 @@ set( PCBNEW_CLASS_SRCS
     api/api_handler_fp_libraries.cpp
     api/api_handler_footprint.cpp
     api/api_handler_pcb.cpp
+    api/api_handler_pcb_library.cpp
     api/api_handler_pcb_routing.cpp
     api/api_handler_pcb_routing_rules.cpp
     api/api_handler_pcb_tasks.cpp

@@ -978,7 +978,7 @@ std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkRequest( const std::st
         "RefillZones", "RenameVariant", "SetBoardDesignRules", "SetBoardEnabledLayers", "SetBoardOrigin",
         "SetBoardPlotSettings", "SetCustomDesignRules", "SetEmbeddedFiles", "SetPageSettings", "SetTitleBlockInfo",
         "SetVariantDescription", "StartRefillZonesTask", "UpdateBoardFromSchematic", "UpdateBoardStackup",
-        "UpdateItems", "UpdateSchematicFromBoard"
+        "UpdateFootprintsFromLibrary", "UpdateItems", "UpdateSchematicFromBoard", "UpdateSymbolsFromLibrary"
     };
 
     if( !changes.contains( aTypeName ) || !isReadOnly() )

@@ -254,6 +254,8 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
 
     registerHandler<PlaceFootprintFromLibrary, PlaceFromLibraryResponse>(
             &API_HANDLER_PCB::handlePlaceFootprintFromLibrary, false, true );
+    registerHandler<UpdateFootprintsFromLibrary, UpdateFootprintsFromLibraryResponse>(
+            &API_HANDLER_PCB::handleUpdateFootprintsFromLibrary, false, true );
 }
 
 
@@ -1994,12 +1996,28 @@ void API_HANDLER_PCB::pushCurrentCommit( const std::string& aClientName, const w
 {
     API_HANDLER_BOARD::pushCurrentCommit( aClientName, aMessage, aCommitFlags );
     m_filledInCommit &= !m_commits.empty();
+
+    // The successors of footprints that the person had selected
+    EDA_ITEMS successors;
+
+    for( const KIID& id : std::exchange( m_reselect, {} ) )
+    {
+        if( BOARD_ITEM* item = board()->ResolveItem( id, true ) )
+            successors.push_back( item );
+    }
+
+    if( frame() && !successors.empty() )
+    {
+        toolManager()->GetTool<PCB_SELECTION_TOOL>()->AddItemsToSel( &successors, true );
+        toolManager()->PostEvent( EVENTS::SelectedItemsModified );
+    }
 }
 
 
 void API_HANDLER_PCB::onCommitReverted()
 {
     API_HANDLER_BOARD::onCommitReverted();
+    m_reselect.clear();
 
     if( !m_filledInCommit )
         return;

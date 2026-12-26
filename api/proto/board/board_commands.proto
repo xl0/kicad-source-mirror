@@ -32,6 +32,7 @@ import "board/board_rules.proto";
 import "board/board_types.proto";
 import "board/board_jobs.proto";
 import "common/commands/editor_commands.proto";
+import "common/commands/library_commands.proto";
 
 /*
  * Board stackup and properties
@@ -665,6 +666,121 @@ message PlaceFootprintFromLibrary
 
   // If unspecified, will place on F_Cu.  Footprint will be flipped if placed on B_Cu.
   optional kiapi.board.types.BoardLayer layer = 5;
+}
+
+// What an update takes from the library beside pads, drawing and 3D models, as in the dialog Update Footprints from Library.
+// What the board has of its own stays without these, also where the library has another value now.
+// Since: 11.0
+message FootprintUpdateOptions
+{
+  // Texts that the library's footprint doesn't have are removed
+  bool remove_extra_texts = 1;
+
+  // Texts and fields.  Layers include whether they are shown
+  bool reset_text_layers = 2;
+  bool reset_text_styles = 3;
+  bool reset_text_positions = 4;
+  bool reset_text_content = 5;
+
+  // SMD, through hole or neither, not in schematic, excluded from position files and BOM, do not populate
+  bool reset_fabrication_attributes = 6;
+
+  // Clearances, solder mask and paste margins, zone connections and thermal reliefs, of the footprint and its pads
+  bool reset_clearance_overrides = 7;
+
+  // The size, if the footprint was scaled
+  bool reset_scale = 8;
+
+  bool keep_3d_models = 9;
+
+  // If the library's version has its anchor or pads elsewhere, or is turned, the pads move.  Without this the footprint moves, so
+  // that its pads stay where they are, or as near as it goes
+  bool keep_anchor = 10;
+}
+
+// Brings footprints up to the version in their libraries, which are read again if they have changed on disk.  They keep their ID,
+// place (but see FootprintUpdateOptions.keep_anchor), reference, value, lock, group, variants and link to the schematic, and pads
+// their nets.  Tracks don't follow pads that have moved or make room, see FootprintUpdateResult.loose_ends and shorts: these don't
+// keep an update from being done.
+// Returns UpdateFootprintsFromLibraryResponse
+//
+// Fails with AS_BAD_REQUEST if a footprint is not on the board, or was changed before by the same commit.  One that can't be updated
+// keeps none of the others from it, but as a part of ApplyEdits it fails them all.
+// Since: 11.0
+message UpdateFootprintsFromLibrary
+{
+  kiapi.common.types.ItemHeader header = 1;
+
+  // If empty, all that are different from the library, but for locked ones
+  repeated kiapi.common.types.KIID footprints = 2;
+
+  FootprintUpdateOptions options = 3;
+
+  // Only tell what would change
+  bool dry_run = 4;
+}
+
+// A track, at an end or in between, or a via that was joined to a pad and isn't any more
+// Since: 11.0
+message LooseEnd
+{
+  kiapi.common.types.KIID item = 1;
+  kiapi.common.types.Vector2 position = 2;
+  string pad_number = 3;
+  string net = 4;
+}
+
+// A pad that touches copper of another net and didn't before
+// Since: 11.0
+message PadShort
+{
+  // A track, via, copper graphic, or a pad of another footprint.  Not a zone, which makes room when it is filled
+  kiapi.common.types.KIID item = 1;
+  kiapi.common.types.Vector2 position = 2;
+  string pad_number = 3;
+  string net = 4;
+  string item_net = 5;
+
+  // The item, for a person
+  string description = 6;
+}
+
+// Since: 11.0
+message FootprintUpdateResult
+{
+  kiapi.common.types.KIID footprint = 1;
+  string reference = 2;
+  kiapi.common.types.LibraryIdentifier lib_id = 3;
+  kiapi.common.commands.LibraryUpdateStatus status = 4;
+
+  // For a person, with a status that says it can't be done
+  string message = 5;
+
+  // Without the openings in mask or paste that have no number
+  repeated kiapi.common.commands.PinChange pads = 6;
+
+  // What else changes, for a person
+  repeated string differences = 7;
+
+  // What is not as in the library afterwards, for a person: what the board has of its own
+  repeated string kept = 8;
+
+  // DRC finds it different from the library afterwards, because of something in kept
+  bool still_differs = 9;
+
+  // It moves or turns for its pads to stay where they are, see FootprintUpdateOptions.keep_anchor
+  bool shifted = 10;
+
+  repeated LooseEnd loose_ends = 11;
+
+  repeated PadShort shorts = 12;
+}
+
+// Since: 11.0
+message UpdateFootprintsFromLibraryResponse
+{
+  // If no footprints were named, only those that change, that DRC finds different from the library, or that can't be compared with it
+  repeated FootprintUpdateResult footprints = 1;
 }
 
 // What items to use to calculate the board bounding box

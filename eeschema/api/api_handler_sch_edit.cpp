@@ -25,16 +25,23 @@
 #include <tuple>
 
 #include <fmt.h>
+#include <fmt/ranges.h>
 #include <wx/log.h>
 
 #include <advanced_config.h>
 #include <api/api_change_scope.h>
+#include <api/api_sch_autoplace.h>
 #include <api/api_sch_utils.h>
 #include <api/api_utils.h>
 #include <connectivity/conn_facade.h>
 #include <core/kicad_algo.h>
 #include <geometry/shape_compound.h>
+#include <ki_exception.h>
+#include <lib_symbol.h>
+#include <libraries/symbol_library_adapter.h>
 #include <pin_layout_cache.h>
+#include <project_sch.h>
+#include <reporter.h>
 #include <sch_bus_entry.h>
 #include <sch_commit.h>
 #include <sch_connection.h>
@@ -56,8 +63,10 @@
 #include <sch_wire_router.h>
 #include <sch_wiring_edit.h>
 #include <schematic.h>
+#include <schematic_settings.h>
 #include <scoped_set_reset.h>
 #include <symb_transforms_utils.h>
+#include <symbol_library_update.h>
 #include <tool/tool_manager.h>
 #include <tools/sch_move_tool.h>
 #include <tools/sch_selection_tool.h>
@@ -83,8 +92,12 @@ using kiapi::schematic::commands::PairResult;
 using kiapi::schematic::commands::PinBounds;
 using kiapi::schematic::commands::PinPair;
 using kiapi::schematic::commands::SymbolPin;
+using kiapi::schematic::commands::SymbolUpdateOptions;
+using kiapi::schematic::commands::SymbolUpdateResult;
 using kiapi::schematic::commands::TextOverlap;
 using kiapi::schematic::commands::TextOverlapsResponse;
+using kiapi::schematic::commands::UpdateSymbolsFromLibrary;
+using kiapi::schematic::commands::UpdateSymbolsFromLibraryResponse;
 
 
 void API_HANDLER_SCH::registerEditHandlers()
@@ -92,6 +105,8 @@ void API_HANDLER_SCH::registerEditHandlers()
     registerHandler<MoveItems, MoveItemsResponse>( &API_HANDLER_SCH::handleMoveItems, false, true );
     registerHandler<ConnectPins, ConnectPinsResponse>( &API_HANDLER_SCH::handleConnectPins, false, true );
     registerHandler<AutoplaceFields, AutoplaceFieldsResponse>( &API_HANDLER_SCH::handleAutoplaceFields, false, true );
+    registerHandler<UpdateSymbolsFromLibrary, UpdateSymbolsFromLibraryResponse>(
+            &API_HANDLER_SCH::handleUpdateSymbolsFromLibrary, false, true );
     registerHandler<GetBoundingBox, GetBoundingBoxResponse>( &API_HANDLER_SCH::handleGetBoundingBox );
     registerHandler<GetItemBounds, ItemBoundsResponse>( &API_HANDLER_SCH::handleGetItemBounds );
     registerHandler<GetTextOverlaps, TextOverlapsResponse>( &API_HANDLER_SCH::handleGetTextOverlaps );
@@ -110,6 +125,8 @@ std::string API_HANDLER_SCH::problemIn( const google::protobuf::Any& aResponse )
     MoveItemsResponse       moved;
     ConnectPinsResponse     connected;
     AutoplaceFieldsResponse autoplaced;
+
+    UpdateSymbolsFromLibraryResponse updated;
 
     if( aResponse.UnpackTo( &moved ) )
     {
@@ -139,6 +156,20 @@ std::string API_HANDLER_SCH::problemIn( const google::protobuf::Any& aResponse )
 
     if( aResponse.UnpackTo( &autoplaced ) )
         return {};
+
+    if( aResponse.UnpackTo( &updated ) )
+    {
+        if( updated.status() != schematic::commands::MS_OK )
+            return updated.message();
+
+        for( const SymbolUpdateResult& result : updated.symbols() )
+        {
+            if( !result.message().empty() )
+                return fmt::format( "{}: {}", result.reference(), result.message() );
+        }
+
+        return {};
+    }
 
     return API_HANDLER_EDITOR::problemIn( aResponse );
 }
@@ -387,22 +418,38 @@ static std::vector<SCH_FIELD>* fieldsOf( SCH_ITEM* aItem )
 namespace
 {
 
-/// The pins, labels and no-connect flags of a schematic, each with its net
+/// The pins, labels and no-connect flags of a schematic, each with its net, in the design variant shown
 struct NETS
 {
-    using KEY = std::pair<KIID_PATH, KIID>;
+    enum class PINS
+    {
+        BY_ID,     ///< Pins that come and go don't count
+        BY_PAD     ///< What a netlist has: the pad that a pin goes to is what is on a net
+    };
+
+    /// Sheet, item and the pad
+    using KEY = std::tuple<KIID_PATH, KIID, wxString>;
 
     struct ENTRY
     {
         wxString       net;
         wxString       description;
         SCH_SHEET_PATH path;
+        KIID           item;
+        bool           isPin = false;
     };
 
     std::map<KEY, ENTRY> entries;
+    PINS                 pins;
 
-    explicit NETS( const SCHEMATIC& aSchematic )
+    /// The items on each net but for no-connect flags, of which there may be none
+    std::map<wxString, std::set<std::pair<KIID_PATH, KIID>>> members;
+
+    explicit NETS( const SCHEMATIC& aSchematic, PINS aPins = PINS::BY_ID ) :
+            pins( aPins )
     {
+        const wxString variant = aSchematic.GetCurrentVariant();
+
         for( const SCH_SHEET_PATH& path : aSchematic.Hierarchy() )
         {
             const KIID_PATH kiidPath = path.Path();
@@ -410,8 +457,41 @@ struct NETS
             auto add =
                     [&]( const SCH_ITEM* aItem, const wxString& aDescription )
                     {
-                        entries[{ kiidPath, aItem->m_Uuid }] = { aItem->GetConnectionName( &path ).value_or( wxS( "" ) ),
-                                                                 aDescription, path };
+                        const wxString net = aItem->GetConnectionName( &path ).value_or( wxS( "" ) );
+
+                        entries[{ kiidPath, aItem->m_Uuid, wxEmptyString }] = { net, aDescription, path, aItem->m_Uuid,
+                                                                                aItem->Type() == SCH_PIN_T };
+
+                        if( aItem->Type() != SCH_NO_CONNECT_T )
+                            members[net].emplace( kiidPath, aItem->m_Uuid );
+                    };
+
+            // Several pins may go to pads of one number
+            auto addPads =
+                    [&]( SCH_SYMBOL* aSymbol, const wxString& aRef )
+                    {
+                        std::vector<std::tuple<wxString, wxString, KIID>> pads;
+
+                        for( const SCH_PIN* pin : aSymbol->GetPins( &path ) )
+                        {
+                            const wxString net = pin->GetConnectionName( &path ).value_or( wxS( "" ) );
+
+                            const wxString number = pin->GetEffectivePadNumber( path, variant );
+
+                            for( const wxString& pad : ExpandStackedPinNotation( number ) )
+                                pads.emplace_back( pad, net, pin->m_Uuid );
+
+                            members[net].emplace( kiidPath, pin->m_Uuid );
+                        }
+
+                        std::ranges::sort( pads );
+                        std::map<wxString, int> count;
+
+                        for( const auto& [pad, net, pin] : pads )
+                        {
+                            entries[{ kiidPath, aSymbol->m_Uuid, wxString::Format( wxS( "%s %d" ), pad, count[pad]++ ) }] =
+                                    { net, wxString::Format( wxS( "%s pin %s" ), aRef, pad ), path, pin, true };
+                        }
                     };
 
             for( SCH_ITEM* item : path.LastScreen()->Items() )
@@ -420,6 +500,12 @@ struct NETS
                 {
                     SCH_SYMBOL*    symbol = static_cast<SCH_SYMBOL*>( item );
                     const wxString ref = symbol->GetRef( &path );
+
+                    if( pins == PINS::BY_PAD && !ref.StartsWith( wxS( "#" ) ) )
+                    {
+                        addPads( symbol, ref );
+                        continue;
+                    }
 
                     for( const SCH_PIN* pin : symbol->GetPins( &path ) )
                         add( pin, wxString::Format( wxS( "%s pin %s" ), ref, pin->GetShownNumber() ) );
@@ -450,8 +536,8 @@ struct NETS
     /// Makes one net of the two in which the items are, if this instance of their sheet has both.
     void Join( const SCH_SHEET_PATH& aPath, const SCH_ITEM* aFirst, const SCH_ITEM* aSecond )
     {
-        auto first = entries.find( { aPath.Path(), aFirst->m_Uuid } );
-        auto second = entries.find( { aPath.Path(), aSecond->m_Uuid } );
+        auto first = entries.find( { aPath.Path(), aFirst->m_Uuid, wxEmptyString } );
+        auto second = entries.find( { aPath.Path(), aSecond->m_Uuid, wxEmptyString } );
 
         if( first == entries.end() || second == entries.end() )
             return;
@@ -459,7 +545,7 @@ struct NETS
         for( auto it : { first, second } )
         {
             if( it->second.net.IsEmpty() )
-                it->second.net = it->first.first.AsString() + it->first.second.AsString();
+                it->second.net = std::get<0>( it->first ).AsString() + it->second.item.AsString();
         }
 
         const wxString other = second->second.net;
@@ -471,8 +557,16 @@ struct NETS
         }
     }
 
+    /// @return whether more than one item is on a net
+    bool IsShared( const wxString& aNet ) const
+    {
+        auto it = members.find( aNet );
+        return !aNet.IsEmpty() && it != members.end() && it->second.size() > 1;
+    }
+
     /**
-     * Which entries are connected to others than in @p aBefore.  Net names alone don't count.
+     * Which entries are connected to others than in @p aBefore.  Net names alone don't count.  By pad, a pin that is new or
+     * gone counts if others are or were on its net.
      *
      * @param aSummary receives what happened to the nets, for a person.
      */
@@ -505,12 +599,45 @@ struct NETS
 
         std::vector<NetChange> changes;
 
+        auto add =
+                [&]( const ENTRY& aEntry, const wxString& aOldNet, const wxString& aNewNet )
+                {
+                    NetChange change;
+                    PackSheetPath( *change.mutable_path(), aEntry.path );
+                    change.mutable_item()->set_value( aEntry.item.AsStdString() );
+                    change.set_description( aEntry.description.utf8_string() );
+                    change.set_old_net( aOldNet.utf8_string() );
+                    change.set_new_net( aNewNet.utf8_string() );
+                    changes.push_back( change );
+                };
+
+        if( pins == PINS::BY_PAD )
+        {
+            for( const auto& [key, entry] : aBefore.entries )
+            {
+                if( entry.isPin && !entries.contains( key ) && aBefore.IsShared( entry.net ) )
+                {
+                    aSummary.insert( wxString::Format( wxS( "%s would go, which is on '%s'" ), entry.description,
+                                                       entry.net ) );
+                    add( entry, entry.net, wxEmptyString );
+                }
+            }
+        }
+
         for( const auto& [key, entry] : entries )
         {
             auto it = aBefore.entries.find( key );
 
             if( it == aBefore.entries.end() )
+            {
+                if( pins == PINS::BY_PAD && entry.isPin && IsShared( entry.net ) )
+                {
+                    aSummary.insert( wxString::Format( wxS( "%s would be new on '%s'" ), entry.description, entry.net ) );
+                    add( entry, wxEmptyString, entry.net );
+                }
+
                 continue;
+            }
 
             auto same = sameNet.find( it->second.net );
 
@@ -528,13 +655,7 @@ struct NETS
                                                    it->second.net ) );
             }
 
-            NetChange change;
-            PackSheetPath( *change.mutable_path(), entry.path );
-            change.mutable_item()->set_value( key.second.AsStdString() );
-            change.set_description( entry.description.utf8_string() );
-            change.set_old_net( it->second.net.utf8_string() );
-            change.set_new_net( entry.net.utf8_string() );
-            changes.push_back( change );
+            add( entry, it->second.net, entry.net );
         }
 
         return changes;
@@ -751,6 +872,823 @@ HANDLER_RESULT<bool> API_HANDLER_SCH::tryEdit( const std::string& aClientName, c
 }
 
 
+//------------------------------------------------------------------------------------- updating from the libraries
+
+namespace
+{
+
+/// A symbol that an update from the library is asked for
+struct SYMBOL_TO_UPDATE
+{
+    SCH_SYMBOL*                 symbol = nullptr;
+    std::vector<SCH_SHEET_PATH> instances;
+    std::shared_ptr<LIB_SYMBOL> library;       ///< Flattened
+    SymbolUpdateResult          result;
+    std::vector<SCH_SHEET_PATH> pinPaths;      ///< The sheet that each of result.pins was found on
+
+    SCH_SCREEN* Screen() const { return instances.front().LastScreen(); }
+};
+
+
+SYMBOL_UPDATE_OPTIONS unpackOptions( const SymbolUpdateOptions& aOptions )
+{
+    SYMBOL_UPDATE_OPTIONS options;
+
+    for( const std::string& field : aOptions.reset_fields() )
+        options.fields.insert( wxString::FromUTF8( field ) );
+
+    options.otherUneditedFields = true;
+    options.removeExtraFields = aOptions.remove_extra_fields();
+    options.resetEmptyFields = aOptions.reset_empty_fields();
+    options.resetFieldVisibilities = aOptions.reset_field_visibilities();
+    options.resetFieldEffects = aOptions.reset_field_styles();
+    options.resetFieldPositions = aOptions.reset_field_positions();
+    options.resetAttributes = aOptions.reset_attributes();
+    options.resetPinTextVisibility = aOptions.reset_pin_text_visibility();
+    options.resetAlternatePins = aOptions.reset_alternate_pins();
+    options.resetCustomPower = aOptions.reset_custom_power();
+    options.resetPinMapOverrides = aOptions.reset_pin_maps();
+
+    return options;
+}
+
+
+void addTextChange( google::protobuf::RepeatedPtrField<FieldTextChange>* aChanges, const wxString& aField,
+                    const wxString& aOld, const wxString& aNew )
+{
+    FieldTextChange* change = aChanges->Add();
+    change->set_field( aField.utf8_string() );
+    change->set_old_text( aOld.utf8_string() );
+    change->set_new_text( aNew.utf8_string() );
+}
+
+
+bool sameLook( const SCH_FIELD& aField, const SCH_FIELD& aOther )
+{
+    return aField.GetTextPos() == aOther.GetTextPos() && aField.IsVisible() == aOther.IsVisible()
+           && aField.IsNameShown() == aOther.IsNameShown() && aField.GetAttributes() == aOther.GetAttributes();
+}
+
+
+/// Tells how the fields differ, and which of them don't follow a change of the library
+void compareFields( SYMBOL_TO_UPDATE& aUpdate, const SCH_SYMBOL& aAfter )
+{
+    SymbolUpdateResult& result = aUpdate.result;
+    const SCH_SYMBOL&   before = *aUpdate.symbol;
+    const LIB_SYMBOL* former = before.GetLibSymbolRef().get();
+
+    for( const SCH_FIELD& field : before.GetFields() )
+    {
+        const SCH_FIELD* after = field.IsMandatory() ? aAfter.GetField( field.GetId() )
+                                                     : aAfter.GetField( field.GetName() );
+        const wxString   text = after ? after->GetText() : wxString();
+
+        if( !after || text != field.GetText() )
+            addTextChange( result.mutable_fields(), field.GetUntranslatedName(), field.GetText(), text );
+
+        if( after && !sameLook( field, *after ) )
+        {
+            result.add_differences( fmt::format( "Text of '{}' placed or shown differently.",
+                                                  field.GetUntranslatedName().utf8_string() ) );
+        }
+    }
+
+    for( const SCH_FIELD& field : aAfter.GetFields() )
+    {
+        if( !field.IsMandatory() && !before.GetField( field.GetName() ) )
+            addTextChange( result.mutable_fields(), field.GetUntranslatedName(), wxEmptyString, field.GetText() );
+    }
+
+    std::vector<SCH_FIELD*> libFields;
+    aUpdate.library->GetFields( libFields );
+
+    for( const SCH_FIELD* libField : libFields )
+    {
+        // A power symbol's value names its net, and a reference is the schematic's in any case
+        if( libField->GetId() == FIELD_T::REFERENCE || ( libField->GetId() == FIELD_T::VALUE && before.IsPower() ) )
+            continue;
+
+        const auto find =
+                [&]( const auto& aSymbol )
+                {
+                    return libField->IsMandatory() ? aSymbol.GetField( libField->GetId() )
+                                                   : aSymbol.GetField( libField->GetName() );
+                };
+
+        const SCH_FIELD* formerField = former ? find( *former ) : nullptr;
+        const SCH_FIELD* after = find( aAfter );
+        const wxString   text = after ? after->GetText() : wxString();
+
+        if( ( !formerField || formerField->GetText() != libField->GetText() ) && text != libField->GetText() )
+            addTextChange( result.mutable_kept_fields(), libField->GetUntranslatedName(), text, libField->GetText() );
+    }
+}
+
+
+wxString inMillimetres( const VECTOR2I& aPosition )
+{
+    return wxString::FromUTF8( fmt::format( "{:g},{:g}", schIUScale.IUTomm( aPosition.x ), schIUScale.IUTomm( aPosition.y ) ) );
+}
+
+
+/// Tells which pins are other ones on a sheet.  Another one may have another unit
+void comparePins( SYMBOL_TO_UPDATE& aUpdate, const SCH_SYMBOL& aAfter, const SCH_SHEET_PATH& aPath )
+{
+    // Several may have the same number.  Those that stay where they are belong together
+    std::vector<const SCH_PIN*> before = std::as_const( *aUpdate.symbol ).GetPins( &aPath );
+
+    auto add =
+            [&]( PinChangeKind aKind, const SCH_PIN* aPin, const wxString& aDescription )
+            {
+                PinChange change;
+                change.set_kind( aKind );
+                change.set_number( aPin->GetShownNumber().utf8_string() );
+                change.set_description( aDescription.utf8_string() );
+
+                const bool known = std::ranges::any_of( aUpdate.result.pins(),
+                                                        [&]( const PinChange& aOther )
+                                                        {
+                                                            return aOther.kind() == change.kind()
+                                                                   && aOther.number() == change.number()
+                                                                   && aOther.description() == change.description();
+                                                        } );
+
+                if( !known )
+                {
+                    *aUpdate.result.add_pins() = change;
+                    aUpdate.pinPaths.push_back( aPath );
+                }
+            };
+
+    auto nameAndPlace =
+            []( const SCH_PIN* aPin )
+            {
+                return wxString::Format( wxS( "name %s, at %s" ), aPin->GetBaseName(), inMillimetres( aPin->GetPosition() ) );
+            };
+
+    std::vector<const SCH_PIN*> unmatched;
+
+    auto compare =
+            [&]( const SCH_PIN* aOld, const SCH_PIN* aNew )
+            {
+                wxString words;
+
+                auto tell =
+                        [&]( const wxString& aText )
+                        {
+                            words += ( words.IsEmpty() ? wxS( "" ) : wxS( ", " ) ) + aText;
+                        };
+
+                if( aOld->GetPosition() != aNew->GetPosition() )
+                {
+                    tell( wxString::Format( wxS( "at %s -> %s" ), inMillimetres( aOld->GetPosition() ),
+                                            inMillimetres( aNew->GetPosition() ) ) );
+                }
+
+                if( aOld->GetBaseName() != aNew->GetBaseName() )
+                    tell( wxString::Format( wxS( "name %s -> %s" ), aOld->GetBaseName(), aNew->GetBaseName() ) );
+
+                if( aOld->GetType() != aNew->GetType() )
+                {
+                    tell( wxString::Format( wxS( "type %s -> %s" ), aOld->GetElectricalTypeName(),
+                                            aNew->GetElectricalTypeName() ) );
+                }
+
+                if( aOld->GetAlt() != aNew->GetAlt() )
+                {
+                    tell( wxString::Format( wxS( "alternate function '%s' -> '%s'" ), aOld->GetAlt(), aNew->GetAlt() ) );
+                }
+
+                if( aOld->IsVisible() != aNew->IsVisible() )
+                    tell( aNew->IsVisible() ? wxS( "is visible now" ) : wxS( "is hidden now" ) );
+
+                if( !words.IsEmpty() )
+                    add( aOld->GetPosition() != aNew->GetPosition() ? PCHK_MOVED : PCHK_CHANGED, aNew, words );
+            };
+
+    auto take =
+            [&]( const SCH_PIN* aPin, bool aSamePlace ) -> const SCH_PIN*
+            {
+                auto it = std::ranges::find_if( before,
+                                                [&]( const SCH_PIN* aOld )
+                                                {
+                                                    return aOld->GetNumber() == aPin->GetNumber()
+                                                           && ( !aSamePlace || aOld->GetPosition() == aPin->GetPosition() );
+                                                } );
+
+                if( it == before.end() )
+                    return nullptr;
+
+                const SCH_PIN* found = *it;
+                before.erase( it );
+                return found;
+            };
+
+    for( const SCH_PIN* pin : aAfter.GetPins( &aPath ) )
+    {
+        if( const SCH_PIN* old = take( pin, true ) )
+            compare( old, pin );
+        else
+            unmatched.push_back( pin );
+    }
+
+    for( const SCH_PIN* pin : unmatched )
+    {
+        if( const SCH_PIN* old = take( pin, false ) )
+            compare( old, pin );
+        else
+            add( PCHK_ADDED, pin, nameAndPlace( pin ) );
+    }
+
+    for( const SCH_PIN* pin : before )
+        add( PCHK_REMOVED, pin, nameAndPlace( pin ) );
+}
+
+
+/// @return whether they look the same and mean the same, their library symbols apart
+bool sameButForLibSymbol( const SCH_SYMBOL& aSymbol, const SCH_SYMBOL& aOther )
+{
+    const std::vector<SCH_FIELD>& fields = aSymbol.GetFields();
+    const std::vector<SCH_FIELD>& others = aOther.GetFields();
+
+    return aSymbol.GetExcludedFromSim() == aOther.GetExcludedFromSim()
+           && aSymbol.GetExcludedFromBOM() == aOther.GetExcludedFromBOM()
+           && aSymbol.GetExcludedFromBoard() == aOther.GetExcludedFromBoard()
+           && aSymbol.GetExcludedFromPosFiles() == aOther.GetExcludedFromPosFiles()
+           && aSymbol.GetShowPinNames() == aOther.GetShowPinNames()
+           && aSymbol.GetShowPinNumbers() == aOther.GetShowPinNumbers()
+           && std::ranges::equal( fields, others,
+                                  []( const SCH_FIELD& aField, const SCH_FIELD& aOtherField )
+                                  {
+                                      return aField.GetName() == aOtherField.GetName()
+                                             && aField.GetText() == aOtherField.GetText()
+                                             && sameLook( aField, aOtherField );
+                                  } );
+}
+
+
+/// SCH_SCREEN::Append() gives a library symbol a name of its own if the screen has another one under the name.  But it has no
+/// eye for all that a file holds, so see to it that an equal one is there, or none.
+void setLibraryName( SCH_SYMBOL& aSymbol, const SCH_SCREEN& aScreen )
+{
+    const std::map<wxString, LIB_SYMBOL*>& libSymbols = aScreen.GetLibSymbols();
+    wxString                               name = aSymbol.GetSchSymbolLibraryName();
+
+    for( int ii = 1; ; ++ii )
+    {
+        auto it = libSymbols.find( name );
+
+        if( it == libSymbols.end() || !it->second || it->second->IsSameInFile( *aSymbol.GetLibSymbolRef() ) )
+            break;
+
+        name = wxString::Format( wxS( "%s_%d" ), aSymbol.GetLibId().GetUniStringLibItemName(), ii );
+    }
+
+    if( name != aSymbol.GetSchSymbolLibraryName() )
+    {
+        aSymbol.GetLibSymbolRef()->SetLibId( LIB_ID( wxEmptyString, name ) );
+        aSymbol.GetLibSymbolRef()->SetName( name );
+        aSymbol.SetSchSymbolLibraryName( name );
+    }
+}
+
+} // namespace
+
+
+HANDLER_RESULT<UpdateSymbolsFromLibraryResponse>
+API_HANDLER_SCH::handleUpdateSymbolsFromLibrary( const HANDLER_CONTEXT<UpdateSymbolsFromLibrary>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> error = checkEditRequest( aCtx.Request.header().document() ) )
+        return tl::unexpected( *error );
+
+    applyStaged( aCtx.ClientName );
+
+    // All symbols, each once with the sheets it is on
+    std::vector<SYMBOL_TO_UPDATE>       all;
+    std::map<const SCH_SYMBOL*, size_t> indices;
+
+    for( const SCH_SHEET_PATH& path : schematic()->Hierarchy() )
+    {
+        for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+            auto [it, isNew] = indices.try_emplace( symbol, all.size() );
+
+            if( isNew )
+                all.emplace_back().symbol = symbol;
+
+            all[it->second].instances.push_back( path );
+        }
+    }
+
+    const bool       isNamed = !aCtx.Request.symbols().empty();
+    std::set<size_t> chosen;
+
+    for( const types::KIID& id : aCtx.Request.symbols() )
+    {
+        auto it = std::ranges::find_if( all,
+                                        [&]( const SYMBOL_TO_UPDATE& aUpdate )
+                                        {
+                                            return aUpdate.symbol->m_Uuid == KIID( id.value() );
+                                        } );
+
+        if( it == all.end() )
+        {
+            return tl::unexpected( MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST,
+                                                       fmt::format( "no symbol {} in the schematic", id.value() ) ) );
+        }
+
+        chosen.insert( it - all.begin() );
+    }
+
+    // The other units, on every sheet, and with them those that share a reference with one of these
+    auto addOtherUnits =
+            [&]( std::set<size_t>& aSymbols )
+            {
+                for( size_t known = 0; known != aSymbols.size(); )
+                {
+                    std::set<std::pair<wxString, LIB_ID>> parts;
+                    known = aSymbols.size();
+
+                    for( size_t ii : aSymbols )
+                    {
+                        for( const SCH_SHEET_PATH& path : all[ii].instances )
+                        {
+                            if( const wxString ref = all[ii].symbol->GetRef( &path ); !ref.EndsWith( wxS( "?" ) ) )
+                                parts.emplace( ref, all[ii].symbol->GetLibId() );
+                        }
+                    }
+
+                    for( size_t ii = 0; ii < all.size(); ++ii )
+                    {
+                        for( const SCH_SHEET_PATH& path : all[ii].instances )
+                        {
+                            if( parts.contains( { all[ii].symbol->GetRef( &path ), all[ii].symbol->GetLibId() } ) )
+                                aSymbols.insert( ii );
+                        }
+                    }
+                }
+            };
+
+    if( isNamed )
+    {
+        addOtherUnits( chosen );
+    }
+    else
+    {
+        for( size_t ii = 0; ii < all.size(); ++ii )
+            chosen.insert( ii );
+    }
+
+    SYMBOL_LIBRARY_ADAPTER* adapter = PROJECT_SCH::SymbolLibAdapter( &project() );
+
+    // A load that was started already must not run beside this one
+    adapter->BlockUntilLoaded();
+
+    // The library symbol, or why there is none
+    std::map<LIB_ID, std::pair<std::shared_ptr<LIB_SYMBOL>, wxString>> library;
+
+    auto load =
+            [&]( const LIB_ID& aId ) -> const std::pair<std::shared_ptr<LIB_SYMBOL>, wxString>&
+            {
+                auto [it, isNew] = library.try_emplace( aId );
+
+                if( !isNew )
+                    return it->second;
+
+                auto& [symbol, problem] = it->second;
+                const wxString nickname = aId.GetLibNickname();
+
+                try
+                {
+                    if( !aId.IsValid() )
+                    {
+                        problem = wxS( "it has no library" );
+                    }
+                    else if( !adapter->LoadEnabledLibrary( nickname ) )
+                    {
+                        const std::optional<LIBRARY_ERROR> error = adapter->LibraryError( nickname );
+
+                        problem = error ? error->message
+                                        : wxString::Format( wxS( "no library '%s' in the symbol library table" ), nickname );
+                    }
+                    else
+                    {
+                        const LIB_SYMBOL* found = adapter->LoadSymbol( aId );
+                        problem = adapter->LibraryReadError( nickname );
+
+                        if( found && problem.IsEmpty() )
+                        {
+                            symbol = found->Flatten();
+                        }
+                        else if( problem.IsEmpty() )
+                        {
+                            problem = wxString::Format( wxS( "no '%s' in library '%s'" ), aId.GetUniStringLibItemName(),
+                                                        nickname );
+                        }
+                    }
+                }
+                catch( const IO_ERROR& error )
+                {
+                    problem = error.What();
+                }
+
+                return it->second;
+            };
+
+    auto fits =
+            []( const SYMBOL_TO_UPDATE& aUpdate, const LIB_SYMBOL& aLibSymbol )
+            {
+                return std::max( aLibSymbol.GetBodyStyleCount(), 1 ) >= aUpdate.symbol->GetBodyStyle()
+                       && std::ranges::all_of( aUpdate.instances,
+                                               [&]( const SCH_SHEET_PATH& aPath )
+                                               {
+                                                   return aUpdate.symbol->GetUnitSelection( &aPath )
+                                                          <= aLibSymbol.GetUnitCount();
+                                               } );
+            };
+
+    // Alternate symbols of design variants are updated with the symbol that has them
+    auto variantsThatDiffer =
+            [&]( const SYMBOL_TO_UPDATE& aUpdate )
+            {
+                std::vector<wxString> names;
+
+                for( const LIB_ID& alternate : aUpdate.symbol->GetVariantSymbolOverrides() )
+                {
+                    const wxString name = alternate.Format().wx_str();
+                    const auto&    copies = aUpdate.Screen()->GetLibSymbols();
+                    auto           copy = copies.find( name );
+
+                    if( alternate == aUpdate.symbol->GetLibId() || copy == copies.end() )
+                        continue;
+
+                    const bool isBase = std::ranges::any_of( all,
+                                                             [&]( const SYMBOL_TO_UPDATE& aOther )
+                                                             {
+                                                                 return aOther.Screen() == aUpdate.Screen()
+                                                                        && aOther.symbol->GetSchSymbolLibraryName() == name;
+                                                             } );
+
+                    if( const std::shared_ptr<LIB_SYMBOL>& libSymbol = load( alternate ).first;
+                        libSymbol && !isBase && !copy->second->IsSameInFile( *libSymbol ) )
+                    {
+                        names.push_back( name );
+                    }
+                }
+
+                return names;
+            };
+
+    std::set<size_t> locked;
+    std::set<size_t> misfits;
+
+    for( size_t ii : chosen )
+    {
+        all[ii].library = load( all[ii].symbol->GetLibId() ).first;
+
+        if( !isNamed && all[ii].symbol->IsLocked() )
+            locked.insert( ii );
+
+        if( all[ii].library && !fits( all[ii], *all[ii].library ) )
+            misfits.insert( ii );
+    }
+
+    addOtherUnits( locked );
+    addOtherUnits( misfits );
+
+    const int ercFlags = schematic()->Settings().SymbolCompareFlags();
+    const int allFlags = ~( SCH_ITEM::COMPARE_FLAGS::UUID | SCH_ITEM::COMPARE_FLAGS::UNIT
+                            | SCH_ITEM::COMPARE_FLAGS::IDENTITY );
+
+    const SYMBOL_UPDATE_OPTIONS    options = unpackOptions( aCtx.Request.options() );
+    SYMBOL_LIBRARY_UPDATER         trialUpdater( *schematic(), options );
+    std::vector<SYMBOL_TO_UPDATE*> updates;
+    std::vector<SYMBOL_TO_UPDATE*> told;
+
+    for( size_t ii : chosen )
+    {
+        SYMBOL_TO_UPDATE&   update = all[ii];
+        SymbolUpdateResult& result = update.result;
+        SCH_SYMBOL*         symbol = update.symbol;
+        const LIB_SYMBOL*   former = symbol->GetLibSymbolRef().get();
+
+        std::vector<std::string> references;
+
+        for( const SCH_SHEET_PATH& path : update.instances )
+        {
+            if( const std::string ref = symbol->GetRef( &path ).utf8_string(); !alg::contains( references, ref ) )
+                references.push_back( ref );
+        }
+
+        result.mutable_symbol()->set_value( symbol->m_Uuid.AsStdString() );
+        PackSheetPath( *result.mutable_path(), update.instances.front() );
+        result.set_reference( fmt::format( "{}", fmt::join( references, " " ) ) );
+        result.set_unit( symbol->GetUnit() );
+        PackLibId( result.mutable_lib_id(), symbol->GetLibId() );
+
+        if( !update.library )
+        {
+            result.set_status( LUS_NOT_FOUND );
+            result.set_message( load( symbol->GetLibId() ).second.utf8_string() );
+            told.push_back( &update );
+            continue;
+        }
+
+        if( misfits.contains( ii ) )
+        {
+            result.set_status( LUS_DOES_NOT_FIT );
+            result.set_message( fits( update, *update.library )
+                                        ? "another of its units has no place in the library's"
+                                        : fmt::format( "the library's has {} units and {} body styles, this is unit {} in "
+                                                       "body style {}",
+                                                       update.library->GetUnitCount(), update.library->GetBodyStyleCount(),
+                                                       symbol->GetUnit(), symbol->GetBodyStyle() ) );
+            told.push_back( &update );
+            continue;
+        }
+
+        std::unique_ptr<SCH_SYMBOL> after( static_cast<SCH_SYMBOL*>( symbol->Clone() ) );
+        after->SetParent( nullptr );   // nothing of the sheet is to change
+        trialUpdater.Update( *after, symbol->GetLibId(), *update.library, update.instances, nullptr );
+
+        const LIB_SYMBOL&           libSymbol = *after->GetLibSymbolRef();
+        const std::vector<wxString> variants = variantsThatDiffer( update );
+
+        compareFields( update, *after );
+
+        for( const SCH_SHEET_PATH& path : update.instances )
+            comparePins( update, *after, path );
+
+        if( former && former->GetPinMaps() == libSymbol.GetPinMaps()
+            && former->GetAssociatedFootprints() == libSymbol.GetAssociatedFootprints() )
+        {
+            if( libSymbol.GetPinMaps() != update.library->GetPinMaps() )
+                result.add_kept( "Pin maps differ." );
+
+            if( libSymbol.GetAssociatedFootprints() != update.library->GetAssociatedFootprints() )
+                result.add_kept( "Associated footprints differ." );
+        }
+
+        if( former && variants.empty() && result.pins().empty() && former->IsSameInFile( libSymbol )
+            && sameButForLibSymbol( *symbol, *after ) )
+        {
+            result.set_status( LUS_UNCHANGED );
+
+            if( isNamed || !result.kept().empty() )
+                told.push_back( &update );
+
+            continue;
+        }
+
+        WX_STRING_REPORTER differences;
+
+        if( former && former->Compare( libSymbol, ercFlags, &differences ) == 0 )
+            former->Compare( libSymbol, allFlags, &differences );
+
+        // Fields come in any order
+        wxArrayString lines = wxSplit( differences.GetMessages(), '\n', '\0' );
+        lines.Sort();
+
+        for( const wxString& line : lines )
+        {
+            if( !line.IsEmpty() )
+                result.add_differences( line.utf8_string() );
+        }
+
+        if( former
+            && ( former->GetDuplicatePinNumbersAreJumpers() != libSymbol.GetDuplicatePinNumbersAreJumpers()
+                 || former->JumperPinGroups().GetAll() != libSymbol.JumperPinGroups().GetAll() ) )
+        {
+            result.add_differences( "Other pins are joined by jumpers." );
+        }
+
+        for( const wxString& name : variants )
+            result.add_differences( fmt::format( "Symbol '{}' of a design variant differs.", name.utf8_string() ) );
+
+        told.push_back( &update );
+
+        if( locked.contains( ii ) )
+        {
+            result.set_status( LUS_LOCKED );
+
+            if( !symbol->IsLocked() )
+                result.set_message( "another of its units is locked" );
+        }
+        else
+        {
+            result.set_status( LUS_UPDATED );
+            updates.push_back( &update );
+        }
+    }
+
+    UpdateSymbolsFromLibraryResponse response;
+    response.set_status( schematic::commands::MS_OK );
+
+    auto finish =
+            [&]()
+            {
+                for( SYMBOL_TO_UPDATE* update : told )
+                    *response.add_symbols() = std::move( update->result );
+            };
+
+    if( updates.empty() )
+    {
+        finish();
+        return response;
+    }
+
+    if( std::optional<ApiResponseStatus> error = rebuildConnectivity() )
+        return tl::unexpected( *error );
+
+    // The nets in the design variant shown, then those in the others: fields are different there, and with them the names of
+    // power nets and the pads that pins go to
+    std::vector<wxString> variants( schematic()->GetVariantNames().begin(), schematic()->GetVariantNames().end() );
+    variants.push_back( wxEmptyString );
+    std::erase( variants, schematic()->GetCurrentVariant() );
+    variants.insert( variants.begin(), schematic()->GetCurrentVariant() );
+
+    auto readNets =
+            [&]() -> HANDLER_RESULT<std::vector<NETS>>
+            {
+                std::vector<NETS>                nets;
+                std::optional<ApiResponseStatus> error;
+
+                for( const wxString& variant : variants )
+                {
+                    if( variant != schematic()->GetCurrentVariant() )
+                    {
+                        schematic()->SetCurrentVariant( variant );
+
+                        if( ( error = rebuildConnectivity() ) )
+                            break;
+                    }
+
+                    nets.emplace_back( *schematic(), NETS::PINS::BY_PAD );
+                }
+
+                if( variants.size() > 1 )
+                {
+                    schematic()->SetCurrentVariant( variants.front() );
+
+                    if( std::optional<ApiResponseStatus> last = rebuildConnectivity(); last && !error )
+                        error = last;
+                }
+
+                if( error )
+                    return tl::unexpected( *error );
+
+                return nets;
+            };
+
+    // Of each pin with a change its net, by number, if others are on it
+    auto tellNets =
+            [&]( const NETS& aNets, PinChangeKind aMissing, auto aSetNet )
+            {
+                for( SYMBOL_TO_UPDATE* update : updates )
+                {
+                    for( int ii = 0; ii < update->result.pins_size(); ++ii )
+                    {
+                        PinChange&            change = *update->result.mutable_pins( ii );
+                        const SCH_SHEET_PATH& path = update->pinPaths[ii];
+
+                        if( change.kind() == aMissing )
+                            continue;
+
+                        for( const SCH_PIN* pin : update->symbol->GetPins( &path ) )
+                        {
+                            if( pin->GetShownNumber().utf8_string() != change.number() )
+                                continue;
+
+                            const wxString net = pin->GetConnectionName( &path ).value_or( wxS( "" ) );
+
+                            if( aNets.IsShared( net ) )
+                                aSetNet( change, net.utf8_string() );
+
+                            break;
+                        }
+                    }
+                }
+            };
+
+    const HANDLER_RESULT<std::vector<NETS>> netsBefore = readNets();
+
+    if( !netsBefore )
+        return tl::unexpected( netsBefore.error() );
+
+    tellNets( netsBefore->front(), PCHK_ADDED,
+              []( PinChange& aChange, const std::string& aNet )
+              {
+                  aChange.set_old_net( aNet );
+              } );
+
+    // Of its own: the trial has numbered parts whose prefix changes
+    SYMBOL_LIBRARY_UPDATER           updater( *schematic(), options );
+    std::optional<ApiResponseStatus> failure;
+
+    HANDLER_RESULT<bool> done = tryEdit(
+            aCtx.ClientName, _( "Update Symbols" ),
+            [&]( SCH_COMMIT* aCommit )
+            {
+                for( SYMBOL_TO_UPDATE* update : updates )
+                {
+                    SCH_SYMBOL* image = static_cast<SCH_SYMBOL*>( update->symbol->Clone() );
+
+                    update->Screen()->KeepVariantSymbols( *image );
+                    aCommit->Modified( update->symbol, image, update->Screen() );
+                }
+
+                for( SYMBOL_TO_UPDATE* update : updates )
+                    update->Screen()->Remove( update->symbol );
+
+                for( SYMBOL_TO_UPDATE* update : updates )
+                {
+                    SCH_SYMBOL*  symbol = update->symbol;
+                    SCH_SCREEN*  screen = update->Screen();
+                    const BOX2I  extent = symbol->GetBodyAndPinsBoundingBox();
+                    const bool   placed = updater.Update( *symbol, symbol->GetLibId(), *update->library,
+                                                          update->instances, screen );
+
+                    setLibraryName( *symbol, *screen );
+                    screen->Append( symbol );
+
+                    if( placed )
+                    {
+                        symbol->SetFieldsAutoplaced( AUTOPLACE_NONE );
+                    }
+                    else if( symbol->GetFieldsAutoplaced() != AUTOPLACE_NONE && IsAutoplaceEnabled()
+                             && symbol->GetBodyAndPinsBoundingBox() != extent )
+                    {
+                        symbol->AutoplaceFields( screen, symbol->GetFieldsAutoplaced() );
+                    }
+                }
+
+                if( m_frame && options.fields.contains( GetDefaultFieldName( FIELD_T::REFERENCE, UNTRANSLATED ) ) )
+                    frame()->GetCurrentSheet().UpdateAllScreenReferences();
+            },
+            [&]()
+            {
+                const HANDLER_RESULT<std::vector<NETS>> nets = readNets();
+
+                if( !nets )
+                {
+                    failure = nets.error();
+                    return false;
+                }
+
+                tellNets( nets->front(), PCHK_REMOVED,
+                          []( PinChange& aChange, const std::string& aNet )
+                          {
+                              aChange.set_new_net( aNet );
+                          } );
+
+                std::set<wxString>    summary;
+                std::set<std::string> known;
+
+                for( size_t ii = 0; ii < nets->size(); ++ii )
+                {
+                    std::set<wxString> ofVariant;
+
+                    for( NetChange& change : ( *nets )[ii].ChangesSince( ( *netsBefore )[ii], ofVariant ) )
+                    {
+                        if( !known.insert( change.SerializeAsString() ).second )
+                            continue;
+
+                        if( ii > 0 )
+                        {
+                            change.set_description( fmt::format( "{} in variant '{}'", change.description(),
+                                                                 variants[ii].IsEmpty()
+                                                                         ? GetDefaultVariantName().utf8_string()
+                                                                         : variants[ii].utf8_string() ) );
+                        }
+
+                        *response.add_net_changes() = change;
+                    }
+
+                    summary.merge( ofVariant );
+                }
+
+                response.set_message( inBrief( summary ) );
+
+                return !aCtx.Request.dry_run() && ( response.net_changes().empty() || aCtx.Request.allow_net_changes() );
+            } );
+
+    if( !done )
+        return tl::unexpected( done.error() );
+
+    if( failure )
+        return tl::unexpected( *failure );
+
+    if( *done || aCtx.Request.dry_run() )
+        response.clear_message();
+    else
+        response.set_status( schematic::commands::MS_NETS_WOULD_CHANGE );
+
+    finish();
+    return response;
+}
+
+
 //--------------------------------------------------------------------------------------------------- connecting
 
 HANDLER_RESULT<ConnectPinsResponse> API_HANDLER_SCH::handleConnectPins( const HANDLER_CONTEXT<ConnectPins>& aCtx )
@@ -833,9 +1771,9 @@ HANDLER_RESULT<ConnectPinsResponse> API_HANDLER_SCH::handleConnectPins( const HA
     for( const auto& [first, second] : pairs )
     {
         PairResult*    result = response.add_pairs();
-        const wxString net = wanted.entries.at( { path.Path(), first->m_Uuid } ).net;
+        const wxString net = wanted.entries.at( { path.Path(), first->m_Uuid, wxEmptyString } ).net;
 
-        if( !net.IsEmpty() && net == wanted.entries.at( { path.Path(), second->m_Uuid } ).net )
+        if( !net.IsEmpty() && net == wanted.entries.at( { path.Path(), second->m_Uuid, wxEmptyString } ).net )
         {
             result->set_status( schematic::commands::CS_ALREADY_CONNECTED );
             continue;

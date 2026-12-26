@@ -175,7 +175,19 @@ void API_HANDLER_BOARD::pushCurrentCommit( const std::string& aClientName,
 
 std::string API_HANDLER_BOARD::problemIn( const google::protobuf::Any& aResponse ) const
 {
-    FlipItemsResponse flipped;
+    FlipItemsResponse                   flipped;
+    UpdateFootprintsFromLibraryResponse updated;
+
+    if( aResponse.UnpackTo( &updated ) )
+    {
+        for( const FootprintUpdateResult& result : updated.footprints() )
+        {
+            if( !result.message().empty() )
+                return fmt::format( "{}: {}", result.reference(), result.message() );
+        }
+
+        return {};
+    }
 
     if( !aResponse.UnpackTo( &flipped ) )
         return API_HANDLER_EDITOR::problemIn( aResponse );
