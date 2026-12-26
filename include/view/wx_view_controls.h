@@ -31,6 +31,7 @@
 
 #include <view/view_controls.h>
 #include <wx/timer.h>
+#include <chrono>
 #include <memory>
 
 class EDA_DRAW_PANEL_GAL;
@@ -83,6 +84,12 @@ public:
 
 
     void PinCursorInsideNonAutoscrollArea( bool aWarpMouseCursor ) override;
+
+    /// @copydoc VIEW_CONTROLS::SetClickPosition()
+    void SetClickPosition( const std::optional<VECTOR2D>& aScreenPosition ) override;
+
+    /// @copydoc VIEW_CONTROLS::HasMovedSince()
+    bool HasMovedSince( long aTimestamp ) const override;
 
     /// @copydoc VIEW_CONTROLS::GetMousePosition()
     VECTOR2D GetMousePosition( bool aWorldCoordinates = true ) const override;
@@ -188,6 +195,13 @@ private:
      */
     wxPoint getMouseScreenPosition() const;
 
+    /**
+     * Move the pointer, unless a client of the API asks for it: the pointer is the user's.
+     *
+     * @return true if it is there.
+     */
+    bool warpPointer( int aX, int aY );
+
     /// Current state of VIEW_CONTROLS.
     STATE m_state;
 
@@ -214,6 +228,12 @@ private:
 
     /// Current cursor position (world coordinates).
     VECTOR2D m_cursorPos;
+
+    /// See SetClickPosition()
+    std::optional<wxPoint> m_clickPos;
+
+    /// When the pointer was last warped.
+    std::chrono::steady_clock::time_point m_timeOfWarp;
 
     /// Flag deciding whether the cursor position should be calculated using the mouse position.
     bool m_updateCursor;

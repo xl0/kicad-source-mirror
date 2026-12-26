@@ -24,6 +24,7 @@
 
 #include <gal/gal.h>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -359,6 +360,9 @@ public:
      * @param aCenter: the new center point, in world space coordinates.
      */
     void SetCenter( const VECTOR2D& aCenter );
+
+    /// @return when the center, the scale or the mirroring last changed, by std::chrono::steady_clock.
+    std::chrono::steady_clock::time_point GetTimeOfMove() const { return m_timeOfMove; }
 
     /**
      * Set the center point of the VIEW, attempting to avoid \a obscuringScreenRects (for
@@ -1102,6 +1106,9 @@ protected:
 
     /// Center point of the VIEW (the point at which we are looking at).
     VECTOR2D                           m_center;
+
+    /// See GetTimeOfMove()
+    std::chrono::steady_clock::time_point m_timeOfMove;
 
     double                             m_scale;
     BOX2D                              m_boundary;

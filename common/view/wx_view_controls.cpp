@@ -366,7 +366,7 @@ void WX_VIEW_CONTROLS::onMotion( wxMouseEvent& aEvent )
             {
                 if( !justWarped )
                 {
-                    if( m_infinitePanWorks && KIPLATFORM::UI::WarpPointer( m_parentPanel, x + warpX, y + warpY ) )
+                    if( m_infinitePanWorks && warpPointer( x + warpX, y + warpY ) )
                     {
                         m_dragStartPoint += VECTOR2D( warpX, warpY );
                         justWarped = true;
@@ -414,7 +414,7 @@ void WX_VIEW_CONTROLS::onMotion( wxMouseEvent& aEvent )
             {
                 if( !justWarped )
                 {
-                    if( KIPLATFORM::UI::WarpPointer( m_parentPanel, x, y + warpY ) )
+                    if( warpPointer( x, y + warpY ) )
                     {
                         m_dragStartPoint += VECTOR2D( 0, warpY );
                         justWarped = true;
@@ -1045,10 +1045,21 @@ void WX_VIEW_CONTROLS::SetCrossHairCursorPosition( const VECTOR2D& aPosition, bo
 }
 
 
-// The pointer is the user's: what an API client asks for moves the view and the cursor only
-static bool warpPointer( wxWindow* aWindow, int aX, int aY )
+bool WX_VIEW_CONTROLS::warpPointer( int aX, int aY )
 {
-    return !API_CHANGE_SCOPE::KeepsWindows() && KIPLATFORM::UI::WarpPointer( aWindow, aX, aY );
+    if( API_CHANGE_SCOPE::KeepsWindows() )
+        return false;
+
+    // Tools put the cursor on the grid or an item close to the click. That must not pull back a pointer that has gone on.
+    if( m_clickPos && std::abs( m_clickPos->x - aX ) < 50 && std::abs( m_clickPos->y - aY ) < 50 )
+    {
+        m_updateCursor = true;
+        return true;
+    }
+
+    m_clickPos.reset();
+    m_timeOfWarp = std::chrono::steady_clock::now();
+    return KIPLATFORM::UI::WarpPointer( m_parentPanel, aX, aY );
 }
 
 
@@ -1066,17 +1077,17 @@ void WX_VIEW_CONTROLS::WarpMouseCursor( const VECTOR2D& aPosition, bool aWorldCo
             if( aWarpView )
             {
                 m_view->SetCenter( clampedPosition );
-                warpPointer( m_parentPanel, screenSize.x / 2, screenSize.y / 2 );
+                warpPointer( screenSize.x / 2, screenSize.y / 2 );
             }
         }
         else
         {
-            warpPointer( m_parentPanel, screenPos.x, screenPos.y );
+            warpPointer( screenPos.x, screenPos.y );
         }
     }
     else
     {
-        warpPointer( m_parentPanel, aPosition.x, aPosition.y );
+        warpPointer( aPosition.x, aPosition.y );
     }
 
     // If we are not refreshing because of mouse movement, don't set the modifiers because we
@@ -1094,7 +1105,7 @@ void WX_VIEW_CONTROLS::CenterOnCursor()
     {
         VECTOR2D newCenter = GetCursorPosition();
 
-        if( warpPointer( m_parentPanel, screenCenter.x, screenCenter.y ) )
+        if( warpPointer( screenCenter.x, screenCenter.y ) )
         {
             m_view->SetCenter( newCenter );
             m_dragStartPoint = screenCenter;
@@ -1245,7 +1256,7 @@ void WX_VIEW_CONTROLS::handleCursorCapture( int x, int y )
         }
 
         if( warp )
-            KIPLATFORM::UI::WarpPointer( m_parentPanel, x, y );
+            warpPointer( x, y );
     }
 }
 
@@ -1271,8 +1282,50 @@ void WX_VIEW_CONTROLS::refreshMouse( bool aSetModifiers )
 }
 
 
+void WX_VIEW_CONTROLS::SetClickPosition( const std::optional<VECTOR2D>& aScreenPosition )
+{
+    m_clickPos.reset();
+
+    if( !aScreenPosition )
+    {
+        m_cursorPos = GetMousePosition();
+        return;
+    }
+
+    m_clickPos = wxPoint( KiROUND( aScreenPosition->x ), KiROUND( aScreenPosition->y ) );
+    m_cursorPos = GetClampedCoords( m_view->ToWorld( *aScreenPosition ) );
+    m_updateCursor = true;
+
+    // This only runs before the click is done with if that opens a menu or dialog, where the pointer goes on to
+    CallAfter(
+            [this]()
+            {
+                m_clickPos.reset();
+            } );
+}
+
+
+bool WX_VIEW_CONTROLS::HasMovedSince( long aTimestamp ) const
+{
+    using namespace std::chrono;
+
+    const steady_clock::time_point now = steady_clock::now();
+
+    // The time of an event is in milliseconds since the start of the system, of which it has 32 bits, as this clock's.
+    // Where it is not, the age comes out as more than a minute.
+    const uint32_t age = static_cast<uint32_t>( duration_cast<milliseconds>( now.time_since_epoch() ).count() )
+                         - static_cast<uint32_t>( aTimestamp );
+    const int64_t  still = duration_cast<milliseconds>( now - std::max( m_timeOfWarp, m_view->GetTimeOfMove() ) ).count();
+
+    return age > 60000 || age >= still;
+}
+
+
 wxPoint WX_VIEW_CONTROLS::getMouseScreenPosition() const
 {
+    if( m_clickPos )
+        return *m_clickPos;
+
     wxPoint msp = KIPLATFORM::UI::GetMousePosition();
     m_parentPanel->ScreenToClient( &msp.x, &msp.y );
     return msp;

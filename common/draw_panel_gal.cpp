@@ -72,7 +72,9 @@
 #include <core/profile.h>
 
 #include <wx/display.h>
+#include <wx/evtloop.h>
 #include <wx/utils.h>
+#include <wx/weakref.h>
 
 #include <pgm_base.h>
 #include <confirm.h>
@@ -1852,6 +1854,76 @@ void EDA_DRAW_PANEL_GAL::OnShow()
 void EDA_DRAW_PANEL_GAL::NoteInput()
 {
     s_inputSerial.fetch_add( 1, std::memory_order_relaxed );
+}
+
+
+bool EDA_DRAW_PANEL_GAL::HandleClicksBeforeKey( bool aButtonDown, int aDragDistance )
+{
+    // A yield puts them off
+    if( wxEventLoopBase* loop = wxEventLoopBase::GetActive(); loop && loop->IsYielding() )
+        return false;
+
+    size_t count = 0;   // Up to the last release
+
+    {
+        wxCriticalSectionLocker lock( m_pendingEventsLock );
+        std::optional<wxPoint>  down;
+        size_t                  ii = 0;
+
+        if( !m_pendingEvents )
+            return false;
+
+        for( wxObject* object : *m_pendingEvents )
+        {
+            ++ii;
+
+            const wxMouseEvent* event = dynamic_cast<wxMouseEvent*>( object );
+
+            if( !event )
+                continue;
+
+            // Most others open a menu or move the view
+            if( event->IsButton() && event->GetButton() != wxMOUSE_BTN_LEFT )
+                return false;
+
+            if( event->ButtonDown() || event->ButtonDClick() )
+            {
+                aButtonDown = true;
+                down = event->GetPosition();
+            }
+
+            if( const wxPoint way = down ? event->GetPosition() - *down : wxPoint();
+                aButtonDown && ( std::abs( way.x ) > aDragDistance || std::abs( way.y ) > aDragDistance ) )
+            {
+                return false;
+            }
+
+            if( event->ButtonUp() )
+            {
+                aButtonDown = false;
+                down.reset();
+                count = ii;
+            }
+        }
+    }
+
+    if( aButtonDown || count == 0 )
+        return false;
+
+    // Runs only if one of them waits in an event loop of its own
+    const auto                          opened = std::make_shared<bool>( false );
+    const wxWeakRef<EDA_DRAW_PANEL_GAL> self( this );
+
+    wxTheApp->CallAfter(
+            [opened]()
+            {
+                *opened = true;
+            } );
+
+    while( count-- > 0 && self && !*opened )
+        ProcessPendingEvents();
+
+    return *opened;
 }
 
 

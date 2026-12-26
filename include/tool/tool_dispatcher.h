@@ -116,10 +116,9 @@ private:
     /// Handles mouse related events (click, motion, dragging).
     bool handleMouseButton( wxEvent& aEvent, int aIndex, bool aMotion );
 
-    /// Processes any pending mouse clicks that have been physically completed but not yet
-    /// dispatched. This ensures clicks are processed before cancel events when both happen
-    /// in quick succession.
-    void flushPendingClicks();
+    /// @return true if the pointer has gone on since a click, KiCad has moved neither it nor the view in between, and
+    ///         nothing hangs on the pointer: then the click is meant for where it was made, and that is known.
+    bool isLateClick( const VECTOR2D& aPosition, long aTimestamp ) const;
 
     /// Decide whether a keyboard event must be dropped because it is a backlogged OS key
     /// auto-repeat event delivered after the key was physically released.
@@ -154,6 +153,7 @@ private:
 
     VECTOR2D m_lastMousePos;         ///< The last mouse cursor position (in world coordinates).
     VECTOR2D m_lastMousePosScreen;   ///< The last mouse cursor position (in screen coordinates).
+    bool     m_afterLateClick = false;   ///< The tools were last told of the place of a late click, not of the pointer's.
 
     /// State of mouse buttons.
     struct BUTTON_STATE;

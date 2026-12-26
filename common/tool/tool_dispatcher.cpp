@@ -21,6 +21,7 @@
 
 #include "tool/tool_dispatcher.h"
 
+#include <algorithm>
 #include <bit>
 #include <optional>
 
@@ -88,6 +89,9 @@ struct TOOL_DISPATCHER::BUTTON_STATE
 
     /// Time stamp for the last mouse button press event.
     wxLongLong downTimestamp;
+
+    /// That of the event itself.
+    long downEventTime;
 
     /// Restores initial state.
     void Reset()
@@ -218,6 +222,24 @@ bool TOOL_DISPATCHER::IsPastDragThreshold( const VECTOR2D& aOffset, int aDragMin
 }
 
 
+bool TOOL_DISPATCHER::isLateClick( const VECTOR2D& aPosition, long aTimestamp ) const
+{
+    const KIGFX::VIEW_CONTROLS* controls = m_toolMgr->GetViewControls();
+    const TOOLS_HOLDER*         holder = m_toolMgr->GetToolHolder();
+
+    if( !controls || !holder || controls->HasMovedSince( aTimestamp )
+        || !IsPastDragThreshold( controls->GetMousePosition( false ) - aPosition, m_sysDragMinX, m_sysDragMinY ) )
+    {
+        return false;
+    }
+
+    // What is moved hangs on the pointer, at a distance from when that began
+    const std::string tool = holder->CurrentToolName();
+
+    return tool.find( "Move" ) == std::string::npos && tool.find( "Drag" ) == std::string::npos;
+}
+
+
 bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMotion )
 {
     BUTTON_STATE* st = m_buttons[aIndex];
@@ -266,6 +288,7 @@ bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMoti
     if( down )      // Handle mouse button press
     {
         st->downTimestamp = wxGetLocalTimeMillis();
+        st->downEventTime = aEvent.GetTimestamp();
 
         if( !st->pressed )      // save the drag origin on the first click only
         {
@@ -322,7 +345,29 @@ bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMoti
     if( evt )
     {
         evt->SetMousePosition( isClick ? st->downPosition : m_lastMousePos );
+
+        // Not if the pointer moved with the button down, which may be a drag that KiCad has missed
+        const bool late = ( dblClick || ( isClick && !IsPastDragThreshold( m_lastMousePosScreen - st->dragOriginScreen,
+                                                                           m_sysDragMinX, m_sysDragMinY ) ) )
+                          && isLateClick( isClick ? st->dragOriginScreen : m_lastMousePosScreen,
+                                          isClick ? st->downEventTime : aEvent.GetTimestamp() );
+
+        if( late )
+            m_toolMgr->GetViewControls()->SetClickPosition( isClick ? st->dragOriginScreen : m_lastMousePosScreen );
+
+        // Tools do at a click what they have prepared at the last motion
+        if( late || ( m_afterLateClick && ( isClick || dblClick ) ) )
+        {
+            TOOL_EVENT motion( TC_MOUSE, TA_MOUSE_MOTION, mods );
+            motion.SetMousePosition( evt->Position() );
+            m_toolMgr->ProcessEvent( motion );
+            m_afterLateClick = late;
+        }
+
         m_toolMgr->ProcessEvent( *evt );
+
+        if( late )
+            m_toolMgr->GetViewControls()->SetClickPosition( std::nullopt );
 
         return true;
     }
@@ -501,28 +546,6 @@ std::optional<TOOL_EVENT> TOOL_DISPATCHER::GetToolEvent( wxKeyEvent* aKeyEvent, 
 }
 
 
-void TOOL_DISPATCHER::flushPendingClicks()
-{
-    // When an escape key event arrives, keyboard events can be processed before mouse button
-    // events due to wxWidgets event queue ordering. If a mouse button was pressed and has since
-    // been released (detected via polling), we need to process that click before handling the
-    // escape to maintain proper event ordering.
-    for( BUTTON_STATE* st : m_buttons )
-    {
-        if( st->pressed && !st->GetState() )
-        {
-            st->pressed = false;
-
-            TOOL_EVENT clickEvt( TC_MOUSE, TA_MOUSE_CLICK, st->button );
-            clickEvt.SetMousePosition( st->downPosition );
-            m_toolMgr->ProcessEvent( clickEvt );
-
-            st->dragging = false;
-        }
-    }
-}
-
-
 bool TOOL_DISPATCHER::ShouldDropAutoRepeat( int aKeyCode, wxLongLong aNowMs, bool aKeyIsDown,
                                             int& aLastKey, wxLongLong& aLastTimeMs )
 {
@@ -553,6 +576,22 @@ bool TOOL_DISPATCHER::isStaleAutoRepeat( const wxKeyEvent& aKeyEvent )
 
 void TOOL_DISPATCHER::DispatchWxEvent( wxEvent& aEvent )
 {
+    const wxEventType type = aEvent.GetEventType();
+
+    if( type == wxEVT_CHAR_HOOK || type == wxEVT_CHAR )
+    {
+        TOOLS_HOLDER* holder = m_toolMgr->GetToolHolder();
+        auto*         canvas = dynamic_cast<EDA_DRAW_PANEL_GAL*>( holder ? holder->GetToolCanvas() : nullptr );
+        const bool    buttonDown = std::ranges::any_of( m_buttons,
+                                                        []( const BUTTON_STATE* aButton )
+                                                        {
+                                                            return aButton->pressed;
+                                                        } );
+
+        if( canvas && canvas->HandleClicksBeforeKey( buttonDown, m_sysDragMinX ) )
+            return;
+    }
+
     bool            motion = false;
     bool            buttonEvents = false;
     VECTOR2D        pos;
@@ -566,8 +605,6 @@ void TOOL_DISPATCHER::DispatchWxEvent( wxEvent& aEvent )
     // Or else we may stall them out entirely and never get them during actions like rapid
     // mouse moves.
     KIPLATFORM::APP::ForceTimerMessagesToBeCreatedIfNecessary();
-
-    wxEventType type = aEvent.GetEventType();
 
     if( aEvent.IsKindOf( wxCLASSINFO( wxMouseEvent ) ) || aEvent.IsKindOf( wxCLASSINFO( wxKeyEvent ) ) )
         m_lastInputTime = wxGetLocalTimeMillis();
@@ -647,6 +684,7 @@ void TOOL_DISPATCHER::DispatchWxEvent( wxEvent& aEvent )
         {
             if( !buttonEvents && motion )
             {
+                m_afterLateClick = false;
                 evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_MOTION, mods );
                 evt->SetMousePosition( pos );
             }
@@ -686,12 +724,6 @@ void TOOL_DISPATCHER::DispatchWxEvent( wxEvent& aEvent )
         }
 
         keyIsEscape = ( ke->GetKeyCode() == WXK_ESCAPE );
-
-        // When escape is pressed shortly after a mouse click, the keyboard event can be
-        // processed before the mouse button release event. Flush any pending clicks first
-        // to ensure proper event ordering.
-        if( keyIsEscape )
-            flushPendingClicks();
 
         if( KIUI::IsInputControlFocused( focus ) )
         {

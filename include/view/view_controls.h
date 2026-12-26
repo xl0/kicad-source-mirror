@@ -212,6 +212,21 @@ public:
     virtual void PinCursorInsideNonAutoscrollArea( bool aWarpMouseCursor ) = 0;
 
     /**
+     * For a click that is handled late: say where it was, as the pointer has gone on.
+     *
+     * @param aScreenPosition is what GetMousePosition() and GetCursorPosition() go by, until this is called without a
+     *                        position, or a menu or dialog opens.
+     */
+    virtual void SetClickPosition( const std::optional<VECTOR2D>& aScreenPosition ) {}
+
+    /**
+     * @param aTimestamp is that of an event.
+     * @return true if KiCad has moved the pointer or the view since, so that the place of the event is another now, or
+     *         if that can't be told.
+     */
+    virtual bool HasMovedSince( long aTimestamp ) const { return true; }
+
+    /**
      * Return the current mouse pointer position.
      *
      * @note The position may be different from the cursor position if snapping is
