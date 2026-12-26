@@ -142,4 +142,48 @@ BOOST_AUTO_TEST_CASE( StoppedWhileAnEditWaits )
     BOOST_CHECK_EQUAL( m_handler.m_edits, 0 );
 }
 
+BOOST_AUTO_TEST_CASE( EditWaitsHalfASecondAtMost )
+{
+    auto edit = Edit();
+
+    RunFor( 2000ms );
+    BOOST_REQUIRE( edit.wait_for( 0ms ) == std::future_status::ready );
+
+    const std::chrono::milliseconds time = edit.get();
+    BOOST_CHECK_GE( time.count(), 400 );
+    BOOST_CHECK_LE( time.count(), 1200 );
+    BOOST_TEST_MESSAGE( "waited " << time.count() << " ms" );
+}
+
+BOOST_AUTO_TEST_CASE( TimeBehindOthersCounts )
+{
+    // The first goes in at once and takes a second, in which the next one comes and the hand begins to work
+    m_handler.m_handAtWork = false;
+    m_handler.m_editTakes = 1000ms;
+
+    auto first = Edit();
+    auto second = Edit( 300ms );
+
+    RunFor( 1200ms );
+    BOOST_CHECK_EQUAL( m_handler.m_edits, 2 );
+}
+
+BOOST_AUTO_TEST_CASE( HandHasItsTurnAmongManyEdits )
+{
+    m_handler.m_handAtWork = false;
+    m_handler.m_editTakes = 1000ms;
+
+    std::vector<std::future<std::chrono::milliseconds>> edits;
+
+    for( int ii = 0; ii < 5; ++ii )
+        edits.push_back( Edit() );
+
+    // Three go in one after the other, the fourth waits
+    RunFor( 3300ms );
+    BOOST_CHECK_EQUAL( m_handler.m_edits, 3 );
+
+    RunFor( 500ms );
+    BOOST_CHECK_GE( m_handler.m_edits, 4 );
+}
+
 BOOST_AUTO_TEST_SUITE_END()

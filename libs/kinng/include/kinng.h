@@ -22,6 +22,7 @@
 #define KICAD_KINNG_H
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstddef>
@@ -60,6 +61,12 @@ public:
     /// The connection that the request being handled came over, valid until Reply()
     std::uint32_t CurrentConnection() const { return m_currentConnection; }
 
+    /**
+     * When the request being handled came, valid until Reply().  Of one that was there already when the last one was answered
+     * nng does not tell it: then when the first came of those handled without a pause between them.
+     */
+    std::chrono::steady_clock::time_point RequestsSince() const { return m_requestsSince; }
+
     /// How many clients are connected now
     int ConnectionCount() const { return m_connectionCount; }
 
@@ -84,6 +91,8 @@ private:
     std::function<void( std::uint32_t )> m_connectionClosedCallback;
 
     std::uint32_t m_currentConnection = 0;
+
+    std::chrono::steady_clock::time_point m_requestsSince;
 
     std::atomic<int> m_connectionCount = 0;
 

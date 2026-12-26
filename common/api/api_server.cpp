@@ -225,7 +225,6 @@ void KICAD_API_SERVER::Stop()
         m_waitingTimer->Stop();
 
     m_waitingRequest = nullptr;
-    m_waitingSince = 0;
 
     m_server->Stop();
     m_server.reset( nullptr );
@@ -392,32 +391,38 @@ void KICAD_API_SERVER::handleApiEvent( wxCommandEvent& aEvent )
 
 bool KICAD_API_SERVER::waitsForHand( const ApiRequest& aRequest )
 {
-    const wxLongLong now = wxGetLocalTimeMillis();
-    std::string      type;
-    bool             waits = false;
+    using namespace std::chrono_literals;
 
-    if( google::protobuf::Any::ParseAnyTypeUrl( aRequest.message().type_url(), &type )
-        && ( m_waitingSince != 0 ? now - m_waitingSince < 1000 : now - m_lastWait > 3000 ) )
+    const auto  now = std::chrono::steady_clock::now();
+    auto        until = m_waitUntil;
+    std::string type;
+
+    if( !m_waitingRequest && now - m_waitUntil > 3s )
     {
-        waits = std::ranges::any_of( m_handlers,
-                                     [&]( const API_HANDLER* aHandler )
-                                     {
-                                         return aHandler->CanHandle( type ) && aHandler->MayTakeTime( type );
-                                     } )
-                && std::ranges::any_of( m_handlers, &API_HANDLER::IsHandAtWork );
+        // Clients without a pause between them would leave the hand no turn
+        const auto since = m_server->RequestsSince();
+        until = ( now - since < 3s ? since : now ) + 500ms;
     }
 
-    if( waits && m_waitingSince == 0 )
+    if( now < until && google::protobuf::Any::ParseAnyTypeUrl( aRequest.message().type_url(), &type )
+        && std::ranges::any_of( m_handlers,
+                                [&]( const API_HANDLER* aHandler )
+                                {
+                                    return aHandler->CanHandle( type ) && aHandler->MayTakeTime( type );
+                                } )
+        && std::ranges::any_of( m_handlers, &API_HANDLER::IsHandAtWork ) )
     {
-        m_waitingSince = now;
-    }
-    else if( !waits && m_waitingSince != 0 )
-    {
-        m_waitingSince = 0;
-        m_lastWait = now;
+        m_waitUntil = until;
+        return true;
     }
 
-    return waits;
+    if( m_waitingRequest )
+    {
+        m_waitingRequest = nullptr;
+        m_waitUntil = now;
+    }
+
+    return false;
 }
 
 

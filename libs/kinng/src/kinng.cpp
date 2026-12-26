@@ -184,14 +184,20 @@ void KINNG_REQUEST_SERVER::listenThread()
 
     wxLogTrace( TraceNng, wxS( "KINNG_REQUEST_SERVER listener has started" ) );
 
+    bool idle = true;
+
     while( !m_shutdown.load() )
     {
         nng_msg* message = nullptr;
 
-        retCode = nng_recvmsg( socket, &message, 0 );
+        // After a reply first see if another request is there already
+        retCode = nng_recvmsg( socket, &message, idle ? 0 : NNG_FLAG_NONBLOCK );
 
-        if( retCode == NNG_ETIMEDOUT )
+        if( retCode == NNG_ETIMEDOUT || retCode == NNG_EAGAIN )
+        {
+            idle = true;
             continue;
+        }
 
         if( retCode != 0 )
         {
@@ -199,6 +205,10 @@ void KINNG_REQUEST_SERVER::listenThread()
             break;
         }
 
+        if( idle )
+            m_requestsSince = std::chrono::steady_clock::now();
+
+        idle = false;
         m_sharedMessage.assign( static_cast<const char*>( nng_msg_body( message ) ), nng_msg_len( message ) );
         m_currentConnection = static_cast<std::uint32_t>( nng_pipe_id( nng_msg_get_pipe( message ) ) );
         nng_msg_free( message );
