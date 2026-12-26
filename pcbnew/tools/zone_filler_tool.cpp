@@ -399,7 +399,6 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     if( filled )
         refillAroundGenerators( regenerated );
 
-    rebuildConnectivity();
     PostFillRefresh();
 
     WX_INFOBAR* infobar = frame->GetInfoBar();
