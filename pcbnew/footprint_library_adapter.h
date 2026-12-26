@@ -56,13 +56,16 @@ public:
     /// Loads or reloads the given library, if it exists
     std::optional<LIB_STATUS> LoadOne( const wxString& aNickname );
 
+    // What uses the preloaded footprints is virtual: they are statics, of which each kiface has its own, and all
+    // kifaces share the adapter that one of them made, so its functions must run in that kiface.
+
     /**
      * Retrieves a list of footprints contained in a given loaded library
      * @param aNickname is the library to query
      * @param aBestEfforts if true, don't throw on errors, just return a smaller or empty list.
      * @return a list of footprints contained in the given library
      */
-    std::vector<FOOTPRINT*> GetFootprints( const wxString& aNickname, bool aBestEfforts = false );
+    virtual std::vector<FOOTPRINT*> GetFootprints( const wxString& aNickname, bool aBestEfforts = false );
 
 
     /**
@@ -71,7 +74,7 @@ public:
      * @param aBestEfforts if true, don't throw on errors, just return a smaller or empty list.
      * @return a list of names of footprints contained in the given library
      */
-    std::vector<wxString> GetFootprintNames( const wxString& aNickname, bool aBestEfforts = false );
+    virtual std::vector<wxString> GetFootprintNames( const wxString& aNickname, bool aBestEfforts = false );
 
     /**
      * Generates a filesystem timestamp / hash value for library(ies)
@@ -89,7 +92,7 @@ public:
      *
      * @param aNickname is the library to check and potentially refresh.
      */
-    void RefreshLibraryIfChanged( const wxString& aNickname );
+    virtual void RefreshLibraryIfChanged( const wxString& aNickname );
 
     void RefreshChangedLibraries();
 
@@ -107,7 +110,7 @@ public:
      * @throw IO_ERROR if the library cannot be found or read.  No exception
      *                 is thrown in the case where \a aNickname cannot be found.
      */
-    FOOTPRINT* LoadFootprint( const wxString& aNickname, const wxString& aName, bool aKeepUUID );
+    virtual FOOTPRINT* LoadFootprint( const wxString& aNickname, const wxString& aName, bool aKeepUUID );
 
     FOOTPRINT* LoadFootprint( const LIB_ID& aLibId, bool aKeepUUID )
     {
@@ -165,8 +168,8 @@ public:
      * @return SAVE_T - SAVE_OK or SAVE_SKIPPED.  If error saving, then IO_ERROR is thrown.
      * @throw IO_ERROR if there is a problem saving the footprint.
      */
-    SAVE_T SaveFootprint( const wxString& aNickname, const FOOTPRINT* aFootprint,
-                          bool aOverwrite = true );
+    virtual SAVE_T SaveFootprint( const wxString& aNickname, const FOOTPRINT* aFootprint,
+                                  bool aOverwrite = true );
 
     /**
      * Deletes the @a aFootprintName from the library given by @a aNickname.
@@ -175,7 +178,7 @@ public:
      * @param aFootprintName is the name of a footprint to delete from the specified library.
      * @throw IO_ERROR if there is a problem finding the footprint or the library, or deleting it.
      */
-    void DeleteFootprint( const wxString& aNickname, const wxString& aFootprintName );
+    virtual void DeleteFootprint( const wxString& aNickname, const wxString& aFootprintName );
 
     /**
      * Return true if the library given by @a aNickname is writable.
