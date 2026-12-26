@@ -1136,7 +1136,8 @@ bool PCB_SELECTION_TOOL::selectCursor( bool aForceSelect, CLIENT_SELECTION_FILTE
 }
 
 
-// Some navigation actions are allowed in selectMultiple
+// Some navigation actions are allowed in selectMultiple, and those by which a tool has its items let go before it deletes
+// them: it can begin with a key while the box is drawn
 const TOOL_ACTION* allowedActions[] = { &ACTIONS::panUp,          &ACTIONS::panDown,
                                         &ACTIONS::panLeft,        &ACTIONS::panRight,
                                         &ACTIONS::cursorUp,       &ACTIONS::cursorDown,
@@ -1146,7 +1147,9 @@ const TOOL_ACTION* allowedActions[] = { &ACTIONS::panUp,          &ACTIONS::panD
                                         &ACTIONS::zoomIn,         &ACTIONS::zoomOut,
                                         &ACTIONS::zoomInCenter,   &ACTIONS::zoomOutCenter,
                                         &ACTIONS::zoomCenter,     &ACTIONS::zoomFitScreen,
-                                        &ACTIONS::zoomFitObjects, nullptr };
+                                        &ACTIONS::zoomFitObjects, &ACTIONS::selectionClear,
+                                        &ACTIONS::unselectItem,   &ACTIONS::unselectItems,
+                                        nullptr };
 
 
 static void passEvent( TOOL_EVENT* const aEvent, const TOOL_ACTION* const aAllowedActions[] )
@@ -1400,7 +1403,8 @@ bool PCB_SELECTION_TOOL::selectTableCells( PCB_TABLE* aTable )
 
     while( TOOL_EVENT* evt = Wait() )
     {
-        if( evt->IsCancelInteractive() || evt->IsActivate() )
+        // Also if the button's release was missed, as it is when another window takes the focus
+        if( evt->IsCancelInteractive() || evt->IsActivate() || evt->IsMotion() || evt->IsMouseDown( BUT_LEFT ) )
         {
             cancelled = true;
             break;
@@ -1492,7 +1496,8 @@ bool PCB_SELECTION_TOOL::DragSelectionArea( TOOL_INTERACTIVE& aTool, AREA_PREVIE
         m_frame->GetCanvas()->SetCurrentCursor( !greedySelection ? KICURSOR::SELECT_WINDOW
                                                                  : KICURSOR::SELECT_LASSO );
 
-        if( evt->IsCancelInteractive() || evt->IsActivate() )
+        // Also if the button's release was missed, as it is when another window takes the focus
+        if( evt->IsCancelInteractive() || evt->IsActivate() || evt->IsMotion() || evt->IsMouseDown( BUT_LEFT ) )
         {
             cancelled = true;
             break;
