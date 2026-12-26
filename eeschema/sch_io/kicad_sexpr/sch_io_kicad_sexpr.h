@@ -146,6 +146,7 @@ public:
     bool CanReadLibrary( const wxString& aLibraryPath ) const override;
 
     bool IsLibraryWritable( const wxString& aLibraryPath ) override;
+    wxString GetLibraryReadError( const wxString& aLibraryPath ) const override;
 
     void LeakCacheAtExit() override { m_leakCacheAtExit = true; }
 
@@ -212,6 +213,7 @@ protected:
     SCHEMATIC*              m_schematic = nullptr;  ///< init() reads this before assigning it.
     OUTPUTFORMATTER*        m_out;              ///< The formatter for saving SCH_SCREEN objects.
     SCH_IO_KICAD_SEXPR_LIB_CACHE* m_cache;
+    wxString                      m_cacheReadError;
     bool                    m_leakCacheAtExit = false;
     std::atomic<bool>       m_loadCancelled = false;
 

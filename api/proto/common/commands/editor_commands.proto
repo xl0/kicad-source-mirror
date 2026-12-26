@@ -281,9 +281,9 @@ message ApplyEdits
   repeated ItemsAsRead as_read = 4;
 
   // The requests to carry out, in this order: CreateItems, UpdateItems, DeleteItems; in schematics MoveItems, ConnectPins,
-  // AutoplaceFields, PlaceSymbolFromLibrary; on boards FlipItems, PlaceFootprintFromLibrary.  Each finds the document as those
-  // before it left it.  Created items keep the IDs they are given here, so that later edits can name them, also the sheet path of
-  // a new sheet; for the pins of new symbols, see SymbolPin.
+  // AutoplaceFields, PlaceSymbolFromLibrary, UpdateSymbolsFromLibrary; on boards FlipItems, PlaceFootprintFromLibrary,
+  // UpdateFootprintsFromLibrary.  Each finds the document as those before it left it.  Created items keep the IDs they are given
+  // here, so that later edits can name them, also the sheet path of a new sheet; for the pins of new symbols, see SymbolPin.
   //
   // Alone such a request may succeed in part.  Here an item that is refused fails them all.
   //

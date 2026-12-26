@@ -285,6 +285,24 @@ std::vector<wxString> SYMBOL_LIBRARY_ADAPTER::GetSymbolNames( const wxString& aN
 }
 
 
+wxString SYMBOL_LIBRARY_ADAPTER::LibraryReadError( const wxString& aNickname )
+{
+    if( std::optional<const LIB_DATA*> lib = fetchIfLoaded( aNickname ) )
+    {
+        const wxString uri = getUri( ( *lib )->row );
+
+        // Until the library is loaded anew its symbols are served from memory
+        if( ( *lib )->row->Type() == wxS( "KiCad" ) && !wxFileExists( uri ) && !wxDirExists( uri ) )
+            return wxString::Format( _( "Library '%s' not found." ), uri );
+
+        std::lock_guard pluginGuard( pluginMutex( aNickname ) );
+        return schplugin( *lib )->GetLibraryReadError( uri );
+    }
+
+    return wxEmptyString;
+}
+
+
 LIB_SYMBOL* SYMBOL_LIBRARY_ADAPTER::LoadSymbol( const wxString& aNickname, const wxString& aName )
 {
     if( std::optional<const LIB_DATA*> lib = fetchIfLoaded( aNickname ) )

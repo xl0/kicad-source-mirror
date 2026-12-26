@@ -22,6 +22,7 @@ syntax = "proto3";
 package kiapi.schematic.commands;
 
 import "google/protobuf/any.proto";
+import "common/commands/library_commands.proto";
 import "common/types/base_types.proto";
 
 // Requests here work on one sheet: that of header.document.sheet_path, or if there is none the one shown in the editor
@@ -345,4 +346,121 @@ message ItemNet
 message ItemNetsResponse
 {
   repeated ItemNet items = 1;
+}
+
+// What an update takes from the library beside the drawing and the pins.  As in the dialog Update Symbols from Library, but for
+// the texts of fields: without options a field follows the library only as long as nobody has changed it in the schematic, that is
+// while its text is the one of the library symbol's copy there.
+// Since: 11.0
+message SymbolUpdateOptions
+{
+  // These fields get the library's text whatever they have now, such as "Footprint".  "Value" and "Reference" (its prefix)
+  // never change unless they are named here
+  repeated string reset_fields = 1;
+
+  // Fields that are empty in the library become so here, too
+  bool reset_empty_fields = 2;
+
+  // Fields that the library has no more are removed: those named in reset_fields, and others nobody has changed
+  bool remove_extra_fields = 3;
+
+  bool reset_field_visibilities = 4;
+  bool reset_field_styles = 5;
+  bool reset_field_positions = 6;
+
+  // Excluded from simulation, BOM, board, position files
+  bool reset_attributes = 7;
+
+  // Whether pin names and numbers are shown
+  bool reset_pin_text_visibility = 8;
+
+  // Pins with an alternate function go back to their own.  One that the library has no more goes in any case
+  bool reset_alternate_pins = 9;
+
+  // Power symbols lose a net name of their own, if "Value" is named in reset_fields
+  bool reset_custom_power = 10;
+
+  // Pin maps and associated footprints.  They tell which pad a pin goes to; without this they stay as they are
+  bool reset_pin_maps = 11;
+}
+
+// Brings symbols up to the version in their libraries, which are read again if they have changed on disk.  They stay where they
+// are, with their IDs, references, values, variants, and what options leaves alone.  All units of a part go together or not at
+// all, on whatever sheet; if one is locked or has no place in the library's version, none of them changes.  With a symbol go the
+// alternate symbols that design variants have for it.  Texts are placed again only if they were placed automatically and body or pins have another extent.
+// Returns UpdateSymbolsFromLibraryResponse
+//
+// Fails with AS_BAD_REQUEST if a symbol is not in the schematic.  One that can't be updated keeps none of the others from it, but
+// as a part of ApplyEdits it fails them all.
+// Since: 11.0
+message UpdateSymbolsFromLibrary
+{
+  // The document; its sheet path is ignored
+  kiapi.common.types.ItemHeader header = 1;
+
+  // If empty, all that would be written to the file differently, but for locked ones.  That is more than ERC tells of as
+  // different from the library, which leaves out names of pins, for one
+  repeated kiapi.common.types.KIID symbols = 2;
+
+  SymbolUpdateOptions options = 3;
+
+  // Only tell what would change
+  bool dry_run = 4;
+
+  // Update even if that changes nets, on any sheet and in any design variant: because pins have moved off their wires, are gone,
+  // new or joined by jumpers, or a power symbol is not that any more
+  bool allow_net_changes = 5;
+}
+
+// Since: 11.0
+message SymbolUpdateResult
+{
+  kiapi.common.types.KIID symbol = 1;
+
+  // The first of the sheets it is on
+  kiapi.common.types.SheetPath path = 2;
+
+  // Such as "U1", with a sheet that is used several times "U1 U7"
+  string reference = 3;
+
+  int32 unit = 4;
+
+  kiapi.common.types.LibraryIdentifier lib_id = 5;
+
+  kiapi.common.commands.LibraryUpdateStatus status = 6;
+
+  // For a person, with a status that says it can't be done
+  string message = 7;
+
+  repeated kiapi.common.commands.FieldTextChange fields = 8;
+
+  // Not changed here though the library has another text now, which is new_text
+  repeated kiapi.common.commands.FieldTextChange kept_fields = 9;
+
+  // Pins of this unit, or of those it has on its sheets.  The nets are those in the design variant shown, if others are on them
+  repeated kiapi.common.commands.PinChange pins = 10;
+
+  // For a person: all that is different from the library now, and texts that change their place or look
+  repeated string differences = 11;
+
+  // For a person: what will differ from the library still, for options.reset_pin_maps is not set
+  repeated string kept = 12;
+}
+
+// Since: 11.0
+message UpdateSymbolsFromLibraryResponse
+{
+  // If nets would change and that was not allowed: MS_NETS_WOULD_CHANGE, and nothing was done.  With dry_run always MS_OK
+  MoveStatus status = 1;
+
+  // For a person, empty if status is MS_OK
+  string message = 2;
+
+  // If no symbols were named, only those that differ from the library, or can't be compared with it.  LUS_UNCHANGED then has
+  // those for which nothing is left but what they keep
+  repeated SymbolUpdateResult symbols = 3;
+
+  // As in MoveItemsResponse, but by pads as in a netlist, and in all design variants.  A pin that is new or gone is told if others
+  // are or were on its net; it has no old_net or no new_net
+  repeated NetChange net_changes = 4;
 }

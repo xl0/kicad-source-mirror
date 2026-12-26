@@ -264,3 +264,70 @@ message PlaceFromLibraryResponse
   // The newly-created item
   google.protobuf.Any item = 2;
 }
+
+/*
+ * Updates of placed items from their libraries, see UpdateSymbolsFromLibrary and UpdateFootprintsFromLibrary
+ */
+
+// Since: 11.0
+enum LibraryUpdateStatus
+{
+  LUS_UNKNOWN = 0;
+
+  // Now as in the library, or with dry_run it would be
+  LUS_UPDATED = 1;
+
+  // The update has nothing to change
+  LUS_UNCHANGED = 2;
+
+  // Different from the library, but locked and not named in the request, so left alone
+  LUS_LOCKED = 3;
+
+  // The library, or the item in it, can't be loaded, or the item has no library
+  LUS_NOT_FOUND = 4;
+
+  // The library's version can't take its place: it has fewer units, or not this body style
+  LUS_DOES_NOT_FIT = 5;
+}
+
+// Since: 11.0
+message FieldTextChange
+{
+  // As in the file: "Value", "Datasheet"
+  string field = 1;
+
+  // Empty also if there was, or is, no such field
+  string old_text = 2;
+  string new_text = 3;
+}
+
+// Since: 11.0
+enum PinChangeKind
+{
+  PCHK_UNKNOWN = 0;
+  PCHK_ADDED = 1;
+  PCHK_REMOVED = 2;
+
+  // Where wires or tracks connect to it is another place now; it may differ otherwise too
+  PCHK_MOVED = 3;
+
+  // Another name, type, shape, ...
+  PCHK_CHANGED = 4;
+}
+
+// A pin of a symbol or a pad of a footprint
+// Since: 11.0
+message PinChange
+{
+  PinChangeKind kind = 1;
+
+  string number = 2;
+
+  // For a person, such as "name IN -> INP"
+  string description = 3;
+
+  // The nets before and after, empty if none.  An update of a board gives pads no other nets.  Only a new one with the number of
+  // others gets theirs, if they agree; update the board from the schematic for the rest
+  string old_net = 4;
+  string new_net = 5;
+}

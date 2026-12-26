@@ -212,6 +212,9 @@ private:
     HANDLER_RESULT<kiapi::common::commands::PlaceFromLibraryResponse> handlePlaceFootprintFromLibrary(
             const HANDLER_CONTEXT<kiapi::board::commands::PlaceFootprintFromLibrary>& aCtx );
 
+    HANDLER_RESULT<kiapi::board::commands::UpdateFootprintsFromLibraryResponse> handleUpdateFootprintsFromLibrary(
+            const HANDLER_CONTEXT<kiapi::board::commands::UpdateFootprintsFromLibrary>& aCtx );
+
     HANDLER_RESULT<types::RunJobResponse> handleRunBoardJobExportRender(
             const HANDLER_CONTEXT<RunBoardJobExportRender>& aCtx );
 
@@ -337,6 +340,9 @@ private:
 
     /// Zones were filled around edits of a commit that is still open: its revert leaves them stale
     bool m_filledInCommit = false;
+
+    /// Selected footprints that the commit under way exchanges: their successors are selected when it is pushed
+    std::vector<KIID> m_reselect;
 
     /// @return an error if the board cannot lose a layer now: that frees items, which a dialog or an open
     ///         commit may point to

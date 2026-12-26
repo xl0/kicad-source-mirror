@@ -2052,6 +2052,7 @@ void SCH_IO_KICAD_SEXPR::cacheLib( const wxString& aLibraryFileName,
         delete m_cache;
         m_cache = new SCH_IO_KICAD_SEXPR_LIB_CACHE( aLibraryFileName );
         m_cache->m_loadCancelled = &m_loadCancelled;
+        m_cacheReadError.clear();
 
         if( !isBuffering( aProperties ) || ( isNewCache && m_cache->isLibraryPathValid() ) )
         {
@@ -2068,8 +2069,10 @@ void SCH_IO_KICAD_SEXPR::cacheLib( const wxString& aLibraryFileName,
                 m_cache = nullptr;
                 throw;
             }
-            catch( const IO_ERROR& )
+            catch( const IO_ERROR& error )
             {
+                m_cacheReadError = error.What();
+
                 // A cancelled load holds part of the library, so the next load must read it again
                 if( m_loadCancelled.load() )
                 {
@@ -2306,6 +2309,12 @@ bool SCH_IO_KICAD_SEXPR::CanReadLibrary( const wxString& aLibraryPath ) const
     // Above just checks for proper extension; now check that it actually exists
     wxFileName fn( aLibraryPath );
     return fn.IsOk() && fn.FileExists();
+}
+
+
+wxString SCH_IO_KICAD_SEXPR::GetLibraryReadError( const wxString& aLibraryPath ) const
+{
+    return m_cache && m_cache->IsFile( aLibraryPath ) ? m_cacheReadError : wxString();
 }
 
 

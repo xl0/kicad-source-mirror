@@ -121,6 +121,9 @@ public:
         return LoadSymbol( aLibId.GetLibNickname(), aLibId.GetLibItemName() );
     }
 
+    /// Why the loaded library @a aNickname could not be read, or not all of it; empty if there is nothing wrong with it
+    wxString LibraryReadError( const wxString& aNickname );
+
     /// True when the loaded library @a aNickname holds @a aName, read from the library itself rather than from an
     /// editor's buffer. A library that cannot be read holds nothing.
     bool SymbolExists( const wxString& aNickname, const wxString& aName );

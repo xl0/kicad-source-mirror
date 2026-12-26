@@ -290,6 +290,9 @@ private:
     HANDLER_RESULT<kiapi::schematic::commands::ItemNetsResponse>
     handleGetItemNets( const HANDLER_CONTEXT<kiapi::schematic::commands::GetItemNets>& aCtx );
 
+    HANDLER_RESULT<kiapi::schematic::commands::UpdateSymbolsFromLibraryResponse>
+    handleUpdateSymbolsFromLibrary( const HANDLER_CONTEXT<kiapi::schematic::commands::UpdateSymbolsFromLibrary>& aCtx );
+
     /// Why a request cannot be made on this document now, if so.
     std::optional<ApiResponseStatus> checkEditRequest( const DocumentSpecifier& aDocument );
 

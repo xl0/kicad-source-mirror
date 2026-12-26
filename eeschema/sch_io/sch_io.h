@@ -244,6 +244,12 @@ public:
                                     const std::map<std::string, UTF8>* aProperties = nullptr );
 
     /**
+     * What was wrong with the library when it was last read, or empty.  Only the first access throws that; from then on what
+     * could be read of it is served until the file changes.
+     */
+    virtual wxString GetLibraryReadError( const wxString& aLibraryPath ) const { return wxEmptyString; }
+
+    /**
      * Write \a aSymbol to an existing library located at \a aLibraryPath.  If a #LIB_SYMBOL
      * by the same name already exists or there are any conflicting alias names, the new
      * #LIB_SYMBOL will silently overwrite any existing aliases and/or part because libraries
