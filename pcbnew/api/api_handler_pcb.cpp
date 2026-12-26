@@ -2086,6 +2086,13 @@ std::optional<ApiResponseStatus> API_HANDLER_PCB::bringRulesUpToDate()
 }
 
 
+int API_HANDLER_PCB::CanKeepNetSettings() const
+{
+    // Before a schematic: net classes are about the board
+    return board() && !isReadOnly() ? 2 : 0;
+}
+
+
 void API_HANDLER_PCB::onNetSettingsChanged()
 {
     if( BOARD* brd = board() )

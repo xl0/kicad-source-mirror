@@ -150,6 +150,9 @@ protected:
 
     void onNetSettingsChanged() override;
 
+    int  CanKeepNetSettings() const override;
+    void KeepNetSettings() override { onModified(); }
+
     SCH_CONTEXT* context() const { return m_context.get(); }
 
     TOOL_MANAGER* toolManager() const { return context()->GetToolManager(); }

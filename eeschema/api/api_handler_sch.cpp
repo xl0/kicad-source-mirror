@@ -2671,6 +2671,12 @@ void API_HANDLER_SCH::onModified()
 }
 
 
+int API_HANDLER_SCH::CanKeepNetSettings() const
+{
+    return schematic() && !isReadOnly() ? 1 : 0;
+}
+
+
 void API_HANDLER_SCH::onNetSettingsChanged()
 {
     if( m_frame )

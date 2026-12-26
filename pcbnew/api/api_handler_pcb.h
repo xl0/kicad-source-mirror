@@ -308,6 +308,9 @@ protected:
 
     void onNetSettingsChanged() override;
 
+    int  CanKeepNetSettings() const override;
+    void KeepNetSettings() override { onModified(); }
+
     void onCommitReverted() override;
 
     void pushCurrentCommit( const std::string& aClientName, const wxString& aMessage,

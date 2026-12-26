@@ -38,6 +38,7 @@
 #include <api/common/commands/annotation_commands.pb.h>
 #include <api/common/commands/editor_commands.pb.h>
 #include <api/common/commands/library_commands.pb.h>
+#include <api/common/commands/project_commands.pb.h>
 #include <api/common/types/library_types.pb.h>
 #include <api/internal/annotation.pb.h>
 #include <api/schematic/schematic_types.pb.h>
@@ -819,6 +820,101 @@ BOOST_FIXTURE_TEST_CASE( CreateDocumentRejectsUnsavedModifications, API_SERVER_E
         {
             test( docType, path );
         }
+    }
+}
+
+
+// Net classes and their assignments are in the project file, which only a save of a document writes
+BOOST_FIXTURE_TEST_CASE( NetClassesMarkTheDocumentModified, API_SERVER_E2E_FIXTURE )
+{
+    using namespace kiapi::common::commands;
+
+    BOOST_REQUIRE_MESSAGE( Start(), LastError() );
+
+    auto test =
+            [&]( kiapi::common::types::DocumentType aType, const wxString& aDirectory, const std::vector<wxString>& aFiles )
+            {
+                KI_TEST::SCOPED_TEMP_DIR tempDir( "kicad_api_e2e_netclasses" );
+
+                for( const wxString& file : aFiles )
+                    BOOST_REQUIRE( wxCopyFile( aDirectory + file, tempDir.ChildPathStr( file ) ) );
+
+                kiapi::common::types::DocumentSpecifier document;
+                BOOST_REQUIRE_MESSAGE( Client().OpenDocument( tempDir.ChildPathStr( aFiles.front() ), aType, &document, true ),
+                                       Client().LastError() );
+
+                kiapi::common::ApiResponse response;
+
+                auto send =
+                        [&]( const google::protobuf::Message& aCommand )
+                        {
+                            BOOST_REQUIRE_MESSAGE( Client().SendCommand( aCommand, &response ), Client().LastError() );
+                            BOOST_CHECK_EQUAL( response.status().error_message(), "" );
+                            BOOST_REQUIRE_EQUAL( response.status().status(), kiapi::common::AS_OK );
+                        };
+
+                auto isModified =
+                        [&]()
+                        {
+                            GetDocumentModifiedState         query;
+                            GetDocumentModifiedStateResponse state;
+                            *query.mutable_document() = document;
+                            send( query );
+                            BOOST_REQUIRE( response.message().UnpackTo( &state ) );
+                            return state.state() == DocumentModifiedState::DMS_MODIFIED;
+                        };
+
+                auto saveAndRead =
+                        [&]()
+                        {
+                            SaveDocument save;
+                            *save.mutable_document() = document;
+                            send( save );
+                            BOOST_CHECK( !isModified() );
+
+                            wxFFile  file( tempDir.ChildPathStr( "api_kitchen_sink.kicad_pro" ), "rb" );
+                            wxString text;
+                            BOOST_REQUIRE( file.IsOpened() && file.ReadAll( &text ) );
+                            return text;
+                        };
+
+                saveAndRead();
+
+                SetNetClasses classes;
+                *classes.mutable_project() = document.project();
+                classes.set_merge_mode( kiapi::common::types::MapMergeMode::MMM_MERGE );
+                classes.add_net_classes()->set_name( "QaClass" );
+                send( classes );
+                BOOST_CHECK( isModified() );
+                BOOST_CHECK( saveAndRead().Contains( wxS( "QaClass" ) ) );
+
+                // The same again is no change
+                send( classes );
+                BOOST_CHECK( !isModified() );
+
+                SetNetClassAssignments assignments;
+                *assignments.mutable_project() = document.project();
+                assignments.set_merge_mode( kiapi::common::types::MapMergeMode::MMM_MERGE );
+                auto* assignment = assignments.add_pattern_assignments();
+                assignment->set_pattern( "QaPattern*" );
+                assignment->set_netclass( "QaClass" );
+                send( assignments );
+                BOOST_CHECK( isModified() );
+                BOOST_CHECK( saveAndRead().Contains( wxS( "QaPattern*" ) ) );
+
+                BOOST_CHECK( Client().CloseAllDocuments() );
+            };
+
+    BOOST_TEST_CONTEXT( "board" )
+    {
+        test( kiapi::common::types::DOCTYPE_PCB, wxString::FromUTF8( KI_TEST::GetPcbnewTestDataDir() ),
+              { wxS( "api_kitchen_sink.kicad_pcb" ), wxS( "api_kitchen_sink.kicad_pro" ) } );
+    }
+
+    BOOST_TEST_CONTEXT( "schematic" )
+    {
+        test( kiapi::common::types::DOCTYPE_SCHEMATIC, wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir() ),
+              { wxS( "api_kitchen_sink.kicad_sch" ), wxS( "erc_test_dynamic_power_symbol_subsheet.kicad_sch" ) } );
     }
 }
 

@@ -270,6 +270,39 @@ HANDLER_RESULT<NetClassesResponse> API_HANDLER_COMMON::handleGetNetClasses( cons
 }
 
 
+/// What a project file holds of the settings that the requests change
+static std::string netSettingsContent( NET_SETTINGS& aSettings )
+{
+    std::string content;
+
+    const auto addClass =
+            [&]( const NETCLASS& aClass )
+            {
+                google::protobuf::Any any;
+                aClass.Serialize( any );
+                content += aClass.GetName().utf8_string() + '\n' + any.value() + '\n';
+            };
+
+    addClass( *aSettings.GetDefaultNetclass() );
+
+    for( const auto& [name, netClass] : aSettings.GetNetclasses() )
+        addClass( *netClass );
+
+    for( const auto& [net, names] : aSettings.GetNetclassLabelAssignments() )
+    {
+        content += net.utf8_string() + '\n';
+
+        for( const wxString& name : names )
+            content += name.utf8_string() + '\t';
+    }
+
+    for( const auto& [matcher, name] : aSettings.GetNetclassPatternAssignments() )
+        content += matcher->GetPattern().utf8_string() + '\t' + name.utf8_string() + '\n';
+
+    return content;
+}
+
+
 HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetNetClasses( const HANDLER_CONTEXT<SetNetClasses>& aCtx )
 {
     if( tl::expected<bool, ApiResponseStatus> result = validateProject( aCtx.Request.project(), true ); !result )
@@ -280,6 +313,7 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetNetClasses( const HANDLER_CON
 
     std::shared_ptr<NET_SETTINGS>& netSettings = Pgm().GetSettingsManager().Prj().GetProjectFile().m_NetSettings;
 
+    const std::string                             before = netSettingsContent( *netSettings );
     std::map<wxString, std::shared_ptr<NETCLASS>> netClasses;
     google::protobuf::Any                         any;
 
@@ -317,7 +351,9 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetNetClasses( const HANDLER_CON
 
     netSettings->ClearNetclasses();
     netSettings->SetNetclasses( netClasses );
-    requestNetSettingsNotification();
+
+    if( netSettingsContent( *netSettings ) != before )
+        requestNetSettingsNotification();
 
     return Empty();
 }
@@ -364,6 +400,7 @@ API_HANDLER_COMMON::handleSetNetClassAssignments( const HANDLER_CONTEXT<SetNetCl
 
     std::shared_ptr<NET_SETTINGS>& netSettings = Pgm().GetSettingsManager().Prj().GetProjectFile().m_NetSettings;
 
+    const std::string               before = netSettingsContent( *netSettings );
     std::set<wxString, std::less<>> knownNetclasses;
     knownNetclasses.insert( NETCLASS::Default );
 
@@ -455,7 +492,9 @@ API_HANDLER_COMMON::handleSetNetClassAssignments( const HANDLER_CONTEXT<SetNetCl
     }
 
     netSettings->ClearAllCaches();
-    requestNetSettingsNotification();
+
+    if( netSettingsContent( *netSettings ) != before )
+        requestNetSettingsNotification();
 
     return Empty();
 }
