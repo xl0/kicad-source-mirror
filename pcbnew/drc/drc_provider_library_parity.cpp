@@ -1395,7 +1395,7 @@ bool DRC_PROVIDER_LIBRARY_PARITY::Run()
 
             continue;
         }
-        else if( !adapter->HasLibrary( libName, true ) )
+        else if( libTableRow->Disabled() )
         {
             if( !m_drcEngine->IsErrorLimitExceeded( DRCE_LIB_FOOTPRINT_ISSUES ) )
             {
@@ -1409,7 +1409,8 @@ bool DRC_PROVIDER_LIBRARY_PARITY::Run()
 
             continue;
         }
-        else if( !adapter->IsLibraryLoaded( libName ) )
+        // A change of the library table drops the libraries that were loaded
+        else if( !adapter->LoadEnabledLibrary( libName ) )
         {
             if( !m_drcEngine->IsErrorLimitExceeded( DRCE_LIB_FOOTPRINT_ISSUES ) )
             {
