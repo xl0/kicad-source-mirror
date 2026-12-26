@@ -79,8 +79,8 @@ void FOOTPRINT_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString
 
     long long timestamp = plugin->GetLibraryTimestamp( aUri );
 
-    // Hold across the enumerate-then-borrow sequence: GetEnumeratedFootprint returns borrowed
-    // FP_CACHE pointers, so no other thread may rebuild the cache until we finish cloning.
+    // Hold across the enumerate-then-take sequence: TakeEnumeratedFootprint empties the FP_CACHE,
+    // so no other thread may use or rebuild the cache until it is cleared.
     std::lock_guard pluginGuard( pluginMutex( nickname ) );
 
     std::optional<LIBRARY_ERROR> error;
@@ -102,24 +102,16 @@ void FOOTPRINT_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString
     std::vector<std::unique_ptr<FOOTPRINT>> footprints;
     footprints.reserve( namesAS.size() );
 
-    // For plugins with internal caches (like kicad_sexpr), GetEnumeratedFootprint returns
-    // a borrowed pointer and ClearCachedFootprints handles cleanup. For other plugins,
-    // GetEnumeratedFootprint allocates new memory that we must delete after cloning.
-    const bool pluginCaches = plugin->CachesEnumeratedFootprints();
-
     for( const wxString& footprintName : namesAS )
     {
         try
         {
-            const FOOTPRINT* cached = plugin->GetEnumeratedFootprint( aUri, footprintName, &options );
+            // With the UUIDs of the file, for keep-UUID loads
+            std::unique_ptr<FOOTPRINT> footprint = plugin->TakeEnumeratedFootprint( aUri, footprintName, &options );
 
-            if( !cached )
+            if( !footprint )
                 continue;
 
-            std::unique_ptr<const FOOTPRINT> owned( pluginCaches ? nullptr : cached );
-
-            // Preserve disk UUIDs in the cache that serves keep-UUID loads
-            std::unique_ptr<FOOTPRINT> footprint( static_cast<FOOTPRINT*>( cached->Clone() ) );
             footprint->SetParent( nullptr );
             footprint->SetParentGroup( nullptr );
             footprint->ClearAllNets();
@@ -145,8 +137,7 @@ void FOOTPRINT_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString
         aLib->uri = aUri;
     }
 
-    // Clear the plugin's FP_CACHE now that we've copied footprints to PreloadedFootprints.
-    // This eliminates the double-caching that was consuming ~1.2GB of extra RAM.
+    // What is left of the plugin's FP_CACHE holds no footprints any more
     plugin->ClearCachedFootprints( aUri );
 
     setStatus( aLib, { LOAD_STATUS::LOADED, error } );
