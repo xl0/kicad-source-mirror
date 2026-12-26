@@ -223,7 +223,10 @@ bool PADSTACK::unpackCopperLayer( const kiapi::board::types::PadStackLayer& aPro
     SetSize( kiapi::common::UnpackVector2( aProto.size() ), layer );
     SetShape( FromProtoEnum<PAD_SHAPE>( aProto.shape() ), layer );
     Offset( layer ) = kiapi::common::UnpackVector2( aProto.offset() );
-    SetAnchorShape( FromProtoEnum<PAD_SHAPE>( aProto.custom_anchor_shape() ), layer );
+
+    // Not told: as it is, which is the default in a new padstack
+    if( aProto.custom_anchor_shape() != PSS_UNKNOWN )
+        SetAnchorShape( FromProtoEnum<PAD_SHAPE>( aProto.custom_anchor_shape() ), layer );
 
     SHAPE_PROPS& props = CopperLayer( layer ).shape;
     props.chamfered_rect_ratio = aProto.chamfer_ratio();
@@ -339,7 +342,8 @@ bool PADSTACK::Deserialize( const kiapi::board::types::PadStack& padstack )
     if( padstack.has_back_post_machining() )
         unpackPostMachining( padstack.back_post_machining(), BackPostMachining() );
 
-    Drill().shape = FromProtoEnum<PAD_DRILL_SHAPE>( padstack.drill().shape() );
+    if( padstack.drill().shape() != DS_UNKNOWN )
+        Drill().shape = FromProtoEnum<PAD_DRILL_SHAPE>( padstack.drill().shape() );
 
     if( padstack.has_secondary_drill() )
     {
