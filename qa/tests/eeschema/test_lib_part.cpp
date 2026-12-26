@@ -1543,4 +1543,32 @@ BOOST_AUTO_TEST_CASE( FootprintFiltersSurviveSaveAndReload )
 }
 
 
+/**
+ * What a file holds of a symbol is more than Compare() looks at.
+ */
+BOOST_AUTO_TEST_CASE( SameInFile )
+{
+    LIB_SYMBOL symbol( wxS( "PART" ) );
+    SCH_PIN*   pin = new SCH_PIN( &symbol );
+
+    pin->SetNumber( wxS( "1" ) );
+    pin->SetName( wxS( "IN" ) );
+    symbol.AddDrawItem( pin );
+
+    LIB_SYMBOL otherName( symbol );
+    otherName.SetName( wxS( "PART_1" ) );
+    BOOST_CHECK( symbol.IsSameInFile( otherName ) );
+
+    LIB_SYMBOL otherPinName( symbol );
+    otherPinName.GetGraphicalPins( 0, 0 ).front()->SetName( wxS( "OUT" ) );
+    BOOST_CHECK_EQUAL( symbol.Compare( otherPinName ), 0 );
+    BOOST_CHECK( !symbol.IsSameInFile( otherPinName ) );
+
+    LIB_SYMBOL jumpers( symbol );
+    jumpers.SetDuplicatePinNumbersAreJumpers( true );
+    BOOST_CHECK_EQUAL( symbol.Compare( jumpers ), 0 );
+    BOOST_CHECK( !symbol.IsSameInFile( jumpers ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
