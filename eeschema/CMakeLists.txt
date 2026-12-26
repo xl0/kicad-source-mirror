@@ -557,6 +557,7 @@ set( EESCHEMA_SRCS
     symbol_import_reconciler.cpp
 
     symbol_library_manager.cpp
+    symbol_library_update.cpp
     symbol_tree_model_adapter.cpp
     symbol_tree_synchronizing_adapter.cpp
     symbol_viewer_frame.cpp

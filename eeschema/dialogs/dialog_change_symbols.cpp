@@ -27,13 +27,13 @@
 #include <connection_graph.h>
 #include <string_utils.h>   // WildCompareString
 #include <kiway.h>
-#include <refdes_utils.h>
 #include <core/kicad_algo.h>
 #include <dialog_change_symbols.h>
 #include <sch_symbol.h>
 #include <sch_edit_frame.h>
 #include <sch_screen.h>
 #include <schematic.h>
+#include <symbol_library_update.h>
 #include <template_fieldnames.h>
 #include <widgets/wx_html_report_panel.h>
 #include <widgets/std_bitmap_button.h>
@@ -628,19 +628,21 @@ int DIALOG_CHANGE_SYMBOLS::processSymbols( SCH_COMMIT* aCommit, const std::map<S
         }
     }
 
-    // Snapshot before symbols leave their screens so a prefix change cannot reuse a taken ref
-    std::set<wxString>           usedRefs;
-    std::map<wxString, wxString> renamedRefs;
+    SYMBOL_UPDATE_OPTIONS options;
+    options.fields = m_updateFields;
+    options.removeExtraFields = m_removeExtraBox->GetValue();
+    options.resetEmptyFields = m_resetEmptyFields->GetValue();
+    options.resetFieldText = m_resetFieldText->GetValue();
+    options.resetFieldVisibilities = m_resetFieldVisibilities->GetValue();
+    options.resetFieldEffects = m_resetFieldEffects->GetValue();
+    options.resetFieldPositions = m_resetFieldPositions->GetValue();
+    options.resetAttributes = m_resetAttributes->GetValue();
+    options.resetPinTextVisibility = m_resetPinTextVisibility->GetValue();
+    options.resetAlternatePins = m_resetAlternatePin->IsChecked();
+    options.resetCustomPower = m_resetCustomPower->IsChecked();
+    options.resetPinMapOverrides = m_resetPinMapOverrides->IsChecked();
 
-    for( const SCH_SHEET_PATH& path : frame->Schematic().Hierarchy() )
-    {
-        SCH_SCREEN* screen = path.LastScreen();
-
-        wxCHECK2( screen, continue );
-
-        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
-            usedRefs.insert( static_cast<SCH_SYMBOL*>( item )->GetBaseRef( &path ) );
-    }
+    SYMBOL_LIBRARY_UPDATER updater( frame->Schematic(), options );
 
     // Removing the symbol needs to be done before the LIB_SYMBOL is changed to prevent stale
     // library symbols in the schematic file.
@@ -654,6 +656,7 @@ int DIALOG_CHANGE_SYMBOLS::processSymbols( SCH_COMMIT* aCommit, const std::map<S
 
         screen->Remove( symbol );
         SCH_SYMBOL* symbol_copy = static_cast<SCH_SYMBOL*>( symbol->Clone() );
+        screen->KeepVariantSymbols( *symbol_copy );
         aCommit->Modified( symbol, symbol_copy, screen );
     }
 
@@ -666,186 +669,10 @@ int DIALOG_CHANGE_SYMBOLS::processSymbols( SCH_COMMIT* aCommit, const std::map<S
 
         wxCHECK2( libSymbol, continue );
 
-        if( symbol_change_info.m_LibId != symbol->GetLibId() )
-            symbol->SetLibId( symbol_change_info.m_LibId );
+        SCH_SCREEN* screen = symbol_change_info.m_Instances[0].LastScreen();
+        const bool  positionsReset = updater.Update( *symbol, symbol_change_info.m_LibId, *libSymbol->Flatten(),
+                                                     symbol_change_info.m_Instances, screen );
 
-        std::unique_ptr<LIB_SYMBOL> flattenedSymbol = libSymbol->Flatten();
-        SCH_SCREEN*                 screen = symbol_change_info.m_Instances[0].LastScreen();
-
-        const bool keepPinMaps = !m_resetPinMapOverrides->IsChecked();
-
-        PIN_MAP_SET                       savedPinMaps;
-        std::vector<ASSOCIATED_FOOTPRINT> savedAssociations;
-
-        if( keepPinMaps && symbol->GetLibSymbolRef() )
-        {
-            savedPinMaps = symbol->GetLibSymbolRef()->GetPinMaps();
-            savedAssociations = symbol->GetLibSymbolRef()->GetAssociatedFootprints();
-        }
-
-        symbol->SetLibSymbol( flattenedSymbol.release() );
-
-        if( screen )
-            screen->IncludeVariantSymbols( *symbol, true );
-
-        if( keepPinMaps && symbol->GetLibSymbolRef() )
-        {
-            symbol->GetLibSymbolRef()->SetPinMaps( savedPinMaps );
-            symbol->GetLibSymbolRef()->SetAssociatedFootprints( savedAssociations );
-        }
-
-        if( m_resetAttributes->GetValue() )
-        {
-            // Fetch the attributes from the *flattened* library symbol.  They are not supported
-            // in derived symbols.
-            symbol->SetExcludedFromSim( symbol->GetLibSymbolRef()->GetExcludedFromSim() );
-            symbol->SetExcludedFromBOM( symbol->GetLibSymbolRef()->GetExcludedFromBOM() );
-            symbol->SetExcludedFromBoard( symbol->GetLibSymbolRef()->GetExcludedFromBoard() );
-            symbol->SetExcludedFromPosFiles( symbol->GetLibSymbolRef()->GetExcludedFromPosFiles() );
-        }
-
-        if( m_resetPinTextVisibility->GetValue() )
-        {
-            symbol->SetShowPinNames( symbol->GetLibSymbolRef()->GetShowPinNames() );
-            symbol->SetShowPinNumbers( symbol->GetLibSymbolRef()->GetShowPinNumbers() );
-        }
-
-        bool removeExtras = m_removeExtraBox->GetValue();
-        bool resetVis = m_resetFieldVisibilities->GetValue();
-        bool resetEffects = m_resetFieldEffects->GetValue();
-        bool resetPositions = m_resetFieldPositions->GetValue();
-        bool positionsReset = false;
-
-        for( int ii = (int) symbol->GetFields().size() - 1; ii >= 0; ii-- )
-        {
-            SCH_FIELD& field = symbol->GetFields()[ii];
-            SCH_FIELD* libField = nullptr;
-            bool       doUpdate = field.IsPrivate();
-
-            // Mandatory fields always exist in m_updateFields, but these names can be translated,
-            // so use GetUntranslatedName().
-            doUpdate |= alg::contains( m_updateFields, field.GetUntranslatedName() );
-
-            if( !doUpdate )
-                continue;
-
-            if( field.IsMandatory() )
-                libField = symbol->GetLibSymbolRef()->GetField( field.GetId() );
-            else
-                libField = symbol->GetLibSymbolRef()->GetField( field.GetName() );
-
-            if( libField )
-            {
-                field.SetPrivate( libField->IsPrivate() );
-
-                bool resetText = libField->GetText().IsEmpty() ? m_resetEmptyFields->GetValue()
-                                                               : m_resetFieldText->GetValue();
-
-                if( resetText )
-                {
-                    if( field.GetId() == FIELD_T::REFERENCE )
-                    {
-                        wxString prefix = UTIL::GetRefDesPrefix( libField->GetText() );
-
-                        for( const SCH_SHEET_PATH& instance : symbol_change_info.m_Instances )
-                        {
-                            wxString oldRef = symbol->GetBaseRef( &instance );
-                            int      number = UTIL::GetRefDesNumber( oldRef );
-                            wxString ref;
-                            auto     renamed = renamedRefs.find( oldRef );
-
-                            if( number < 0 )
-                            {
-                                ref = UTIL::GetRefDesUnannotated( prefix );
-                            }
-                            else if( renamed != renamedRefs.end()
-                                     && UTIL::GetRefDesPrefix( renamed->second ) == prefix )
-                            {
-                                // Keep the units of a multi-unit symbol together
-                                ref = renamed->second;
-                            }
-                            else
-                            {
-                                ref.Printf( wxS( "%s%d" ), prefix, number );
-
-                                if( ref != oldRef )
-                                {
-                                    while( usedRefs.count( ref ) )
-                                        ref.Printf( wxS( "%s%d" ), prefix, ++number );
-
-                                    usedRefs.insert( ref );
-                                    renamedRefs[oldRef] = ref;
-                                }
-                            }
-
-                            symbol->SetRef( &instance, ref );
-                        }
-                    }
-                    else if( field.GetId() == FIELD_T::VALUE )
-                    {
-                        if( !symbol->IsPower() || m_resetCustomPower->IsChecked() )
-                            symbol->SetValueFieldText( UnescapeString( libField->GetText() ) );
-                    }
-                    else
-                    {
-                        field.SetText( libField->GetText() );
-                    }
-                }
-
-                if( resetVis )
-                    field.SetVisible( libField->IsVisible() );
-
-                if( resetEffects )
-                {
-                    // Careful: the visible bit and position are also set by SetAttributes()
-                    bool     visible = field.IsVisible();
-                    VECTOR2I pos = field.GetPosition();
-
-                    field.SetAttributes( *libField );
-
-                    field.SetVisible( visible );
-                    field.SetPosition( pos );
-                    field.SetNameShown( libField->IsNameShown() );
-                    field.SetCanAutoplace( libField->CanAutoplace() );
-                }
-
-                if( resetPositions )
-                {
-                    field.SetTextPos( symbol->GetPosition() + libField->GetTextPos() );
-                    positionsReset = true;
-                }
-            }
-            else if( !field.IsMandatory() && removeExtras )
-            {
-                symbol->RemoveField( field.GetName() );
-            }
-        }
-
-        std::vector<SCH_FIELD*> libFields;
-        symbol->GetLibSymbolRef()->GetFields( libFields );
-
-        for( SCH_FIELD* libField : libFields )
-        {
-            if( libField->IsMandatory() )
-                continue;
-
-            if( !alg::contains( m_updateFields, libField->GetUntranslatedName() ) )
-                continue;
-
-            if( !symbol->GetField( libField->GetName() ) )
-            {
-                SCH_FIELD* schField = symbol->AddField( SCH_FIELD( symbol, FIELD_T::USER, libField->GetName() ) );
-
-                // SetAttributes() also covers text angle, size, italic and bold
-                schField->SetAttributes( *libField );
-                schField->SetVisible( libField->IsVisible() );
-                schField->SetText( libField->GetText() );
-                schField->SetTextPos( symbol->GetPosition() + libField->GetTextPos() );
-                schField->SetPrivate( libField->IsPrivate() );
-            }
-        }
-
-        symbol->SetSchSymbolLibraryName( wxEmptyString );
         screen->Append( symbol );
 
         // Filed position are no longer governed by autoplace
@@ -859,33 +686,6 @@ int DIALOG_CHANGE_SYMBOLS::processSymbols( SCH_COMMIT* aCommit, const std::map<S
 
             if( fieldsAutoplaced == AUTOPLACE_AUTO || fieldsAutoplaced == AUTOPLACE_MANUAL )
                 symbol->AutoplaceFields( screen, fieldsAutoplaced );
-        }
-
-        // Clear alternate pins as required.
-        for( const SCH_SHEET_PATH& instance : symbol_change_info.m_Instances )
-        {
-            for( SCH_PIN* pin : symbol->GetPins( &instance ) )
-            {
-                if( !pin->GetAlt().IsEmpty() )
-                {
-                    // There is a bug that allows the alternate pin name to be set to the default pin
-                    // name which causes library symbol comparison errors.  Clear the alternate pin
-                    // name in this case even if the reset option is not checked.  Also clear the
-                    // alternate pin name if it no longer exists in the alternate pin map.
-                    if( m_resetAlternatePin->IsChecked()
-                        || ( pin->GetAlt() == pin->GetBaseName() )
-                        || ( pin->GetAlternates().count( pin->GetAlt() ) == 0 ) )
-                    {
-                        pin->SetAlt( wxEmptyString );
-                    }
-                }
-            }
-        }
-
-        if( m_resetPinMapOverrides->IsChecked() )
-        {
-            for( const SCH_SHEET_PATH& instance : symbol_change_info.m_Instances )
-                symbol->SetPinMapOverride( PIN_MAP_INSTANCE_OVERRIDE(), &instance );
         }
 
         frame->GetCanvas()->GetView()->Update( symbol );
