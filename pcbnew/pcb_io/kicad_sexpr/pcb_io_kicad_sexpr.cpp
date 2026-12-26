@@ -4096,6 +4096,17 @@ const FOOTPRINT* PCB_IO_KICAD_SEXPR::GetEnumeratedFootprint( const wxString& aLi
 }
 
 
+std::unique_ptr<FOOTPRINT> PCB_IO_KICAD_SEXPR::TakeEnumeratedFootprint( const wxString& aLibraryPath,
+                                                                        const wxString& aFootprintName,
+                                                                        const std::map<std::string, UTF8>* aProperties )
+{
+    if( !getFootprint( aLibraryPath, aFootprintName, aProperties, false ) )
+        return nullptr;
+
+    return std::move( m_cache->GetFootprints().find( aFootprintName )->second->GetFootprint() );
+}
+
+
 bool PCB_IO_KICAD_SEXPR::FootprintExists( const wxString& aLibraryPath,
                                           const wxString& aFootprintName,
                                           const std::map<std::string, UTF8>* aProperties )

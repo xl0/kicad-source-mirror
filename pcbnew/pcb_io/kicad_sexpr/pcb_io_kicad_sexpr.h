@@ -422,6 +422,9 @@ public:
 
     bool CachesEnumeratedFootprints() const override { return true; }
 
+    std::unique_ptr<FOOTPRINT> TakeEnumeratedFootprint( const wxString& aLibraryPath, const wxString& aFootprintName,
+                                                        const std::map<std::string, UTF8>* aProperties = nullptr ) override;
+
     void LeakCacheAtExit() override { m_leakCacheAtExit = true; }
 
     /// Stops a library load between footprint files, and drops what it had read so the next load reads it all

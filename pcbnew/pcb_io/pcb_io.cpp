@@ -149,6 +149,18 @@ const FOOTPRINT* PCB_IO::GetEnumeratedFootprint( const wxString& aLibraryPath, c
 }
 
 
+std::unique_ptr<FOOTPRINT> PCB_IO::TakeEnumeratedFootprint( const wxString& aLibraryPath, const wxString& aFootprintName,
+                                                            const std::map<std::string, UTF8>* aProperties )
+{
+    const FOOTPRINT* footprint = GetEnumeratedFootprint( aLibraryPath, aFootprintName, aProperties );
+
+    if( footprint && CachesEnumeratedFootprints() )
+        footprint = static_cast<FOOTPRINT*>( footprint->Clone() );
+
+    return std::unique_ptr<FOOTPRINT>( const_cast<FOOTPRINT*>( footprint ) );
+}
+
+
 bool PCB_IO::FootprintExists( const wxString& aLibraryPath, const wxString& aFootprintName,
                               const std::map<std::string, UTF8>* aProperties )
 {

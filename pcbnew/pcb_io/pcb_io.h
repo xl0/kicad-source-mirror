@@ -297,6 +297,16 @@ public:
     virtual bool CachesEnumeratedFootprints() const { return false; }
 
     /**
+     * Like \ref GetEnumeratedFootprint(), but the caller owns the footprint whatever the plugin.
+     *
+     * A plugin with a cache may give away its own instead of a copy, so take each footprint once and call
+     * \ref ClearCachedFootprints() afterwards.
+     */
+    virtual std::unique_ptr<FOOTPRINT> TakeEnumeratedFootprint( const wxString& aLibraryPath,
+                                                                const wxString& aFootprintName,
+                                                                const std::map<std::string, UTF8>* aProperties = nullptr );
+
+    /**
      * Check for the existence of a footprint.
      */
     virtual bool FootprintExists( const wxString& aLibraryPath, const wxString& aFootprintName,
