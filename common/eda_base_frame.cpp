@@ -2392,12 +2392,25 @@ bool EDA_BASE_FRAME::Show( bool aShow )
     {
         // Comes back here
         SCOPED_SET_RESET<bool> guard( m_showingInactive, true );
+        Bind( wxEVT_SHOW, &EDA_BASE_FRAME::onShownInactive, this );
         ShowWithoutActivating();
-        CallAfter( [this]() { Lower(); } );
         return IsShown();
     }
 
     return wxFrame::Show( aShow );
+}
+
+
+void EDA_BASE_FRAME::onShownInactive( wxShowEvent& aEvent )
+{
+    // The window is there only now: wx shows it later than it is told to.  Without the keyboard it could still cover others
+    Unbind( wxEVT_SHOW, &EDA_BASE_FRAME::onShownInactive, this );
+#ifdef __WXGTK__
+    KIPLATFORM::UI::LowerTopLevel( this );
+#else
+    Lower();
+#endif
+    aEvent.Skip();
 }
 
 

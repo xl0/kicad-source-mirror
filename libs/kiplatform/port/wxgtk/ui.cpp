@@ -646,6 +646,13 @@ void KIPLATFORM::UI::SetFocusInWindow( wxWindow* aControl )
 }
 
 
+void KIPLATFORM::UI::LowerTopLevel( wxWindow* aTopLevel )
+{
+    if( GdkWindow* window = gtk_widget_get_window( aTopLevel->GetHandle() ) )
+        gdk_window_lower( window );
+}
+
+
 void KIPLATFORM::UI::ReparentModal( wxNonOwnedWindow* aWindow )
 {
     // Not needed on this platform
