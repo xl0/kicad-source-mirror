@@ -728,7 +728,8 @@ void SCH_SHAPE::NormalizeClosedPolygon()
 
     SHAPE_LINE_CHAIN& outline = GetPolyShape().Outline( 0 );
 
-    if( outline.PointCount() >= 4 && outline.CLastPoint() == outline.CPoint( 0 ) )
+    // Old symbols may repeat it several times.  Were one left, the next reading would find another shape than this one
+    while( outline.PointCount() >= 4 && outline.CLastPoint() == outline.CPoint( 0 ) )
     {
         outline.Remove( outline.PointCount() - 1 );
         outline.SetClosed( true );
