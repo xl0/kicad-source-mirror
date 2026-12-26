@@ -1227,6 +1227,7 @@ list( APPEND COMMON_SRCS
     api/api_item_diff.cpp
     api/ide_snapshot.cpp
     api/ide_tool.cpp
+    api/person_at_work.cpp
 )
 
 add_library( common STATIC

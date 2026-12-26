@@ -35,6 +35,7 @@
 #include <api/api_enums.h>
 #include <api/api_server.h>
 #include <api/api_utils.h>
+#include <api/person_at_work.h>
 #include <api/internal/annotation.pb.h>
 #include <api/common/commands/library_commands.pb.h>
 #include <api/cross_probe_client.h>
@@ -321,7 +322,7 @@ bool API_HANDLER_PCB::HandleInternalApiRequest( const std::string& aRequest, std
             return reject( e );
         }
 
-        if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        if( std::optional<ApiResponseStatus> busy = checkForBusy( true ) )
             return reject( *busy );
 
         GenerateNetlistResponse result;
@@ -353,6 +354,7 @@ bool API_HANDLER_PCB::HandleInternalApiRequest( const std::string& aRequest, std
         if( std::optional<ApiResponseStatus> busy = checkForBusy() )
             return reject( *busy );
 
+        TOOL_PUT_DOWN     putDown( m_frame );
         ANNOTATION_RESULT updateResult;
 
         RelinkFootprintsResponse result;

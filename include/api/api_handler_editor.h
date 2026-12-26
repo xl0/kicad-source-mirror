@@ -39,7 +39,9 @@ using kiapi::common::commands::ItemDeletionStatus;
 
 class EDA_BASE_FRAME;
 class EDA_GROUP;
+struct BEGUN_WORK;
 class TITLE_BLOCK;
+class TOOL_PUT_DOWN;
 
 /**
  * Base class for API handlers related to editor frames
@@ -48,6 +50,7 @@ class API_HANDLER_EDITOR : public API_HANDLER
 {
 public:
     API_HANDLER_EDITOR( EDA_BASE_FRAME* aFrame = nullptr );
+    ~API_HANDLER_EDITOR() override;
 
     /// @return true while any client has begun a commit and neither pushed nor dropped it
     bool HasOpenCommit() const;
@@ -125,11 +128,24 @@ protected:
     HANDLER_RESULT<bool> validateDocument( const DocumentSpecifier& aDocument );
 
     /**
-     * Checks if the editor can accept commands
-     * @param aReadOnly the request only reads the document: allowed while a modal dialog waits
-     * @return an error status if busy, std::nullopt if not busy
+     * Checks if the editor can accept commands.  If so, a tool that the person has on with nothing begun is put down
+     * until the request has ended, see TOOL_PUT_DOWN.
+     *
+     * @param aReadOnly the request only reads the document: always allowed but while the document is half of something.
+     *                  An item that the person is moving is then told as it is at that moment.
+     * @return an error status with what to wait for if busy, std::nullopt if not busy
      */
-    virtual std::optional<ApiResponseStatus> checkForBusy( bool aReadOnly = false );
+    std::optional<ApiResponseStatus> checkForBusy( bool aReadOnly = false );
+
+    /**
+     * What an edit would disturb now, for an editor with a window.  Not a tool that is on with nothing begun.
+     *
+     * @param aWhere is set to the window where the person can end it if that is another one.
+     */
+    std::optional<BEGUN_WORK> whatIsInTheWay( EDA_BASE_FRAME*& aWhere ) const;
+
+    void onRequestBegins( const std::string& aTypeName ) override;
+    void onRequestEnds() override;
 
     HANDLER_RESULT<commands::BeginCommitResponse> handleBeginCommit(
         const HANDLER_CONTEXT<commands::BeginCommit>& aCtx );
@@ -378,6 +394,15 @@ protected:
 
     /// The last ApplyEdits that were carried out, with their responses.  Without one while it is still under way
     std::deque<std::pair<KIID, std::optional<commands::ApplyEditsResponse>>> m_appliedEdits;
+
+    struct REQUEST
+    {
+        bool                           leavesItems;     ///< It frees no item that a tool could point to
+        std::unique_ptr<TOOL_PUT_DOWN> putDown;
+    };
+
+    /// Those being handled, the innermost last.  One comes within another when that shows a dialog or its progress.
+    std::vector<REQUEST> m_requests;
 
     EDA_BASE_FRAME* m_frame;
 };

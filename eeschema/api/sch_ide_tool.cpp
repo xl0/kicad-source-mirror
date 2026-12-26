@@ -814,19 +814,7 @@ bool SCH_IDE_TOOL::updateConnectivity()
     if( !ADVANCED_CFG::GetCfg().m_ConnectivityEngine )
         return true;
 
-    auto allPublished = [&]()
-    {
-        const SCH_SHEET_LIST sheets = frame()->Schematic().Hierarchy();
-
-        return std::all_of( sheets.begin(), sheets.end(),
-                            [&]( const SCH_SHEET_PATH& aSheet )
-                            {
-                                const SCH_SCREEN* screen = aSheet.LastScreen();
-                                return !screen || isPublished( frame()->Schematic(), *screen );
-                            } );
-    };
-
-    if( allPublished() )
+    if( frame()->Schematic().IsConnectivityCurrent() )
         return true;
 
     // An edit that moves no connection, such as placing a field, or the undo of one, leaves this to whoever
@@ -836,7 +824,7 @@ bool SCH_IDE_TOOL::updateConnectivity()
                                                           : frame()->CanAcceptApiCommands();
 
     return idle && frame()->RecalculateConnections( nullptr, NO_CLEANUP )
-           && allPublished();
+           && frame()->Schematic().IsConnectivityCurrent();
 }
 
 

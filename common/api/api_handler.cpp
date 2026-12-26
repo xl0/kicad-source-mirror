@@ -69,11 +69,27 @@ API_RESULT API_HANDLER::Handle( ApiRequest& aMsg )
 
     if( it != m_handlers.end() )
     {
-        if( auto refused = checkRequest( typeName.substr( typeName.rfind( '.' ) + 1 ), aMsg ) )
+        const std::string shortName = typeName.substr( typeName.rfind( '.' ) + 1 );
+
+        if( auto refused = checkRequest( shortName, aMsg ) )
             return tl::unexpected( *refused );
 
         REQUEST_HANDLER& handler = it->second.Handler;
         API_CHANGE_SCOPE changeScope( niluuid, aMsg.header().client_name() );
+
+        // Within changeScope: what it ends with is not to raise a window or move the pointer either
+        struct REQUEST_SCOPE
+        {
+            REQUEST_SCOPE( API_HANDLER& aHandler, const std::string& aName ) :
+                    handler( aHandler )
+            {
+                handler.onRequestBegins( aName );
+            }
+
+            ~REQUEST_SCOPE() { handler.onRequestEnds(); }
+
+            API_HANDLER& handler;
+        } requestScope( *this, shortName );
 
         // An exception must end the request with an error, not the program
         try

@@ -701,7 +701,7 @@ public:
 
     void ProjectChanged() override;
 
-    bool CanAcceptApiCommands() override;
+    std::optional<BEGUN_WORK> BegunWork() const override;
 
     wxString GetCurrentFileName() const override;
 
@@ -785,8 +785,8 @@ protected:
 
     /**
      * Return true when an interactive tool operation (routing, dragging, point editing,
-     * zone filling, or a blocked undo/redo) is currently in progress.  Used to gate both
-     * API command acceptance and autosave so neither stomps on a live edit.
+     * zone filling, or a blocked undo/redo) is currently in progress, or a tool for one is
+     * on.  Used to gate autosave so that it doesn't stomp on a live edit.
      */
     bool interactiveOperationInProgress() const;
 

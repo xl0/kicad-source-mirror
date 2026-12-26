@@ -319,6 +319,9 @@ private:
     /// Brings the connectivity up to date, or says why it can't.
     std::optional<ApiResponseStatus> rebuildConnectivity();
 
+    /// To be asked before nets are read: brings them up to date, unless the person has something begun.
+    std::optional<ApiResponseStatus> prepareToReadNets();
+
     class ERC_TASK;
 
     SCHEMATIC* schematic() const;

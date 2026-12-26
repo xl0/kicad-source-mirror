@@ -531,6 +531,16 @@ public:
         return m_menuActive;
     }
 
+    /// The context menu that is open, or null.
+    const ACTION_MENU* GetOpenContextMenu() const;
+
+    /// True while events are handled only because a tool waits for the person to finish with another, see
+    /// RunSynchronousAction().  Nothing is half done then, unlike in the middle of a yield for progress.
+    bool IsWaitingForTool() const { return m_synchronousWaits > 0; }
+
+    /// The tools that are running, the last invoked first, each with how it has the view controls.
+    std::vector<std::pair<TOOL_BASE*, KIGFX::VC_SETTINGS>> GetRunningTools() const;
+
     /**
      * Disable mouse warping after the current context menu is closed.
      *
@@ -727,6 +737,9 @@ private:
 
     /// Number of live DISPATCH_BLOCKERs; nothing is dispatched or queued while non-zero
     int m_dispatchBlockers;
+
+    /// How many tools wait in doRunAction() for another to finish, such as paste for the move.
+    int m_synchronousWaits;
 };
 
 #endif // TOOL_MANAGER_H

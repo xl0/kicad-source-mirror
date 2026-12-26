@@ -67,8 +67,9 @@ public:
     /// @return the files which embedded links of the shown item can refer to, most-global first
     virtual std::vector<EMBEDDED_FILES*> GetEmbeddedFilesStack() { return {}; }
 
-    /// True while something is typed into a cell that isn't entered yet.
-    bool IsTyping() const;
+    /// True while something is typed into a cell that isn't entered yet.  Virtual for EDA_DRAW_FRAME, which the 3D plugins
+    /// link: with the panel they would register its wxAny types, and KiCad crashes on these once a plugin is unloaded.
+    virtual bool IsTyping() const;
 
     wxPropertyGrid* GetPropertyGrid()
     {

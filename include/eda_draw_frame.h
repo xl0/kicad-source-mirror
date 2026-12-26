@@ -34,6 +34,7 @@
 #include <lib_id.h>
 #include <tool/arc_draw_mode.h>
 
+#include <optional>
 #include <set>
 
 struct EDA_SEARCH_DATA;
@@ -82,6 +83,8 @@ using KIGFX::RENDER_SETTINGS;
  * The Eeschema, Pcbnew and GerbView main windows are just a few examples of classes
  * derived from EDA_DRAW_FRAME.
  */
+struct BEGUN_WORK;
+
 class EDA_DRAW_FRAME : public KIWAY_PLAYER
 {
 public:
@@ -348,6 +351,11 @@ public:
                             const wxString& aSheetLayer = wxEmptyString );
 
     void DisplayToolMsg( const wxString& msg ) override;
+
+    /// What the person is in the middle of here, which an edit from elsewhere would disturb.
+    virtual std::optional<BEGUN_WORK> BegunWork() const;
+
+    bool CanAcceptApiCommands() override;
 
     void DisplayConstraintsMsg( const wxString& msg );
 

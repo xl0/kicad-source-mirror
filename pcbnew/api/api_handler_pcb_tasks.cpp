@@ -50,6 +50,7 @@
 
 #include <api/api_enums.h>
 #include <api/api_utils.h>
+#include <api/person_at_work.h>
 #include <api/board/board_tasks.pb.h>
 #include <api/common/tasks.pb.h>
 
@@ -81,6 +82,7 @@ public:
 
     void Run() override
     {
+        TOOL_PUT_DOWN   putDown( m_handler->frame() );
         PCB_EDIT_FRAME* frame = m_handler->frame();
         TOOL_MANAGER*   mgr = m_handler->toolManager();
 
@@ -190,6 +192,8 @@ public:
 
     void Run() override
     {
+        TOOL_PUT_DOWN putDown( m_handler->frame() );
+
         if( m_requireZonesFilled && !checkZonesFilled() )
             return;
 

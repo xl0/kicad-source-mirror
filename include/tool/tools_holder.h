@@ -117,7 +117,7 @@ public:
      */
     virtual void PopTool( const TOOL_EVENT& aEvent );
 
-    bool ToolStackIsEmpty() { return m_toolStack.empty(); }
+    bool ToolStackIsEmpty() const { return m_toolStack.empty(); }
 
     std::string CurrentToolName() const;
     bool IsCurrentTool( const TOOL_ACTION& aAction ) const;

@@ -20,6 +20,7 @@
  */
 
 #include <api/api_plugin_manager.h>
+#include <api/person_at_work.h>
 #include <base_screen.h>
 #include <bitmaps.h>
 #include <bitmap_store.h>
@@ -680,6 +681,24 @@ void EDA_DRAW_FRAME::AddStandardSubMenus( TOOL_MENU& aToolMenu )
 
     aMenu.AddMenu( zoomMenu.get(), SELECTION_CONDITIONS::ShowAlways, 1000 );
     aMenu.AddMenu( gridMenu.get(), SELECTION_CONDITIONS::ShowAlways, 1000 );
+}
+
+
+std::optional<BEGUN_WORK> EDA_DRAW_FRAME::BegunWork() const
+{
+    if( m_propertiesPanel && m_propertiesPanel->IsTyping() )
+    {
+        return BEGUN_WORK{ "a value is being typed in the properties panel: enter it or press Esc there",
+                           _( "the value you are typing in the properties panel is entered" ) };
+    }
+
+    return WorkBegunInCanvas( *this );
+}
+
+
+bool EDA_DRAW_FRAME::CanAcceptApiCommands()
+{
+    return KIWAY_PLAYER::CanAcceptApiCommands() && !BegunWork();
 }
 
 

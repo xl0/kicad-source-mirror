@@ -148,6 +148,11 @@ protected:
         return std::nullopt;
     }
 
+    /// Called around each request that is handled here, onRequestFailed() included.  Requests can come in while another
+    /// is being handled.
+    virtual void onRequestBegins( const std::string& aTypeName ) {}
+    virtual void onRequestEnds() {}
+
     /**
      * A handler for outer messages (envelopes) that will unpack to inner messages and call a
      * specific handler function.  @see registerHandler.
