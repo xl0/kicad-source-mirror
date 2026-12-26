@@ -659,6 +659,45 @@ BOOST_AUTO_TEST_CASE( ResolveApiCapabilities )
 }
 
 
+// A via of a client that leaves out the shapes of the hole and of the anchor is the via that KiCad reads from a file
+BOOST_AUTO_TEST_CASE( ViaShapesLeftOut )
+{
+    BOARD   board;
+    PCB_VIA via( &board );
+    via.SetDrill( 300000 );
+    via.SetWidth( PADSTACK::ALL_LAYERS, 600000 );
+
+    google::protobuf::Any    any;
+    kiapi::board::types::Via proto;
+    via.Serialize( any );
+    BOOST_REQUIRE( any.UnpackTo( &proto ) );
+
+    proto.mutable_pad_stack()->mutable_drill()->clear_shape();
+
+    for( kiapi::board::types::PadStackLayer& layer : *proto.mutable_pad_stack()->mutable_copper_layers() )
+        layer.clear_custom_anchor_shape();
+
+    PCB_VIA fromClient( &board );
+    BOOST_REQUIRE( any.PackFrom( proto ) );
+    BOOST_REQUIRE( fromClient.Deserialize( any ) );
+
+    BOOST_CHECK( fromClient.Padstack().Drill().shape == PAD_DRILL_SHAPE::CIRCLE );
+    BOOST_CHECK( fromClient.Padstack().AnchorShape( PADSTACK::ALL_LAYERS ) == PAD_SHAPE::RECTANGLE );
+    BOOST_CHECK( fromClient.Padstack() == via.Padstack() );
+
+    // What is told is taken
+    proto.mutable_pad_stack()->mutable_drill()->set_shape( kiapi::board::types::DS_UNDEFINED );
+    proto.mutable_pad_stack()->mutable_copper_layers( 0 )->set_custom_anchor_shape( kiapi::board::types::PSS_CIRCLE );
+
+    PCB_VIA told( &board );
+    BOOST_REQUIRE( any.PackFrom( proto ) );
+    BOOST_REQUIRE( told.Deserialize( any ) );
+
+    BOOST_CHECK( told.Padstack().Drill().shape == PAD_DRILL_SHAPE::UNDEFINED );
+    BOOST_CHECK( told.Padstack().AnchorShape( PADSTACK::ALL_LAYERS ) == PAD_SHAPE::CIRCLE );
+}
+
+
 BOOST_AUTO_TEST_CASE( FootprintLocalCoordinatesRoundTrip )
 {
     using namespace kiapi::board::types;
