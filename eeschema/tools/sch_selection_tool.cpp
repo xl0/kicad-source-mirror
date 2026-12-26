@@ -2772,7 +2772,8 @@ int SCH_SELECTION_TOOL::SetSelectRect( const TOOL_EVENT& aEvent )
 }
 
 
-// Some navigation actions are allowed in selectMultiple
+// Some navigation actions are allowed in selectMultiple, and those by which a tool has its items let go before it deletes
+// them: it can begin with a key while the box is drawn
 const TOOL_ACTION* allowedActions[] = { &ACTIONS::panUp,          &ACTIONS::panDown,
                                         &ACTIONS::panLeft,        &ACTIONS::panRight,
                                         &ACTIONS::cursorUp,       &ACTIONS::cursorDown,
@@ -2782,7 +2783,9 @@ const TOOL_ACTION* allowedActions[] = { &ACTIONS::panUp,          &ACTIONS::panD
                                         &ACTIONS::zoomIn,         &ACTIONS::zoomOut,
                                         &ACTIONS::zoomInCenter,   &ACTIONS::zoomOutCenter,
                                         &ACTIONS::zoomCenter,     &ACTIONS::zoomFitScreen,
-                                        &ACTIONS::zoomFitObjects, nullptr };
+                                        &ACTIONS::zoomFitObjects, &ACTIONS::selectionClear,
+                                        &ACTIONS::unselectItem,   &ACTIONS::unselectItems,
+                                        nullptr };
 
 
 bool SCH_SELECTION_TOOL::selectMultiple()
@@ -2813,7 +2816,8 @@ bool SCH_SELECTION_TOOL::selectMultiple()
         m_frame->GetCanvas()->SetCurrentCursor( isGreedy ? KICURSOR::SELECT_LASSO
                                                          : KICURSOR::SELECT_WINDOW );
 
-        if( evt->IsCancelInteractive() || evt->IsActivate() )
+        // Also if the button's release was missed, as it is when another window takes the focus
+        if( evt->IsCancelInteractive() || evt->IsActivate() || evt->IsMotion() || evt->IsMouseDown( BUT_LEFT ) )
         {
             cancelled = true;
             break;
@@ -3393,7 +3397,8 @@ bool SCH_SELECTION_TOOL::selectTableCells( SCH_TABLE* aTable )
 
     while( TOOL_EVENT* evt = Wait() )
     {
-        if( evt->IsCancelInteractive() || evt->IsActivate() )
+        // Also if the button's release was missed, as it is when another window takes the focus
+        if( evt->IsCancelInteractive() || evt->IsActivate() || evt->IsMotion() || evt->IsMouseDown( BUT_LEFT ) )
         {
             cancelled = true;
             break;
