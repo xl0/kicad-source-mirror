@@ -894,6 +894,8 @@ void VIEW::SetViewport( const BOX2D& aViewport )
 
 void VIEW::SetMirror( bool aMirrorX, bool aMirrorY )
 {
+    m_timeOfMove = std::chrono::steady_clock::now();
+
     wxASSERT_MSG( !aMirrorY, _( "Mirroring for Y axis is not supported yet" ) );
 
     m_mirrorX = aMirrorX;
@@ -907,6 +909,8 @@ void VIEW::SetMirror( bool aMirrorX, bool aMirrorY )
 
 void VIEW::SetScale( double aScale, VECTOR2D aAnchor )
 {
+    m_timeOfMove = std::chrono::steady_clock::now();
+
     if( aAnchor == VECTOR2D( 0, 0 ) )
         aAnchor = m_center;
 
@@ -977,6 +981,8 @@ void VIEW::rescaleKeptTargets()
 
 void VIEW::SetCenter( const VECTOR2D& aCenter )
 {
+    m_timeOfMove = std::chrono::steady_clock::now();
+
     m_center = aCenter;
 
     if( !m_boundary.Contains( aCenter ) )
