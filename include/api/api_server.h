@@ -36,6 +36,11 @@
 #include <kicommon.h>
 #include <api/common/types/base_types.pb.h>
 
+namespace kiapi::common
+{
+class ApiRequest;
+}
+
 class API_HANDLER;
 class IDE_SERVER;
 class KINNG_REQUEST_SERVER;
@@ -170,6 +175,10 @@ private:
 
     void handleApiRequestString( std::string& aRequestString );
 
+    /// @return true if an edit is to wait a little, as the person is at work with the mouse: the next click would meet a
+    ///         program that does not answer.  For a second at most, and then not again for a while.
+    bool waitsForHand( const kiapi::common::ApiRequest& aRequest );
+
     void log( const std::string& aOutput );
 
     /// Tell the handlers about closed connections, again later if one of them cannot deal with it now
@@ -178,6 +187,11 @@ private:
     std::vector<std::uint32_t> m_closedConnections; ///< Not dealt with by all handlers yet
 
     std::unique_ptr<wxTimer> m_closedConnectionsTimer;
+
+    std::string*             m_waitingRequest = nullptr;    ///< See waitsForHand()
+    std::unique_ptr<wxTimer> m_waitingTimer;
+    wxLongLong               m_waitingSince = 0;            ///< 0 if none waits
+    wxLongLong               m_lastWait = 0;                ///< When it ended
 
     std::unique_ptr<KINNG_REQUEST_SERVER> m_server;
 
