@@ -519,9 +519,13 @@ bool SCH_PIN::Deserialize( const google::protobuf::Any& aContainer )
 
     kiapi::common::UnpackCustomProperties( pin.custom_properties(), *this );
 
-    // Absent means inherit, which reads as the full list on a pin with no library pin behind it
-    m_numberDisplay = pin.has_number_display() ? FromProtoEnum<PIN_NUMBER_DISPLAY>( pin.number_display() )
-                                               : PIN_NUMBER_DISPLAY::INHERIT;
+    // As a new pin has it.  One of a library symbol has none to inherit from: ERC would tell it from the full list, as which it reads
+    if( pin.has_number_display() )
+        m_numberDisplay = FromProtoEnum<PIN_NUMBER_DISPLAY>( pin.number_display() );
+    else if( dynamic_cast<const LIB_SYMBOL*>( GetParentSymbol() ) )
+        m_numberDisplay = PIN_NUMBER_DISPLAY::ALL;
+    else
+        m_numberDisplay = PIN_NUMBER_DISPLAY::INHERIT;
 
     m_stackIconOnName = pin.stack_icon_on_name();
 
