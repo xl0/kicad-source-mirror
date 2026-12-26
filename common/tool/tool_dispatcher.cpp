@@ -274,8 +274,9 @@ bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMoti
     if( !dblClick )
     {
         // Sometimes the dispatcher does not receive mouse button up event, so it stays
-        // in the dragging mode even if the mouse button is not held anymore
-        if( st->pressed && !state )
+        // in the dragging mode even if the mouse button is not held anymore.  And when it does, the button may be down
+        // again already.
+        if( st->pressed && ( !state || type == st->upEvent ) )
             up = true;
         // Don't apply same logic to down events as it kills touchpad tapping
         else if( !st->pressed && type == st->downEvent )
