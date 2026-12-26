@@ -29,6 +29,7 @@
 #include <wx/toplevel.h>
 #include <wx/button.h>
 #include <wx/settings.h>
+#include <wx/utils.h>
 
 
 bool KIPLATFORM::UI::IsDarkTheme()
@@ -94,6 +95,12 @@ bool KIPLATFORM::UI::IsWindowActive( wxWindow* aWindow )
 {
     // Just always return true
     return true;
+}
+
+
+bool KIPLATFORM::UI::TakeWaitingEscape( wxWindow* aTopLevel )
+{
+    return IsWindowActive( aTopLevel ) && wxGetKeyState( WXK_ESCAPE );
 }
 
 

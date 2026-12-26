@@ -20,11 +20,15 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
+
 #include <api/api_change_scope.h>
 #include <kiplatform/ui.h>
+#include <widgets/kistatusbar.h>
 #include <widgets/wx_event_utils.h>
 #include <widgets/wx_progress_reporters.h>
 #include <wx/dcclient.h>
+#include <wx/eventfilter.h>
 #include <wx/utils.h>
 
 
@@ -78,6 +82,10 @@ WX_PROGRESS_REPORTER::WX_PROGRESS_REPORTER( wxWindow* aParent, const wxString& a
 #ifdef __WXGTK__
 bool WX_PROGRESS_REPORTER::Show( bool aShow )
 {
+    // Even without the keyboard it would come up in front of other windows, with the frame it belongs to
+    if( aShow && API_CHANGE_SCOPE::KeepsWindows() && GetParent() && GetParent()->IsShown() )
+        return false;
+
     // Before it is shown: the window manager decides then whether the dialog gets the keyboard.
     // Disabling unrelated frames makes GTK repaint even covered GL canvases, where a buffer swap can block.
     if( aShow )
@@ -188,6 +196,81 @@ bool WX_PROGRESS_REPORTER::updateUI()
     m_updateThrottle.Restart();
 
     return diag;
+}
+
+
+STATUSBAR_PROGRESS_REPORTER::STATUSBAR_PROGRESS_REPORTER( wxFrame* aFrame, const wxString& aTitle, int aNumPhases,
+                                                          int aCanAbort ) :
+        PROGRESS_REPORTER_BASE( aNumPhases ),
+        m_frame( aFrame ),
+        m_title( aTitle ),
+        m_canAbort( aCanAbort == PR_CAN_ABORT ),
+        m_start( std::chrono::steady_clock::now() ),
+        m_updateThrottle( std::chrono::milliseconds( 100 ) )
+{
+}
+
+
+STATUSBAR_PROGRESS_REPORTER::~STATUSBAR_PROGRESS_REPORTER()
+{
+    if( !m_statusBar )
+        return;
+
+    m_statusBar->HideBackgroundProgressBar();
+    m_statusBar->SetBackgroundStatusText( wxEmptyString );
+    m_frame->Enable();
+}
+
+
+bool STATUSBAR_PROGRESS_REPORTER::updateUI()
+{
+    // No window may close under the work.  A progress dialog prevents that by its grab
+    struct NO_CLOSING : public wxEventFilter
+    {
+        NO_CLOSING() { wxEvtHandler::AddFilter( this ); }
+        ~NO_CLOSING() { wxEvtHandler::RemoveFilter( this ); }
+
+        int FilterEvent( wxEvent& aEvent ) override
+        {
+            if( aEvent.GetEventType() != wxEVT_CLOSE_WINDOW || !static_cast<wxCloseEvent&>( aEvent ).CanVeto() )
+                return Event_Skip;
+
+            static_cast<wxCloseEvent&>( aEvent ).Veto();
+            return Event_Processed;
+        }
+    };
+
+    if( m_cancelled.load() )
+        return false;
+
+    if( !m_updateThrottle.Ready() || std::chrono::steady_clock::now() - m_start < std::chrono::seconds( 1 ) )
+        return true;
+
+    if( !m_statusBar )
+    {
+        m_statusBar = dynamic_cast<KISTATUSBAR*>( m_frame->GetStatusBar() );
+
+        if( !m_statusBar )
+            return true;
+
+        // Others go by this, such as the autosave and the reloading of files
+        m_frame->Disable();
+
+        m_statusBar->ShowBackgroundProgressBar();
+        m_statusBar->SetBackgroundProgressMax( 1000 );
+        m_statusBar->SetBackgroundStatusText( m_canAbort ? m_title + wxS( " " ) + _( "(Esc to cancel)" ) : m_title );
+    }
+
+    m_statusBar->SetBackgroundProgress( std::clamp( CurrentProgress(), 0, 1000 ) );
+
+    {
+        NO_CLOSING noClosing;
+        DrainPendingEvents( wxEVT_CATEGORY_UI | wxEVT_CATEGORY_TIMER );
+    }
+
+    m_updateThrottle.Restart();
+
+    return !( m_canAbort && KIPLATFORM::UI::TakeWaitingEscape( m_frame ) );
 }
 
 

@@ -97,6 +97,9 @@ private:
     /// Refocus on an idle event (used after the Progress Reporter messes up the focus).
     void singleShotRefocus( wxIdleEvent& );
 
+    /// @param aByClient is true for a fill that an API client's work needs: that one opens no window
+    std::unique_ptr<PROGRESS_REPORTER> createReporter( wxWindow* aParent, const wxString& aTitle, bool aByClient );
+
     void rebuildConnectivity( bool aHeadless = false );
     void refresh();
 

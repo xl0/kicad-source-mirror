@@ -20,6 +20,7 @@
  */
 
 #include <bitmaps.h>
+#include <api/api_change_scope.h>
 #include <api/api_handler_common.h>
 #include <api/api_handler_libraries.h>
 #include <api/api_handler_symbol.h>
@@ -1674,7 +1675,7 @@ void SYMBOL_EDIT_FRAME::SyncLibraries( bool aShowProgress, bool aPreloadCancelle
     SYMBOL_LIBRARY_ADAPTER* adapter = PROJECT_SCH::SymbolLibAdapter( &Prj() );
     adapter->BlockUntilLoaded();
 
-    if( aShowProgress )
+    if( aShowProgress && !API_CHANGE_SCOPE::KeepsWindows() )
     {
         APP_PROGRESS_DIALOG progressDlg( _( "Loading Symbol Libraries" ), wxEmptyString,
                                          m_libMgr->GetAdapter()->GetLibrariesCount(), this );
@@ -1698,7 +1699,7 @@ void SYMBOL_EDIT_FRAME::SyncLibraries( bool aShowProgress, bool aPreloadCancelle
         if( callbackFired )
             progressDlg.Update( pendingProgress, wxString::Format( _( "Loading library '%s'..." ), pendingLibName ) );
     }
-    else if( !aPreloadCancelled )
+    else if( aShowProgress || !aPreloadCancelled )
     {
         m_libMgr->Sync( aForceRefresh, [&]( int progress, int max, const wxString& libName ) {} );
     }

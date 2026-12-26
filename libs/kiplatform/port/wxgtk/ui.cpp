@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <vector>
 
 #include <wx/choice.h>
 #include <wx/dataview.h>
@@ -435,6 +436,42 @@ bool KIPLATFORM::UI::IsWindowActive( wxWindow* aWindow )
 
     // We shouldn't really ever reach this point
     return false;
+}
+
+
+bool KIPLATFORM::UI::TakeWaitingEscape( wxWindow* aTopLevel )
+{
+    GdkWindow* window = gtk_widget_get_window( aTopLevel->GetHandle() );
+
+    if( !window )
+        return false;
+
+    GdkDisplay*            display = gdk_window_get_display( window );
+    std::vector<GdkEvent*> others;
+    bool                   found = false;
+
+    // wx puts the input it does not handle in a yield back into this queue
+    while( GdkEvent* event = gdk_display_get_event( display ) )
+    {
+        if( event->type == GDK_KEY_PRESS && event->key.keyval == GDK_KEY_Escape
+            && gdk_window_get_toplevel( event->key.window ) == window )
+        {
+            found = true;
+            gdk_event_free( event );
+        }
+        else
+        {
+            others.push_back( event );
+        }
+    }
+
+    for( GdkEvent* event : others )
+    {
+        gdk_display_put_event( display, event );
+        gdk_event_free( event );
+    }
+
+    return found;
 }
 
 

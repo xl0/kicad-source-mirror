@@ -23,12 +23,15 @@
 #ifndef WX_PROGRESS_REPORTERS_H
 #define WX_PROGRESS_REPORTERS_H
 
+#include <wx/frame.h>
 #include <wx/progdlg.h>
 #include <wx/gauge.h>
 #include <wx/appprogress.h>
 
 #include <core/throttle.h>
 #include <widgets/progress_reporter_base.h>
+
+class KISTATUSBAR;
 
 #define PR_NO_ABORT 0
 #define PR_CAN_ABORT wxPD_CAN_ABORT
@@ -126,6 +129,32 @@ private:
     std::atomic_int        m_shownPhase;
     bool                   m_refreshOnPhaseChange = false;
     bool                   m_messagePinned = false; ///< Guarded by m_mutex
+};
+
+
+/**
+ * Reports in the status bar of a frame, for work that the user has not started: no window comes up in front of what they do.
+ *
+ * Nothing is shown in the first second.  From then on the frame is disabled, as under a progress dialog, and Esc in it cancels.
+ * What the user clicks and types is not lost: KiCad gets it when the work is done.
+ */
+class STATUSBAR_PROGRESS_REPORTER : public PROGRESS_REPORTER_BASE
+{
+public:
+    /// @param aCanAbort is PR_CAN_ABORT or PR_NO_ABORT
+    STATUSBAR_PROGRESS_REPORTER( wxFrame* aFrame, const wxString& aTitle, int aNumPhases, int aCanAbort );
+    ~STATUSBAR_PROGRESS_REPORTER();
+
+protected:
+    bool updateUI() override;
+
+private:
+    wxFrame*                              m_frame;
+    KISTATUSBAR*                          m_statusBar = nullptr;  ///< Once something is shown there
+    wxString                              m_title;
+    bool                                  m_canAbort;
+    std::chrono::steady_clock::time_point m_start;
+    THROTTLE                              m_updateThrottle;
 };
 
 
