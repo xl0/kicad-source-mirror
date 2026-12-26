@@ -35,6 +35,9 @@
 #include <tool/tool_manager.h>
 #include <view/view_controls.h>
 
+#include <wx/statusbr.h>
+#include <wx/time.h>
+
 
 template <size_t N>
 static bool isOneOf( const std::string& aAction, const std::array<const char*, N>& aParts )
@@ -205,4 +208,70 @@ TOOL_PUT_DOWN::~TOOL_PUT_DOWN()
         event.SetReactivate( true );
         manager->ProcessEvent( event );
     }
+}
+
+
+AGENT_WAITS_NOTICE::~AGENT_WAITS_NOTICE()
+{
+    hide();
+}
+
+
+void AGENT_WAITS_NOTICE::Refused( EDA_BASE_FRAME& aFrame, const wxString& aUntil )
+{
+    m_last = wxGetUTCTimeMillis();
+
+    if( m_first == 0 )
+        m_first = m_last;
+
+    if( m_frame.get() != &aFrame )
+    {
+        hide();
+        m_frame = &aFrame;
+    }
+
+    m_text = wxString::Format( _( "An agent waits to edit until %s." ), aUntil );
+
+    if( !IsRunning() )
+        Start( 250 );
+}
+
+
+void AGENT_WAITS_NOTICE::Done()
+{
+    hide();
+    Stop();
+    m_first = 0;
+}
+
+
+void AGENT_WAITS_NOTICE::Notify()
+{
+    const wxLongLong now = wxGetUTCTimeMillis();
+
+    // Those that wait try again several times a second
+    if( !m_frame || now - m_last > 2500 )
+        return Done();
+
+    if( now - m_first < 1000 || !m_frame->GetStatusBar() )
+        return;
+
+    // Other messages come and go there, such as the help for a button
+    if( const wxString text = m_frame->GetStatusBar()->GetStatusText(); text != m_text )
+    {
+        if( !m_shown )
+            m_covered = text;
+
+        m_shown = true;
+        m_frame->SetStatusText( m_text );
+    }
+}
+
+
+void AGENT_WAITS_NOTICE::hide()
+{
+    if( m_shown && m_frame && m_frame->GetStatusBar() && m_frame->GetStatusBar()->GetStatusText().StartsWith( m_text ) )
+        m_frame->SetStatusText( m_covered );
+
+    m_shown = false;
 }

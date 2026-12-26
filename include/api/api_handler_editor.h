@@ -37,6 +37,7 @@ using kiapi::common::types::DocumentSpecifier;
 using kiapi::common::types::ItemRequestStatus;
 using kiapi::common::commands::ItemDeletionStatus;
 
+class AGENT_WAITS_NOTICE;
 class EDA_BASE_FRAME;
 class EDA_GROUP;
 struct BEGUN_WORK;
@@ -403,6 +404,9 @@ protected:
 
     /// Those being handled, the innermost last.  One comes within another when that shows a dialog or its progress.
     std::vector<REQUEST> m_requests;
+
+    /// Null until the first refusal.
+    std::unique_ptr<AGENT_WAITS_NOTICE> m_waitsNotice;
 
     EDA_BASE_FRAME* m_frame;
 };
