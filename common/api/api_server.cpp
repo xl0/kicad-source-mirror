@@ -220,6 +220,13 @@ void KICAD_API_SERVER::Stop()
     wxLogTrace( traceApi, "Stopping server" );
     Unbind( API_REQUEST_EVENT, &KICAD_API_SERVER::handleApiEvent, this );
 
+    // What waits belongs to the server
+    if( m_waitingTimer )
+        m_waitingTimer->Stop();
+
+    m_waitingRequest = nullptr;
+    m_waitingSince = 0;
+
     m_server->Stop();
     m_server.reset( nullptr );
 }
