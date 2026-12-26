@@ -166,9 +166,10 @@ struct KINNG_WEBSOCKET_SERVER::IMPL
         done->impl->post( { done->type, done->client, {} } );
     }
 
-    bool listen()
+    bool listen( int aPort )
     {
-        int rv = nng_stream_listener_alloc( &listener, "ws://127.0.0.1:0/" );
+        const std::string url = "ws://127.0.0.1:" + std::to_string( aPort ) + "/";
+        int               rv = nng_stream_listener_alloc( &listener, url.c_str() );
 
         if( rv == 0 )
             rv = nng_stream_listener_set_string( listener, NNG_OPT_WS_PROTOCOL, subprotocol.c_str() );
@@ -423,12 +424,12 @@ void KINNG_WEBSOCKET_SERVER::SetCallbacks( ON_MESSAGE aOnMessage, ON_DISCONNECT 
 }
 
 
-bool KINNG_WEBSOCKET_SERVER::Start()
+bool KINNG_WEBSOCKET_SERVER::Start( int aPort )
 {
     if( m_impl->thread.joinable() )
         return true;
 
-    if( !m_impl->listen() )
+    if( !m_impl->listen( aPort ) && ( aPort == 0 || !m_impl->listen( 0 ) ) )
         return false;
 
     m_impl->thread = std::thread( [this]() { m_impl->run(); } );

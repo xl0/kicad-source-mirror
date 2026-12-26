@@ -234,6 +234,19 @@ static wxString gitRoot( const wxString& aDir )
 }
 
 
+/// The same port for a project whenever it is open: an agent whose connection was lost tries only that one again,
+/// for some seconds, and so comes back to a KiCad that is started anew.  Below the ports that systems give out by themselves
+static int portForProject( const wxString& aProject )
+{
+    uint32_t hash = 2166136261u; // FNV-1a
+
+    for( unsigned char c : aProject.utf8_string() )
+        hash = ( hash ^ c ) * 16777619u;
+
+    return 23000 + hash % 9000;
+}
+
+
 IDE_SERVER::IDE_SERVER()
 {
     std::random_device random;
@@ -280,22 +293,25 @@ void IDE_SERVER::onIdle( wxIdleEvent& aEvent )
     if( !enabled )
         m_startFailed = false;
 
-    if( enabled && !m_server && !m_startFailed )
-        start();
+    std::vector<wxString> projects = Pgm().GetSettingsManager().GetOpenProjects();
+
+    // KiCad keeps a nameless project while none is open.  No agent finds the server then
+    auto project = std::ranges::find_if( projects, []( const wxString& aPath ) { return !aPath.IsEmpty(); } );
+
+    if( enabled && !m_server && !m_startFailed && project != projects.end() )
+        start( portForProject( *project ) );
     else if( !enabled && m_server )
         stop();
 
     if( !m_server )
         return;
 
-    std::vector<wxString> projects = Pgm().GetSettingsManager().GetOpenProjects();
-
     if( projects != m_lockFolders )
         updateLockFile( projects );
 }
 
 
-void IDE_SERVER::start()
+void IDE_SERVER::start( int aPort )
 {
     auto server = std::make_unique<KINNG_WEBSOCKET_SERVER>( "mcp", "X-Claude-Code-Ide-Authorization", m_token );
 
@@ -318,7 +334,7 @@ void IDE_SERVER::start()
                         } );
             } );
 
-    if( !server->Start() )
+    if( !server->Start( aPort ) )
     {
         wxLogTrace( traceIde, wxS( "could not listen: %s" ), wxString::FromUTF8( server->LastError() ) );
         m_startFailed = true;

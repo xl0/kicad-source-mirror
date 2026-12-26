@@ -171,7 +171,7 @@ private:
 
     void onIdle( wxIdleEvent& aEvent );
 
-    void start();
+    void start( int aPort );
     void stop();
 
     void updateLockFile( const std::vector<wxString>& aFolders );
