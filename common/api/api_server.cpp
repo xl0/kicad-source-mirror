@@ -383,6 +383,37 @@ void KICAD_API_SERVER::handleApiEvent( wxCommandEvent& aEvent )
 }
 
 
+bool KICAD_API_SERVER::waitsForHand( const ApiRequest& aRequest )
+{
+    const wxLongLong now = wxGetLocalTimeMillis();
+    std::string      type;
+    bool             waits = false;
+
+    if( google::protobuf::Any::ParseAnyTypeUrl( aRequest.message().type_url(), &type )
+        && ( m_waitingSince != 0 ? now - m_waitingSince < 1000 : now - m_lastWait > 3000 ) )
+    {
+        waits = std::ranges::any_of( m_handlers,
+                                     [&]( const API_HANDLER* aHandler )
+                                     {
+                                         return aHandler->CanHandle( type ) && aHandler->MayTakeTime( type );
+                                     } )
+                && std::ranges::any_of( m_handlers, &API_HANDLER::IsHandAtWork );
+    }
+
+    if( waits && m_waitingSince == 0 )
+    {
+        m_waitingSince = now;
+    }
+    else if( !waits && m_waitingSince != 0 )
+    {
+        m_waitingSince = 0;
+        m_lastWait = now;
+    }
+
+    return waits;
+}
+
+
 void KICAD_API_SERVER::handleApiRequestString( std::string& aRequestString )
 {
     ApiRequest request;
@@ -398,6 +429,25 @@ void KICAD_API_SERVER::handleApiRequestString( std::string& aRequestString )
         if( ADVANCED_CFG::GetCfg().m_EnableAPILogging )
             log( "Response (ERROR): " + error.Utf8DebugString() );
 
+        return;
+    }
+
+    if( waitsForHand( request ) )
+    {
+        if( !m_waitingTimer )
+        {
+            m_waitingTimer = std::make_unique<wxTimer>( this );
+            Bind( wxEVT_TIMER,
+                  [this]( wxTimerEvent& )
+                  {
+                      handleApiRequestString( *m_waitingRequest );
+                  },
+                  m_waitingTimer->GetId() );
+        }
+
+        // It is ours until it is answered, and no other comes before
+        m_waitingRequest = &aRequestString;
+        m_waitingTimer->StartOnce( 50 );
         return;
     }
 

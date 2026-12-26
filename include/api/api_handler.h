@@ -108,6 +108,12 @@ public:
     /// Called on the handler that does best, after onNetSettingsChanged().
     virtual void KeepNetSettings() {}
 
+    /// @return true if a request of that type may keep the program busy for a moment, as an edit does
+    virtual bool MayTakeTime( const std::string& aTypeName ) const { return false; }
+
+    /// @return true if the person is at work with the mouse in the editor right now, and would meet that
+    virtual bool IsHandAtWork() const { return false; }
+
     virtual bool HandleInternalApiRequest( const std::string& aRequest, std::string& aResponse )
     {
         return false;

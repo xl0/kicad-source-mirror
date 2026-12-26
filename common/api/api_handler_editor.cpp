@@ -37,6 +37,7 @@
 #include <live_files.h>
 #include <fmt/ranges.h>
 #include <title_block.h>
+#include <tool/tool_dispatcher.h>
 #include <tool/tool_manager.h>
 #include <tracked_files.h>
 #include <wx/wx.h>
@@ -636,15 +637,48 @@ std::optional<ApiResponseStatus> API_HANDLER_EDITOR::checkForBusy( bool aReadOnl
 }
 
 
-void API_HANDLER_EDITOR::onRequestBegins( const std::string& aTypeName )
+/// @param aName is that of a request's type, without its package.
+static bool leavesItems( const std::string& aName )
 {
     // One missing here does no harm: the person's tool is put down and taken up again for nothing
-    static const std::set<std::string> leavesItems = {
+    static const std::set<std::string> names = {
         "AddToSelection", "BeginCommit", "ClearSelection", "FocusOnItems", "InteractiveMoveItems", "RemoveFromSelection",
         "RunAction", "SetActiveLayer", "SetBoardEditorAppearanceSettings", "SetHighlightedNets", "SetVisibleLayers"
     };
 
-    m_requests.push_back( { aTypeName.starts_with( "Get" ) || leavesItems.contains( aTypeName ), nullptr } );
+    return aName.starts_with( "Get" ) || names.contains( aName );
+}
+
+
+void API_HANDLER_EDITOR::onRequestBegins( const std::string& aTypeName )
+{
+    m_requests.push_back( { leavesItems( aTypeName ), nullptr } );
+}
+
+
+bool API_HANDLER_EDITOR::MayTakeTime( const std::string& aTypeName ) const
+{
+    const std::string name = aTypeName.substr( aTypeName.rfind( '.' ) + 1 );
+
+    // Reads as text need not wait
+    return !leavesItems( name ) && !name.ends_with( "ToString" );
+}
+
+
+bool API_HANDLER_EDITOR::IsHandAtWork() const
+{
+    EDA_BASE_FRAME* where = m_frame;
+
+    // With something begun an edit is refused, which takes no time
+    if( !m_frame || !m_frame->IsActive() || whatIsInTheWay( where ) )
+        return false;
+
+    const wxMouseState     mouse = wxGetMouseState();
+    const TOOL_DISPATCHER* dispatcher = m_frame->GetToolDispatcher();
+
+    return mouse.LeftIsDown() || mouse.MiddleIsDown() || mouse.RightIsDown()
+           || ( !m_frame->ToolStackIsEmpty() && dispatcher
+                && wxGetLocalTimeMillis() - dispatcher->GetLastInputTime() < 300 );
 }
 
 

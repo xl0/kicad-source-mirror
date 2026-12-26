@@ -63,6 +63,9 @@ public:
     /// Drops the commits that were begun over the connection
     bool onConnectionClosed( std::uint32_t aConnection ) override;
 
+    bool MayTakeTime( const std::string& aTypeName ) const override;
+    bool IsHandAtWork() const override;
+
     /**
      * Prepares for an undo or redo by the person.  It must not meet a client's commit that is under way: what that has
      * put on the document or taken off belongs to the commit, and an undo step may be about the same items.
