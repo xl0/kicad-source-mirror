@@ -54,8 +54,11 @@ public:
 
     void SetCallbacks( ON_MESSAGE aOnMessage, ON_DISCONNECT aOnDisconnect );
 
-    /// @return false, with the reason in LastError(), if the server could not listen
-    bool Start();
+    /**
+     * @param aPort is the port to listen on if it is free.  Otherwise, and with 0, it is any free one, see Port()
+     * @return false, with the reason in LastError(), if the server could not listen
+     */
+    bool Start( int aPort = 0 );
 
     /// Close every connection. No callback runs after it returns. Must not be called from a callback.
     void Stop();
