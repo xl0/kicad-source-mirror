@@ -32,7 +32,9 @@
 #include <advanced_config.h>
 #include <font/outline_font.h>
 #include <jumper_group.h>
+#include <richio.h>
 #include <sch_draw_panel.h>
+#include <sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.h>
 #include <plotters/plotter.h>
 #include <sch_screen.h>
 #include <template_fieldnames.h>
@@ -3168,6 +3170,20 @@ int LIB_SYMBOL::Compare( const LIB_SYMBOL& aRhs, int aCompareFlags, REPORTER* aR
     }
 
     return retv;
+}
+
+
+bool LIB_SYMBOL::IsSameInFile( const LIB_SYMBOL& aOther ) const
+{
+    auto textOf =
+            []( const LIB_SYMBOL& aSymbol )
+            {
+                STRING_FORMATTER formatter;
+                SCH_IO_KICAD_SEXPR_LIB_CACHE::SaveSymbol( const_cast<LIB_SYMBOL*>( &aSymbol ), formatter, wxS( "symbol" ) );
+                return formatter.GetString();
+            };
+
+    return textOf( *this ) == textOf( aOther );
 }
 
 

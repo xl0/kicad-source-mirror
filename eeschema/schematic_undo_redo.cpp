@@ -305,6 +305,45 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
             group->RemoveAll();
     }
 
+    // A screen keeps one copy of each library symbol for all symbols that use it.  Were they swapped one at a time, the
+    // first to come back with its former library symbol would find the other version in use, and get its own under a new name.
+    std::vector<std::pair<SCH_SCREEN*, std::map<wxString, std::unique_ptr<LIB_SYMBOL>>>> variantSymbols;
+    std::vector<unsigned>                                                                exchanged;
+
+    for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
+    {
+        SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( aList->GetPickedItem( ii ) );
+        SCH_SYMBOL* image = dynamic_cast<SCH_SYMBOL*>( aList->GetPickedItemLink( ii ) );
+        SCH_SCREEN* screen = dynamic_cast<SCH_SCREEN*>( aList->GetScreenForItem( ii ) );
+
+        if( !symbol || !screen )
+            continue;
+
+        const bool isChanged = aList->GetPickedItemStatus( ii ) == UNDO_REDO::CHANGED;
+
+        if( SCH_SYMBOL* holder = isChanged ? image : symbol; holder && !holder->ReplacedVariantSymbols().empty() )
+            variantSymbols.emplace_back( screen, screen->TakeVariantSymbols( *holder ) );
+
+        if( isChanged && image && !symbol->HasSameLibSymbol( *image ) )
+            exchanged.push_back( ii );
+    }
+
+    if( !exchanged.empty() )
+    {
+        // Those that will be gone use the other version, too
+        for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
+        {
+            if( aList->GetPickedItemStatus( ii ) == UNDO_REDO::NEWITEM
+                && aList->GetPickedItem( ii )->Type() == SCH_SYMBOL_T )
+            {
+                exchanged.push_back( ii );
+            }
+        }
+
+        for( unsigned ii : exchanged )
+            RemoveFromScreen( aList->GetPickedItem( ii ), dynamic_cast<SCH_SCREEN*>( aList->GetScreenForItem( ii ) ) );
+    }
+
     // Undo in the reverse order of list creation: (this can allow stacked changes like the
     // same item can be changed and deleted in the same complex command).
     // After hitting 0, subtracting 1 will roll the value over to its max representation
@@ -531,6 +570,12 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
             if( schItem != &Schematic().Root() )
                 AddToScreen( schItem, screen );
         }
+    }
+
+    for( auto& [screen, libSymbols] : variantSymbols )
+    {
+        for( auto& [name, libSymbol] : libSymbols )
+            screen->ReplaceVariantSymbol( name, std::move( libSymbol ) );
     }
 
     // We have now swapped all the group parent and group member pointers.  But it is a

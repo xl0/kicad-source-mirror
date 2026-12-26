@@ -502,8 +502,15 @@ void SCH_COMMIT::Absorb( SCH_COMMIT& aOther )
 
         default:
             // An older image, or none for an item that this one has added, goes further back
-            if( GetStatus( item, screen ) )
+            if( const COMMIT_LINE* older = findEntry( item, screen ) )
+            {
+                SCH_SYMBOL* image = dynamic_cast<SCH_SYMBOL*>( entry.m_copy );
+
+                if( SCH_SYMBOL* olderImage = dynamic_cast<SCH_SYMBOL*>( older->m_copy ); olderImage && image )
+                    olderImage->ReplacedVariantSymbols().merge( image->ReplacedVariantSymbols() );
+
                 delete entry.m_copy;
+            }
             else
                 Modified( item, entry.m_copy, screen );
 

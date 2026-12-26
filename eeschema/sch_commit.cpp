@@ -163,12 +163,40 @@ void SCH_COMMIT::RestoreItem( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
         }
     }
 
+    SCH_SYMBOL*                 symbol = dynamic_cast<SCH_SYMBOL*>( aItem );
+    SCH_SYMBOL*                 symbolImage = dynamic_cast<SCH_SYMBOL*>( entry->m_copy );
+    std::unique_ptr<LIB_SYMBOL> libSymbol;
+    wxString                    libraryName;
+
+    if( symbolImage )
+    {
+        // The other symbols of the sheet go on using the new ones until all is taken back
+        symbol->ReplacedVariantSymbols() = std::exchange( symbolImage->ReplacedVariantSymbols(), {} );
+
+        if( symbolImage->GetLibSymbolRef() )
+            libSymbol = std::make_unique<LIB_SYMBOL>( *symbolImage->GetLibSymbolRef() );
+
+        if( !symbolImage->UseLibIdLookup() )
+            libraryName = symbolImage->GetSchSymbolLibraryName();
+    }
+
     SCH_COMMIT modification( m_toolMgr, m_isLibEditor );
     modification.Modified( aItem, entry->m_copy, aScreen );
     entry->m_copy = nullptr;   // now the other's
 
     Unmodify( aItem, aScreen );
     modification.Revert();
+
+    // If the others have another version of its library symbol now it has got its own on the screen, under a new name.  That
+    // is not what it was
+    if( symbol && libSymbol && ( symbol->UseLibIdLookup() ? wxString() : symbol->GetSchSymbolLibraryName() ) != libraryName )
+    {
+        const wxString own = symbol->GetSchSymbolLibraryName();
+
+        symbol->SetSchSymbolLibraryName( libraryName );
+        symbol->SetLibSymbol( libSymbol.release() );
+        aScreen->PruneUnusedLibSymbol( own );
+    }
 
     for( const auto& [member, group] : elsewhere )
         member->SetParentGroup( group );
@@ -827,6 +855,45 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
         }
     }
 
+    // As in SCH_EDIT_FRAME::PutDataInPreviousState(): all symbols whose library symbol was exchanged leave before the first
+    // of them comes back, and with them those that are new or to be removed
+    std::vector<std::pair<SCH_SCREEN*, std::map<wxString, std::unique_ptr<LIB_SYMBOL>>>> variantSymbols;
+    std::vector<std::pair<SCH_SYMBOL*, SCH_SCREEN*>>                                     exchanged;
+    std::vector<std::pair<SCH_SYMBOL*, SCH_SCREEN*>>                                     others;
+    std::set<const SCH_ITEM*>                                                            takenOff;
+
+    for( int ii = aCheckpoint; ii < (int) m_entries.size(); ++ii )
+    {
+        COMMIT_LINE& entry = m_entries[ii];
+        SCH_SYMBOL*  symbol = dynamic_cast<SCH_SYMBOL*>( entry.m_item );
+        SCH_SYMBOL*  image = dynamic_cast<SCH_SYMBOL*>( entry.m_copy );
+        SCH_SCREEN*  screen = dynamic_cast<SCH_SCREEN*>( entry.m_screen );
+
+        if( !symbol || !screen )
+            continue;
+
+        const bool isModified = ( entry.m_type & CHT_TYPE ) == CHT_MODIFY;
+
+        if( SCH_SYMBOL* holder = isModified ? image : symbol; holder && !holder->ReplacedVariantSymbols().empty() )
+            variantSymbols.emplace_back( screen, screen->TakeVariantSymbols( *holder ) );
+
+        if( !isModified )
+            others.emplace_back( symbol, screen );
+        else if( image && !symbol->HasSameLibSymbol( *image ) )
+            exchanged.emplace_back( symbol, screen );
+    }
+
+    if( !exchanged.empty() )
+    {
+        exchanged.insert( exchanged.end(), others.begin(), others.end() );
+
+        for( const auto& [symbol, screen] : exchanged )
+        {
+            if( screen->Remove( symbol ) )
+                takenOff.insert( symbol );
+        }
+    }
+
     for( int ii = aCheckpoint; ii < (int) m_entries.size(); ++ii )
     {
         COMMIT_LINE& entry = m_entries[ii];
@@ -861,7 +928,12 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
             item->SetConnectivityDirty();
 
             if( !( changeFlags & CHT_DONE ) )
+            {
+                if( takenOff.contains( item ) )
+                    screen->Append( item );
+
                 break;
+            }
 
             item->ClearFlags( STRUCT_DELETED );
 
@@ -918,7 +990,10 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
             }
 
             // This must be called before any calls that require stable object pointers.
-            screen->Update( item );
+            if( takenOff.contains( item ) )
+                screen->Append( item );
+            else
+                screen->Update( item );
 
             // This hack is to prevent incorrectly parented symbol pins from breaking the
             // connectivity algorithm.
@@ -976,6 +1051,12 @@ void SCH_COMMIT::RevertToCheckpoint( int aCheckpoint )
                     },
                     RECURSE_MODE::NO_RECURSE );
         }
+    }
+
+    for( auto& [screen, libSymbols] : variantSymbols )
+    {
+        for( auto& [name, libSymbol] : libSymbols )
+            screen->ReplaceVariantSymbol( name, std::move( libSymbol ) );
     }
 
     // Whatever the order of the entries, a member belongs to the group that lists it now

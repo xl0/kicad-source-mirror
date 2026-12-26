@@ -1137,6 +1137,16 @@ wxString SCH_SYMBOL::GetSchSymbolLibraryName() const
 }
 
 
+bool SCH_SYMBOL::HasSameLibSymbol( const SCH_SYMBOL& aOther ) const
+{
+    if( !m_part || !aOther.m_part )
+        return !m_part && !aOther.m_part;
+
+    return GetSchSymbolLibraryName() == aOther.GetSchSymbolLibraryName() && *m_part == *aOther.m_part
+           && m_part->IsSameInFile( *aOther.m_part );
+}
+
+
 void SCH_SYMBOL::SetLibSymbol( LIB_SYMBOL* aLibSymbol )
 {
     wxCHECK2( !aLibSymbol || aLibSymbol->IsRoot(), aLibSymbol = nullptr );
