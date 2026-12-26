@@ -206,21 +206,50 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
                                bool aResetTransform,
                                bool* aUpdated, bool* aShifted )
 {
-    EDA_GROUP* parentGroup = aExisting->GetParentGroup();
-    bool       dummyBool   = false;
+    PrepareFootprintExchange( aExisting, aNew, aFlipDirection, aMatchPadPositions, aDeleteExtraTexts, aResetTextLayers,
+                              aResetTextEffects, aResetTextPositions, aResetTextContent, aResetFabricationAttrs,
+                              aResetClearanceOverrides, aReset3DModels, aResetTransform, aUpdated, aShifted );
+    CommitFootprintExchange( aExisting, aNew, aCommit );
+}
+
+
+void BOARD::CommitFootprintExchange( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMMIT& aCommit )
+{
+    if( EDA_GROUP* parentGroup = aExisting->GetParentGroup() )
+    {
+        aCommit.Modify( parentGroup->AsEdaItem(), nullptr, RECURSE_MODE::NO_RECURSE );
+        parentGroup->RemoveItem( aExisting );
+        parentGroup->AddItem( aNew );
+    }
+
+    // Its own lock: in a locked group it would be locked in any case
+    aNew->SetLocked( aExisting->IsLocked() );
+
+    aCommit.Remove( aExisting );
+    aCommit.Add( aNew );
+}
+
+
+void BOARD::PrepareFootprintExchange( FOOTPRINT* aExisting, FOOTPRINT* aNew, FLIP_DIRECTION aFlipDirection,
+                                      bool aMatchPadPositions,
+                                      bool aDeleteExtraTexts,
+                                      bool aResetTextLayers,
+                                      bool aResetTextEffects,
+                                      bool aResetTextPositions,
+                                      bool aResetTextContent,
+                                      bool aResetFabricationAttrs,
+                                      bool aResetClearanceOverrides,
+                                      bool aReset3DModels,
+                                      bool aResetTransform,
+                                      bool* aUpdated, bool* aShifted )
+{
+    bool dummyBool = false;
 
     if( !aUpdated )
         aUpdated = &dummyBool;
 
     if( !aShifted )
         aShifted = &dummyBool;
-
-    if( parentGroup )
-    {
-        aCommit.Modify( parentGroup->AsEdaItem(), nullptr, RECURSE_MODE::NO_RECURSE );
-        parentGroup->RemoveItem( aExisting );
-        parentGroup->AddItem( aNew );
-    }
 
     aNew->SetParent( this );
 
@@ -263,8 +292,6 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
             aNew->SetTransformScale( existingScaleX, existingScaleY );
         }
     }
-
-    aNew->SetLocked( aExisting->IsLocked() );
 
     aNew->SetUuid( aExisting->m_Uuid );
     aNew->Reference().SetUuid( aExisting->Reference().m_Uuid );
@@ -738,9 +765,6 @@ void BOARD::ExchangeFootprint( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMM
         if( aNew->FootprintNeedsUpdate( aExisting, BOARD_ITEM::COMPARE_FLAGS::INSTANCE_TO_INSTANCE ) )
             *aUpdated = true;
     }
-
-    aCommit.Remove( aExisting );
-    aCommit.Add( aNew );
 
     aNew->ClearFlags();
 }

@@ -857,6 +857,21 @@ public:
                             bool* aUpdated = nullptr, bool* aShifted = nullptr );
 
     /**
+     * The first half of ExchangeFootprint(): give @a aNew all that it takes over from @a aExisting.  Neither the board nor
+     * @a aExisting changes, so that @a aNew can be compared with it and thrown away.
+     *
+     * @param aUpdated is set to true if @a aNew comes out different from @a aExisting.
+     */
+    void PrepareFootprintExchange( FOOTPRINT* aExisting, FOOTPRINT* aNew, FLIP_DIRECTION aFlipDirection,
+                                   bool aMatchPadPositions, bool aDeleteExtraTexts, bool aResetTextLayers,
+                                   bool aResetTextEffects, bool aResetTextPositions, bool aResetTextContent,
+                                   bool aResetFabricationAttrs, bool aResetClearanceOverrides, bool aReset3DModels,
+                                   bool aResetTransform, bool* aUpdated = nullptr, bool* aShifted = nullptr );
+
+    /// The second half: put @a aNew in the place of @a aExisting.
+    void CommitFootprintExchange( FOOTPRINT* aExisting, FOOTPRINT* aNew, BOARD_COMMIT& aCommit );
+
+    /**
      * Reset all high light data to the init state
      */
     void ResetNetHighLight();
