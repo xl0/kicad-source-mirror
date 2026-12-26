@@ -24,6 +24,7 @@
 #include <geometry/shape_circle.h>
 #include <pad.h>
 #include <pcb_track.h>
+#include <google/protobuf/any.pb.h>
 #include <memory>
 
 BOOST_AUTO_TEST_SUITE( PadFlashing )
@@ -229,6 +230,45 @@ BOOST_AUTO_TEST_CASE( SwapItemDataKeepsZoneLayerOverrides )
     checkSwap( via, [&]() { return via; } );
     checkSwap( getPad(), getPad );
     checkSwap( footprint, getPad );
+}
+
+
+/**
+ * A pad keeps only the overrides that were set, and a layer without one is as one set to none.
+ */
+BOOST_AUTO_TEST_CASE( PadZoneLayerOverridesDefaultToNone )
+{
+    BOARD     board;
+    FOOTPRINT footprint( &board );
+    PAD       plain( &footprint );
+    PAD       reset( plain );
+
+    auto serialized =
+            []( const PAD& aPad )
+            {
+                google::protobuf::Any any;
+                aPad.Serialize( any );
+                return any.value();
+            };
+
+    for( PCB_LAYER_ID layer : LSET::AllCuMask() )
+    {
+        BOOST_CHECK_EQUAL( plain.GetZoneLayerOverride( layer ), ZLO_NONE );
+        reset.SetZoneLayerOverride( layer, ZLO_FORCE_FLASHED );
+    }
+
+    BOOST_CHECK( serialized( reset ) != serialized( plain ) );
+
+    for( PCB_LAYER_ID layer : LSET::AllCuMask() )
+        reset.SetZoneLayerOverride( layer, ZLO_NONE );
+
+    BOOST_CHECK( reset == plain );
+    BOOST_CHECK( serialized( reset ) == serialized( plain ) );
+
+    reset.SetZoneLayerOverride( B_Cu, ZLO_FORCE_NO_ZONE_CONNECTION );
+    reset.ClearZoneLayerOverrides();
+    BOOST_CHECK_EQUAL( reset.GetZoneLayerOverride( B_Cu ), ZLO_NONE );
+    BOOST_CHECK( serialized( reset ) == serialized( plain ) );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

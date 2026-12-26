@@ -103,10 +103,6 @@ PAD::PAD( FOOTPRINT* parent ) :
 
     SetDirty();
     m_effectiveBoundingRadius = 0;
-
-    for( PCB_LAYER_ID layer : LAYER_RANGE( F_Cu, B_Cu, BoardCopperLayerCount() ) )
-        m_zoneLayerOverrides[layer] = ZLO_NONE;
-
 }
 
 
@@ -543,19 +539,16 @@ bool PAD::Deserialize( const google::protobuf::Any &aContainer )
 void PAD::ClearZoneLayerOverrides()
 {
     std::unique_lock<std::mutex> cacheLock( m_dataMutex );
-
-    for( PCB_LAYER_ID layer : LAYER_RANGE( F_Cu, B_Cu, BoardCopperLayerCount() ) )
-        m_zoneLayerOverrides[layer] = ZLO_NONE;
+    m_zoneLayerOverrides.clear();
 }
 
 
-const ZONE_LAYER_OVERRIDE& PAD::GetZoneLayerOverride( PCB_LAYER_ID aLayer ) const
+ZONE_LAYER_OVERRIDE PAD::GetZoneLayerOverride( PCB_LAYER_ID aLayer ) const
 {
     std::unique_lock<std::mutex> cacheLock( m_dataMutex );
 
-    static const ZONE_LAYER_OVERRIDE defaultOverride = ZLO_NONE;
     auto it = m_zoneLayerOverrides.find( aLayer );
-    return it != m_zoneLayerOverrides.end() ? it->second : defaultOverride;
+    return it != m_zoneLayerOverrides.end() ? it->second : ZLO_NONE;
 }
 
 
