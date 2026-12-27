@@ -2170,6 +2170,20 @@ static bool writePack( git_packbuilder* aPb, const wxString& aPackDir, PROGRESS_
     {
         PROGRESS_REPORTER*       reporter;
         const std::atomic<bool>* cancel;
+
+        /// @return what libgit2 is to be told: -1 to stop
+        int Note( size_t aCurrent, size_t aTotal )
+        {
+            if( reporter )
+            {
+                if( aTotal > 0 )
+                    reporter->SetCurrentProgress( (double) aCurrent / aTotal );
+
+                reporter->KeepRefreshing();
+            }
+
+            return ( cancel && cancel->load() ) || ( reporter && reporter->IsCancelled() ) ? -1 : 0;
+        }
     } state{ aReporter, aCancel };
 
     // Leave libgit2 single threaded.  Its threads split the one long delta chain a KiCad history
@@ -2180,24 +2194,25 @@ static bool writePack( git_packbuilder* aPb, const wxString& aPackDir, PROGRESS_
                 aPb,
                 []( int aStage, uint32_t aCurrent, uint32_t aTotal, void* aPayload )
                 {
-                    auto* progress = static_cast<PROGRESS_STATE*>( aPayload );
-
-                    if( progress->reporter )
-                    {
-                        if( aTotal > 0 )
-                            progress->reporter->SetCurrentProgress( (double) aCurrent / aTotal );
-
-                        progress->reporter->KeepRefreshing();
-                    }
-
-                    return progress->cancel && progress->cancel->load() ? -1 : 0;
+                    // libgit2 1.7 goes on whatever it is told here
+                    return static_cast<PROGRESS_STATE*>( aPayload )->Note( aCurrent, aTotal );
                 },
                 &state );
     }
 
     std::string packDir = aPackDir.utf8_string();
 
-    return git_packbuilder_write( aPb, aPackDir.IsEmpty() ? nullptr : packDir.c_str(), 0, nullptr, nullptr ) == 0;
+    // It checks the pack that it has written, which takes longer than to write it if there are many versions of a file
+    return git_packbuilder_write(
+                   aPb, aPackDir.IsEmpty() ? nullptr : packDir.c_str(), 0,
+                   []( const git_indexer_progress* aStats, void* aPayload )
+                   {
+                       return static_cast<PROGRESS_STATE*>( aPayload )
+                               ->Note( aStats->received_objects + aStats->indexed_deltas,
+                                       aStats->total_objects + aStats->total_deltas );
+                   },
+                   &state )
+           == 0;
 }
 
 
@@ -2267,11 +2282,96 @@ static void pruneLooseObjects( const wxString& aObjectsPath, const wxString& aPa
 }
 
 
-// Pack every object reachable from the refs into aPackDir, or the repository's own pack dir when
-// empty.  Returns the new pack's file stem, or an empty string on failure
-static wxString buildPack( git_repository* aRepo, const wxString& aPackDir, PROGRESS_REPORTER* aReporter,
-                           const std::atomic<bool>* aCancel )
+using OBJECT_IDS = std::set<std::string>;
+
+
+/// The loose objects, and their size in bytes
+static std::pair<OBJECT_IDS, size_t> looseObjects( const wxString& aObjectsPath )
 {
+    OBJECT_IDS ids;
+    size_t     bytes = 0;
+    wxDir      objDir( aObjectsPath );
+    wxString   fanout;
+    bool       contDir = objDir.IsOpened() && objDir.GetFirst( &fanout, wxEmptyString, wxDIR_DIRS );
+
+    while( contDir )
+    {
+        const wxString fanoutPath = aObjectsPath + wxFileName::GetPathSeparator() + fanout;
+        wxDir          looseDir;
+        wxString       rest;
+        bool           contFile = fanout.length() == 2 && looseDir.Open( fanoutPath )
+                                  && looseDir.GetFirst( &rest, wxEmptyString, wxDIR_FILES );
+
+        while( contFile )
+        {
+            ids.insert( ( fanout + rest ).utf8_string() );
+            bytes += wxFileName( fanoutPath, rest ).GetSize().GetValue();
+            contFile = looseDir.GetNext( &rest );
+        }
+
+        contDir = objDir.GetNext( &fanout );
+    }
+
+    return { std::move( ids ), bytes };
+}
+
+
+/// Insert a commit with its trees and files, as far as they are in aOnly.  Those in aSeen were asked for already.
+static bool insertCommitObjects( git_packbuilder* aPb, git_repository* aRepo, const git_oid& aCommit,
+                                 const OBJECT_IDS& aOnly, OBJECT_IDS& aSeen )
+{
+    auto insert = [&]( const git_oid* aId, const char* aName )
+                  {
+                      return !aOnly.contains( git_oid_tostr_s( aId ) ) || git_packbuilder_insert( aPb, aId, aName ) == 0;
+                  };
+
+    std::function<bool( const git_oid*, const char* )> insertTree =
+            [&]( const git_oid* aId, const char* aName )
+            {
+                if( !aSeen.insert( git_oid_tostr_s( aId ) ).second )
+                    return true;
+
+                git_tree* tree = nullptr;
+
+                if( !insert( aId, aName ) || git_tree_lookup( &tree, aRepo, aId ) != 0 )
+                    return false;
+
+                bool ok = true;
+
+                for( size_t i = 0; ok && i < git_tree_entrycount( tree ); ++i )
+                {
+                    const git_tree_entry* entry = git_tree_entry_byindex( tree, i );
+                    const git_oid*        id = git_tree_entry_id( entry );
+
+                    // By its name libgit2 knows the versions of a file, which it stores as differences
+                    if( git_tree_entry_type( entry ) == GIT_OBJECT_TREE )
+                        ok = insertTree( id, git_tree_entry_name( entry ) );
+                    else if( aSeen.insert( git_oid_tostr_s( id ) ).second )
+                        ok = insert( id, git_tree_entry_name( entry ) );
+                }
+
+                git_tree_free( tree );
+                return ok;
+            };
+
+    git_commit* commit = nullptr;
+
+    if( !insert( &aCommit, nullptr ) || git_commit_lookup( &commit, aRepo, &aCommit ) != 0 )
+        return false;
+
+    const bool ok = insertTree( git_commit_tree_id( commit ), "" );
+    git_commit_free( commit );
+    return ok;
+}
+
+
+// Pack every object reachable from the refs into aPackDir, or the repository's own pack dir when
+// empty; with aOnly, those of them that are in it.  Returns the new pack's file stem, or an empty
+// string on failure or if there is nothing to pack
+static wxString buildPack( git_repository* aRepo, const wxString& aPackDir, PROGRESS_REPORTER* aReporter,
+                           const std::atomic<bool>* aCancel, const OBJECT_IDS* aOnly = nullptr )
+{
+    OBJECT_IDS       seen;
     git_packbuilder* pb = nullptr;
     git_revwalk*     walk = nullptr;
 
@@ -2290,14 +2390,17 @@ static wxString buildPack( git_repository* aRepo, const wxString& aPackDir, PROG
     git_oid oid;
 
     while( ok && ( rc = git_revwalk_next( &oid, walk ) ) == 0 )
-        ok = git_packbuilder_insert_commit( pb, &oid ) == 0;
+    {
+        ok = aOnly ? insertCommitObjects( pb, aRepo, oid, *aOnly, seen )
+                   : git_packbuilder_insert_commit( pb, &oid ) == 0;
+    }
 
     git_revwalk_free( walk );
 
     // A walk cut short by an error would write a partial pack that then supersedes complete ones
     wxString stem;
 
-    if( ok && rc == GIT_ITEROVER && writePack( pb, aPackDir, aReporter, aCancel ) )
+    if( ok && rc == GIT_ITEROVER && git_packbuilder_object_count( pb ) > 0 && writePack( pb, aPackDir, aReporter, aCancel ) )
     {
         const char* newPackName = git_packbuilder_name( pb );
 
@@ -2373,7 +2476,13 @@ bool LOCAL_HISTORY::EnforceSizeLimit( const wxString& aProjectPath, size_t aMaxB
     while( IsCompacting() )
     {
         if( aReporter )
+        {
             aReporter->KeepRefreshing();
+
+            // Left for the next time
+            if( aReporter->IsCancelled() )
+                return false;
+        }
 
         m_compactFuture.wait_for( std::chrono::milliseconds( 50 ) );
     }
@@ -2397,9 +2506,28 @@ bool LOCAL_HISTORY::EnforceSizeLimit( const wxString& aProjectPath, size_t aMaxB
     if( current <= aMaxBytes )
         return true;
 
-    // Pack loose objects first. Can bring size within limit without a full rebuild.
+    // What is loose first, which is soon done and mostly enough
+    wxString         objPath = wxString::FromUTF8( git_repository_path( repo ) ) + wxS( "objects" );
+    const OBJECT_IDS loose = looseObjects( objPath ).first;
+    const time_t     walkStart = wxDateTime::Now().GetTicks();
+
+    if( wxString stem = buildPack( repo, wxEmptyString, aReporter, nullptr, &loose ); !stem.IsEmpty() )
+    {
+        wxString sep = wxFileName::GetPathSeparator();
+        pruneLooseObjects( objPath, objPath + sep + wxS( "pack" ) + sep + stem + wxS( ".idx" ), walkStart );
+        current = dirSizeRecursive( hist );
+    }
+
+    if( current <= aMaxBytes || ( aReporter && aReporter->IsCancelled() ) )
+        return true;
+
+    // Can bring size within limit without a full rebuild.
     std::vector<wxString> supersededPacks;
-    compactRepository( repo, aReporter, &supersededPacks );
+    const bool            compacted = compactRepository( repo, aReporter, &supersededPacks );
+
+    // Left for the next time, and not trimmed either: that would give up states that packing might have made room for
+    if( !compacted && aReporter && aReporter->IsCancelled() )
+        return false;
 
     // libgit2 holds the packs open, so release the repository before deleting them
     lock.ReleaseRepository();
@@ -2883,25 +3011,6 @@ static std::vector<std::string> refTargets( git_repository* aRepo )
 }
 
 
-static size_t looseObjectBytes( const wxString& aObjectsPath )
-{
-    size_t   total = 0;
-    wxDir    objDir( aObjectsPath );
-    wxString fanout;
-    bool     cont = objDir.IsOpened() && objDir.GetFirst( &fanout, wxEmptyString, wxDIR_DIRS );
-
-    while( cont )
-    {
-        if( fanout.length() == 2 )
-            total += dirSizeRecursive( aObjectsPath + wxFileName::GetPathSeparator() + fanout );
-
-        cont = objDir.GetNext( &fanout );
-    }
-
-    return total;
-}
-
-
 void LOCAL_HISTORY::scheduleCompaction( const wxString& aProjectPath, size_t aLooseLimit )
 {
     if( IsCompacting() )
@@ -2925,7 +3034,9 @@ void LOCAL_HISTORY::scheduleCompaction( const wxString& aProjectPath, size_t aLo
                 wxString packDir = objPath + sep + wxS( "pack" );
                 wxString stageDir = gitDir + STAGE_DIR_PREFIX + wxString::Format( wxS( "%lu" ), wxGetProcessId() );
 
-                if( looseObjectBytes( objPath ) < aLooseLimit )
+                const auto [loose, looseBytes] = looseObjects( objPath );
+
+                if( looseBytes < aLooseLimit )
                 {
                     git_repository_free( repo );
                     return;
@@ -2933,28 +3044,26 @@ void LOCAL_HISTORY::scheduleCompaction( const wxString& aProjectPath, size_t aLo
 
                 removeStaleStageDirs( gitDir );
 
-                std::vector<wxString>    priorPacks = listPackFiles( packDir );
-                std::vector<std::string> priorRefs = refTargets( repo );
-                time_t                   walkStart = wxDateTime::Now().GetTicks();
+                const std::vector<std::string> priorRefs = refTargets( repo );
+                const time_t                   walkStart = wxDateTime::Now().GetTicks();
 
                 wxFileName::Rmdir( stageDir, wxPATH_RMDIR_RECURSIVE );
                 wxMkdir( stageDir );
 
-                wxString stem = buildPack( repo, stageDir, nullptr, &m_cancelCompaction );
+                // Only what is loose, into a pack beside the earlier ones.  To pack all anew takes the longer the more
+                // there is, minutes for a large board: each version of it has to be put together from the ones before.
+                // And no pack goes, on which a commit meanwhile may build, so commits needn't wait nor does the pack
+                // go to waste because there were some.
+                wxString stem = buildPack( repo, stageDir, nullptr, &m_cancelCompaction, &loose );
                 git_repository_free( repo );
 
                 std::lock_guard<std::mutex> guard( m_installMutex );
                 HISTORY_LOCK_MANAGER        lock( projectPath, hist );
 
-                // A commit meanwhile may reuse an object only a superseded pack or an expired file holds
-                bool refsMoved = lock.IsLocked() && refTargets( lock.GetRepository() ) != priorRefs;
+                // A commit meanwhile may reuse an object that only an expired file holds
+                const bool refsMoved = lock.IsLocked() && refTargets( lock.GetRepository() ) != priorRefs;
 
-                // Old packs that have to stay next to the new one must not fill the size limit
-                bool fits = !refsMoved || priorPacks.empty()
-                            || dirSizeRecursive( packDir ) + dirSizeRecursive( stageDir ) < aLooseLimit;
-
-                // Another KiCad's trim swaps in new packs, so install only next to the packs the walk saw
-                if( !stem.IsEmpty() && fits && lock.IsLocked() && listPackFiles( packDir ) == priorPacks )
+                if( !stem.IsEmpty() && lock.IsLocked() )
                 {
                     lock.ReleaseRepository();
 
@@ -2962,7 +3071,8 @@ void LOCAL_HISTORY::scheduleCompaction( const wxString& aProjectPath, size_t aLo
                     wxString target = packDir + sep + stem;
 
                     // The index goes last since its presence is what makes a pack visible.  Either file
-                    // may already be in place from an identical earlier pack or a half-finished install
+                    // may already be in place from an identical earlier pack or a half-finished install.
+                    // If another KiCad's trim put a new history in place, the staged ones went with the old one
                     bool packReady = wxFileExists( target + wxS( ".pack" ) )
                                      || wxRenameFile( staged + wxS( ".pack" ), target + wxS( ".pack" ), false );
                     bool installed = packReady
@@ -2970,23 +3080,9 @@ void LOCAL_HISTORY::scheduleCompaction( const wxString& aProjectPath, size_t aLo
                                           || wxRenameFile( staged + wxS( ".idx" ), target + wxS( ".idx" ), false ) );
 
                     if( installed )
-                    {
                         pruneLooseObjects( objPath, target + wxS( ".idx" ), refsMoved ? 0 : walkStart );
-
-                        // Windows refuses while another handle maps the pack; the next compaction retries
-                        if( !refsMoved )
-                        {
-                            for( const wxString& pack : supersededBy( priorPacks, stem ) )
-                            {
-                                if( !removeGitObjectFile( pack ) )
-                                    wxLogTrace( traceAutoSave, wxS( "[history] could not remove %s" ), pack );
-                            }
-                        }
-                    }
                     else
-                    {
                         wxLogTrace( traceAutoSave, wxS( "[history] could not install %s" ), target );
-                    }
                 }
 
                 wxFileName::Rmdir( stageDir, wxPATH_RMDIR_RECURSIVE );
