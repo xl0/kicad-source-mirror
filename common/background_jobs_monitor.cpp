@@ -357,6 +357,20 @@ void BACKGROUND_JOBS_MONITOR::jobUpdated( std::shared_ptr<BACKGROUND_JOB> aJob )
 }
 
 
+void BACKGROUND_JOBS_MONITOR::SetActivity( const wxString& aText )
+{
+    std::lock_guard<std::shared_mutex> lock( m_mutex );
+
+    if( aText == m_activity )
+        return;
+
+    m_activity = aText;
+
+    for( KISTATUSBAR* statusBar : m_statusBars )
+        queueStatusBarUpdate( statusBar );
+}
+
+
 void BACKGROUND_JOBS_MONITOR::queueStatusBarUpdate( KISTATUSBAR* aStatusBar )
 {
     {
@@ -377,21 +391,26 @@ void BACKGROUND_JOBS_MONITOR::queueStatusBarUpdate( KISTATUSBAR* aStatusBar )
                 }
 
                 std::shared_ptr<BACKGROUND_JOB> job;
+                wxString                        activity;
 
                 {
                     std::shared_lock<std::shared_mutex> lock( m_mutex );
 
                     if( !m_jobs.empty() )
                         job = m_jobs.front();
+                    else
+                        activity = m_activity;
                 }
 
                 if( !job )
                 {
                     aStatusBar->HideBackgroundProgressBar();
                     aStatusBar->SetBackgroundStatusText( wxEmptyString );
+                    aStatusBar->SetActivityText( activity );
                     return;
                 }
 
+                aStatusBar->SetActivityText( wxEmptyString );
                 aStatusBar->ShowBackgroundProgressBar();
                 aStatusBar->SetBackgroundProgressMax( job->m_maxProgress );
                 aStatusBar->SetBackgroundProgress( job->m_currentProgress );
@@ -410,7 +429,7 @@ void BACKGROUND_JOBS_MONITOR::RegisterStatusBar( KISTATUSBAR* aStatusBar )
     m_statusBars.push_back( aStatusBar );
 
     // Make sure the newly-registered bar gets the active job, if any
-    if( !m_jobs.empty() )
+    if( !m_jobs.empty() || !m_activity.empty() )
         queueStatusBarUpdate( aStatusBar );
 }
 

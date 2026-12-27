@@ -18,6 +18,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <chrono>
+#include <map>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -27,6 +29,7 @@
 #include <api/api_handler_common.h>
 #include <api/api_server.h>
 #include <api/api_task_scheduler.h>
+#include <background_jobs_monitor.h>
 #include <build_version.h>
 #include <confirm.h>
 #include <eda_base_frame.h>
@@ -55,11 +58,93 @@
 #include <wx/evtloop.h>
 #include <wx/filename.h>
 #include <wx/string.h>
+#include <wx/timer.h>
 #include <wx/utils.h>
 
 using namespace kiapi::common::commands;
 using namespace kiapi::common::types;
 using google::protobuf::Empty;
+
+
+/// What the clients say that they are doing, in the status bars.  A line that is not renewed goes by itself.
+class CLIENT_ACTIVITIES : public wxTimer
+{
+public:
+    ~CLIENT_ACTIVITIES() override
+    {
+        Stop();
+    }
+
+    void Set( const std::string& aClient, const wxString& aText, int aSeconds )
+    {
+        const CLOCK::time_point now = CLOCK::now();
+
+        if( aText.IsEmpty() )
+        {
+            m_lines.erase( aClient );
+        }
+        else
+        {
+            LINE& line = m_lines.try_emplace( aClient, LINE{ aText, now, now } ).first->second;
+
+            if( line.text != aText )
+                line = LINE{ aText, now, now };
+
+            line.until = now + std::chrono::seconds( aSeconds );
+        }
+
+        Notify();
+    }
+
+    void Notify() override
+    {
+        const CLOCK::time_point now = CLOCK::now();
+        wxString                shown;
+        size_t                  count = 0;
+
+        std::erase_if( m_lines, [&]( const auto& aLine ) { return aLine.second.until < now; } );
+
+        for( const auto& [client, line] : m_lines )
+        {
+            if( ++count > MOST_SHOWN )
+                break;
+
+            const int minutes = std::chrono::duration_cast<std::chrono::minutes>( now - line.since ).count();
+
+            if( !shown.IsEmpty() )
+                shown += wxS( "; " );
+
+            shown += minutes ? wxString::Format( _( "%s, %d min" ), line.text, minutes ) : line.text;
+        }
+
+        if( m_lines.size() > MOST_SHOWN )
+            shown += wxString::Format( _( "; %d more" ), (int) ( m_lines.size() - MOST_SHOWN ) );
+
+        Pgm().GetBackgroundJobMonitor().SetActivity( shown );
+
+        if( m_lines.empty() )
+            Stop();
+        else if( !IsRunning() )
+            Start( 1000 );
+    }
+
+private:
+    using CLOCK = std::chrono::steady_clock;
+
+    static constexpr size_t MOST_SHOWN = 2;
+
+    struct LINE
+    {
+        wxString          text;
+        CLOCK::time_point since;
+        CLOCK::time_point until;
+    };
+
+    std::map<std::string, LINE> m_lines;    ///< By the names of the clients
+};
+
+
+API_HANDLER_COMMON::~API_HANDLER_COMMON() = default;
 
 
 API_HANDLER_COMMON::API_HANDLER_COMMON() :
@@ -76,6 +161,7 @@ API_HANDLER_COMMON::API_HANDLER_COMMON() :
             &API_HANDLER_COMMON::handleGetNetClassAssignments );
     registerHandler<SetNetClassAssignments, Empty>( &API_HANDLER_COMMON::handleSetNetClassAssignments );
     registerHandler<Ping, Empty>( &API_HANDLER_COMMON::handlePing, true );
+    registerHandler<SetClientActivity, Empty>( &API_HANDLER_COMMON::handleSetClientActivity, true );
     registerHandler<GetTextExtents, types::Box2>( &API_HANDLER_COMMON::handleGetTextExtents );
     registerHandler<GetTextAsShapes, GetTextAsShapesResponse>(
             &API_HANDLER_COMMON::handleGetTextAsShapes );
@@ -505,6 +591,26 @@ API_HANDLER_COMMON::handleSetNetClassAssignments( const HANDLER_CONTEXT<SetNetCl
 
 HANDLER_RESULT<Empty> API_HANDLER_COMMON::handlePing( const HANDLER_CONTEXT<Ping>& aCtx )
 {
+    return Empty();
+}
+
+
+HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetClientActivity( const HANDLER_CONTEXT<SetClientActivity>& aCtx )
+{
+    if( !Pgm().IsGUI() )
+        return Empty();
+
+    if( !m_activities )
+        m_activities = std::make_unique<CLIENT_ACTIVITIES>();
+
+    wxString text = wxString::FromUTF8( aCtx.Request.text() ).BeforeFirst( '\n' ).Trim();
+
+    if( text.length() > 80 )
+        text = text.Left( 79 ) + wxS( "\u2026" );
+
+    const int seconds = aCtx.Request.seconds() > 0 ? std::min( aCtx.Request.seconds(), 60 ) : 15;
+    m_activities->Set( aCtx.ClientName, text, seconds );
+
     return Empty();
 }
 

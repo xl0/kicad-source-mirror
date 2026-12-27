@@ -32,8 +32,9 @@
 #include <shared_mutex>
 #include <vector>
 
+#include <wx/string.h>
+
 class PROGRESS_REPORTER;
-class wxString;
 class KISTATUSBAR;
 struct BACKGROUND_JOB;
 class BACKGROUND_JOB_REPORTER;
@@ -130,6 +131,13 @@ public:
     void ShowList( wxWindow* aParent, wxPoint aPos );
 
     /**
+     * A line about work that is not KiCad's own, such as a client's.  Shown where the jobs are if there is none.
+     *
+     * @param aText is empty to take it away.
+     */
+    void SetActivity( const wxString& aText );
+
+    /**
      * Add a status bar for handling
      */
     void RegisterStatusBar( KISTATUSBAR* aStatusBar );
@@ -170,6 +178,7 @@ private:
      */
     std::vector<std::shared_ptr<BACKGROUND_JOB>> m_jobs;
     std::vector<BACKGROUND_JOB_LIST*> m_shownDialogs;
+    wxString                          m_activity;
 
     std::vector<KISTATUSBAR*> m_statusBars;
 
