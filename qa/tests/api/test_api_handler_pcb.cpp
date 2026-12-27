@@ -28,6 +28,7 @@
 #include <pcbnew_utils/board_test_utils.h>
 
 #include <board.h>
+#include <board_design_settings.h>
 #include <footprint.h>
 #include <pad.h>
 #include <pcb_text.h>
@@ -581,6 +582,65 @@ BOOST_AUTO_TEST_CASE( StartDrcTaskCompletesWithResults )
         BOOST_CHECK( !violation.description().empty() );
         BOOST_CHECK( violation.error_type() != kiapi::board::DrcErrorType::DRCET_UNKNOWN );
     }
+}
+
+
+// A check that only reports finds the same, and the markers on the board stay as they are, what is excluded too
+BOOST_AUTO_TEST_CASE( StartDrcTaskReportOnlyLeavesMarkers )
+{
+    BOARD*          board = loadBoard( wxS( "issue5830" ) );
+    API_HANDLER_PCB handler( m_context );
+
+    auto run = [&]( bool aReportOnly )
+               {
+                   kiapi::board::tasks::StartDrcTask command;
+                   command.mutable_board()->set_type( kiapi::common::types::DocumentType::DOCTYPE_PCB );
+                   command.mutable_board()->set_board_filename(
+                           wxFileName( board->GetFileName() ).GetFullName().ToStdString() );
+                   command.set_report_only( aReportOnly );
+
+                   kiapi::common::ApiRequest request;
+                   request.mutable_header()->set_client_name( "kicad.qa" );
+                   BOOST_REQUIRE( request.mutable_message()->PackFrom( command ) );
+
+                   API_RESULT started = handler.Handle( request );
+                   BOOST_REQUIRE( started.has_value() );
+
+                   kiapi::common::tasks::StartTaskResponse response;
+                   BOOST_REQUIRE( started->message().UnpackTo( &response ) );
+                   API_TASK_SCHEDULER::Instance().Pump();
+
+                   kiapi::board::tasks::GetDrcTaskResult get;
+                   get.mutable_token()->set_value( response.token().value() );
+                   BOOST_REQUIRE( request.mutable_message()->PackFrom( get ) );
+
+                   API_RESULT result = handler.Handle( request );
+                   BOOST_REQUIRE( result.has_value() );
+
+                   kiapi::board::tasks::DrcTaskResult found;
+                   BOOST_REQUIRE( result->message().UnpackTo( &found ) );
+                   return found;
+               };
+
+    const size_t atFirst = board->Markers().size();
+    const int    violations = run( true ).violations_size();
+    BOOST_CHECK_GT( violations, 0 );
+    BOOST_CHECK_EQUAL( board->Markers().size(), atFirst );
+
+    BOOST_CHECK_EQUAL( run( false ).violations_size(), violations );
+    BOOST_REQUIRE_EQUAL( board->Markers().size(), violations );
+
+    PCB_MARKER* excluded = board->Markers().front();
+    excluded->SetExcluded( true, wxS( "on purpose" ) );
+
+    const std::vector<PCB_MARKER*>            before = board->Markers();
+    const kiapi::board::tasks::DrcTaskResult found = run( true );
+
+    BOOST_CHECK( board->Markers() == before );
+    BOOST_CHECK( excluded->IsExcluded() );
+    BOOST_CHECK_EQUAL( found.violations_size(), violations );
+    BOOST_CHECK_EQUAL( found.excluded_count(), 1 );
+    BOOST_CHECK_EQUAL( board->GetDesignSettings().m_DrcExclusions.size(), 1 );
 }
 
 

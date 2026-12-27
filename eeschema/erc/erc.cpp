@@ -3643,7 +3643,8 @@ int ERC_TESTER::TestVariantSymbols()
 
 
 void ERC_TESTER::RunTests( DS_PROXY_VIEW_ITEM* aDrawingSheet, SCH_EDIT_FRAME* aEditFrame,
-                           KIFACE* aCvPcb, PROJECT* aProject, PROGRESS_REPORTER* aProgressReporter )
+                           KIFACE* aCvPcb, PROJECT* aProject, PROGRESS_REPORTER* aProgressReporter,
+                           bool aCleanUp )
 {
     if( !aEditFrame )
     {
@@ -3653,7 +3654,7 @@ void ERC_TESTER::RunTests( DS_PROXY_VIEW_ITEM* aDrawingSheet, SCH_EDIT_FRAME* aE
 
     if( aEditFrame )
     {
-        if( ADVANCED_CFG::GetCfg().m_IncrementalConnectivity )
+        if( aCleanUp && ADVANCED_CFG::GetCfg().m_IncrementalConnectivity )
             aEditFrame->RecalculateConnections( nullptr, GLOBAL_CLEANUP );
         else
             aEditFrame->RecalculateConnections( nullptr, NO_CLEANUP );

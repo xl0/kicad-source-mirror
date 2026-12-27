@@ -630,6 +630,13 @@ public:
 
     size_t GetUnresolvedERCExclusionCount() const { return m_unresolvedErcExclusions.size(); }
 
+    /// Those that no marker stands for
+    const std::vector<ERC_EXCLUSION>& GetUnresolvedERCExclusions() const { return m_unresolvedErcExclusions; }
+    void SetUnresolvedERCExclusions( std::vector<ERC_EXCLUSION> aExclusions )
+    {
+        m_unresolvedErcExclusions = std::move( aExclusions );
+    }
+
     void ClearUnresolvedERCExclusions( int aErrorCode = -1 );
 
     /**

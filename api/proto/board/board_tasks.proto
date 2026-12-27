@@ -56,6 +56,10 @@ message StartDrcTask
 
   // When true, the task fails with an error if any zone on the board needs to be refilled
   bool require_zones_filled = 4;
+
+  // Only report: the markers on the board, and what the user has excluded, stay as they are.  Otherwise the
+  // violations found take the place of the markers there were.
+  bool report_only = 5;
 }
 
 // Retrieves the results of a completed DRC task.  Fails with AS_INTERNAL_ERROR if the task

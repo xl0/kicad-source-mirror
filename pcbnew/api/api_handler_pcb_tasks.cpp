@@ -181,12 +181,13 @@ class API_HANDLER_PCB::DRC_TASK : public API_TASK
 {
 public:
     DRC_TASK( API_HANDLER_PCB* aHandler, bool aReportAllTrackErrors, bool aTestFootprints,
-              bool aRequireZonesFilled ) :
+              bool aRequireZonesFilled, bool aReportOnly ) :
             m_handler( aHandler ),
             m_board( aHandler->board() ),
             m_reportAllTrackErrors( aReportAllTrackErrors ),
             m_testFootprints( aTestFootprints ),
-            m_requireZonesFilled( aRequireZonesFilled )
+            m_requireZonesFilled( aRequireZonesFilled ),
+            m_reportOnly( aReportOnly )
     {
     }
 
@@ -255,12 +256,26 @@ public:
                 {
                     PCB_MARKER* marker = new PCB_MARKER( aItem, aPos, aLayer );
                     aPathGenerator( marker );
-                    m_commit->Add( marker );
+
+                    if( m_reportOnly )
+                    {
+                        marker->SetParent( m_board );
+                        m_reportedMarkers.emplace_back( marker );
+                    }
+                    else
+                    {
+                        m_commit->Add( marker );
+                    }
+
                     m_violationMarkers.push_back( marker );
                 } );
 
+        const RC_RUN_STATE stateOfMarkers = m_board->GetDrcState();
+
         m_board->RecordDRCExclusions();
-        m_board->DeleteMARKERs( true, true );
+
+        if( !m_reportOnly )
+            m_board->DeleteMARKERs( true, true );
 
         std::unique_ptr<API_TASK_GUI_PROGRESS_REPORTER> reporter;
 
@@ -315,7 +330,12 @@ public:
             m_commit->Revert();
             m_commit.reset();
             m_violationMarkers.clear();
+            m_reportedMarkers.clear();
             m_netlist.reset();
+
+            if( m_reportOnly )
+                m_board->SetDrcState( stateOfMarkers );
+
             throw;
         }
 
@@ -334,6 +354,40 @@ public:
             drcEngine->SetSchematicNetlist( nullptr );
 
         m_netlist.reset();
+
+        if( m_reportOnly )
+        {
+            m_commit->Revert();
+            m_commit.reset();
+            m_board->SetDrcState( stateOfMarkers );
+
+            if( cancelled )
+            {
+                m_state = TS_CANCELLED;
+                m_errorMessage = "DRC cancelled by user";
+            }
+            else
+            {
+                const auto& exclusions = m_board->GetDesignSettings().m_DrcExclusions;
+
+                for( PCB_MARKER* marker : m_violationMarkers )
+                {
+                    if( auto it = exclusions.find( DRC_EXCLUSION::FromMarker( *marker ) ); it != exclusions.end() )
+                        marker->SetExcluded( true, it->GetComment() );
+                }
+
+                buildResult();
+            }
+
+            m_violationMarkers.clear();
+            m_reportedMarkers.clear();
+
+            // Built anew by the check.  If no check has shown it yet, it is not to come into the view now
+            if( frame && frame->GetCanvas()->GetView()->HasItem( m_board->m_SolderMaskBridges ) )
+                frame->ShowSolderMask();
+
+            return;
+        }
 
         if( cancelled )
         {
@@ -540,6 +594,7 @@ private:
     bool             m_reportAllTrackErrors;
     bool             m_testFootprints;
     bool             m_requireZonesFilled;
+    bool             m_reportOnly;
 
     TaskState         m_state = TS_UNKNOWN;
     std::string       m_errorMessage;
@@ -547,6 +602,10 @@ private:
     std::unique_ptr<NETLIST>      m_netlist;
     std::unique_ptr<BOARD_COMMIT> m_commit;
     std::vector<PCB_MARKER*>      m_violationMarkers;
+
+    /// Those of a task that only reports; the board has the others
+    std::vector<std::unique_ptr<PCB_MARKER>> m_reportedMarkers;
+
     DrcTaskResult                 m_result;
 };
 
@@ -598,7 +657,8 @@ HANDLER_RESULT<StartTaskResponse> API_HANDLER_PCB::handleStartDrcTask( const HAN
     auto task = std::make_shared<API_HANDLER_PCB::DRC_TASK>( this,
                                                              aCtx.Request.report_all_track_errors(),
                                                              aCtx.Request.test_schematic_parity(),
-                                                             aCtx.Request.require_zones_filled() );
+                                                             aCtx.Request.require_zones_filled(),
+                                                             aCtx.Request.report_only() );
 
     std::optional<std::string> token = API_TASK_SCHEDULER::Instance().StartTask( task, wxS( "DRC" ) );
 

@@ -37,6 +37,11 @@ import "common/tasks.proto";
 message StartErcTask
 {
   kiapi.common.types.DocumentSpecifier document = 1;
+
+  // Only report: the markers in the schematic, and what the user has excluded, stay as they are.  Otherwise the
+  // violations found take the place of the markers there were, and wires are cleaned up first, as with every check in
+  // the editor: if there is anything to clean, that is an undo step.
+  bool report_only = 2;
 }
 
 // Retrieves the results of a completed ERC task.  Fails with AS_INTERNAL_ERROR if the task
