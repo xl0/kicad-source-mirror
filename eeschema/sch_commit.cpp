@@ -491,6 +491,20 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
                 itemsDeselected = true;
             }
 
+            // A text or a pin of it may be selected alone.  It goes to the undo list with its parent, which frees them
+            // one day: the selection must not point at it any more.
+            if( selTool )
+            {
+                for( EDA_ITEM* selected : selTool->GetSelection().GetItems() )
+                {
+                    if( selected->GetParent() == schItem )
+                    {
+                        selTool->RemoveItemFromSel( selected, true /* quiet mode */ );
+                        itemsDeselected = true;
+                    }
+                }
+            }
+
             if( schItem->Type() == SCH_FIELD_T )
             {
                 static_cast<SCH_FIELD*>( schItem )->SetVisible( false );

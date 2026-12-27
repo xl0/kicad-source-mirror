@@ -549,6 +549,8 @@ bool DIALOG_SYMBOL_FIELDS_TABLE::TransferDataFromWindow()
 
     if( !commit.Empty() )
     {
+        // One of the texts or pins that the user had selected alone may be another object now
+        m_parent->GetToolManager()->GetTool<SCH_SELECTION_TOOL>()->RebuildSelection();
         commit.Push( wxS( "Symbol Fields Table Edit" ) );  // Push clears the commit buffer.
         m_parent->OnModify();
     }
