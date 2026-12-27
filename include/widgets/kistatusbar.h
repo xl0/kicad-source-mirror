@@ -93,6 +93,12 @@ public:
     void SetBackgroundStatusText( const wxString& aTxt );
 
     /**
+     * Show a line in the place of the background status text while no job runs, without a progress bar and leaving the
+     * other fields alone.  Empty to take it away.
+     */
+    void SetActivityText( const wxString& aTxt );
+
+    /**
      * Set the notification count on the notifications button.
      *
      * A value of 0 will hide the count.
@@ -167,6 +173,7 @@ private:
     std::unordered_map<wxString, std::vector<KI_ERROR>> m_warningMessages;
     int            m_normalFieldsCount;
     STYLE_FLAGS    m_styleFlags;
+    bool           m_activityShown = false;
     wxString       m_savedStatusText;       ///< Saved text from adjacent field during background jobs
     wxString       m_backgroundRawText;     ///< Unellipsized background status text
     std::vector<int> m_fieldWidths;

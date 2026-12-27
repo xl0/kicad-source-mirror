@@ -556,6 +556,18 @@ void KISTATUSBAR::SetBackgroundStatusText( const wxString& aTxt )
 }
 
 
+void KISTATUSBAR::SetActivityText( const wxString& aTxt )
+{
+    if( aTxt.empty() && !m_activityShown )
+        return;
+
+    m_activityShown = !aTxt.empty();
+    m_backgroundRawText = aTxt;
+    updateAuxFieldWidths();
+    updateBackgroundText();
+}
+
+
 void KISTATUSBAR::updateAuxFieldWidths()
 {
     if( m_fieldWidths.empty() )
@@ -569,7 +581,17 @@ void KISTATUSBAR::updateAuxFieldWidths()
     bool jobActive = m_backgroundProgressBar && m_backgroundProgressBar->IsShown();
 
     if( std::optional<int> idx = fieldIndex( FIELD::BGJOB_LABEL ) )
-        widths[m_normalFieldsCount + *idx] = jobActive ? -1 : 0;
+    {
+        int& width = widths[m_normalFieldsCount + *idx];
+        width = jobActive ? -1 : 0;
+
+        // As much as the text needs, with the margin that updateBackgroundText() leaves
+        if( m_activityShown && !jobActive )
+        {
+            width = std::min( KIUI::GetTextSize( m_backgroundRawText + wxS( "XXXX" ), this ).x,
+                              GetClientSize().x / 3 );
+        }
+    }
 
     if( std::optional<int> idx = fieldIndex( FIELD::BGJOB_GAUGE ) )
         widths[m_normalFieldsCount + *idx] = jobActive ? 75 : 0;

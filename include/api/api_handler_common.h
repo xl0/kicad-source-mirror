@@ -22,6 +22,7 @@
 #define KICAD_API_HANDLER_COMMON_H
 
 #include <functional>
+#include <memory>
 
 #include <google/protobuf/empty.pb.h>
 
@@ -34,6 +35,8 @@
 using namespace kiapi::common;
 using kiapi::common::types::ProjectSpecifier;
 using google::protobuf::Empty;
+
+class CLIENT_ACTIVITIES;
 
 class API_HANDLER_COMMON : public API_HANDLER
 {
@@ -50,7 +53,7 @@ public:
 
     API_HANDLER_COMMON();
 
-    ~API_HANDLER_COMMON() override {}
+    ~API_HANDLER_COMMON() override;
 
     void SetOpenDocumentHandler( OPEN_DOCUMENT_HANDLER aHandler )
     {
@@ -108,6 +111,8 @@ private:
         const HANDLER_CONTEXT<commands::SetNetClassAssignments>& aCtx );
 
     HANDLER_RESULT<Empty> handlePing( const HANDLER_CONTEXT<commands::Ping>& aCtx );
+
+    HANDLER_RESULT<Empty> handleSetClientActivity( const HANDLER_CONTEXT<commands::SetClientActivity>& aCtx );
 
     HANDLER_RESULT<types::Box2> handleGetTextExtents(
         const HANDLER_CONTEXT<commands::GetTextExtents>& aCtx );
@@ -167,6 +172,7 @@ private:
     CREATE_DOCUMENT_HANDLER m_createDocumentHandler;
     std::function<void()> m_quitHandler;
     std::function<bool( types::DocumentType )> m_documentTypeOpen;
+    std::unique_ptr<CLIENT_ACTIVITIES>         m_activities;
 };
 
 #endif //KICAD_API_HANDLER_COMMON_H

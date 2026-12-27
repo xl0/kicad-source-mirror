@@ -38,6 +38,21 @@ message Ping
 {
 }
 
+// Tells the user what the client is doing, for work that takes long and shows nothing: "agent placing: planning
+// routes".  Shown in the status bar of all windows, where KiCad tells of its own background jobs, which go first, with
+// the minutes that it has been going on.  Changes nothing else, and is answered also while a task runs.
+// Each client has one line.  Without windows nothing is shown.
+// Since: 11.0
+message SetClientActivity
+{
+  // A few words, 80 characters at most are shown.  Empty: the client is done.
+  string text = 1;
+
+  // The line goes after so many seconds unless it is sent again, as a client may be gone without a word.  0: 15.  At
+  // most 60.
+  int32 seconds = 2;
+}
+
 // Returns the full path to the given KiCad binary
 message GetKiCadBinaryPath
 {
