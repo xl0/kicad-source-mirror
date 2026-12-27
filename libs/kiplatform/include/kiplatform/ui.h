@@ -134,8 +134,10 @@ namespace KIPLATFORM
         /**
          * Make a control the one that gets the keys once the user goes to its top-level window, unless another one there
          * is by now.  Unlike wxWindow::SetFocus() it neither raises nor activates the window.
+         *
+         * @param aAlways also takes them from another one there: in a window that was just opened the user has chosen none.
          */
-        void SetFocusInWindow( wxWindow* aControl );
+        void SetFocusInWindow( wxWindow* aControl, bool aAlways = false );
 
         /**
          * Put a top-level window behind the others.  wxWindow::Lower() lowers what is inside of it only.
