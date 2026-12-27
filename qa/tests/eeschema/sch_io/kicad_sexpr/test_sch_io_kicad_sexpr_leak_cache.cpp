@@ -24,6 +24,10 @@
 #include <sch_io/sch_io.h>
 #include <sch_io/sch_io_mgr.h>
 
+#include <qa_utils/file_utils.h>
+
+#include <wx/datetime.h>
+#include <wx/ffile.h>
 #include <wx/filename.h>
 
 
@@ -45,6 +49,32 @@ BOOST_AUTO_TEST_CASE( CacheSurvivesLeakCacheAtExit )
     pi->LeakCacheAtExit();
 
     BOOST_CHECK_EQUAL( pi->LoadSymbol( libPath.GetFullPath(), wxS( "74LS125" ) ), before );
+}
+
+
+// A library that is written again within the second in which it was read is read again
+BOOST_AUTO_TEST_CASE( SecondWriteInTheSameSecondIsSeen )
+{
+    KI_TEST::SCOPED_TEMP_DIR dir( "kicad_sym_same_second" );
+    const wxString           path = dir.ChildPathStr( "lib.kicad_sym" );
+    const wxDateTime         when = wxDateTime::Now() - wxTimeSpan::Minutes( 1 );
+
+    auto write = [&]( const wxString& aSymbols )
+                 {
+                     wxFFile file( path, "wb" );
+                     BOOST_REQUIRE( file.Write( "(kicad_symbol_lib (version 20231120) (generator \"qa\")" + aSymbols + ")\n" ) );
+                     file.Close();
+                     BOOST_REQUIRE( wxFileName( path ).SetTimes( nullptr, &when, nullptr ) );
+                 };
+
+    IO_RELEASER<SCH_IO> pi( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
+
+    write( "(symbol \"ONE\")" );
+    BOOST_CHECK( pi->LoadSymbol( path, wxS( "ONE" ) ) );
+    BOOST_CHECK( !pi->LoadSymbol( path, wxS( "TWO" ) ) );
+
+    write( "(symbol \"ONE\")(symbol \"TWO\")" );
+    BOOST_CHECK( pi->LoadSymbol( path, wxS( "TWO" ) ) );
 }
 
 
