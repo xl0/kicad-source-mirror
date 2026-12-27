@@ -902,6 +902,15 @@ BOOST_FIXTURE_TEST_CASE( NetClassesMarkTheDocumentModified, API_SERVER_E2E_FIXTU
                 BOOST_CHECK( isModified() );
                 BOOST_CHECK( saveAndRead().Contains( wxS( "QaPattern*" ) ) );
 
+                // What labels give is not a client's to set
+                auto* direct = assignments.add_assignments();
+                direct->set_net( "QaNet" );
+                direct->add_netclasses( "QaClass" );
+                BOOST_REQUIRE( Client().SendCommand( assignments, &response ) );
+                BOOST_CHECK_EQUAL( response.status().status(), kiapi::common::AS_BAD_REQUEST );
+                BOOST_CHECK( wxString( response.status().error_message() ).Contains( wxS( "pattern assignment" ) ) );
+                BOOST_CHECK( !isModified() );
+
                 BOOST_CHECK( Client().CloseAllDocuments() );
             };
 
