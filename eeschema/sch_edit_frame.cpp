@@ -2622,7 +2622,11 @@ bool SCH_EDIT_FRAME::SaveSymbolToSchematic( const LIB_SYMBOL& aSymbol,
     }
 
     if( !commit.Empty() )
+    {
+        // One of the texts or pins that the user had selected alone may be another object now
+        m_toolManager->GetTool<SCH_SELECTION_TOOL>()->RebuildSelection();
         commit.Push( _( "Save Symbol to Schematic" ) );
+    }
 
     return true;
 }
