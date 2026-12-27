@@ -86,6 +86,11 @@
 #ifdef _MSC_VER
 #include <winrt/base.h>
 #endif
+
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 /**
  * Current list of languages supported by KiCad.
  *
@@ -545,6 +550,13 @@ wxString PGM_BASE::DesktopAppIdForProgram( const wxString& aPgmName )
 
 bool PGM_BASE::InitPgm( bool aHeadless, bool aIsUnitTest )
 {
+#ifdef __GLIBC__
+    // Large blocks go back to the system as soon as they are freed.  Else glibc learns to keep them, in an arena of each
+    // of the pool's threads: the text of a board for one, that each save makes several times.  After an hour of edits to a
+    // large board that is gigabytes.
+    mallopt( M_MMAP_THRESHOLD, 1024 * 1024 );
+#endif
+
 #if defined( __WXMAC__ )
     // Set the application locale to the system default
     wxLogNull noLog;
