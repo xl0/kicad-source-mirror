@@ -32,6 +32,7 @@
 #include <wx/log.h>
 #include <wx/utils.h>
 
+#include <api/api_change_scope.h>
 #include <confirm.h>
 #include <dialog_shim.h>
 #include <eda_base_frame.h>
@@ -1264,6 +1265,8 @@ void LIVE_FILES::recordSaved( const std::vector<wxString>& aFiles, const wxStrin
 
 void LIVE_FILES::loadFiles( const std::vector<wxString>& aChanged, const wxString& aWhereEditsAre )
 {
+    // Another program's write is no reason to take the front from what the user is doing
+    KEEP_WINDOWS                 keepWindows;
     TRACKED_FILES&               tracked = TRACKED_FILES::Instance();
     PROJECT&                     project = m_frame.Prj();
     const wxString               projectFile = project.GetProjectFullName();

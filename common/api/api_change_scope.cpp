@@ -26,6 +26,8 @@
 
 
 static API_CHANGE_SCOPE* s_innermost = nullptr;
+static wxEventLoopBase*  s_keptIn = nullptr;    ///< The event loop from which the work of a KEEP_WINDOWS was begun
+static bool              s_keptYielding = false; ///< Whether that loop yielded then
 
 
 static bool isYielding()
@@ -72,6 +74,10 @@ std::string API_CHANGE_SCOPE::GetClient()
 
 bool API_CHANGE_SCOPE::KeepsWindows()
 {
+    // What the user does while the work yields, or in a dialog of its, is theirs
+    if( s_keptIn && s_keptIn == wxEventLoopBase::GetActive() && s_keptYielding == isYielding() )
+        return true;
+
     return IsActive() && !s_innermost->m_outermost->m_mayRaise
            && s_innermost->m_outermost->m_client != kiapi::common::StandaloneCrossProbeClientName;
 }
@@ -126,4 +132,18 @@ KIID API_CHANGE_SCOPE::NextCommandId()
         return KIID();
 
     return std::exchange( s_innermost->m_commit, niluuid );
+}
+
+
+KEEP_WINDOWS::KEEP_WINDOWS() :
+        m_outer( std::exchange( s_keptIn, wxEventLoopBase::GetActive() ) ),
+        m_outerYielding( std::exchange( s_keptYielding, isYielding() ) )
+{
+}
+
+
+KEEP_WINDOWS::~KEEP_WINDOWS()
+{
+    s_keptIn = m_outer;
+    s_keptYielding = m_outerYielding;
 }
