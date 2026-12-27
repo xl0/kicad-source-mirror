@@ -435,6 +435,24 @@ API_HANDLER_COMMON::handleSetNetClassAssignments( const HANDLER_CONTEXT<SetNetCl
             if( std::optional<ApiResponseStatus> err = checkNetclassName( netclassName, "net" ) )
                 return tl::unexpected( *err );
         }
+
+        // The schematic writes these anew from its labels with every update of its connections
+        const auto&        present = netSettings->GetNetclassLabelAssignments();
+        const auto         it = present.find( wxString::FromUTF8( assignment.net() ) );
+        std::set<wxString> netclasses;
+
+        for( const std::string& netclassName : assignment.netclasses() )
+            netclasses.insert( wxString::FromUTF8( netclassName ) );
+
+        if( netclasses != ( it == present.end() ? std::set<wxString>() : it->second ) )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( fmt::format( "the assignments of net '{}' come from the labels of the schematic and "
+                                              "can't be set: change its labels, or set a pattern assignment with the "
+                                              "net's name as the pattern", assignment.net() ) );
+            return tl::unexpected( e );
+        }
     }
 
     for( const project::NetClassPatternAssignment& pattern : aCtx.Request.pattern_assignments() )
@@ -455,23 +473,7 @@ API_HANDLER_COMMON::handleSetNetClassAssignments( const HANDLER_CONTEXT<SetNetCl
     }
 
     if( aCtx.Request.merge_mode() == MapMergeMode::MMM_REPLACE )
-    {
-        netSettings->ClearNetclassLabelAssignments();
         netSettings->ClearNetclassPatternAssignments();
-    }
-
-    for( const project::NetClassAssignment& assignment : aCtx.Request.assignments() )
-    {
-        std::set<wxString> netclasses;
-
-        for( const std::string& netclassName : assignment.netclasses() )
-            netclasses.insert( wxString::FromUTF8( netclassName ) );
-
-        if( netclasses.empty() )
-            netSettings->ClearNetclassLabelAssignment( wxString::FromUTF8( assignment.net() ) );
-        else
-            netSettings->SetNetclassLabelAssignment( wxString::FromUTF8( assignment.net() ), netclasses );
-    }
 
     for( const project::NetClassPatternAssignment& pattern : aCtx.Request.pattern_assignments() )
     {

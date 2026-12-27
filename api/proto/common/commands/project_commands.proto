@@ -80,12 +80,13 @@ message SetNetClassAssignments
   // The project to query
   kiapi.common.types.ProjectSpecifier project = 1;
 
-  // In MMM_MERGE mode, per-net assignments are replaced for each net present in the
-  // request (an empty netclasses list removes all assignments for that net), and pattern
-  // assignments are updated if they already exist.
-  // In MMM_REPLACE mode, any existing assignments or patterns not present in the request are erased.
+  // In MMM_MERGE mode, pattern assignments are updated if they already exist.
+  // In MMM_REPLACE mode, any existing patterns not present in the request are erased.
   kiapi.common.types.MapMergeMode merge_mode = 2;
 
+  // These come from the labels of the schematic, which writes them anew.  So they may be sent back as
+  // they were read, but a request that would change one is refused.  To give a class to one net, use a
+  // pattern assignment with the net's name as the pattern, as the project settings do.
   repeated kiapi.common.project.NetClassAssignment assignments = 3;
   repeated kiapi.common.project.NetClassPatternAssignment pattern_assignments = 4;
 }
