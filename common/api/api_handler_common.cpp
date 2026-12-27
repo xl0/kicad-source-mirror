@@ -36,6 +36,7 @@
 #include <gestfich.h>
 #include <geometry/shape_compound.h>
 #include <google/protobuf/empty.pb.h>
+#include <kiplatform/ui.h>
 #include <kiway.h>
 #include <kiway_player.h>
 #include <paths.h>
@@ -1087,7 +1088,9 @@ HANDLER_RESULT<OpenEditorResponse> API_HANDLER_COMMON::handleOpenEditor( const H
         }
     }
 
-    if( hasDocument && ( !player || !player->IsVisible() || !holdsDocument( *player ) ) )
+    const bool opens = !player || !player->IsVisible();
+
+    if( hasDocument && ( opens || !holdsDocument( *player ) ) )
     {
         if( wxString error = openUnattended( ( *manager )->Kiway(), *editor ); !error.IsEmpty() )
         {
@@ -1105,6 +1108,13 @@ HANDLER_RESULT<OpenEditorResponse> API_HANDLER_COMMON::handleOpenEditor( const H
         return tl::unexpected(
                 kiapi::common::MakeResponseStatus( ApiStatusCode::AS_INTERNAL_ERROR, "the editor did not open" ) );
     }
+
+#ifdef __WXGTK__
+    // Else a panel that was built after the canvas has the keyboard, the schematic's hierarchy for one, and hotkeys do
+    // nothing until the user clicks on the canvas
+    if( wxWindow* canvas = player->GetToolCanvas(); opens && canvas )
+        KIPLATFORM::UI::SetFocusInWindow( canvas, true );
+#endif
 
     OpenEditorResponse response;
 
