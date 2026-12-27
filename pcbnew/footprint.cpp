@@ -766,8 +766,9 @@ bool FOOTPRINT::DeserializeDefinition( const kiapi::board::types::Footprint& aIn
             escaped.Replace( wxS( "\\" ), wxS( "\\\\" ) );
             escaped.Replace( wxS( "," ), wxS( "\\," ) );
 
+            // As the libraries write it
             if( !group.IsEmpty() )
-                group += wxS( ", " );
+                group += wxS( "," );
 
             group += escaped;
         }
