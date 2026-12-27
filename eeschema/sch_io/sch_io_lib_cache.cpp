@@ -80,6 +80,13 @@ wxFileName SCH_IO_LIB_CACHE::GetRealFile() const
 }
 
 
+/// The time is in whole seconds.  With the size, as in TimestampDir(), a second write in the same second is seen, too
+static long long fileTimestamp( const wxFileName& aFile )
+{
+    return aFile.GetModificationTime().GetValue().GetValue() + static_cast<long long>( aFile.GetSize().GetValue() );
+}
+
+
 long long SCH_IO_LIB_CACHE::GetLibModificationTime()
 {
     wxFileName fn = GetRealFile();
@@ -89,7 +96,7 @@ long long SCH_IO_LIB_CACHE::GetLibModificationTime()
     if( !fn.IsDir() )
     {
         m_isWritable = fn.IsFileWritable();
-        return fn.GetModificationTime().GetValue().GetValue();
+        return fileTimestamp( fn );
     }
     else
     {
@@ -131,7 +138,7 @@ bool SCH_IO_LIB_CACHE::IsFileChanged() const
         return false;
 
     if( !fn.IsDir() && fn.IsFileReadable() )
-        return fn.GetModificationTime().GetValue().GetValue() != m_fileModTime;
+        return fileTimestamp( fn ) != m_fileModTime;
 
     if( fn.IsDir() && fn.IsDirReadable() )
     {
