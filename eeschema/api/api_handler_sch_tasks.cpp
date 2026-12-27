@@ -47,6 +47,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 
 using kiapi::common::tasks::StartTaskResponse;
 using kiapi::common::tasks::TaskState;
@@ -60,12 +61,82 @@ using kiapi::schematic::tasks::GetErcTaskResult;
 using kiapi::schematic::tasks::StartErcTask;
 
 
+/**
+ * Takes the ERC markers off the schematic, for a check that only reports.  At its end those that are there then are
+ * deleted, and the markers, the exclusions and the state of the check are as they were.
+ */
+class ERC_MARKERS_ASIDE
+{
+public:
+    explicit ERC_MARKERS_ASIDE( SCHEMATIC* aSchematic ) :
+            m_schematic( aSchematic ),
+            m_state( aSchematic->GetErcState() ),
+            m_unresolved( aSchematic->GetUnresolvedERCExclusions() )
+    {
+        m_schematic->RecordERCExclusions();
+        m_exclusions = m_schematic->ErcSettings().m_ErcExclusions;
+
+        for( const auto& [screen, marker] : markers() )
+        {
+            screen->Remove( marker );
+            m_markers.emplace_back( screen, marker );
+        }
+
+        // The check takes the exclusions from the markers, and from here
+        m_schematic->SetUnresolvedERCExclusions( { m_exclusions.begin(), m_exclusions.end() } );
+    }
+
+    ~ERC_MARKERS_ASIDE()
+    {
+        for( const auto& [screen, marker] : markers() )
+            screen->DeleteItem( marker );
+
+        for( const auto& [screen, marker] : m_markers )
+            screen->Append( marker );
+
+        m_schematic->SetUnresolvedERCExclusions( std::move( m_unresolved ) );
+        m_schematic->ErcSettings().m_ErcExclusions = std::move( m_exclusions );
+        m_schematic->SetErcState( m_state );
+    }
+
+    ERC_MARKERS_ASIDE( const ERC_MARKERS_ASIDE& ) = delete;
+    ERC_MARKERS_ASIDE& operator=( const ERC_MARKERS_ASIDE& ) = delete;
+
+private:
+    std::vector<std::pair<SCH_SCREEN*, SCH_MARKER*>> markers() const
+    {
+        std::vector<std::pair<SCH_SCREEN*, SCH_MARKER*>> found;
+        SCH_SCREENS                                      screens( m_schematic->Root() );
+
+        for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+        {
+            for( SCH_ITEM* item : screen->Items().OfType( SCH_MARKER_T ) )
+            {
+                SCH_MARKER* marker = static_cast<SCH_MARKER*>( item );
+
+                if( marker->GetMarkerType() == MARKER_BASE::MARKER_ERC )
+                    found.emplace_back( screen, marker );
+            }
+        }
+
+        return found;
+    }
+
+    SCHEMATIC*                                       m_schematic;
+    RC_RUN_STATE                                     m_state;
+    std::vector<ERC_EXCLUSION>                       m_unresolved;
+    decltype( ERC_SETTINGS::m_ErcExclusions )        m_exclusions;
+    std::vector<std::pair<SCH_SCREEN*, SCH_MARKER*>> m_markers;
+};
+
+
 class API_HANDLER_SCH::ERC_TASK : public API_TASK
 {
 public:
-    ERC_TASK( API_HANDLER_SCH* aHandler, SCHEMATIC* aSchematic ) :
+    ERC_TASK( API_HANDLER_SCH* aHandler, SCHEMATIC* aSchematic, bool aReportOnly ) :
             m_handler( aHandler ),
-            m_schematic( aSchematic )
+            m_schematic( aSchematic ),
+            m_reportOnly( aReportOnly )
     {
     }
 
@@ -74,7 +145,11 @@ public:
         SCH_EDIT_FRAME* frame = m_handler->frame();
         TOOL_PUT_DOWN   putDown( frame );
 
-        if( frame )
+        std::optional<ERC_MARKERS_ASIDE> aside;
+
+        if( m_reportOnly )
+            aside.emplace( m_schematic );
+        else if( frame )
             frame->ClearErcMarkers();
 
         SYMBOL_LIBRARY_ADAPTER* adapter = PROJECT_SCH::SymbolLibAdapter( &m_schematic->Project() );
@@ -111,11 +186,11 @@ public:
 
         ercTester.RunTests( drawingSheet.get(), frame,
                             kiway ? kiway->KiFACE( KIWAY::FACE_CVPCB ) : nullptr,
-                            &m_schematic->Project(), reporter.get() );
+                            &m_schematic->Project(), reporter.get(), !m_reportOnly );
 
         reporter.reset();
 
-        if( frame )
+        if( frame && !m_reportOnly )
             frame->RefreshErcMarkers();
 
         buildResult();
@@ -188,6 +263,7 @@ private:
 
     API_HANDLER_SCH* m_handler;
     SCHEMATIC*       m_schematic;
+    bool             m_reportOnly;
 
     TaskState   m_state = TS_UNKNOWN;
     std::string m_errorMessage;
@@ -216,7 +292,7 @@ HANDLER_RESULT<StartTaskResponse> API_HANDLER_SCH::handleStartErcTask( const HAN
         return tl::unexpected( e );
     }
 
-    auto task = std::make_shared<API_HANDLER_SCH::ERC_TASK>( this, schematic );
+    auto task = std::make_shared<API_HANDLER_SCH::ERC_TASK>( this, schematic, aCtx.Request.report_only() );
 
     std::optional<std::string> token = API_TASK_SCHEDULER::Instance().StartTask( task, wxS( "ERC" ) );
 

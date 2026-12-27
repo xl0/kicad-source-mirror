@@ -31,6 +31,7 @@
 #include <api/headless_sch_context.h>
 #include <api/schematic/schematic_tasks.pb.h>
 #include <api/schematic/schematic_types.pb.h>
+#include <erc/erc_settings.h>
 #include <schematic_utils/schematic_file_util.h>
 #include <settings/settings_manager.h>
 
@@ -39,6 +40,7 @@
 #include <connection_graph.h>
 #include <sch_label.h>
 #include <sch_line.h>
+#include <sch_marker.h>
 #include <sch_rule_area.h>
 #include <sch_screen.h>
 #include <sch_sheet.h>
@@ -103,9 +105,10 @@ kiapi::common::ApiRequest makeRevertRequest( const SCHEMATIC& aSchematic )
 }
 
 
-kiapi::common::ApiRequest makeStartErcTaskRequest( const SCHEMATIC& aSchematic )
+kiapi::common::ApiRequest makeStartErcTaskRequest( const SCHEMATIC& aSchematic, bool aReportOnly = false )
 {
     kiapi::schematic::tasks::StartErcTask command;
+    command.set_report_only( aReportOnly );
     *command.mutable_document() = makeDocument( aSchematic );
 
     kiapi::common::ApiRequest request;
@@ -695,6 +698,73 @@ BOOST_AUTO_TEST_CASE( StartErcTaskCompletesWithResults )
         BOOST_CHECK( !violation.description().empty() );
         BOOST_CHECK( violation.error_type() != kiapi::schematic::ErcErrorType::ERCET_UNKNOWN );
     }
+}
+
+
+// A check that only reports finds the same, and the markers in the schematic stay as they are, what is excluded too
+BOOST_AUTO_TEST_CASE( StartErcTaskReportOnlyLeavesMarkers )
+{
+    SCHEMATIC*      schematic = loadSchematic( wxS( "NoConnectOnPin" ) );
+    API_HANDLER_SCH handler( m_context );
+
+    auto run = [&]( bool aReportOnly )
+               {
+                   kiapi::common::ApiRequest request = makeStartErcTaskRequest( *schematic, aReportOnly );
+                   API_RESULT                start = handler.Handle( request );
+                   BOOST_REQUIRE( start.has_value() );
+
+                   kiapi::common::tasks::StartTaskResponse response;
+                   BOOST_REQUIRE( start->message().UnpackTo( &response ) );
+                   API_TASK_SCHEDULER::Instance().Pump();
+
+                   request = makeGetErcTaskResultRequest( response.token().value() );
+                   API_RESULT result = handler.Handle( request );
+                   BOOST_REQUIRE( result.has_value() );
+
+                   kiapi::schematic::tasks::ErcTaskResult found;
+                   BOOST_REQUIRE( result->message().UnpackTo( &found ) );
+                   return found;
+               };
+
+    auto markers = [&]()
+                   {
+                       std::set<SCH_MARKER*> found;
+                       SCH_SCREENS           screens( schematic->Root() );
+
+                       for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+                       {
+                           for( SCH_ITEM* item : screen->Items().OfType( SCH_MARKER_T ) )
+                               found.insert( static_cast<SCH_MARKER*>( item ) );
+                       }
+
+                       return found;
+                   };
+
+    const int violations = run( true ).violations_size();
+    BOOST_CHECK_GT( violations, 0 );
+    BOOST_CHECK( markers().empty() );
+    BOOST_CHECK( schematic->GetErcState() == RC_RUN_STATE::NOT_RUN );
+
+    BOOST_CHECK_EQUAL( run( false ).violations_size(), violations );
+
+    const std::set<SCH_MARKER*> before = markers();
+    BOOST_REQUIRE_EQUAL( before.size(), violations );
+
+    SCH_MARKER* excluded = *before.begin();
+    excluded->SetExcluded( true, wxS( "on purpose" ) );
+
+    const kiapi::schematic::tasks::ErcTaskResult found = run( true );
+
+    BOOST_CHECK( markers() == before );
+    BOOST_CHECK( excluded->IsExcluded() );
+    BOOST_CHECK_EQUAL( found.violations_size(), violations );
+    BOOST_CHECK_EQUAL( found.excluded_count(), 1 );
+    BOOST_CHECK_EQUAL( schematic->ErcSettings().m_ErcExclusions.size(), 1 );
+    BOOST_CHECK_EQUAL( schematic->GetUnresolvedERCExclusionCount(), 0 );
+
+    // Taken back by the user: no copy of it is left to come again
+    excluded->SetExcluded( false );
+    BOOST_CHECK_EQUAL( run( true ).excluded_count(), 0 );
 }
 
 
