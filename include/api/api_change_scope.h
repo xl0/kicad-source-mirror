@@ -91,4 +91,22 @@ private:
     std::string       m_client;                 ///< Kept in m_outermost
 };
 
+/**
+ * While one exists, API_CHANGE_SCOPE::KeepsWindows() is true for work that KiCad does by itself, such as to load a file
+ * that another program changed.  What it changes is not the API's.
+ */
+class KICOMMON_API KEEP_WINDOWS
+{
+public:
+    KEEP_WINDOWS();
+    ~KEEP_WINDOWS();
+
+    KEEP_WINDOWS( const KEEP_WINDOWS& ) = delete;
+    KEEP_WINDOWS& operator=( const KEEP_WINDOWS& ) = delete;
+
+private:
+    wxEventLoopBase* m_outer;
+    bool             m_outerYielding;
+};
+
 #endif // KICAD_API_CHANGE_SCOPE_H
