@@ -284,6 +284,7 @@ BOOST_AUTO_TEST_CASE( FootprintNetTieEscapedPadRoundTrip )
 
     FOOTPRINT restored( &board );
     BOOST_REQUIRE( restored.DeserializeDefinition( proto ) );
+    BOOST_CHECK( restored.GetNetTiePadGroups().front() == wxS( "A\\,B,C" ) );
 
     std::map<wxString, int> groups = restored.MapPadNumbersToNetTieGroups();
 

@@ -1167,9 +1167,10 @@ bool FOOTPRINT::FootprintNeedsUpdate( const FOOTPRINT* aLibFP, int aCompareFlags
     TEST( GetNetTiePadGroups().size(), aLibFP->GetNetTiePadGroups().size(),
           _( "Net tie pad groups differ." ) );
 
-    for( size_t ii = 0; ii < GetNetTiePadGroups().size(); ++ii )
+    for( size_t ii = 0; ii < std::min( GetNetTiePadGroups().size(), aLibFP->GetNetTiePadGroups().size() ); ++ii )
     {
-        TEST( GetNetTiePadGroups()[ii], aLibFP->GetNetTiePadGroups()[ii],
+        // However they are spelled: "1,2" and "1, 2" are the same group
+        TEST( ParseNetTiePadGroup( GetNetTiePadGroups()[ii] ), ParseNetTiePadGroup( aLibFP->GetNetTiePadGroups()[ii] ),
               _( "Net tie pad groups differ." ) );
     }
 
