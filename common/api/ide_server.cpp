@@ -56,7 +56,7 @@ static const wxString IDE_NAME = wxS( "KiCad" );
 /// Editors that change within this time of each other do so by cross-probing, not by the user's hand
 static constexpr std::chrono::milliseconds CROSS_PROBE_TIME( 700 );
 
-static constexpr size_t MAX_AGENT_FILES = 20;
+static constexpr size_t MAX_AGENT_FILES = 20; ///< And as many pictures of selections
 static constexpr size_t MAX_FILE_NAME = 100;
 static constexpr size_t MAX_DIAGNOSTICS = 100; ///< For each file
 
@@ -356,6 +356,14 @@ void IDE_SERVER::stop()
     // What the server's thread queued before it ended
     DeletePendingEvents();
     m_clients.clear();
+
+    // The system may have removed them
+    wxLogNull quiet;
+
+    for( const wxString& path : m_selectionPictures )
+        wxRemoveFile( path );
+
+    m_selectionPictures.clear();
 }
 
 
@@ -420,6 +428,9 @@ void IDE_SERVER::RegisterSource( IDE_SOURCE* aSource )
 
 void IDE_SERVER::DeregisterSource( IDE_SOURCE* aSource )
 {
+    const auto        first = toldFirst();
+    const IDE_SOURCE* firstBefore = first == m_sources.end() ? nullptr : first->source;
+
     std::erase_if( m_sources,
                    [&]( const SOURCE_STATE& aState )
                    {
@@ -430,7 +441,7 @@ void IDE_SERVER::DeregisterSource( IDE_SOURCE* aSource )
         m_lastSource = nullptr;
 
     // Its selection went with it
-    broadcast( selectionNotification() );
+    tellChange( aSource, firstBefore );
 }
 
 
@@ -483,6 +494,9 @@ void IDE_SERVER::SelectionChanged( IDE_SOURCE* aSource )
 
     wxCHECK( it != m_sources.end(), /* void */ );
 
+    const auto        first = toldFirst();
+    const IDE_SOURCE* firstBefore = first == m_sources.end() ? nullptr : first->source;
+
     const auto now = std::chrono::steady_clock::now();
     const bool crossProbed = aSource != m_lastSource && now - m_lastChange < CROSS_PROBE_TIME;
 
@@ -505,7 +519,36 @@ void IDE_SERVER::SelectionChanged( IDE_SOURCE* aSource )
         m_lastChange = now;
     }
 
+    tellChange( aSource, firstBefore );
+}
+
+
+void IDE_SERVER::tellChange( const IDE_SOURCE* aChanged, const IDE_SOURCE* aFirstBefore )
+{
+    const auto first = toldFirst();
+
+    if( first != m_sources.end() && first->source != aChanged && first->source != aFirstBefore )
+        first->source->IdeRefresh();
+
     broadcast( selectionNotification() );
+}
+
+
+std::list<IDE_SERVER::SOURCE_STATE>::const_iterator IDE_SERVER::toldFirst() const
+{
+    return std::find_if( m_sources.begin(), m_sources.end(),
+                         []( const SOURCE_STATE& aState )
+                         {
+                             return !aState.normal.text.IsEmpty() && !aState.echo;
+                         } );
+}
+
+
+bool IDE_SERVER::WantsPicture( IDE_SOURCE* aSource ) const
+{
+    const auto first = toldFirst();
+
+    return HasClients() && first != m_sources.end() && first->source == aSource;
 }
 
 
@@ -526,6 +569,11 @@ std::string IDE_SERVER::selectionNotification() const
         if( text.IsEmpty() )
         {
             text = state.normal.text;
+
+            // Below the first line, which says what it is of, as agents may cut off the end of a long text
+            if( const wxString picture = state.source->IdePicture(); !picture.IsEmpty() )
+                text.insert( std::min( text.find( '\n' ), text.length() ), wxS( "\n" ) + picture );
+
             filePath = state.documentPath;
 
             // Agents show the number of lines in this range, so it counts the items
@@ -560,7 +608,7 @@ void IDE_SERVER::broadcast( const std::string& aMessage )
 }
 
 
-wxString IDE_SERVER::WriteAgentFile( const wxString& aName, const std::string& aContent )
+wxString IDE_SERVER::WriteAgentFile( const wxString& aName, const std::string& aContent, bool aOfSelection )
 {
     // The system may tidy up the temporary directory while we run
     if( m_filesDir.IsEmpty() || !IDE_FILES::IsOwnDirectory( m_filesDir ) )
@@ -582,6 +630,7 @@ wxString IDE_SERVER::WriteAgentFile( const wxString& aName, const std::string& a
 
         m_filesDir = dir;
         m_files.clear();
+        m_selectionPictures.clear();
     }
 
     // Agents end a file reference at a space, and the name of the document in front may be of any length
@@ -598,12 +647,15 @@ wxString IDE_SERVER::WriteAgentFile( const wxString& aName, const std::string& a
     if( !writePrivateFile( path, aContent ) )
         return wxEmptyString;
 
-    m_files.push_back( path );
+    std::deque<wxString>& files = aOfSelection ? m_selectionPictures : m_files;
 
-    if( m_files.size() > MAX_AGENT_FILES )
+    files.push_back( path );
+
+    if( files.size() > MAX_AGENT_FILES )
     {
-        wxRemoveFile( m_files.front() );
-        m_files.pop_front();
+        wxLogNull quiet;
+        wxRemoveFile( files.front() );
+        files.pop_front();
     }
 
     return path;

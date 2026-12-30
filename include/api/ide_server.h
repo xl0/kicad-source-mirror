@@ -86,6 +86,9 @@ public:
 
     virtual IDE_DESCRIPTION IdeDescribe( IDE_DETAIL aDetail ) = 0;
 
+    /// A line that names a picture of what is selected now, or says that there will be none. Empty until that is known.
+    virtual wxString IdePicture() = 0;
+
     /**
      * Violations found by the last check. Must not run one.
      *
@@ -133,6 +136,12 @@ public:
     void RegisterSource( IDE_SOURCE* aSource );
     void DeregisterSource( IDE_SOURCE* aSource );
 
+    /// True if there are agents, and what is selected in aSource is what they are told in the first place
+    bool WantsPicture( IDE_SOURCE* aSource ) const;
+
+    /// Tell the agents of a new IDE_SOURCE::IdePicture()
+    void PictureChanged() { broadcast( selectionNotification() ); }
+
     /// The selection of aSource has changed: note in which editor the user works, and tell the agents. To be
     /// called without agents too, or the first one would not learn what the user did before it came.
     void SelectionChanged( IDE_SOURCE* aSource );
@@ -145,9 +154,11 @@ public:
      * holds the last few and is removed on exit. If KiCad does not live to do that, IDE_FILES::RemoveStale() does,
      * which has to know what aName may end with.
      *
+     * @param aOfSelection is for the pictures that are drawn at each selection: they are counted apart, so that
+     *                     neither kind pushes out the other, and go when the server stops as well.
      * @return its path, empty if it could not be written.
      */
-    wxString WriteAgentFile( const wxString& aName, const std::string& aContent );
+    wxString WriteAgentFile( const wxString& aName, const std::string& aContent, bool aOfSelection = false );
 
     /// Put a reference to a file in the prompt of every connected agent
     void MentionFile( const wxString& aPath );
@@ -186,6 +197,13 @@ private:
 
     void broadcast( const std::string& aMessage );
 
+    /// The editor whose selection agents are told in full, m_sources.end() if there is none
+    std::list<SOURCE_STATE>::const_iterator toldFirst() const;
+
+    /// Tell the agents after a change in aChanged, before which aFirstBefore was told in full, or nullptr. Another editor
+    /// that takes its place may have no picture yet.
+    void tellChange( const IDE_SOURCE* aChanged, const IDE_SOURCE* aFirstBefore );
+
     std::unique_ptr<KINNG_WEBSOCKET_SERVER> m_server;
     std::string                             m_token;
 
@@ -202,6 +220,7 @@ private:
 
     wxString             m_filesDir; ///< Empty until needed. Its name begins like that of every instance's.
     std::deque<wxString> m_files;
+    std::deque<wxString> m_selectionPictures;
     int                  m_fileNumber = 0;
 };
 
