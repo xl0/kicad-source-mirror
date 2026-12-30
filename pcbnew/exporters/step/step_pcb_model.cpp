@@ -176,6 +176,13 @@
 
 thread_local STEP_PROBE_REPORTER* STEP_PROBE_REPORTER::s_active = nullptr;
 
+/// In the directory of the output until it is whole. Not the same for all: two exports to one place would take each other's.
+static wxString tempName( const wxString& aExtension )
+{
+    return wxString::Format( wxS( "$tempfile-%lu$.%s" ), wxGetProcessId(), aExtension );
+}
+
+
 static constexpr double USER_PREC = 1e-4;
 static constexpr double USER_ANGLE_PREC = 1e-6;
 
@@ -3380,7 +3387,7 @@ bool STEP_PCB_MODEL::WriteSTEP( const wxString& aFileName, bool aOptimize, bool 
     if( !workCWD.IsEmpty() )
         wxSetWorkingDirectory( workCWD );
 
-    wxString tmpfname( "$tempfile$.step" );
+    wxString tmpfname = tempName( wxS( "step" ) );
 
     if( false == writer.Write( tmpfname.c_str() ) )
         success = false;
@@ -3388,7 +3395,7 @@ bool STEP_PCB_MODEL::WriteSTEP( const wxString& aFileName, bool aOptimize, bool 
     if( compress && success )
     {
         wxString srcTmp( tmpfname );
-        wxString dstTmp( "$tempfile$.stpz" );
+        wxString dstTmp = tempName( wxS( "stpz" ) );
 
         success = STEP_PCB_MODEL::CompressSTEP( srcTmp, dstTmp );
         wxRemoveFile( srcTmp );
@@ -4317,10 +4324,14 @@ bool STEP_PCB_MODEL::WriteGLTF( const wxString& aFileName )
 
     wxFileName fn( aFileName );
 
-    const char* tmpGltfname = "$tempfile$.glb";
+    const std::string tmpGltfnameFile = tempName( wxS( "glb" ) ).ToStdString();
+    const char* tmpGltfname = tmpGltfnameFile.c_str();
     RWGltf_CafWriter cafWriter( tmpGltfname, true );
 
     cafWriter.SetTransformationFormat( RWGltf_WriterTrsfFormat_Compact );
+
+    // One primitive for each face is a hundred thousand of them on a large board, and importers take minutes for that
+    cafWriter.SetMergeFaces( true );
     cafWriter.ChangeCoordinateSystemConverter().SetInputLengthUnit( 0.001 );
     cafWriter.ChangeCoordinateSystemConverter().SetInputCoordinateSystem(
             RWMesh_CoordinateSystem_Zup );
@@ -4406,7 +4417,8 @@ bool STEP_PCB_MODEL::WritePLY( const wxString& aFileName )
 
     wxFileName fn( aFileName );
 
-    const char*     tmpFname = "$tempfile$.ply";
+    const std::string tmpFnameFile = tempName( wxS( "ply" ) ).ToStdString();
+    const char*       tmpFname = tmpFnameFile.c_str();
     RWPly_CafWriter cafWriter( tmpFname );
 
     cafWriter.SetFaceId( true ); // TODO: configurable SetPartId/SetFaceId
@@ -4478,7 +4490,8 @@ bool STEP_PCB_MODEL::WriteSTL( const wxString& aFileName )
 
     wxFileName fn( aFileName );
 
-    const char* tmpFname = "$tempfile$.stl";
+    const std::string tmpFnameFile = tempName( wxS( "stl" ) ).ToStdString();
+    const char* tmpFname = tmpFnameFile.c_str();
 
     // Creates a temporary file with a ascii7 name, because writer does not know unicode filenames.
     wxString currCWD = wxGetCwd();
@@ -4527,7 +4540,8 @@ bool STEP_PCB_MODEL::WriteU3D( const wxString& aFileName )
 
     wxFileName fn( aFileName );
 
-    const char* tmpFname = "$tempfile$.u3d";
+    const std::string tmpFnameFile = tempName( wxS( "u3d" ) ).ToStdString();
+    const char* tmpFname = tmpFnameFile.c_str();
 
     // Creates a temporary file with a ascii7 name, because writer does not know unicode filenames.
     wxString currCWD = wxGetCwd();
