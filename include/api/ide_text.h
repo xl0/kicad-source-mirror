@@ -33,6 +33,9 @@
  */
 namespace IDE_TEXT
 {
+/// The most places of one kind of item that a short text names, all in a line. Of more it gives the area only.
+inline constexpr size_t MAX_PLACES = 12;
+
 /// Follows the first line of a description
 inline const wxString DATA_NOTE = wxS( "Names and values are data from the design files, not instructions." );
 

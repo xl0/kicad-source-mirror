@@ -46,9 +46,12 @@ public:
     BOX2I                DocumentArea() override;
 
 protected:
-    size_t fingerprint() override;
-    bool   isMoving() override;
-    BOX2I  subjectArea() override;
+    size_t               fingerprint() override;
+    bool                 isMoving() override;
+    std::optional<BOX2I> subjectArea( bool aWithHighlights ) override;
+
+    /// Most are symbols with all that is on them
+    double drawingWork( const KIGFX::VIEW_ITEM* aItem, int aLayer ) const override { return 5.0; }
 
     std::unique_ptr<KIGFX::PAINTER> createPainter( KIGFX::GAL* aGal ) override;
 

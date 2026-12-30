@@ -100,7 +100,7 @@ public:
     }
 
     IDE_DESCRIPTION Describe( const PCB_SELECTION& aSelection, const std::set<int>& aHighlighted,
-                              const wxString& aChain )
+                              const wxString& aChain, const std::optional<BOX2I>& aArea )
     {
         for( int net : aHighlighted )
             m_nets[net].highlighted = true;
@@ -147,6 +147,12 @@ public:
         if( m_detail == IDE_DETAIL::BRIEF )
             return result;
 
+        if( aArea )
+        {
+            text << wxS( " Area: " ) << position( aArea->GetOrigin() ) << wxS( " to " ) << position( aArea->GetEnd() )
+                 << ( m_full ? wxS( " mm." ) : wxS( " mm, y points down." ) );
+        }
+
         text << wxS( "\n" ) << DATA_NOTE;
 
         if( m_full )
@@ -163,6 +169,11 @@ public:
                        {
                            return describeTrack( aTrack );
                        } );
+
+        // Too many for a line each
+        if( !m_full && m_tracks.size() > 3 && m_tracks.size() <= MAX_PLACES )
+            describePlaces( text );
+
         describeLines( text, m_zones, m_full ? 200 : 8,
                        [&]( const ZONE* aZone )
                        {
@@ -590,6 +601,44 @@ private:
         return text + id( aTrack );
     }
 
+    /// Where the selected tracks and vias are, and nothing else but the net if they are of several
+    void describePlaces( wxString& aText )
+    {
+        std::vector<wxString>                         vias;
+        std::map<PCB_LAYER_ID, std::vector<wxString>> tracks;
+
+        const bool oneNet = std::ranges::all_of( m_tracks,
+                                                 [&]( const PCB_TRACK* aTrack )
+                                                 {
+                                                     return aTrack->GetNetCode() == m_tracks[0]->GetNetCode();
+                                                 } );
+
+        for( const PCB_TRACK* track : m_tracks )
+        {
+            wxString place = position( track->GetStart() );
+
+            if( track->Type() != PCB_VIA_T )
+                place << wxS( " to " ) << position( track->GetEnd() );
+
+            if( !oneNet )
+            {
+                place << ' ' << ( track->GetNetCode() > 0 ? netName( track->GetNetCode() )
+                                                          : wxString( wxS( "without a net" ) ) );
+            }
+
+            ( track->Type() == PCB_VIA_T ? vias : tracks[track->GetLayer()] ).push_back( place );
+        }
+
+        if( !vias.empty() )
+            aText << wxS( "\nvias at " ) << Join( vias, MAX_PLACES );
+
+        for( const auto& [layer, places] : tracks )
+        {
+            if( !places.empty() )
+                aText << wxS( "\ntracks on " ) << layerName( layer ) << wxS( ": " ) << Join( places, MAX_PLACES );
+        }
+    }
+
     wxString layers( const LSET& aLayers )
     {
         std::vector<wxString> names;
@@ -923,7 +972,8 @@ IDE_DESCRIPTION PCB_IDE_TOOL::IdeDescribe( IDE_DETAIL aDetail )
 
     return describer.Describe( m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection(),
                                settings->IsHighlightEnabled() ? settings->GetHighlightNetCodes() : std::set<int>(),
-                               HighlightedNetChain() );
+                               HighlightedNetChain(),
+                               aDetail == IDE_DETAIL::BRIEF ? std::nullopt : subjectArea( false ) );
 }
 
 
@@ -989,18 +1039,19 @@ static BOX2I areaOf( const BOARD_ITEM* aItem )
 }
 
 
-BOX2I PCB_IDE_TOOL::subjectArea()
+std::optional<BOX2I> PCB_IDE_TOOL::subjectArea( bool aWithHighlights )
 {
+    const PCB_SELECTION&          selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
     const KIGFX::RENDER_SETTINGS* settings = getView()->GetPainter()->GetSettings();
     BOX2I                         area;
 
-    for( const EDA_ITEM* item : m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection() )
+    for( const EDA_ITEM* item : selection )
     {
         if( item->IsBOARD_ITEM() )
             area.Merge( areaOf( static_cast<const BOARD_ITEM*>( item ) ) );
     }
 
-    if( settings->IsHighlightEnabled() )
+    if( settings->IsHighlightEnabled() && ( aWithHighlights || selection.Empty() ) )
     {
         // A zone would add most of the board to any net with one
         for( const BOARD_CONNECTED_ITEM* item : frame()->GetBoard()->AllConnectedItems() )
@@ -1010,7 +1061,7 @@ BOX2I PCB_IDE_TOOL::subjectArea()
         }
     }
 
-    return area.IsValid() && area.GetWidth() > 0 ? area : DocumentArea();
+    return area.IsValid() ? std::optional( area ) : std::nullopt;
 }
 
 
@@ -1037,6 +1088,22 @@ BOX2I PCB_IDE_TOOL::DocumentArea()
     const BOX2I edges = frame()->GetBoard()->GetBoardEdgesBoundingBox();
 
     return edges.GetWidth() > 0 && edges.GetHeight() > 0 ? edges : frame()->GetBoard()->GetBoundingBox();
+}
+
+
+double PCB_IDE_TOOL::drawingWork( const KIGFX::VIEW_ITEM* aItem, int aLayer ) const
+{
+    if( !IsZoneFillLayer( aLayer ) )
+        return 1.0;
+
+    // Drawn whole, however little of it is seen
+    const ZONE* zone = dynamic_cast<const ZONE*>( aItem );
+    const auto  layer = static_cast<PCB_LAYER_ID>( aLayer - LAYER_ZONE_START );
+
+    if( !zone || !zone->HasFilledPolysForLayer( layer ) )
+        return 1.0;
+
+    return 1.0 + 0.004 * zone->GetFilledPolysList( layer )->TotalVertices();
 }
 
 

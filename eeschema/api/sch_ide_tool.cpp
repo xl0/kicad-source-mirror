@@ -115,7 +115,7 @@ public:
     }
 
     IDE_DESCRIPTION Describe( const SCH_SELECTION& aSelection, const std::vector<wxString>& aHighlighted,
-                              const wxString& aChain )
+                              const wxString& aChain, const std::optional<BOX2I>& aArea )
     {
         IDE_DESCRIPTION result;
 
@@ -158,6 +158,12 @@ public:
         if( m_detail == IDE_DETAIL::BRIEF )
             return result;
 
+        if( aArea )
+        {
+            text << wxS( " Area: " ) << position( aArea->GetOrigin() ) << wxS( " to " ) << position( aArea->GetEnd() )
+                 << ( m_full ? wxS( " mm." ) : wxS( " mm, y points down." ) );
+        }
+
         text << wxS( "\n" ) << DATA_NOTE;
 
         if( m_full )
@@ -172,6 +178,10 @@ public:
                        {
                            return describePin( aPin );
                        } );
+
+        if( m_wires.size() <= ( m_full ? 200 : MAX_PLACES ) )
+            describeWires( text );
+
         describeLines( text, m_labels,
                        [&]( const SCH_LABEL_BASE* aLabel )
                        {
@@ -438,11 +448,13 @@ private:
             if( part->GetDNP( &m_sheet, m_variant ) )
                 aText << wxS( ", do not populate" );
 
+            aText << wxS( ", at " ) << position( part->GetPosition() );
+
             // With many parts, one line for each
             if( m_parts.size() > blocks )
                 continue;
 
-            aText << wxS( ", at " ) << position( part->GetPosition() ) << id( part );
+            aText << id( part );
 
             if( !m_netsKnown )
                 continue;
@@ -496,6 +508,42 @@ private:
         text << wxS( ", " ) << aPin->GetCanonicalElectricalTypeName() << netPhrase( aPin ) << wxS( ", at " )
              << position( aPin->GetPosition() );
         return text + id( aPin );
+    }
+
+    /// Where the selected wires and what joins them are
+    void describeWires( wxString& aText )
+    {
+        std::vector<wxString> wires;
+        std::vector<wxString> buses;
+        std::vector<wxString> junctions;
+        std::vector<wxString> entries;
+
+        for( const SCH_ITEM* item : m_wires )
+        {
+            if( item->Type() == SCH_LINE_T )
+            {
+                const SCH_LINE* line = static_cast<const SCH_LINE*>( item );
+
+                ( line->IsBus() ? buses : wires )
+                        .push_back( position( line->GetStartPoint() ) + wxS( " to " )
+                                    + position( line->GetEndPoint() ) );
+            }
+            else
+            {
+                ( item->Type() == SCH_JUNCTION_T ? junctions : entries ).push_back( position( item->GetPosition() ) );
+            }
+        }
+
+        auto add = [&]( const wxString& aWhat, const std::vector<wxString>& aPlaces )
+        {
+            if( !aPlaces.empty() )
+                aText << wxS( "\n" ) << aWhat << ' ' << Join( aPlaces, aPlaces.size() );
+        };
+
+        add( wxS( "wires from" ), wires );
+        add( wxS( "buses from" ), buses );
+        add( wxS( "junctions at" ), junctions );
+        add( wxS( "bus entries at" ), entries );
     }
 
     wxString describeLabel( const SCH_LABEL_BASE* aLabel )
@@ -837,7 +885,8 @@ IDE_DESCRIPTION SCH_IDE_TOOL::IdeDescribe( IDE_DETAIL aDetail )
 
     DESCRIBER describer( frame(), aDetail, updateConnectivity() );
 
-    return describer.Describe( selection, HighlightedNets(), HighlightedNetChain() );
+    return describer.Describe( selection, HighlightedNets(), HighlightedNetChain(),
+                               aDetail == IDE_DETAIL::BRIEF ? std::nullopt : subjectArea( false ) );
 }
 
 
@@ -894,16 +943,21 @@ bool SCH_IDE_TOOL::isMoving()
 }
 
 
-BOX2I SCH_IDE_TOOL::subjectArea()
+std::optional<BOX2I> SCH_IDE_TOOL::subjectArea( bool aWithHighlights )
 {
-    const SCH_CONNECTIVITY::NAVIGATION_QUERY query( frame()->Schematic() );
-    BOX2I                                    area;
+    const SCH_SELECTION& selection = m_toolMgr->GetTool<SCH_SELECTION_TOOL>()->GetSelection();
+    BOX2I                area;
 
-    for( const EDA_ITEM* item : m_toolMgr->GetTool<SCH_SELECTION_TOOL>()->GetSelection() )
+    for( const EDA_ITEM* item : selection )
     {
         if( item->IsSCH_ITEM() )
             area.Merge( item->GetBoundingBox() );
     }
+
+    if( !aWithHighlights && !selection.Empty() )
+        return area.IsValid() ? std::optional( area ) : std::nullopt;
+
+    const SCH_CONNECTIVITY::NAVIGATION_QUERY query( frame()->Schematic() );
 
     for( const wxString& net : HighlightedNets() )
     {
@@ -917,7 +971,7 @@ BOX2I SCH_IDE_TOOL::subjectArea()
         }
     }
 
-    return area.IsValid() && ( area.GetWidth() > 0 || area.GetHeight() > 0 ) ? area : DocumentArea();
+    return area.IsValid() ? std::optional( area ) : std::nullopt;
 }
 
 
