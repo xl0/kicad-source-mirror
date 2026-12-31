@@ -632,4 +632,24 @@ BOOST_AUTO_TEST_CASE( FocusItemsResolution )
     BOOST_CHECK( !ResolveFocusItems( *m_schematic, {}, std::nullopt ) );
 }
 
+
+// It came out as large as nothing
+BOOST_AUTO_TEST_CASE( NoConnectWithoutSize )
+{
+    kiapi::schematic::types::NoConnectMarker marker;
+    google::protobuf::Any                    any;
+    SCH_NO_CONNECT                           item;
+    const int                                size = item.GetSize();
+
+    any.PackFrom( marker );
+    BOOST_REQUIRE( item.Deserialize( any ) );
+    BOOST_CHECK_GT( size, 0 );
+    BOOST_CHECK_EQUAL( item.GetSize(), size );
+
+    marker.mutable_size()->set_value_nm( 2540000 );
+    any.PackFrom( marker );
+    BOOST_REQUIRE( item.Deserialize( any ) );
+    BOOST_CHECK_EQUAL( item.GetSize(), schIUScale.mmToIU( 2.54 ) );
+}
+
 BOOST_AUTO_TEST_SUITE_END()

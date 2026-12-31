@@ -84,7 +84,10 @@ bool SCH_NO_CONNECT::Deserialize( const google::protobuf::Any& aContainer )
 
     const_cast<KIID&>( m_Uuid ) = KIID( marker.id().value() );
     m_pos = UnpackVector2( marker.position(), schIUScale );
-    m_size = UnpackDistance( marker.size(), schIUScale );
+
+    if( marker.has_size() )
+        m_size = UnpackDistance( marker.size(), schIUScale );
+
     SetLocked( marker.locked() == types::LockedState::LS_LOCKED );
     kiapi::common::UnpackCustomProperties( marker.custom_properties(), *this );
     return true;

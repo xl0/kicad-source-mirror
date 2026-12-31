@@ -1799,6 +1799,13 @@ HANDLER_RESULT<ConnectPinsResponse> API_HANDLER_SCH::handleConnectPins( const HA
             continue;
         }
 
+        // A sheet that is used several times is changed in all places
+        for( const SCH_SHEET_PATH& instance : schematic()->Hierarchy() )
+        {
+            if( instance.LastScreen() == screen )
+                wanted.Join( instance, toConnect[ii].first, toConnect[ii].second );
+        }
+
         // By the wires of the other pairs
         if( routes[ii].points.empty() )
         {
@@ -1812,13 +1819,6 @@ HANDLER_RESULT<ConnectPinsResponse> API_HANDLER_SCH::handleConnectPins( const HA
 
         for( const VECTOR2I& point : routes[ii].points )
             PackVector2( *result->add_path(), point, schIUScale );
-
-        // A sheet that is used several times is changed in all places
-        for( const SCH_SHEET_PATH& instance : schematic()->Hierarchy() )
-        {
-            if( instance.LastScreen() == screen )
-                wanted.Join( instance, toConnect[ii].first, toConnect[ii].second );
-        }
     }
 
     if( !isAny )

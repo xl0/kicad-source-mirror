@@ -22,6 +22,7 @@
 
 #include <map>
 #include <memory>
+#include <random>
 
 #include <boost/test/unit_test.hpp>
 
@@ -426,6 +427,82 @@ BOOST_AUTO_TEST_CASE( RoutedWiresJoinNothingElse )
     route = router.Route( at( 0, 0 ), at( 0, 300 ) );
     BOOST_CHECK( route.points.empty() );
     BOOST_CHECK( !route.problem.empty() );
+}
+
+
+// One that was connected by the wires of others lost them when these were drawn again, and passed for connected
+BOOST_AUTO_TEST_CASE( RoutedWiresConnectAllPairs )
+{
+    Load( wxS( "issue12505" ) );
+
+    const int             grid = schIUScale.mmToIU( 1.27 );
+    const VECTOR2I        origin( 1000 * grid, 1000 * grid );
+    const SCH_WIRE_ROUTER router( *Screen(), m_schematic->Hierarchy()[0], grid );
+    std::mt19937          random( 1 );
+    int                   apart = 0;
+
+    for( int round = 0; round < 300; ++round )
+    {
+        std::vector<VECTOR2I>                      points;
+        std::vector<std::pair<VECTOR2I, VECTOR2I>> ends;
+
+        for( int ii = 0; ii < 5; ++ii )
+            points.push_back( origin + VECTOR2I( random() % 24, random() % 24 ) * grid );
+
+        for( int ii = 0; ii < 4; ++ii )
+            ends.emplace_back( points[random() % 5], points[random() % 5] );
+
+        const auto       routes = router.RouteAll( ends );
+        std::vector<SEG> wires;
+
+        for( const SCH_WIRE_ROUTER::ROUTE& route : routes )
+        {
+            for( size_t ii = 1; ii < route.points.size(); ++ii )
+                wires.emplace_back( route.points[ii - 1], route.points[ii] );
+        }
+
+        auto isOn =
+                []( const SEG& aWire, const VECTOR2I& aPoint )
+                {
+                    return IsPointOnSegment( aWire.A, aWire.B, aPoint );
+                };
+
+        for( size_t ii = 0; ii < ends.size(); ++ii )
+        {
+            std::vector<SEG> reached = { SEG( ends[ii].first, ends[ii].first ) };
+            std::vector<SEG> left = wires;
+
+            for( size_t jj = 0; jj < reached.size(); ++jj )
+            {
+                const SEG from = reached[jj];
+
+                std::erase_if( left,
+                               [&]( const SEG& aWire )
+                               {
+                                   if( !isOn( aWire, from.A ) && !isOn( aWire, from.B ) && !isOn( from, aWire.A )
+                                       && !isOn( from, aWire.B ) )
+                                   {
+                                       return false;
+                                   }
+
+                                   reached.push_back( aWire );
+                                   return true;
+                               } );
+            }
+
+            if( routes[ii].problem.empty()
+                && std::ranges::none_of( reached,
+                                         [&]( const SEG& aWire )
+                                         {
+                                             return isOn( aWire, ends[ii].second );
+                                         } ) )
+            {
+                ++apart;
+            }
+        }
+    }
+
+    BOOST_CHECK_EQUAL( apart, 0 );
 }
 
 

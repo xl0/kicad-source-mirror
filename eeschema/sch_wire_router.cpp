@@ -857,6 +857,7 @@ SCH_WIRE_ROUTER::RouteAll( const std::vector<std::pair<VECTOR2I, VECTOR2I>>& aEn
                                   } );
     }
 
+    // Whether others may hang on this wire: they end on it, or have none of their own, as they were connected by the rest
     auto isTapped =
             [&]( size_t aIndex )
             {
@@ -864,8 +865,16 @@ SCH_WIRE_ROUTER::RouteAll( const std::vector<std::pair<VECTOR2I, VECTOR2I>>& aEn
 
                 for( size_t other = 0; other < best.size(); ++other )
                 {
-                    if( other == aIndex || best[other].points.empty() )
+                    if( other == aIndex )
                         continue;
+
+                    if( best[other].points.empty() )
+                    {
+                        if( best[other].problem.empty() )
+                            return true;
+
+                        continue;
+                    }
 
                     for( const VECTOR2I& end : { best[other].points.front(), best[other].points.back() } )
                     {
