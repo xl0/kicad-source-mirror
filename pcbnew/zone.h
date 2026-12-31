@@ -318,7 +318,12 @@ public:
     void SetNeedRefill( bool aNeedRefill ) { m_needRefill = aNeedRefill; }
 
     ZONE_CONNECTION GetPadConnection() const { return m_PadConnection; }
-    void SetPadConnection( ZONE_CONNECTION aPadConnection ) { m_PadConnection = aPadConnection; }
+
+    /// A zone has nothing to inherit from: INHERITED is THERMAL, as which a file without a word about it is read.
+    void SetPadConnection( ZONE_CONNECTION aPadConnection )
+    {
+        m_PadConnection = aPadConnection == ZONE_CONNECTION::INHERITED ? ZONE_CONNECTION::THERMAL : aPadConnection;
+    }
 
     int GetMinThickness() const { return m_ZoneMinThickness; }
     void SetMinThickness( int aMinThickness )

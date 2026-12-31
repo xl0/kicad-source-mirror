@@ -642,7 +642,7 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
     else
     {
         const types::CopperZoneSettings& cu = zone.copper_settings();
-        m_PadConnection = FromProtoEnum<ZONE_CONNECTION>( cu.connection().zone_connection() );
+        SetPadConnection( FromProtoEnum<ZONE_CONNECTION>( cu.connection().zone_connection() ) );
         m_thermalReliefSpokeWidth = cu.connection().thermal_spokes().width().value_nm();
         m_thermalReliefGap = cu.connection().thermal_spokes().gap().value_nm();
         m_ZoneClearance = cu.clearance().value_nm();

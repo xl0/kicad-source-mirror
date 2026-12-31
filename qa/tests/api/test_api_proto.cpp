@@ -454,6 +454,40 @@ BOOST_FIXTURE_TEST_CASE( CopperThievingZoneRoundTrip, PROTO_TEST_FIXTURE )
 }
 
 
+/**
+ * A zone whose message leaves the pad connection out, or calls it inherited, has thermal reliefs, as it has once its
+ * board is saved and read again: the file has no word for either.
+ */
+BOOST_FIXTURE_TEST_CASE( ZonePadConnectionLeftOut, PROTO_TEST_FIXTURE )
+{
+    using namespace kiapi::board::types;
+
+    m_board = std::make_unique<BOARD>();
+
+    ZONE zone( m_board.get() );
+    zone.SetLayer( F_Cu );
+    zone.AppendCorner( VECTOR2I( 0, 0 ), -1 );
+    zone.AppendCorner( VECTOR2I( pcbIUScale.mmToIU( 5 ), 0 ), -1 );
+    zone.AppendCorner( VECTOR2I( pcbIUScale.mmToIU( 5 ), pcbIUScale.mmToIU( 5 ) ), -1 );
+
+    google::protobuf::Any any;
+    zone.Serialize( any );
+
+    Zone proto;
+    BOOST_REQUIRE( any.UnpackTo( &proto ) );
+
+    for( ZoneConnectionStyle style : { ZCS_UNKNOWN, ZCS_INHERITED } )
+    {
+        proto.mutable_copper_settings()->mutable_connection()->set_zone_connection( style );
+        any.PackFrom( proto );
+
+        ZONE read( m_board.get() );
+        BOOST_REQUIRE( read.Deserialize( any ) );
+        BOOST_CHECK( read.GetPadConnection() == ZONE_CONNECTION::THERMAL );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( GridItems )
 {
     const auto makeGridItem =
