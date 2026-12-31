@@ -2930,6 +2930,13 @@ TOOL_ACTION PCB_ACTIONS::selectNet( TOOL_ACTION_ARGS()
         .Tooltip( _( "Selects all tracks & vias belonging to the same net." ) )
         .Parameter<int>( 0 ) );
 
+TOOL_ACTION PCB_ACTIONS::selectNetItems( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InteractiveSelection.SelectNetItems" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Select Everything in Net" ) )
+        .Tooltip( _( "Selects all tracks, vias, shapes, zones and pads belonging to the same net." ) )
+        .Parameter<int>( 0 ) );
+
 TOOL_ACTION PCB_ACTIONS::deselectNet( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveSelection.DeselectNet" )
         .Scope( AS_GLOBAL )
