@@ -246,6 +246,7 @@ private:
 TOOL_ACTION IDE_TOOL::sendSelection( TOOL_ACTION_ARGS()
         .Name( "common.Agent.sendSelection" )
         .Scope( AS_GLOBAL )
+        .DefaultHotkey( MD_ALT + 'K' )
         .FriendlyName( _( "Send Selection to Agent" ) )
         .Tooltip( _( "Refer the connected coding agent to a description of the selected items and highlighted "
                      "nets" ) )

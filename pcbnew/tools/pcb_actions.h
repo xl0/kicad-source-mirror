@@ -81,6 +81,9 @@ public:
     /// Select all connections belonging to a single net.
     static TOOL_ACTION selectNet;
 
+    /// Select everything on a net: its tracks, vias, shapes, zones and pads.
+    static TOOL_ACTION selectNetItems;
+
     /// Remove all connections belonging to a single net from the active selection
     static TOOL_ACTION deselectNet;
 

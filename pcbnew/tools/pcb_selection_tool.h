@@ -224,8 +224,9 @@ public:
      *
      * @param aNetCode is the target net to select
      * @param aSelect is true to add the items to the selection, false to remove them (deselect)
+     * @param aWithZonesAndPads takes these as well as tracks, vias and shapes
      */
-    void SelectAllItemsOnNet( int aNetCode, bool aSelect = true );
+    void SelectAllItemsOnNet( int aNetCode, bool aSelect = true, bool aWithZonesAndPads = false );
 
     /**
      * Try to guess best selection candidates in case multiple items are clicked, by doing

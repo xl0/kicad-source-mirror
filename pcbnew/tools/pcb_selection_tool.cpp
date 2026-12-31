@@ -94,6 +94,7 @@ public:
 
         Add( PCB_ACTIONS::selectConnection );
         Add( PCB_ACTIONS::selectNet );
+        Add( PCB_ACTIONS::selectNetItems );
         Add( PCB_ACTIONS::selectNetChain );
 
         // This could be enabled if we have better logic for picking the target net with the mouse
@@ -3099,7 +3100,7 @@ int PCB_SELECTION_TOOL::grabUnconnected( const TOOL_EVENT& aEvent )
 }
 
 
-void PCB_SELECTION_TOOL::SelectAllItemsOnNet( int aNetCode, bool aSelect )
+void PCB_SELECTION_TOOL::SelectAllItemsOnNet( int aNetCode, bool aSelect, bool aWithZonesAndPads )
 {
     std::shared_ptr<CONNECTIVITY_DATA> conn = board()->GetConnectivity();
 
@@ -3111,19 +3112,34 @@ void PCB_SELECTION_TOOL::SelectAllItemsOnNet( int aNetCode, bool aSelect )
         if( itemPassesFilter( item, true, nullptr ) )
             aSelect ? select( item ) : unselect( item );
     }
+
+    // Net 0 is no net: all that isn't connected to anything
+    if( !aWithZonesAndPads || aNetCode <= 0 )
+        return;
+
+    // Not from the connectivity, which knows zones by their fill only
+    for( BOARD_CONNECTED_ITEM* item : board()->AllConnectedItems() )
+    {
+        if( item->GetNetCode() == aNetCode && ( item->Type() == PCB_ZONE_T || item->Type() == PCB_PAD_T )
+            && itemPassesFilter( item, true, nullptr ) )
+        {
+            aSelect ? select( item ) : unselect( item );
+        }
+    }
 }
 
 
 int PCB_SELECTION_TOOL::selectNet( const TOOL_EVENT& aEvent )
 {
-    bool select = aEvent.IsAction( &PCB_ACTIONS::selectNet );
+    bool select = !aEvent.IsAction( &PCB_ACTIONS::deselectNet );
+    bool everything = aEvent.IsAction( &PCB_ACTIONS::selectNetItems );
 
     // If we've been passed an argument, just select that netcode1
     int netcode = aEvent.Parameter<int>();
 
     if( netcode > 0 )
     {
-        SelectAllItemsOnNet( netcode, select );
+        SelectAllItemsOnNet( netcode, select, everything );
 
         // Inform other potentially interested tools
         if( m_selection.Size() > 0 )
@@ -3145,7 +3161,7 @@ int PCB_SELECTION_TOOL::selectNet( const TOOL_EVENT& aEvent )
         BOARD_CONNECTED_ITEM* connItem = dynamic_cast<BOARD_CONNECTED_ITEM*>( i );
 
         if( connItem )
-            SelectAllItemsOnNet( connItem->GetNetCode(), select );
+            SelectAllItemsOnNet( connItem->GetNetCode(), select, everything );
     }
 
     // Inform other potentially interested tools
@@ -5772,6 +5788,7 @@ void PCB_SELECTION_TOOL::setTransitions()
     Go( &PCB_SELECTION_TOOL::unrouteSelected,       PCB_ACTIONS::unrouteSelected.MakeEvent() );
     Go( &PCB_SELECTION_TOOL::unrouteSegment,        PCB_ACTIONS::unrouteSegment.MakeEvent() );
     Go( &PCB_SELECTION_TOOL::selectNet,             PCB_ACTIONS::selectNet.MakeEvent() );
+    Go( &PCB_SELECTION_TOOL::selectNet,             PCB_ACTIONS::selectNetItems.MakeEvent() );
     Go( &PCB_SELECTION_TOOL::selectNet,             PCB_ACTIONS::deselectNet.MakeEvent() );
     Go( &PCB_SELECTION_TOOL::selectNetChain,        PCB_ACTIONS::selectNetChain.MakeEvent() );
     Go( &PCB_SELECTION_TOOL::selectUnconnected,     PCB_ACTIONS::selectUnconnected.MakeEvent() );

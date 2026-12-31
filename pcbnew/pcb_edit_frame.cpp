@@ -1528,12 +1528,15 @@ void PCB_EDIT_FRAME::setupUIConditions()
     mgr->SetConditions( PCB_ACTIONS::highlightNetSelection, ENABLE( SELECTION_CONDITIONS::ShowAlways ) );
 
     static const std::vector<KICAD_T> trackTypes =      { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T };
+    static const std::vector<KICAD_T> netItemTypes =    { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T, PCB_SHAPE_T, PCB_ZONE_T,
+                                                          PCB_PAD_T };
     static const std::vector<KICAD_T> padOwnerTypes =   { PCB_FOOTPRINT_T, PCB_PAD_T };
     static const std::vector<KICAD_T> footprintTypes =  { PCB_FOOTPRINT_T };
     static const std::vector<KICAD_T> crossProbeTypes = { PCB_PAD_T, PCB_FOOTPRINT_T, PCB_GROUP_T };
     static const std::vector<KICAD_T> zoneTypes =       { PCB_ZONE_T };
 
     mgr->SetConditions( PCB_ACTIONS::selectNet,         ENABLE( SELECTION_CONDITIONS::OnlyTypes( trackTypes ) ) );
+    mgr->SetConditions( PCB_ACTIONS::selectNetItems,    ENABLE( SELECTION_CONDITIONS::OnlyTypes( netItemTypes ) ) );
     mgr->SetConditions( PCB_ACTIONS::deselectNet,       ENABLE( SELECTION_CONDITIONS::OnlyTypes( trackTypes ) ) );
     mgr->SetConditions( PCB_ACTIONS::selectUnconnected, ENABLE( SELECTION_CONDITIONS::OnlyTypes( padOwnerTypes ) ) );
     mgr->SetConditions( PCB_ACTIONS::grabUnconnected,   ENABLE( connectedOrFootprintCond ) );
