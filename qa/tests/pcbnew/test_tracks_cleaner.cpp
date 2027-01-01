@@ -273,7 +273,24 @@ BOOST_FIXTURE_TEST_CASE( CleanupKeepsAnUnlandedMicroviaStack, TRACK_CLEANER_TEST
 
 // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25681
 // Tuning patterns which lose all their tracks go too, both by the cleaner, which takes the tracks off
-// the board at once, and by Global Deletions, which only stages their removal.
+// the board at once, and by Global Deletions, which only stages their removal. Undo restores the members
+// in the image of the pattern.
+struct PATTERN_IMAGE_COMMIT : public BOARD_COMMIT
+{
+    using BOARD_COMMIT::BOARD_COMMIT;
+
+    EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override
+    {
+        if( PCB_TUNING_PATTERN* pattern = dynamic_cast<PCB_TUNING_PATTERN*>( aItem ) )
+            m_imageMembers = pattern->GetItems().size();
+
+        return BOARD_COMMIT::makeImage( aItem );
+    }
+
+    mutable size_t m_imageMembers = 0;
+};
+
+
 BOOST_DATA_TEST_CASE_F( TRACK_CLEANER_TEST_FIXTURE, RemoveEmptiedGenerators,
                         boost::unit_test::data::make( { true, false } ), aUseCleaner )
 {
@@ -316,7 +333,7 @@ BOOST_DATA_TEST_CASE_F( TRACK_CLEANER_TEST_FIXTURE, RemoveEmptiedGenerators,
     TOOL_MANAGER toolMgr;
     toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, nullptr );
 
-    BOARD_COMMIT commit( &toolMgr, true, false );
+    PATTERN_IMAGE_COMMIT commit( &toolMgr, true, false );
 
     if( aUseCleaner )
     {
@@ -337,13 +354,50 @@ BOOST_DATA_TEST_CASE_F( TRACK_CLEANER_TEST_FIXTURE, RemoveEmptiedGenerators,
         }
     }
 
-    // Undo restores the members the pattern has when they are pushed
-    BOOST_CHECK_EQUAL( emptied->GetItems().size(), 2u );
-
     commit.Push( wxT( "Test" ), SKIP_TEARDROPS );
 
+    BOOST_CHECK_EQUAL( commit.m_imageMembers, 2u );
     BOOST_CHECK_EQUAL( m_board->Tracks().size(), 1u );
     BOOST_CHECK( m_board->Generators() == GENERATORS( { kept, stitch } ) );
+}
+
+
+// Grouping all tracks of a tuning pattern empties it, too. The pattern is staged as modified by then.
+BOOST_FIXTURE_TEST_CASE( RemoveRegroupedGenerator, TRACK_CLEANER_TEST_FIXTURE )
+{
+    m_board = std::make_unique<BOARD>();
+
+    PCB_TUNING_PATTERN* pattern = new PCB_TUNING_PATTERN( m_board.get(), F_Cu );
+    PCB_GROUP*          group = new PCB_GROUP( m_board.get() );
+    PCB_TRACK*          tracks[] = { new PCB_TRACK( m_board.get() ), new PCB_TRACK( m_board.get() ) };
+
+    m_board->Add( pattern );
+
+    for( PCB_TRACK* track : tracks )
+    {
+        m_board->Add( track );
+        pattern->AddItem( track );
+    }
+
+    TOOL_MANAGER toolMgr;
+    toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, nullptr );
+
+    PATTERN_IMAGE_COMMIT commit( &toolMgr, true, false );
+
+    commit.Modify( pattern );
+
+    for( PCB_TRACK* track : tracks )
+    {
+        commit.Modify( track );
+        group->AddItem( track );
+    }
+
+    commit.Add( group );
+    commit.Push( wxT( "Test" ), SKIP_TEARDROPS );
+
+    BOOST_CHECK_EQUAL( commit.m_imageMembers, 2u );
+    BOOST_CHECK( m_board->Generators().empty() );
+    BOOST_CHECK_EQUAL( group->GetItems().size(), 2u );
 }
 
 
