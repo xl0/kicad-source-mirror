@@ -24,6 +24,7 @@
 #include <tool/tool_manager.h>
 #include <tool/tool_interactive.h>
 #include <tool/action_menu.h>
+#include <tool/tools_holder.h>
 #include <gal/gal_display_options.h>
 #include <gal/graphics_abstraction_layer.h>
 #include <view/view.h>
@@ -257,8 +258,8 @@ public:
     using VIEW_CONTROLS::VIEW_CONTROLS;
 
     void     PinCursorInsideNonAutoscrollArea( bool ) override {}
-    VECTOR2D GetMousePosition( bool ) const override { return VECTOR2D(); }
-    VECTOR2D GetRawCursorPosition( bool ) const override { return VECTOR2D(); }
+    VECTOR2D GetMousePosition( bool aWorld ) const override { return aWorld ? m_cursor : m_view->ToScreen( m_cursor ); }
+    VECTOR2D GetRawCursorPosition( bool ) const override { return m_cursor; }
     VECTOR2D GetCursorPosition( bool ) const override { return VECTOR2D(); }
     void     SetCursorPosition( const VECTOR2D&, bool, bool, long ) override {}
     void     SetCrossHairCursorPosition( const VECTOR2D&, bool ) override {}
@@ -266,7 +267,17 @@ public:
     void     CenterOnCursor() override {}
     bool     HasMovedSince( long ) const override { return m_moved; }
 
-    bool m_moved = false;
+    bool     m_moved = false;
+    VECTOR2D m_cursor;
+};
+
+
+class TEST_HOLDER : public TOOLS_HOLDER
+{
+public:
+    wxWindow* GetToolCanvas() const override { return nullptr; }
+
+    void SetTool( const std::string& aName ) { m_toolStack = { aName }; }
 };
 
 
@@ -307,6 +318,10 @@ boost::test_tools::assertion_result hasDisplay( boost::unit_test::test_unit_id )
 }
 
 
+/// Among the events: a key has ended the tool
+const wxEventType TOOL_ENDS = wxEVT_NULL;
+
+
 /// What the tools are told of mouse events that wait until the button has long been up
 std::string eventsAtOnce( const std::vector<std::tuple<wxEventType, int, bool>>& aEvents, bool aPointerWarped = false )
 {
@@ -314,12 +329,14 @@ std::string eventsAtOnce( const std::vector<std::tuple<wxEventType, int, bool>>&
     KIGFX::GAL                 gal( options );
     KIGFX::VIEW                view;
     STILL_VIEW_CONTROLS        controls( &view );
+    TEST_HOLDER                holder;
     TOOL_MANAGER               mgr;
     MOUSE_EVENTS_TOOL*         tool = new MOUSE_EVENTS_TOOL( view );
 
     controls.m_moved = aPointerWarped;
     view.SetGAL( &gal );
-    mgr.SetEnvironment( nullptr, &view, &controls, nullptr, nullptr );
+    holder.SetTool( "test.move" );
+    mgr.SetEnvironment( nullptr, &view, &controls, nullptr, &holder );
     mgr.RegisterTool( tool );
     mgr.ResetTools( TOOL_BASE::RUN );
 
@@ -327,6 +344,12 @@ std::string eventsAtOnce( const std::vector<std::tuple<wxEventType, int, bool>>&
 
     for( const auto& [type, x, leftDown] : aEvents )
     {
+        if( type == TOOL_ENDS )
+        {
+            holder.SetTool( "test.select" );
+            continue;
+        }
+
         if( type == wxEVT_CHAR_HOOK )
         {
             wxKeyEvent escape( type );
@@ -338,6 +361,7 @@ std::string eventsAtOnce( const std::vector<std::tuple<wxEventType, int, bool>>&
         wxMouseEvent event( type );
         event.SetPosition( wxPoint( x, 100 ) );
         event.SetLeftDown( leftDown );
+        controls.m_cursor = view.ToWorld( VECTOR2D( x, 100 ) );
         dispatcher.DispatchWxEvent( event );
     }
 
@@ -368,6 +392,30 @@ BOOST_AUTO_TEST_CASE( DragWithoutMotion )
 {
     BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true }, { wxEVT_LEFT_UP, 200, false } } ),
                        "down 100 drag 200 drag 200 up 200 " );
+}
+
+/**
+ * The release adds nothing to what the tools have followed.
+ */
+BOOST_AUTO_TEST_CASE( DragFollowed )
+{
+    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true },
+                                       { wxEVT_MOTION, 150, true },
+                                       { wxEVT_MOTION, 200, true },
+                                       { wxEVT_LEFT_UP, 200, false } } ),
+                       "down 100 drag 150 drag 200 up 200 " );
+}
+
+/**
+ * The next tool does not begin anew with what was dragged.
+ */
+BOOST_AUTO_TEST_CASE( DragEndedByKey )
+{
+    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true },
+                                       { wxEVT_MOTION, 150, true },
+                                       { TOOL_ENDS, 0, true },
+                                       { wxEVT_LEFT_UP, 200, false } } ),
+                       "down 100 drag 150 up 200 " );
 }
 
 /**

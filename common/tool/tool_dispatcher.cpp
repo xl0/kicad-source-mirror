@@ -67,6 +67,10 @@ struct TOOL_DISPATCHER::BUTTON_STATE
     /// Escape came after the press: until the next one nothing is dragged, and the release is no click.
     bool cancelled;
 
+    /// Up to where the tools have followed the drag, if their cursor was there as well, and the tool that was on then.
+    std::optional<VECTOR2D> followedTo;
+    std::string             dragTool;
+
     /// Flag indicating that the given button is pressed.
     bool pressed;
 
@@ -270,6 +274,7 @@ static bool isMouseClick( wxEventType type )
 void TOOL_DISPATCHER::sendDrag( BUTTON_STATE* aButton, int aArgs )
 {
     KIGFX::VIEW_CONTROLS* controls = m_toolMgr->GetViewControls();
+    const TOOLS_HOLDER*   holder = m_toolMgr->GetToolHolder();
     TOOL_EVENT            evt( TC_MOUSE, TA_MOUSE_DRAG, aArgs );
 
     evt.setMouseDragOrigin( aButton->dragOrigin );
@@ -278,6 +283,12 @@ void TOOL_DISPATCHER::sendDrag( BUTTON_STATE* aButton, int aArgs )
 
     // Tools take hold where the pointer is: where the button went down, however far it has come since
     const bool fromPress = !aButton->dragging && controls && !controls->HasMovedSince( aButton->downEventTime );
+
+    // With the first one they only begin, and after a warp the cursor lags behind the pointer
+    aButton->followedTo.reset();
+
+    if( aButton->dragging && controls && controls->GetRawCursorPosition( false ) == m_lastMousePos )
+        aButton->followedTo = m_lastMousePos;
 
     aButton->dragging = true;
 
@@ -288,6 +299,9 @@ void TOOL_DISPATCHER::sendDrag( BUTTON_STATE* aButton, int aArgs )
 
     if( fromPress )
         controls->SetClickPosition( std::nullopt );
+
+    if( holder )
+        aButton->dragTool = holder->CurrentToolName();
 }
 
 
@@ -370,7 +384,7 @@ bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMoti
             sendDrag( st, args );
         }
 
-        // The drag ends where the button came up, and the tools get the way up to there first. Not if arrow keys moved last
+        // The drag ends where the button came up. Not if arrow keys moved last
         if( ends && st->dragging && !controls->GetSettings().m_lastKeyboardCursorPositionValid )
         {
             dragEnd = true;
@@ -380,7 +394,12 @@ bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMoti
             else
                 controls->SetClickPosition( m_lastMousePosScreen, std::max( m_sysDragMinX, m_sysDragMinY ) );
 
-            sendDrag( st, args );
+            // The tools get the way up to there first, if they lack any of it. Not if a key has ended the tool in between: the
+            // next one would begin anew with what was dragged
+            const TOOLS_HOLDER* holder = m_toolMgr->GetToolHolder();
+
+            if( st->followedTo != m_lastMousePos && ( !holder || holder->CurrentToolName() == st->dragTool ) )
+                sendDrag( st, args );
         }
 
         st->pressed = false;
