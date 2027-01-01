@@ -174,6 +174,11 @@ public:
     bool LastSaveFailed() const { return m_lastSaveFailed; }
 
     /**
+     * Has the next SaveToFile() compare with the file instead of taking it to have all.  For use after one to another place.
+     */
+    void MarkModified() { m_modified = true; }
+
+    /**
      * @return why the last LoadFromFile() could not read or parse an existing file, or an empty string.
      *         Until a load succeeds, SaveToFile() then fails rather than replace the file with defaults.
      */

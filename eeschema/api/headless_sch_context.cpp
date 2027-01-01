@@ -197,7 +197,7 @@ bool HEADLESS_SCH_CONTEXT::SaveSchematicAs( const wxString& aFileName, wxString&
 }
 
 
-bool HEADLESS_SCH_CONTEXT::SaveSchematicCopy( const wxString& aFileName, bool aCreateProject )
+bool HEADLESS_SCH_CONTEXT::SaveSchematicCopy( const wxString& aFileName, bool aCreateProject, bool aOverwrite )
 {
     wxCHECK( *m_schematicSlot && m_project, false );
 
@@ -207,7 +207,8 @@ bool HEADLESS_SCH_CONTEXT::SaveSchematicCopy( const wxString& aFileName, bool aC
         return SaveSchematic( ignored );
     }
 
-    return SCH_API_SAVE::SaveSchematicCopy( **m_schematicSlot, *m_project, aFileName, aCreateProject );
+    return SCH_API_SAVE::SaveSchematicCopy( **m_schematicSlot, *m_project, aFileName, aCreateProject,
+                                            aOverwrite );
 }
 
 

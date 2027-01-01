@@ -195,7 +195,8 @@ bool SaveSchematic( SCHEMATIC& aSchematic, PROJECT& aProject )
 }
 
 
-bool SaveSchematicCopy( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& aFileName, bool aCreateProject )
+bool SaveSchematicCopy( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& aFileName, bool aCreateProject,
+                        bool aOverwrite )
 {
     wxFileName schematicFileName( aFileName );
     schematicFileName.MakeAbsolute();
@@ -221,7 +222,7 @@ bool SaveSchematicCopy( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString
         wxFileName projectFile( schematicFileName );
         projectFile.SetExt( FILEEXT::ProjectFileExtension );
 
-        if( !projectFile.FileExists() )
+        if( aOverwrite || !projectFile.FileExists() )
         {
             if( !Pgm().GetSettingsManager().SaveProjectCopy( projectFile.GetFullPath() ) )
                 return false;

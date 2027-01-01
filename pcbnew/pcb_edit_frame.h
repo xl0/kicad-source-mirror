@@ -453,11 +453,13 @@ public:
      *
      * @param aFileName The file name to write.
      * @param aCreateProject will create an empty project alongside the board file
-     * @param aHeadless will suppress informational output (e.g. to be used from the API)
+     * @param aHeadless will suppress informational output (e.g. to be used from the API), and leave the files of the
+     *                  open project alone
+     * @param aOverwrite replaces a project and rules file that are there already, too
      * @return True if file was saved successfully.
      */
-    bool SavePcbCopy( const wxString& aFileName, bool aCreateProject = false,
-                      bool aHeadless = false );
+    bool SavePcbCopy( const wxString& aFileName, bool aCreateProject = false, bool aHeadless = false,
+                      bool aOverwrite = false );
 
     /**
      * Delete all and reinitialize the current board.
@@ -841,6 +843,10 @@ protected:
 
     /// Bring what this frame holds of the project file's settings into the project file object.
     void syncProjectFile();
+
+    /// Brings the project's settings and local settings up to date, without writing them.
+    /// @return false for a project that has no place where it could be written
+    bool updateProjectSettings();
 
     void onCloseModelessBookReporterDialogs( wxCommandEvent& aEvent );
     void onCloseFootprintFieldsTableDialog( wxCommandEvent& aEvent );

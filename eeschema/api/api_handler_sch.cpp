@@ -803,7 +803,8 @@ API_HANDLER_SCH::handleSaveCopyOfDocument( const HANDLER_CONTEXT<SaveCopyOfDocum
     if( aCtx.Request.has_options() )
         includeProject = aCtx.Request.options().include_project();
 
-    if( !context()->SaveSchematicCopy( schematicPath.GetFullPath(), includeProject ) )
+    if( !context()->SaveSchematicCopy( schematicPath.GetFullPath(), includeProject,
+                                       aCtx.Request.options().overwrite() ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );

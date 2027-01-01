@@ -47,11 +47,11 @@ bool SaveSchematic( SCHEMATIC& aSchematic, PROJECT& aProject );
  * If @a aFileName matches the open root schematic, this delegates to SaveSchematic().
  * Otherwise only the root sheet is written (subsheets are not remapped).
  *
- * When @a aCreateProject is true and the destination project file does not exist yet,
- * a copy of the current project is written alongside the new schematic.
+ * When @a aCreateProject is true and the destination project file does not exist yet or @a aOverwrite
+ * is set, a copy of the current project is written alongside the new schematic.
  */
 bool SaveSchematicCopy( SCHEMATIC& aSchematic, PROJECT& aProject, const wxString& aFileName,
-                        bool aCreateProject );
+                        bool aCreateProject, bool aOverwrite = false );
 
 /**
  * Re-target the project for a Save As, before any sheet is written: if somebody has the project of that name open, or

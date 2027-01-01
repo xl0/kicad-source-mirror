@@ -104,7 +104,7 @@ public:
     bool SavePcbCopy( const wxString& aFileName, bool aCreateProject, bool aHeadless,
                       bool aOverwrite = false ) override
     {
-        return m_frame->SavePcbCopy( aFileName, aCreateProject, aHeadless );
+        return m_frame->SavePcbCopy( aFileName, aCreateProject, aHeadless, aOverwrite );
     }
 
     bool ReadNetlistFromFile( const wxString& aFilename, NETLIST& aNetlist, REPORTER& aReporter ) override

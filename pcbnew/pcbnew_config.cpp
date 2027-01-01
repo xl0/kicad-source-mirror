@@ -140,7 +140,7 @@ bool PCB_EDIT_FRAME::LoadProjectSettings()
 }
 
 
-void PCB_EDIT_FRAME::SaveProjectLocalSettings()
+bool PCB_EDIT_FRAME::updateProjectSettings()
 {
     wxFileName fn = Prj().GetProjectFullName();
 
@@ -148,14 +148,23 @@ void PCB_EDIT_FRAME::SaveProjectLocalSettings()
     // will throw errors on bad names.  Here, we just want to not
     // save the Settings if we don't have a name
     if( !fn.IsOk() )
-        return;
+        return false;
 
     if( !fn.IsDirWritable() )
-        return;
+        return false;
 
     // save some local settings like appearance control settings
     saveProjectSettings();
     syncProjectFile();
+
+    return true;
+}
+
+
+void PCB_EDIT_FRAME::SaveProjectLocalSettings()
+{
+    if( !updateProjectSettings() )
+        return;
 
     /**
      * The below automatically saves the project on exit, which is what we want to do if the project
@@ -166,7 +175,7 @@ void PCB_EDIT_FRAME::SaveProjectLocalSettings()
      * The explicit save action in PCB_EDIT_FRAME::SavePcbFile will call SaveProject directly,
      * so if the user does choose to save the board, the project file will get created then.
      */
-    if( !Prj().IsNullProject() && fn.Exists() )
+    if( !Prj().IsNullProject() && wxFileName::FileExists( Prj().GetProjectFullName() ) )
         GetSettingsManager()->SaveProject();
 }
 

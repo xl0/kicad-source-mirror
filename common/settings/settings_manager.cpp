@@ -1567,6 +1567,9 @@ bool SETTINGS_MANAGER::SaveProjectCopy( const wxString& aFullPath, PROJECT* aPro
 
     project->SetReadOnly( readOnly );
 
+    project->MarkModified();
+    localSettings.MarkModified();
+
     return projectOk;
 }
 

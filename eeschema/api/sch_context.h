@@ -65,7 +65,7 @@ public:
      */
     virtual bool SaveSchematicAs( const wxString& aFileName, wxString& aError ) = 0;
 
-    virtual bool SaveSchematicCopy( const wxString& aFileName, bool aCreateProject ) = 0;
+    virtual bool SaveSchematicCopy( const wxString& aFileName, bool aCreateProject, bool aOverwrite ) = 0;
 
     // Reload the document from disk, discarding unsaved changes; returns false if there is no
     // saved file to revert to (then aError stays empty) or the reload failed

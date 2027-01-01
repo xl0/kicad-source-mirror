@@ -87,10 +87,10 @@ public:
         return false;
     }
 
-    bool SaveSchematicCopy( const wxString& aFileName, bool aCreateProject ) override
+    bool SaveSchematicCopy( const wxString& aFileName, bool aCreateProject, bool aOverwrite ) override
     {
         return SCH_API_SAVE::SaveSchematicCopy( m_frame->Schematic(), m_frame->Prj(), aFileName,
-                                                aCreateProject );
+                                                aCreateProject, aOverwrite );
     }
 
     bool RevertToSaved( wxString& aError ) override

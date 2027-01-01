@@ -61,7 +61,7 @@ public:
 
     bool SaveSchematicAs( const wxString& aFileName, wxString& aError ) override;
 
-    bool SaveSchematicCopy( const wxString& aFileName, bool aCreateProject ) override;
+    bool SaveSchematicCopy( const wxString& aFileName, bool aCreateProject, bool aOverwrite ) override;
 
     bool RevertToSaved( wxString& aError ) override;
 

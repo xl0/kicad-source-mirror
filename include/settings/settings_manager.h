@@ -409,7 +409,8 @@ public:
     bool SaveProjectAs( const wxString& aFullPath, PROJECT* aProject = nullptr, bool aWriteFiles = true );
 
     /**
-     * Save a copy of the current project under the given path.
+     * Save a copy of the current project under the given path.  The project's own files are left alone, and what is
+     * unsaved stays so.
      *
      * @warning This will save the copy even if the current project is marked as read-only.
      *

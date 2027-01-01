@@ -1309,7 +1309,7 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
 }
 
 
-bool PCB_EDIT_FRAME::SavePcbCopy( const wxString& aFileName, bool aCreateProject, bool aHeadless )
+bool PCB_EDIT_FRAME::SavePcbCopy( const wxString& aFileName, bool aCreateProject, bool aHeadless, bool aOverwrite )
 {
     wxFileName pcbFileName( aFileName );
 
@@ -1325,7 +1325,11 @@ bool PCB_EDIT_FRAME::SavePcbCopy( const wxString& aFileName, bool aCreateProject
 
     // Save various DRC parameters, such as violation severities (which may have been
     // edited via the DRC dialog as well as the Board Setup dialog), DRC exclusions, etc.
-    SaveProjectLocalSettings();
+    // Only the user's own copy may write the files of the open project
+    if( aHeadless )
+        updateProjectSettings();
+    else
+        SaveProjectLocalSettings();
 
     GetBoard()->SynchronizeNetsAndNetClasses( false );
     GetBoard()->SynchronizeProperties();
@@ -1363,12 +1367,12 @@ bool PCB_EDIT_FRAME::SavePcbCopy( const wxString& aFileName, bool aCreateProject
     projectFile.SetExt( FILEEXT::ProjectFileExtension );
     rulesFile.SetExt( FILEEXT::DesignRulesFileExtension );
 
-    if( aCreateProject && !projectFile.FileExists() )
+    if( aCreateProject && ( aOverwrite || !projectFile.FileExists() ) )
         GetSettingsManager()->SaveProjectCopy( projectFile.GetFullPath() );
 
     wxFileName currentRules( GetBoard()->GetDesignRulesPath() );
 
-    if( aCreateProject && currentRules.FileExists() && !rulesFile.FileExists() )
+    if( aCreateProject && currentRules.FileExists() && ( aOverwrite || !rulesFile.FileExists() ) )
         KiCopyFile( currentRules.GetFullPath(), rulesFile.GetFullPath(), msg );
 
     if( !msg.IsEmpty() && !aHeadless )
