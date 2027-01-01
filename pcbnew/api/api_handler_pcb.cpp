@@ -1990,6 +1990,19 @@ void API_HANDLER_PCB::onModified()
 }
 
 
+void API_HANDLER_PCB::onCommitPushed()
+{
+    if( !frame() )
+        return onModified();
+
+    // No UpdateUserInterface(): the push has seen to the connections and the view of what changed, as after the user's own
+    // edits.  To do that for all of a large board takes a few tenths of a second
+    frame()->NoteChangesSoFar();
+    frame()->GetCanvas()->Refresh();
+    frame()->OnModify();
+}
+
+
 std::string API_HANDLER_PCB::documentRevision() const
 {
     // The board is another object after it was opened again
@@ -2129,6 +2142,17 @@ API_HANDLER_PCB::handleGetDocumentModifiedState( const HANDLER_CONTEXT<GetDocume
     response.set_state( documentState( documentFiles(), pcbContext()->IsContentModified() ) );
     response.set_read_only( isReadOnly() );
     response.set_revision( documentRevision() );
+
+    if( frame() )
+    {
+        const ZONE_FILLER_TOOL* filler = toolManager()->GetTool<ZONE_FILLER_TOOL>();
+
+        for( const KIID& zone : filler->DirtyZones() )
+            response.add_stale_zones()->set_value( zone.AsStdString() );
+
+        response.set_zone_marks( filler->MarkCount() );
+    }
+
     return response;
 }
 
@@ -2455,15 +2479,20 @@ bool API_HANDLER_PCB::mayHaveUnsavedChanges()
 }
 
 
-std::optional<bool> API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
+std::optional<bool> API_HANDLER_PCB::pushAndRefillZones( const std::string& aClientName, const wxString& aMessage,
+                                                         bool aOnlyMark )
 {
     auto       it = m_commits.find( aClientName );
     const bool changed = it != m_commits.end() && !it->second.second->Empty();
 
-    pushCurrentCommit( aClientName, aMessage, CALLER_FILLS_ZONES );
+    pushCurrentCommit( aClientName, aMessage, aOnlyMark ? CALLER_FILLS_ZONES | MARK_ZONES : CALLER_FILLS_ZONES );
+
+    // The push has made teardrops anew: zones without a fill yet, which belong to the tracks
+    if( aOnlyMark && std::ranges::any_of( board()->Zones(), &ZONE::IsTeardropArea ) )
+        aOnlyMark = false;
 
     // The fill is appended to the last undo command, which now would be another's
-    if( !changed )
+    if( !changed || aOnlyMark )
         return !zonesStale();
 
     // Should the filling fail, the edits stand all the same and the zones are still marked as stale
@@ -2591,7 +2620,28 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
 
     m_filledInCommit |= !m_commits.empty();
 
-    if( aCtx.Request.zones().empty() )
+    if( aCtx.Request.marked_only() )
+    {
+        ZONE_FILLER::GIVEN_FILLS given;
+
+        for( const kiapi::board::types::Zone& filled : aCtx.Request.filled() )
+        {
+            std::map<PCB_LAYER_ID, ZONE_FILLER::GIVEN_FILL>& layers = given[KIID( filled.id().value() )];
+
+            for( const kiapi::board::types::ZoneFilledPolygons& polygons : filled.filled_polygons() )
+            {
+                layers[FromProtoEnum<PCB_LAYER_ID>( polygons.layer() )] = {
+                    kiapi::common::UnpackPolySet( polygons.shapes() ), { polygons.islands().begin(), polygons.islands().end() }
+                };
+            }
+        }
+
+        if( frame() )
+            mgr->GetTool<ZONE_FILLER_TOOL>()->FillMarkedZones( given.empty() ? nullptr : &given, aCtx.Request.marks() );
+        else if( std::optional<ApiResponseStatus> error = refillStaleZones() )
+            return tl::unexpected( *error );
+    }
+    else if( aCtx.Request.zones().empty() )
     {
         if( frame() )
         {

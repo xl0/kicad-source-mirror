@@ -207,7 +207,8 @@ protected:
      * @return true if they are filled, false if not, such as when the person has cancelled that.  Nothing, with the commit
      *         left open, in an editor without zones.
      */
-    virtual std::optional<bool> pushAndRefillZones( const std::string& aClientName, const wxString& aMessage )
+    virtual std::optional<bool> pushAndRefillZones( const std::string& aClientName, const wxString& aMessage,
+                                                    bool aOnlyMark = false )
     {
         return std::nullopt;
     }

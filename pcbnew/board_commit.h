@@ -46,6 +46,8 @@ class TOOL_BASE;
 /// Note the zones that need a refill, whatever the user's preference is.  The caller has them filled:
 /// with a frame by PCB_ACTIONS::zoneFillDirty, else those with ZONE::NeedRefill().
 #define CALLER_FILLS_ZONES 0x0080
+/// With that one: the fill comes after other steps.  So each step has in it that the zones wait for it, for undo and redo to restore
+#define MARK_ZONES         0x0100
 
 class BOARD_COMMIT : public COMMIT
 {

@@ -418,7 +418,7 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
 
         ApplyEditsResponse response = *it->second;
         response.set_status( ApplyEditsStatus::AES_ALREADY_APPLIED );
-        response.set_zones_stale( aCtx.Request.refill_zones() && zonesStale() );
+        response.set_zones_stale( ( aCtx.Request.refill_zones() || aCtx.Request.mark_zones() ) && zonesStale() );
         return response;
     }
 
@@ -524,7 +524,7 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
         for( const google::protobuf::Any& unchanged : responses )
             *response.add_responses() = unchanged;
 
-        response.set_zones_stale( aCtx.Request.refill_zones() && zonesStale() );
+        response.set_zones_stale( ( aCtx.Request.refill_zones() || aCtx.Request.mark_zones() ) && zonesStale() );
         response.set_status( ApplyEditsStatus::AES_OK );
         remember( response );
         return response;
@@ -599,11 +599,11 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
 
     try
     {
-        if( !aCtx.Request.refill_zones() )
+        if( !aCtx.Request.refill_zones() && !aCtx.Request.mark_zones() )
         {
             pushCurrentCommit( client, message );
         }
-        else if( std::optional<bool> filled = pushAndRefillZones( client, message ) )
+        else if( std::optional<bool> filled = pushAndRefillZones( client, message, !aCtx.Request.refill_zones() ) )
         {
             response.set_zones_stale( !*filled );
         }
@@ -611,7 +611,7 @@ HANDLER_RESULT<ApplyEditsResponse> API_HANDLER_EDITOR::handleApplyEdits( const H
         {
             m_appliedEdits.erase( remembered() );
             drop();
-            return tl::unexpected( MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, "refill_zones is for boards only" ) );
+            return tl::unexpected( MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST, "refill_zones and mark_zones are for boards only" ) );
         }
     }
     catch( const std::exception& )

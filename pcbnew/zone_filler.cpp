@@ -1363,8 +1363,22 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
 
                 SHAPE_POLY_SET fillPolys;
 
-                if( !fillSingleZone( zone, layer, fillPolys ) )
+                if( m_givenFills )
+                {
+                    const auto& ofZone = m_givenFills->at( zone->m_Uuid );
+
+                    if( auto it = ofZone.find( layer ); it != ofZone.end() )
+                    {
+                        fillPolys = it->second.polys;
+                        zone->SetIslands( layer, it->second.islands );
+                    }
+
+                    zone->SetNeedRefill( false );
+                }
+                else if( !fillSingleZone( zone, layer, fillPolys ) )
+                {
                     return 0;
+                }
 
                 zone->SetFilledPolysList( layer, fillPolys );
 
@@ -1608,6 +1622,18 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
 
     if( !run_fill_waves( toFill, fill_lambda, tesselate_lambda, fill_item_dependency, true ) )
         return false;
+
+    if( m_givenFills )
+    {
+        for( ZONE* zone : aZones )
+        {
+            zone->SetIsFilled( true );
+            zone->CalculateFilledArea();
+        }
+
+        UnflashUnreachedItems( m_board );
+        return true;
+    }
 
     // Now update the connectivity to check for isolated copper islands
     // (NB: FindIsolatedCopperIslands() is multi-threaded)

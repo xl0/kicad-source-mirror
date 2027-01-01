@@ -93,6 +93,15 @@ message GetDocumentModifiedStateResponse
   // program makes to the file of the custom rules count once KiCad has read them.
   // Since: 11.0
   string revision = 3;
+
+  // Boards only: the zones that are marked as in need of a fill, after ApplyEdits.mark_zones, a fill that was cancelled, or the
+  // undo of either.  RefillZones.marked_only fills them.
+  // Since: 11.0
+  repeated kiapi.common.types.KIID stale_zones = 4;
+
+  // For RefillZones.marks
+  // Since: 11.0
+  uint64 zone_marks = 5;
 }
 
 // Converts a read-only document to the current file format, all its files or none, after putting
@@ -301,6 +310,11 @@ message ApplyEdits
   // is another one now.  For edits that rely on everything around them, such as tracks that were laid where nothing was in the
   // way: as_read doesn't tell of new items.  Any edit counts, wherever it is, so use as_read where the items can be named.
   string unchanged_since = 8;
+
+  // Boards only, instead of refill_zones, for a client with several edits to make: the zones that they touch are only marked as in
+  // need of it, and keep the fill they have.  The client has them filled at the end, by RefillZones.marked_only, and before it asks
+  // for what hangs on fills; until then zones_stale is true in the responses.  On a board with teardrops they are filled at once.
+  bool mark_zones = 9;
 }
 
 // Items of one document, or of one sheet, as GetItems, GetItemsById or the response to an edit gave them to the client
@@ -388,7 +402,7 @@ message ApplyEditsResponse
   // With AES_UNKNOWN_NETS: their names
   repeated string unknown_nets = 7;
 
-  // With ApplyEdits.refill_zones, as in EndCommitResponse
+  // With ApplyEdits.refill_zones, as in EndCommitResponse, and with ApplyEdits.mark_zones
   bool zones_stale = 8;
 }
 
@@ -556,7 +570,8 @@ message DocumentChange
   // The undo step.  For a commit through the API that is the ID of the commit.  Empty with DCHK_WITHOUT_UNDO.
   kiapi.common.types.KIID step = 2;
 
-  // The step's name, as shown in the person's Undo or Redo command
+  // The step's name, as shown in the person's Undo or Redo command.  With DCHK_WITHOUT_UNDO empty, but for a fill of zones that
+  // were marked as in need of it
   string message = 3;
 
   // Made, undone or redone through the API, not by the person

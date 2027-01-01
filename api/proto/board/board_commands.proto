@@ -396,6 +396,22 @@ message RefillZones
   // fill may still run in the background when the request is answered.
   // Since: 11.0
   kiapi.common.types.KIID commit_id = 3;
+
+  // Fill only the zones that are marked as in need of it (GetDocumentModifiedStateResponse.stale_zones), and answer when that is
+  // done.  The fill becomes a part of the last undo step, whoever made that, and so ends no redo; if there is something to redo it
+  // is no undo step at all.  Either way undo and redo know for each state whether its zones are marked.
+  // Since: 11.0
+  bool marked_only = 4;
+
+  // With marked_only, if the editor is not to stand still for as long as a fill takes: the zones as another KiCad has filled them,
+  // in a copy of this board.  Only their fills are taken.  A zone that was marked anew after the copy was made, or that is not among
+  // these, stays as it is, and marked.
+  // Since: 11.0
+  repeated kiapi.board.types.Zone filled = 5;
+
+  // With filled: GetDocumentModifiedStateResponse.zone_marks, asked for before the copy was made
+  // Since: 11.0
+  uint64 marks = 6;
 }
 
 /*

@@ -170,7 +170,7 @@ void API_HANDLER_BOARD::pushCurrentCommit( const std::string& aClientName,
         toolManager()->PostEvent( EVENTS::SelectedEvent );   // After what the push has posted
 
     if( changed )
-        onModified();
+        onCommitPushed();
 }
 
 

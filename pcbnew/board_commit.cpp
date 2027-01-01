@@ -1129,6 +1129,27 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     if( containsGeneratedTable && selTool )
         selTool->RebuildSelection();
 
+    if( staleZones && ( aCommitFlags & MARK_ZONES ) )
+    {
+        // Found by address, as the list holds zones of copies, too
+        const std::unordered_set<ZONE*> stale( staleZones->begin(), staleZones->end() );
+
+        for( ZONE* zone : board->Zones() )
+        {
+            if( zone->GetIsRuleArea() || !stale.contains( zone ) )
+                continue;
+
+            if( !( aCommitFlags & SKIP_UNDO ) && !undoList.ContainsItem( zone ) )
+            {
+                ITEM_PICKER itemWrapper( nullptr, zone, UNDO_REDO::CHANGED );
+                itemWrapper.SetLink( makeImage( zone ) );
+                undoList.PushItem( itemWrapper );
+            }
+
+            zone->SetNeedRefill( true );
+        }
+    }
+
     if( frame )
     {
         if( !( aCommitFlags & SKIP_UNDO ) )

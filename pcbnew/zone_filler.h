@@ -59,6 +59,20 @@ public:
      */
     bool Fill( const std::vector<ZONE*>& aZones, bool aCheck = false, wxWindow* aParent = nullptr );
 
+    struct GIVEN_FILL
+    {
+        SHAPE_POLY_SET polys;
+        std::set<int>  islands;
+    };
+
+    /// By zone.  A layer that is missing has no fill
+    typedef std::map<KIID, std::map<PCB_LAYER_ID, GIVEN_FILL>> GIVEN_FILLS;
+
+    /**
+     * Have Fill() take the fills of its zones from here, worked out from a copy of this board, and do only what comes with them.
+     */
+    void SetGivenFills( const GIVEN_FILLS* aFills ) { m_givenFills = aFills; }
+
     bool IsDebug() const { return m_debugZoneFiller; }
 
     typedef std::set<std::pair<ZONE*, PCB_LAYER_ID>> ZONE_LAYERS;
@@ -294,6 +308,7 @@ private:
     bool                  m_brdOutlinesValid;   // true if m_boardOutline is well-formed
     COMMIT*               m_commit;
     PROGRESS_REPORTER*    m_progressReporter;
+    const GIVEN_FILLS*    m_givenFills = nullptr;
 
     // Rebuilt per fill, then read-only, so the fill workers can share them.
     ITEM_RTREE                         m_graphicIndex;    // fp reference/value/graphics + drawings

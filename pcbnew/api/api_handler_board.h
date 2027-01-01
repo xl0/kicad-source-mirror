@@ -57,6 +57,9 @@ public:
     API_HANDLER_BOARD( std::shared_ptr<BOARD_CONTEXT> aContext, EDA_BASE_FRAME* aFrame = nullptr );
 
 protected:
+    /// After a commit that changed something; what else changes the document calls onModified() itself
+    virtual void onCommitPushed() { onModified(); }
+
     std::unique_ptr<COMMIT> createCommit() override;
 
     void deleteItemsInternal( std::map<KIID, ItemDeletionStatus>& aItemsToDelete,

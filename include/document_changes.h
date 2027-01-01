@@ -65,7 +65,7 @@ public:
         uint64_t          number = 0;       ///< Rises from one to the next, not always by one
         KIND              kind = KIND::NO_STEP;
         KIID              step = niluuid;
-        wxString          message;          ///< The step's name
+        wxString          message;          ///< The step's name; with NO_STEP what it was, if that is known
         bool              byApi = false;    ///< Who made, undid or redid it: a client or the person
         std::string       client;           ///< The client's name, if it is known
         bool              madeByApi = false;///< Who had made the step
@@ -98,6 +98,9 @@ public:
     void StepPutBack( const PICKED_ITEMS_LIST& aStep );
 
     void ChangedWithoutStep();
+
+    /// Says what changes without a step are from now on, until it is called with an empty name: for a client to tell them from those of the settings
+    void NameChangesWithoutStep( const wxString& aName ) { m_nameWithoutStep = aName; }
 
     /// The step was put down to the API and is the person's after all.
     void StepIsPersons( const KIID& aStep );
@@ -132,6 +135,7 @@ private:
     uint64_t             m_lastNumber = 0;
     uint64_t             m_lastDropped = 0;
     std::optional<TAKEN> m_taken;
+    wxString             m_nameWithoutStep;
 };
 
 #endif // DOCUMENT_CHANGES_H

@@ -291,10 +291,12 @@ protected:
     void setDrawingSheetFileName( const wxString& aFileName ) override;
 
     void onModified() override;
+    void onCommitPushed() override;
 
     unsigned timesUnmodified() override { return pcbContext()->GetTimesUnmodified(); }
 
-    std::optional<bool> pushAndRefillZones( const std::string& aClientName, const wxString& aMessage ) override;
+    std::optional<bool> pushAndRefillZones( const std::string& aClientName, const wxString& aMessage,
+                                            bool aOnlyMark ) override;
 
     bool zonesStale() const override;
 

@@ -23,6 +23,7 @@
 #include <zone.h>
 #include <connectivity/connectivity_data.h>
 #include <board_commit.h>
+#include <document_changes.h>
 #include <footprint.h>
 #include <pcb_track.h>
 #include <pad.h>
@@ -59,6 +60,12 @@ ZONE_FILLER_TOOL::~ZONE_FILLER_TOOL()
 
 void ZONE_FILLER_TOOL::Reset( RESET_REASON aReason )
 {
+    // No fill of a copy of the board before this one is for it
+    if( aReason == MODEL_RELOAD )
+    {
+        for( auto& [zone, mark] : m_dirtyZoneIDs )
+            mark = ++m_markCount;
+    }
 }
 
 
@@ -87,7 +94,7 @@ std::vector<PCB_GENERATOR*> ZONE_FILLER_TOOL::RegenerateDirtyGenerators( BOARD_C
 }
 
 
-void ZONE_FILLER_TOOL::refillAroundGenerators( const std::vector<PCB_GENERATOR*>& aRegenerated )
+void ZONE_FILLER_TOOL::refillAroundGenerators( const std::vector<PCB_GENERATOR*>& aRegenerated, int aUndoFlag )
 {
     if( aRegenerated.empty() )
         return;
@@ -120,7 +127,7 @@ void ZONE_FILLER_TOOL::refillAroundGenerators( const std::vector<PCB_GENERATOR*>
     ZONE_FILLER  refiller( brd, &refillCommit );
 
     if( refiller.Fill( toRefill ) )
-        refillCommit.Push( wxEmptyString, APPEND_UNDO | SKIP_CONNECTIVITY | ZONE_FILL_OP );
+        refillCommit.Push( wxEmptyString, aUndoFlag | SKIP_CONNECTIVITY | ZONE_FILL_OP );
     else
         refillCommit.Revert();
 }
@@ -262,7 +269,7 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
             frame->m_ZoneFillsDirty = false;
 
         // Refill again as generators like via stitches can cause punch outs
-        refillAroundGenerators( regenerated );
+        refillAroundGenerators( regenerated, APPEND_UNDO );
 
         m_dirtyZoneIDs.clear();
         filled = true;
@@ -292,23 +299,34 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
 void ZONE_FILLER_TOOL::ZoneRestored( const ZONE& aZone )
 {
     if( aZone.NeedRefill() && !aZone.GetIsRuleArea() )
-        m_dirtyZoneIDs.insert( aZone.m_Uuid );
+        m_dirtyZoneIDs[aZone.m_Uuid] = ++m_markCount;
     else
         m_dirtyZoneIDs.erase( aZone.m_Uuid );
 }
 
 
-bool ZONE_FILLER_TOOL::HasDirtyZones() const
+std::vector<KIID> ZONE_FILLER_TOOL::DirtyZones() const
 {
-    return std::ranges::any_of( board()->Zones(),
-                                [&]( const ZONE* aZone )
-                                {
-                                    return m_dirtyZoneIDs.contains( aZone->m_Uuid );
-                                } );
+    std::vector<KIID> dirty;
+
+    for( const ZONE* zone : board()->Zones() )
+    {
+        if( m_dirtyZoneIDs.contains( zone->m_Uuid ) )
+            dirty.push_back( zone->m_Uuid );
+    }
+
+    return dirty;
 }
 
 
 int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
+{
+    FillMarkedZones();
+    return 0;
+}
+
+
+void ZONE_FILLER_TOOL::FillMarkedZones( const ZONE_FILLER::GIVEN_FILLS* aGiven, uint64_t aMarks )
 {
     PCB_EDIT_FRAME*    frame = getEditFrame<PCB_EDIT_FRAME>();
     const bool         byClient = std::exchange( m_dirtiedByClient, false ) || API_CHANGE_SCOPE::KeepsWindows();
@@ -316,20 +334,42 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
 
     for( ZONE* zone : board()->Zones() )
     {
-        if( !zone->IsFilled() || m_dirtyZoneIDs.count( zone->m_Uuid ) )
+        if( zone->GetIsRuleArea() )
+            continue;
+
+        auto marked = m_dirtyZoneIDs.find( zone->m_Uuid );
+
+        if( aGiven )
+        {
+            if( marked != m_dirtyZoneIDs.end() && marked->second <= aMarks && aGiven->contains( zone->m_Uuid ) )
+                toFill.push_back( zone );
+        }
+        else if( !zone->IsFilled() || marked != m_dirtyZoneIDs.end() )
+        {
             toFill.push_back( zone );
+        }
     }
 
     if( toFill.empty() )
-        return 0;
+        return;
 
     if( m_fillInProgress )
-        return 0;
+        return;
 
     int64_t startTime = GetRunningMicroSecs();
     m_fillInProgress = true;
 
-    std::set<KIID> dirtyZoneIDs = std::exchange( m_dirtyZoneIDs, {} );
+    std::map<KIID, uint64_t> dirtyZoneIDs;
+
+    if( aGiven )
+    {
+        for( ZONE* zone : toFill )
+            m_dirtyZoneIDs.erase( zone->m_Uuid );
+    }
+    else
+    {
+        dirtyZoneIDs = std::exchange( m_dirtyZoneIDs, {} );
+    }
 
     board()->IncrementTimeStamp();    // Clear caches
 
@@ -338,6 +378,7 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     int                                pts = 0;
 
     m_filler = std::make_unique<ZONE_FILLER>( board(), &commit );
+    m_filler->SetGivenFills( aGiven );
 
     if( !board()->GetDesignSettings().m_DRCEngine->RulesValid() )
     {
@@ -363,7 +404,7 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
                     pts += zone->GetFilledPolysList( layer )->FullPointCount();
                 } );
 
-        if( pts > 1000 )
+        if( pts > 1000 && !aGiven )
         {
             wxString title = wxString::Format( _( "Refill %d Zones" ), (int) toFill.size() );
 
@@ -374,6 +415,8 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     }
 
     bool                        filled = m_filler->Fill( toFill );
+    // After an undo it is no change of its own, and what can be redone stays
+    const int                   undoFlag = frame->GetRedoCommandCount() > 0 ? SKIP_UNDO : APPEND_UNDO;
     std::vector<PCB_GENERATOR*> regenerated;
 
     if( filled )
@@ -381,7 +424,10 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
         board()->OnZonesFilled( toFill );
         regenerated = RegenerateDirtyGenerators( commit );
 
-        commit.Push( _( "Auto-fill Zone(s)" ), APPEND_UNDO | SKIP_CONNECTIVITY | ZONE_FILL_OP );
+        if( frame->GetDocumentChanges() )
+            frame->GetDocumentChanges()->NameChangesWithoutStep( _( "Auto-fill Zone(s)" ) );
+
+        commit.Push( _( "Auto-fill Zone(s)" ), undoFlag | SKIP_CONNECTIVITY | ZONE_FILL_OP );
     }
     else
     {
@@ -397,7 +443,10 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     }
 
     if( filled )
-        refillAroundGenerators( regenerated );
+        refillAroundGenerators( regenerated, undoFlag );
+
+    if( frame->GetDocumentChanges() )
+        frame->GetDocumentChanges()->NameChangesWithoutStep( wxEmptyString );
 
     PostFillRefresh();
 
@@ -428,8 +477,6 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
     // here doesn't work, so we delay it to an idle event.
     if( !byClient )
         canvas()->Bind( wxEVT_IDLE, &ZONE_FILLER_TOOL::singleShotRefocus, this );
-
-    return 0;
 }
 
 

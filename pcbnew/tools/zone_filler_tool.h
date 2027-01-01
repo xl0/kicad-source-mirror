@@ -26,12 +26,12 @@
 #include <api/api_change_scope.h>
 #include <tools/pcb_tool_base.h>
 #include <zone.h>
+#include <zone_filler.h>
 
 
 class PCB_EDIT_FRAME;
 class PROGRESS_REPORTER;
 class WX_PROGRESS_REPORTER;
-class ZONE_FILLER;
 class PCB_GENERATOR;
 class BOARD_COMMIT;
 
@@ -67,6 +67,14 @@ public:
     int ZoneFill( const TOOL_EVENT& aEvent );
     int ZoneFillAll( const TOOL_EVENT& aEvent );
     int ZoneFillDirty( const TOOL_EVENT& aEvent );
+
+    /**
+     * Fill the zones that are marked as in need of it, as a part of the last undo step; if there is something to redo without one.
+     *
+     * @param aGiven has fills worked out elsewhere, by a copy made when MarkCount() was \a aMarks: zones without one in there, and those
+     * marked again since, are left as they are.
+     */
+    void FillMarkedZones( const ZONE_FILLER::GIVEN_FILLS* aGiven = nullptr, uint64_t aMarks = 0 );
     int ZoneUnfill( const TOOL_EVENT& aEvent );
     int ZoneUnfillAll( const TOOL_EVENT& aEvent );
 
@@ -76,7 +84,7 @@ public:
 
     void DirtyZone( ZONE* aZone )
     {
-        m_dirtyZoneIDs.insert( aZone->m_Uuid );
+        m_dirtyZoneIDs[aZone->m_Uuid] = ++m_markCount;
         m_dirtiedByClient = API_CHANGE_SCOPE::KeepsWindows();
     }
 
@@ -84,7 +92,11 @@ public:
     void ZoneRestored( const ZONE& aZone );
 
     /// @return true if zones wait to be filled again, such as after the user has cancelled that
-    bool HasDirtyZones() const;
+    bool HasDirtyZones() const { return !DirtyZones().empty(); }
+    std::vector<KIID> DirtyZones() const;
+
+    /// @return a number that grows with each mark
+    uint64_t MarkCount() const { return m_markCount; }
 
     static bool IsZoneFillAction( const TOOL_EVENT* aEvent );
 
@@ -105,8 +117,10 @@ private:
 
     /**
      * Triggers refill of zones near the given generators
+     *
+     * @param aUndoFlag is APPEND_UNDO or SKIP_UNDO, as for the fill before it
      */
-    void refillAroundGenerators( const std::vector<PCB_GENERATOR*>& aRegenerated );
+    void refillAroundGenerators( const std::vector<PCB_GENERATOR*>& aRegenerated, int aUndoFlag );
 
     /// Set up handlers for various events.
     void setTransitions() override;
@@ -115,7 +129,8 @@ private:
     std::unique_ptr<ZONE_FILLER> m_filler;
     bool                         m_fillInProgress;
 
-    std::set<KIID>               m_dirtyZoneIDs;
+    std::map<KIID, uint64_t>     m_dirtyZoneIDs;            ///< With m_markCount when each was marked last
+    uint64_t                     m_markCount = 0;
     bool                         m_dirtiedByClient = false; ///< By the last change, if its fill waits in the event queue
 };
 

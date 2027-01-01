@@ -106,13 +106,13 @@ void DOCUMENT_CHANGES::ChangedWithoutStep()
         const ENTRY& last = m_entries.back();
 
         if( last.kind == KIND::NO_STEP && last.byApi == API_CHANGE_SCOPE::IsActive()
-            && last.client == API_CHANGE_SCOPE::GetClient() )
+            && last.client == API_CHANGE_SCOPE::GetClient() && last.message == m_nameWithoutStep )
         {
             m_entries.pop_back();
         }
     }
 
-    add( KIND::NO_STEP, nullptr );
+    add( KIND::NO_STEP, nullptr ).message = m_nameWithoutStep;
 }
 
 
