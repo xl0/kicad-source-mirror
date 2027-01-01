@@ -710,11 +710,15 @@ SPIN_STYLE SCH_SCREEN::GetConvertedLabelOrientation( const SCH_LABEL_BASE& aLabe
     VECTOR2I::extended_type alongText = 0;
     VECTOR2I::extended_type behindText = 0;
 
-    for( SCH_ITEM* item : Items().Overlapping( SCH_LINE_T, pos ) )
+    for( SCH_ITEM* item : Items().Overlapping( pos ) )
     {
-        SCH_LINE* line = static_cast<SCH_LINE*>( item );
+        // On a pin, reversing would put the label onto the symbol or sheet
+        if( ( item->Type() == SCH_SYMBOL_T || item->Type() == SCH_SHEET_T ) && item->IsConnected( pos ) )
+            return spin;
 
-        if( ( !line->IsWire() && !line->IsBus() ) || !line->HitTest( pos ) )
+        SCH_LINE* line = dynamic_cast<SCH_LINE*>( item );
+
+        if( !line || ( !line->IsWire() && !line->IsBus() ) || !line->HitTest( pos ) )
             continue;
 
         for( const VECTOR2I& end : { line->GetStartPoint(), line->GetEndPoint() } )

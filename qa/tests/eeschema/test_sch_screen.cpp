@@ -32,6 +32,7 @@
 #include <sch_plotter.h>
 #include <sch_render_settings.h>
 #include <sch_sheet.h>
+#include <sch_sheet_pin.h>
 #include <wildcards_and_files_ext.h>
 
 // Code under test
@@ -236,6 +237,22 @@ BOOST_AUTO_TEST_CASE( ConvertedLabelOrientation )
 
     check( SPIN_STYLE::LEFT, SPIN_STYLE::RIGHT, VECTOR2I( -1, 0 ) );
     check( SPIN_STYLE::UP, SPIN_STYLE::BOTTOM, VECTOR2I( 0, -1 ) );
+
+    // On a pin, a label whose text lies on the wire must not be thrown onto the sheet
+    const int  mm = schIUScale.mmToIU( 1 );
+    SCH_SCREEN screen( m_schematic.get() );
+    SCH_LINE*  wire = new SCH_LINE( VECTOR2I( 0, 0 ), LAYER_WIRE );
+    SCH_SHEET* sheet = new SCH_SHEET( m_schematic.get(), VECTOR2I( 0, -10 * mm ), VECTOR2I( 20 * mm, 20 * mm ) );
+
+    wire->SetEndPoint( VECTOR2I( -20 * mm, 0 ) );
+    sheet->AddPin( new SCH_SHEET_PIN( sheet, VECTOR2I( 0, 0 ), wxT( "PIN" ) ) );
+    screen.Append( wire );
+    screen.Append( sheet );
+
+    SCH_LABEL label( VECTOR2I( 0, 0 ), wxT( "IOX_CS2" ) );
+    label.SetSpinStyle( SPIN_STYLE::LEFT );
+
+    BOOST_CHECK_EQUAL( screen.GetConvertedLabelOrientation( label, SCH_GLOBAL_LABEL_T ), SPIN_STYLE::LEFT );
 }
 
 
