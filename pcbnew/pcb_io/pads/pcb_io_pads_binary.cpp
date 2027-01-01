@@ -507,7 +507,7 @@ void PCB_IO_PADS_BINARY::buildPad( FOOTPRINT* aFootprint, const PADS_IO::PART_DE
                                 pad->Padstack().ZoneConnection( layer ) = ZONE_CONNECTION::THERMAL;
 
                                 EDA_ANGLE orientation( stackLayer.thermal_spoke_orientation, DEGREES_T );
-                                pad->Padstack().SetThermalSpokeAngle( orientation, layer );
+                                pad->SetThermalSpokeAngle( layer, orientation );
                             } );
 
                     // TODO: the ASCII PADS importer also handles the spoke width and thermal gap here....

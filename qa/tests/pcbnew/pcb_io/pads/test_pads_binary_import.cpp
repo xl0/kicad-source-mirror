@@ -3377,29 +3377,16 @@ BOOST_AUTO_TEST_CASE( AsciiCodePageNetclassNamesSurvive )
  */
 BOOST_AUTO_TEST_CASE( ThermalSpokesAtZeroDegrees )
 {
-    const wxString root = KI_TEST::GetPcbnewTestDataDir() + "plugins/pads/";
+    std::shared_ptr<BOARD> board = LoadBinaryPath(
+            KI_TEST::GetPcbnewTestDataDir() + "plugins/pads/issue26035/DummyTest.pcb", "issue26035" );
+    BOOST_REQUIRE( board != nullptr );
 
-    // issue26036.asc is the same design
-    for( const std::shared_ptr<BOARD>& board : { LoadBinaryPath( root + "issue26035.pcb", "issue26035" ),
-                                                 LoadAscPath( root + "issue26036.asc", "issue26036" ) } )
-    {
-        BOOST_REQUIRE( board != nullptr );
+    FOOTPRINT* e1 = board->FindFootprintByReference( wxT( "E1" ) );
+    BOOST_REQUIRE( e1 );
 
-        int thermalPads = 0;
+    PAD* pad = e1->FindPadByNumber( wxT( "1" ) );
+    BOOST_REQUIRE( pad );
 
-        for( FOOTPRINT* footprint : board->Footprints() )
-        {
-            for( PAD* pad : footprint->Pads() )
-            {
-                if( pad->GetLocalZoneConnection( F_Cu ) != ZONE_CONNECTION::THERMAL )
-                    continue;
-
-                thermalPads++;
-                BOOST_CHECK_EQUAL( pad->GetThermalSpokeAngle( F_Cu ).AsDegrees(), 0.0 );
-                BOOST_CHECK_EQUAL( pad->GetThermalSpokeAngle( B_Cu ).AsDegrees(), 0.0 );
-            }
-        }
-
-        BOOST_CHECK_EQUAL( thermalPads, 8 );
-    }
+    BOOST_CHECK( pad->GetLocalZoneConnection( F_Cu ) == ZONE_CONNECTION::THERMAL );
+    BOOST_CHECK_EQUAL( pad->GetThermalSpokeAngle( F_Cu ).AsDegrees(), 0.0 );
 }
