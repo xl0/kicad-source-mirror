@@ -102,6 +102,7 @@ struct SERVER_FIXTURE
                                request.mutable_message()->PackFrom( kiapi::common::commands::Ping() );
 
                                KINNG_REQUEST_CLIENT client( url );
+                               client.SetReconnect( 10, 10 );   // The server may not listen yet; else it dials again up to 1 s later
                                client.Start();
 
                                const auto start = CLOCK::now();
