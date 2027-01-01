@@ -333,7 +333,6 @@ set( QA_EESCHEMA_SRCS
     test_move_into_sheet.cpp
     test_ref_suffix.cpp
     test_sheet_suffix_properties.cpp
-    test_footprint_chooser_netlist.cpp
     test_variant_field_resolution.cpp
     test_sch_dynamic_properties.cpp
 

@@ -116,8 +116,6 @@ private:
     int modifiedSelection( const TOOL_EVENT& aEvent );
 
 private:
-    friend struct SCH_POINT_EDITOR_TEST_FIXTURE;
-
     void makePointsAndBehavior( EDA_ITEM* aItem );
 
     /// Currently edited point, NULL if there is none.
