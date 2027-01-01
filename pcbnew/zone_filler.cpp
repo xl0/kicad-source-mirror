@@ -1047,7 +1047,8 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
         footprint->BuildNetTieCache();
     }
 
-    buildItemIndexes();
+    if( !m_givenFills )
+        buildItemIndexes();
 
     LSET boardCuMask = LSET::AllCuMask( m_board->GetCopperLayerCount() );
 
@@ -1591,7 +1592,7 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
                             cancelled = true;
                     }
 
-                    std::this_thread::sleep_for( std::chrono::milliseconds( 20 ) );
+                    std::this_thread::sleep_for( std::chrono::milliseconds( m_givenFills ? 1 : 20 ) );
                 }
 
                 // remaining hits zero inside the final task, before it has unwound.  The detached
@@ -1620,7 +1621,7 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
                 return false;
             };
 
-    if( !run_fill_waves( toFill, fill_lambda, tesselate_lambda, fill_item_dependency, true ) )
+    if( !run_fill_waves( toFill, fill_lambda, tesselate_lambda, fill_item_dependency, !m_givenFills ) )
         return false;
 
     if( m_givenFills )
