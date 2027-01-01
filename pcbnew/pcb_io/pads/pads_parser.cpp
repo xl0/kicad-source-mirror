@@ -51,6 +51,21 @@ bool IsCopperPadRow( const PAD_STACK_LAYER& aLayer )
 }
 
 
+// Files up to V9.3 omit the flags field ahead of the level
+static int readPieceLevel( std::istringstream& aPiece )
+{
+    int flags = 0;
+    int level = 0;
+    aPiece >> flags;
+
+    if( aPiece >> level )
+        return level;
+
+    aPiece.clear();
+    return flags;
+}
+
+
 /**
  * Expand a shortcut format string like "PRE{n1-n2}" into individual names.
  *
@@ -272,14 +287,6 @@ void PARSER::Parse( const wxString& aFileName )
     int majorVer = parseMajorVersion();
     m_has_font_lines = ( majorVer == 0 || majorVer >= 9 );
 
-    // V9.4 inserted a LINESTYLE column before LEVEL in the piece headers. The year releases
-    // V2003..V2007 are older than V9 despite their larger number.
-    size_t dot = m_file_header.version.find( '.' );
-    int    minorVer = dot != std::string::npos ? std::atoi( m_file_header.version.c_str() + dot + 1 ) : 0;
-
-    m_has_piece_linestyle = majorVer == 0 || ( majorVer == 9 && minorVer >= 4 )
-                            || ( majorVer > 9 && majorVer < 2000 );
-
     while( readLine( file, line ) )
     {
         if( line.empty() ) continue;
@@ -414,21 +421,6 @@ int PARSER::parseMajorVersion() const
         return 0;
     }
 }
-
-
-int PARSER::readPieceLevel( std::istream& aPiece ) const
-{
-    int linestyle = 0;
-    int level = 0;
-
-    if( m_has_piece_linestyle )
-        aPiece >> linestyle;
-
-    aPiece >> level;
-
-    return level;
-}
-
 
 void PARSER::parseSectionPCB( std::ifstream& aStream )
 {
@@ -1474,11 +1466,12 @@ void PARSER::parseSectionPARTDECAL( std::ifstream& aStream )
         {
             if( !readLine( aStream, line ) ) break;
 
-            // PIECETYPE CORNERS WIDTHHGHT [LINESTYLE] LEVEL [RESTRICTIONS]
+            // PIECETYPE CORNERS WIDTHHGHT LINESTYLE LEVEL [RESTRICTIONS]
             std::stringstream iss2( line );
             std::string type;
             int corners = 0;
             double width = 0;
+            int level = 0;
 
             if( !( iss2 >> type >> corners >> width ) )
             {
@@ -1486,7 +1479,21 @@ void PARSER::parseSectionPARTDECAL( std::ifstream& aStream )
                 continue;
             }
 
-            int level = readPieceLevel( iss2 );
+            // Try to read optional fields
+            // Some formats have LINESTYLE LEVEL, others just LEVEL
+            int val1 = 0;
+            if( iss2 >> val1 )
+            {
+                int val2 = 0;
+                if( iss2 >> val2 )
+                {
+                    level = val2;
+                }
+                else
+                {
+                    level = val1;
+                }
+            }
 
             DECAL_ITEM item;
             item.type = type;
@@ -3043,11 +3050,13 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
                 std::string shape_type;
                 int corners = 0;
                 double width = 0;
-                piss >> shape_type >> corners >> width;
+                int first = 0;
+                int second = 0;
+                int dimFlags = 0;
+                piss >> shape_type >> corners >> width >> first >> second;
 
-                int level = readPieceLevel( piss );
-
-                dim.layer = level;
+                // Dimension pieces end in their own flags, so the flags-less form has two numbers
+                dim.layer = ( piss >> dimFlags ) ? second : first;
 
                 for( int j = 0; j < corners; ++j )
                 {
@@ -3226,7 +3235,7 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
                     break;
                 }
 
-                // Piece format: PIECETYPE CORNERS WIDTH [LINESTYLE] LEVEL [RESTRICTIONS]
+                // Piece format: PIECETYPE CORNERS WIDTH FLAGS LEVEL [RESTRICTIONS]
                 // RESTRICTIONS is a string containing: P H R C V T A
                 std::istringstream piss( line );
                 std::string shape_type;
@@ -3234,7 +3243,6 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
                 double width = 0;
                 std::string restrictions;
                 piss >> shape_type >> corners >> width;
-
                 int level = readPieceLevel( piss );
                 piss >> restrictions;
 
@@ -3423,7 +3431,7 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
                     return;
                 }
 
-                // Piece format: PIECETYPE CORNERS WIDTH [LINESTYLE] LEVEL
+                // Piece format: PIECETYPE CORNERS WIDTH FLAGS LEVEL
                 // PIECETYPE: COPOPN (polyline), COPCLS (filled polygon), COPCIR (filled circle),
                 //            COPCUT (polygon void), COPCCO (circle void), CIRCUR (circle void for COPCUT)
                 std::istringstream piss( line );
@@ -3431,7 +3439,6 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
                 int corners = 0;
                 double width = 0;
                 piss >> shape_type >> corners >> width;
-
                 int level = readPieceLevel( piss );
 
                 COPPER_SHAPE copper;
@@ -3552,13 +3559,12 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
                     return;
                 }
 
-                // Piece format: PIECETYPE CORNERS WIDTH [LINESTYLE] LEVEL
+                // Piece format: PIECETYPE CORNERS WIDTH FLAGS LEVEL
                 std::istringstream piss( line );
                 std::string shape_type;
                 int corners = 0;
                 double width = 0;
                 piss >> shape_type >> corners >> width;
-
                 int level = readPieceLevel( piss );
 
                 GRAPHIC_LINE graphic;
