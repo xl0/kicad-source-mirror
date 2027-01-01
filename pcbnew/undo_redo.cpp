@@ -133,6 +133,9 @@ void PCB_BASE_EDIT_FRAME::saveCopyInUndoList( PICKED_ITEMS_LIST* commandToUndo,
             if( !commandToUndo->GetPickedItemLink( ii ) )
                 commandToUndo->SetPickedItemLink( BOARD_COMMIT::MakeImage( item ), ii );
 
+            if( EDA_ITEM* image = commandToUndo->GetPickedItemLink( ii ); image && image->Type() == PCB_ZONE_T )
+                static_cast<ZONE*>( image )->StoreFills( m_storedFills );
+
             break;
 
         case UNDO_REDO::NEWITEM:
@@ -600,6 +603,12 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
 
                 if( item->Type() != PCB_MARKER_T )
                     item->SwapItemData( image );
+
+                if( item->Type() == PCB_ZONE_T )
+                {
+                    static_cast<ZONE*>( image )->StoreFills( m_storedFills );
+                    GetBoard()->CacheTriangulation( nullptr, { static_cast<ZONE*>( item ) } );
+                }
 
                 if( item->Type() == PCB_FOOTPRINT_T )
                     BOARD_COMMIT::NoteReplacedChildren( item, image, {}, replaced );

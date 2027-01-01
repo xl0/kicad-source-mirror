@@ -24,6 +24,7 @@
 #define BASE_EDIT_FRAME_H
 
 #include <pcb_base_frame.h>
+#include <zone.h>
 #include <libraries/library_table.h>
 
 class APPEARANCE_CONTROLS;
@@ -280,6 +281,7 @@ protected:
 
 protected:
     bool                    m_undoRedoBlocked;
+    ZONE::STORED_FILLS      m_storedFills;        ///< What the zones on the undo and redo lists share
 
     PANEL_SELECTION_FILTER*              m_selectionFilterPanel;
     APPEARANCE_CONTROLS*                 m_appearancePanel;

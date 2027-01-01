@@ -89,6 +89,9 @@
 
 #ifdef __GLIBC__
 #include <malloc.h>
+#include <fstream>
+#include <thread>
+#include <unistd.h>
 #endif
 
 /**
@@ -548,6 +551,45 @@ wxString PGM_BASE::DesktopAppIdForProgram( const wxString& aPgmName )
 }
 
 
+#ifdef __GLIBC__
+/**
+ * Give free memory back to the system for as long as the program runs.
+ *
+ * glibc keeps what was freed in the arena of the thread that took it, one for each thread, and gives back only what lies
+ * free at an arena's end.  Zone fills and rule checks run on all threads of the pool: each leaves holes in every arena, and
+ * after some dozens of them on a large board gigabytes are held that nobody uses.
+ */
+static void giveBackFreeMemory()
+{
+    // What is free is needed again by the next fill, so only when a good deal has come together
+    constexpr long GROWN_BY = 128L * 1024 * 1024;
+
+    auto resident =
+            []() -> long
+            {
+                long          size = 0, pages = 0;
+                std::ifstream statm( "/proc/self/statm" );
+
+                statm >> size >> pages;
+                return pages * sysconf( _SC_PAGESIZE );
+            };
+
+    for( long lowest = resident();; )
+    {
+        std::this_thread::sleep_for( std::chrono::seconds( 5 ) );
+
+        lowest = std::min( lowest, resident() );
+
+        if( resident() > lowest + GROWN_BY )
+        {
+            malloc_trim( 0 );
+            lowest = resident();
+        }
+    }
+}
+#endif
+
+
 bool PGM_BASE::InitPgm( bool aHeadless, bool aIsUnitTest )
 {
 #ifdef __GLIBC__
@@ -555,6 +597,10 @@ bool PGM_BASE::InitPgm( bool aHeadless, bool aIsUnitTest )
     // of the pool's threads: the text of a board for one, that each save makes several times.  After an hour of edits to a
     // large board that is gigabytes.
     mallopt( M_MMAP_THRESHOLD, 1024 * 1024 );
+
+    // Touches nothing that goes away at the end, so nobody has to stop it
+    if( !aIsUnitTest )
+        std::thread( giveBackFreeMemory ).detach();
 #endif
 
 #if defined( __WXMAC__ )

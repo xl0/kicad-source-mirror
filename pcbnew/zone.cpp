@@ -1927,11 +1927,62 @@ BITMAPS ZONE::GetMenuImage() const
 }
 
 
+/// Point for point.  Fills have no arcs; two with arcs count as different
+static bool samePolygons( const SHAPE_POLY_SET& aA, const SHAPE_POLY_SET& aB )
+{
+    return std::ranges::equal( aA.CPolygons(), aB.CPolygons(),
+                               []( const SHAPE_POLY_SET::POLYGON& a, const SHAPE_POLY_SET::POLYGON& b )
+                               {
+                                   return std::ranges::equal( a, b,
+                                                              []( const SHAPE_LINE_CHAIN& c, const SHAPE_LINE_CHAIN& d )
+                                                              {
+                                                                  return !c.ArcCount() && !d.ArcCount() && c.IsClosed() == d.IsClosed()
+                                                                         && c.Width() == d.Width() && c.CPoints() == d.CPoints();
+                                                              } );
+                               } );
+}
+
+
 void ZONE::swapData( BOARD_ITEM* aImage )
 {
     wxASSERT( aImage->Type() == PCB_ZONE_T );
 
-    std::swap( *static_cast<ZONE*>( this ), *static_cast<ZONE*>( aImage) );
+    ZONE* image = static_cast<ZONE*>( aImage );
+
+    // An image has no triangles, see StoreFills().  Those of a fill that stays as it is are still good
+    for( auto& [layer, fill] : image->m_FilledPolysList )
+    {
+        if( auto it = m_FilledPolysList.find( layer ); it != m_FilledPolysList.end() && samePolygons( *it->second, *fill ) )
+            fill = it->second;
+    }
+
+    // Copies all fills, so that nothing is shared after it
+    std::swap( *this, *image );
+}
+
+
+void ZONE::StoreFills( STORED_FILLS& aStored )
+{
+    std::lock_guard<std::mutex> lock( m_filledPolysListMutex );
+
+    for( auto& [layer, fill] : m_FilledPolysList )
+    {
+        if( fill->IsEmpty() )
+            continue;
+
+        std::weak_ptr<SHAPE_POLY_SET>&  stored = aStored[{ m_Uuid, layer }];
+        std::shared_ptr<SHAPE_POLY_SET> last = stored.lock();
+
+        if( last && samePolygons( *last, *fill ) )
+        {
+            fill = last;
+        }
+        else
+        {
+            fill = std::make_shared<SHAPE_POLY_SET>( fill->CloneDropTriangulation() );
+            stored = fill;
+        }
+    }
 }
 
 

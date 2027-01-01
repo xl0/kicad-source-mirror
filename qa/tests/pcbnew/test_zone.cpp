@@ -929,4 +929,65 @@ BOOST_AUTO_TEST_CASE( SaveOrderKeepsCopyWithLongerLayerSet )
 }
 
 
+/**
+ * Images of a zone for the undo list share the fills that stay the same, and give back exactly what was
+ */
+BOOST_AUTO_TEST_CASE( StoredFillsAreSharedAndComeBack )
+{
+    auto square =
+            []( int aSize )
+            {
+                return SHAPE_POLY_SET( KIGEOM::BoxToLineChain( BOX2I( { 0, 0 }, { aSize, aSize } ) ) );
+            };
+
+    ZONE zone( &m_board );
+    zone.SetLayerSet( { F_Cu, B_Cu } );
+    zone.SetFilledPolysList( F_Cu, square( 1000 ) );
+    zone.SetFilledPolysList( B_Cu, square( 1000 ) );
+    zone.CacheTriangulation();
+
+    ZONE::STORED_FILLS stored;
+
+    auto image =
+            [&]()
+            {
+                std::unique_ptr<ZONE> made( static_cast<ZONE*>( zone.Clone() ) );
+                made->StoreFills( stored );
+                return made;
+            };
+
+    std::unique_ptr<ZONE> first = image();
+
+    // A fill that comes to the same on one side
+    zone.SetFilledPolysList( F_Cu, square( 2000 ) );
+    zone.SetFilledPolysList( B_Cu, square( 1000 ) );
+    zone.CacheTriangulation();
+
+    std::unique_ptr<ZONE> second = image();
+
+    BOOST_CHECK( first->GetFilledPolysList( B_Cu ) == second->GetFilledPolysList( B_Cu ) );
+    BOOST_CHECK( first->GetFilledPolysList( F_Cu ) != second->GetFilledPolysList( F_Cu ) );
+    BOOST_CHECK( first->GetFilledPolysList( B_Cu ) != zone.GetFilledPolysList( B_Cu ) );
+    BOOST_CHECK_EQUAL( first->GetFilledPolysList( F_Cu )->TriangulatedPolyCount(), 0 );
+    BOOST_CHECK( zone.GetFilledPolysList( F_Cu )->IsTriangulationUpToDate() );
+
+    // What happens to the zone on the board leaves the images alone
+    zone.Move( { 500, 0 } );
+    BOOST_CHECK_EQUAL( second->GetFilledPolysList( B_Cu )->Outline( 0 ).CPoint( 0 ), VECTOR2I( 0, 0 ) );
+
+    // Undone twice; moving it then changes no image either
+    zone.SwapItemData( second.get() );
+    zone.SwapItemData( first.get() );
+
+    for( PCB_LAYER_ID layer : { F_Cu, B_Cu } )
+        BOOST_CHECK( zone.GetFilledPolysList( layer )->GetHash() == square( 1000 ).GetHash() );
+
+    BOOST_CHECK( first->GetFilledPolysList( F_Cu )->GetHash() == square( 2000 ).GetHash() );
+    BOOST_CHECK_EQUAL( second->GetFilledPolysList( B_Cu )->Outline( 0 ).CPoint( 0 ).x, 500 );
+
+    zone.Move( { 700, 0 } );
+    BOOST_CHECK( first->GetFilledPolysList( B_Cu )->GetHash() == square( 1000 ).GetHash() );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

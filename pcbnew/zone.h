@@ -771,6 +771,15 @@ public:
         m_FilledPolysList[aLayer] = std::make_shared<SHAPE_POLY_SET>( aPolysList );
     }
 
+    /// The fills that images on the undo and redo lists hold, by zone and layer: of each the one stored last
+    using STORED_FILLS = std::map<std::pair<KIID, PCB_LAYER_ID>, std::weak_ptr<SHAPE_POLY_SET>>;
+
+    /**
+     * Make the fills of an image that goes on the undo or redo list small: no triangles, and polygons that are the same
+     * as in the image stored before are shared with it.  Nobody may change them after that; an undo takes copies.
+     */
+    void StoreFills( STORED_FILLS& aStored );
+
     /**
      * Check if a given filled polygon is an insulated island.
      *
