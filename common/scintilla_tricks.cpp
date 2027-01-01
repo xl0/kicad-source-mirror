@@ -635,29 +635,11 @@ void SCINTILLA_TRICKS::onAutocompleteCompleted( wxStyledTextEvent& aEvent )
     if( m_te->GetCharAt( start - 1 ) == ':' )
         varStart = m_te->WordStartPosition( start - 1, true );
 
-    if( varStart >= 2 && m_te->GetTextRange( varStart - 2, varStart ) == wxS( "${" ) )
+    if( varStart >= 2 && m_te->GetTextRange( varStart - 2, varStart ) == wxS( "${" )
+        && m_te->BraceMatch( varStart - 1 ) == wxSTC_INVALID_POSITION )
     {
-        // Close the text variable, unless it was already closed.  A closing brace further on can also
-        // belong to a brace opened before the variable, as in ~{${VAR}, so count from the line's start.
-        int  depth = 0;
-        bool closed = false;
-
-        for( int pos = m_te->PositionFromLine( m_te->LineFromPosition( start ) );
-             pos < m_te->GetTextLength() && !closed; ++pos )
-        {
-            int c = m_te->GetCharAt( pos );
-
-            if( c == '{' )
-                depth++;
-            else if( c == '}' && depth > 0 )
-                closed = --depth == 0 && pos >= finish;
-        }
-
-        if( !closed )
-        {
-            m_te->InsertText( finish, wxS( "}" ) );
-            m_te->GotoPos( finish + 1 );
-        }
+        m_te->InsertText( finish, wxS( "}" ) );
+        m_te->GotoPos( finish + 1 );
     }
 
     // Select the last substitution token (if any) in the autocompleted text
