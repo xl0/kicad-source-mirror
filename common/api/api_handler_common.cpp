@@ -1038,6 +1038,19 @@ static HANDLER_RESULT<EDA_BASE_FRAME*> projectManager()
 }
 
 
+/// What closing waits for, as an answer: a window that asks something does not close, and would say so to nobody
+static std::optional<ApiResponseStatus> waitsForAnswer()
+{
+    // Some dialogs run without an event loop of their own, so projectManager() doesn't see them
+    const std::string dialog = KICAD_API_SERVER::OpenDialog();
+
+    if( dialog.empty() )
+        return std::nullopt;
+
+    return kiapi::common::MakeResponseStatus( ApiStatusCode::AS_BUSY, dialog );
+}
+
+
 /// False for an editor left untitled, as after a load that failed: only a document of the project has a full path.
 static bool holdsDocument( const KIWAY_PLAYER& aEditor )
 {
@@ -1252,6 +1265,9 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleCloseEditor( const HANDLER_CONTE
     if( !manager )
         return tl::unexpected( manager.error() );
 
+    if( std::optional<ApiResponseStatus> waits = waitsForAnswer() )
+        return tl::unexpected( *waits );
+
     KIWAY&        kiway = ( *manager )->Kiway();
     KIWAY_PLAYER* player = kiway.Player( editor->frame, false );
 
@@ -1297,6 +1313,9 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleQuitServer( const HANDLER_CONTEX
         m_quitHandler();
         return Empty();
     }
+
+    if( std::optional<ApiResponseStatus> waits = waitsForAnswer() )
+        return tl::unexpected( *waits );
 
     // As the person would.  After the answer: closing takes the server down, and may ask something
     ( *manager )->CallAfter(

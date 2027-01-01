@@ -175,6 +175,7 @@ message CloseAllDocuments
 // Ends KiCad: a server without a window closes the open documents and exits right after the response; KiCad's
 // project manager closes the project and its window as a click would, and may ask the user about what is not saved
 // elsewhere, such as a jobset.  Not for an editor that runs alone.
+// Fails with AS_BUSY, and the dialog's words, if the person has one to answer.
 // Fails with AS_BAD_REQUEST if there are unsaved changes, or a footprint is open, whose changes are
 // not kept track of, unless force is set.
 // Returns Empty
