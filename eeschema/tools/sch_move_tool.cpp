@@ -1474,6 +1474,12 @@ void SCH_MOVE_TOOL::restartMoveOperation( const TOOL_EVENT& aEvent, SCH_SELECTIO
                                           std::vector<DANGLING_END_ITEM>& aInternalPoints,
                                           GRID_HELPER_GRIDS&              aSnapLayer )
 {
+    // Reverting the items resets the reference point
+    std::optional<VECTOR2I> referencePoint;
+
+    if( aSelection.HasReferencePoint() )
+        referencePoint = aSelection.GetReferencePoint() - m_moveOffset;
+
     // Revert through the active operation's commit before collecting the new drag items.
     for( const HIDDEN_JUNCTION& hidden : m_hiddenJunctions )
         m_view->Hide( hidden.m_junction, false );
@@ -1502,6 +1508,9 @@ void SCH_MOVE_TOOL::restartMoveOperation( const TOOL_EVENT& aEvent, SCH_SELECTIO
     m_frame->GetScreen()->TestDanglingEnds();
 
     prepareMoveOperation( aSelection, aCommit, aInternalPoints, aSnapLayer );
+
+    if( referencePoint )
+        aSelection.SetReferencePoint( *referencePoint );
 
     if( m_mode == BREAK && m_breakPos )
     {
@@ -1625,6 +1634,14 @@ void SCH_MOVE_TOOL::startMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT* a
     SCH_ITEM*             sch_item = static_cast<SCH_ITEM*>( aSelection.Front() );
     bool                  placingNewItems = sch_item && sch_item->IsNew();
 
+    // Rotate and Mirror turn the items about the reference point, which must not be left where they were
+    // selected.  A single item turns on its own anchor, but these types have none.
+    if( !placingNewItems
+        && ( aSelection.Size() > 1 || sch_item->IsType( { SCH_GROUP_T, SCH_SHEET_T, SCH_LINE_T } ) ) )
+    {
+        aSelection.SetReferencePoint( controls->GetCursorPosition( true ) );
+    }
+
     prepareMoveOperation( aSelection, aCommit, aInternalPoints, aSnapLayer );
 
     // Set up the starting position and move/drag offset
@@ -1689,10 +1706,6 @@ void SCH_MOVE_TOOL::startMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT* a
         {
             // User does not want to warp the mouse
             m_cursor = getViewControls()->GetCursorPosition( true );
-
-            // A group mirrors about its handle, which must not be left where it was selected
-            if( aSelection.HasType( SCH_GROUP_T ) )
-                aSelection.SetReferencePoint( m_cursor );
         }
     }
 

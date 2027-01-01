@@ -1437,17 +1437,24 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
 
     if( selection.GetSize() == 1 && item->Type() != SCH_GROUP_T )
     {
-        VECTOR2I mirrorPoint = item->GetPosition();
-
-        // While moving, keep the point the item is being moved by under the cursor.
-        if( moving && selection.HasReferencePoint() )
-            mirrorPoint = selection.GetReferencePoint();
-
         if( !moving )
             commit->Modify( item, screen, RECURSE_MODE::RECURSE );
 
         switch( item->Type() )
         {
+        case SCH_SYMBOL_T:
+        {
+            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+
+            if( vertical )
+                symbol->SetOrientation( SYM_MIRROR_X );
+            else
+                symbol->SetOrientation( SYM_MIRROR_Y );
+
+            symbol->SetFieldsAutoplaced( AUTOPLACE_NONE );
+            break;
+        }
+
         case SCH_TEXT_T:
         case SCH_LABEL_T:
         case SCH_GLOBAL_LABEL_T:
@@ -1508,7 +1515,7 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
             noConnects = sheet->GetNoConnects();
 
             // Mirror the sheet on itself. Sheets do not have a anchor point.
-            mirrorPoint = gridCenter( m_toolMgr, selection, sheet->GetBoundingBox().Centre() );
+            VECTOR2I mirrorPoint = gridCenter( m_toolMgr, selection, sheet->GetBoundingBox().Centre() );
 
             if( vertical )
                 sheet->MirrorVertically( mirrorPoint.y );
@@ -1521,9 +1528,9 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
 
         default:
             if( vertical )
-                item->MirrorVertically( mirrorPoint.y );
+                item->MirrorVertically( item->GetPosition().y );
             else
-                item->MirrorHorizontally( mirrorPoint.x );
+                item->MirrorHorizontally( item->GetPosition().x );
 
             item->SetFieldsAutoplaced( AUTOPLACE_NONE );
             break;
@@ -1540,6 +1547,15 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
         // What is being moved stays on the cursor
         if( moving && selection.HasReferencePoint() )
             mirrorPoint = selection.GetReferencePoint();
+        else if( moving )
+        {
+            // A single item picked up from under the mouse, with the wires it drags
+            for( EDA_ITEM* edaItem : selection )
+            {
+                if( !edaItem->HasFlag( SELECTED_BY_DRAG ) )
+                    mirrorPoint = edaItem->GetPosition();
+            }
+        }
         else
             mirrorPoint = gridCenter( m_toolMgr, members, members.GetCenter() );
 
