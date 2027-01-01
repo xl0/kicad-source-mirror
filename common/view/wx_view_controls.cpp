@@ -1051,15 +1051,22 @@ bool WX_VIEW_CONTROLS::warpPointer( int aX, int aY )
         return false;
 
     // Tools put the cursor on the grid or an item close to the click. That must not pull back a pointer that has gone on.
-    if( m_clickPos && std::abs( m_clickPos->x - aX ) < 50 && std::abs( m_clickPos->y - aY ) < 50 )
+    // What is dragged comes to it, from any distance.
+    if( IsPointerAhead()
+        && ( m_clickSlack > 0 || ( std::abs( m_clickPos->x - aX ) < 50 && std::abs( m_clickPos->y - aY ) < 50 ) ) )
     {
         m_updateCursor = true;
         return true;
     }
 
     m_clickPos.reset();
+
+    const bool warped = KIPLATFORM::UI::WarpPointer( m_parentPanel, aX, aY );
+
+    // Asked where the pointer is, the X server has done it: what is older was made before
+    KIPLATFORM::UI::GetMousePosition();
     m_timeOfWarp = std::chrono::steady_clock::now();
-    return KIPLATFORM::UI::WarpPointer( m_parentPanel, aX, aY );
+    return warped;
 }
 
 
@@ -1282,13 +1289,19 @@ void WX_VIEW_CONTROLS::refreshMouse( bool aSetModifiers )
 }
 
 
-void WX_VIEW_CONTROLS::SetClickPosition( const std::optional<VECTOR2D>& aScreenPosition )
+void WX_VIEW_CONTROLS::SetClickPosition( const std::optional<VECTOR2D>& aScreenPosition, int aSlack )
 {
+    // The tool that began the drag has put pointer and cursor to a place of its own
+    const bool warped = m_clickSlack > 0 && !m_clickPos;
+
     m_clickPos.reset();
+    m_clickSlack = aSlack;
 
     if( !aScreenPosition )
     {
-        m_cursorPos = GetMousePosition();
+        if( !warped )
+            m_cursorPos = GetMousePosition();
+
         return;
     }
 
@@ -1302,6 +1315,17 @@ void WX_VIEW_CONTROLS::SetClickPosition( const std::optional<VECTOR2D>& aScreenP
             {
                 m_clickPos.reset();
             } );
+}
+
+
+bool WX_VIEW_CONTROLS::IsPointerAhead() const
+{
+    if( !m_clickPos || m_clickSlack == 0 )
+        return m_clickPos.has_value();
+
+    const wxPoint way = m_parentPanel->ScreenToClient( KIPLATFORM::UI::GetMousePosition() ) - *m_clickPos;
+
+    return std::abs( way.x ) > m_clickSlack || std::abs( way.y ) > m_clickSlack;
 }
 
 

@@ -3398,7 +3398,7 @@ int ROUTER_TOOL::InlineDrag( const TOOL_EVENT& aEvent )
 
         // Check if user wants to warp the mouse to origin of moved object
 
-        if( editFrame->GetMoveWarpsCursor() )
+        if( editFrame->GetMoveWarpsCursor() && !controls()->IsPointerAhead() )
         {
             tweakedMousePos = footprint->GetPosition(); // Use footprint anchor to warp mouse
         }

@@ -212,12 +212,18 @@ public:
     virtual void PinCursorInsideNonAutoscrollArea( bool aWarpMouseCursor ) = 0;
 
     /**
-     * For a click that is handled late: say where it was, as the pointer has gone on.
+     * For a click that is handled late, and the ends of a drag: say where it was, as the pointer has gone on.
      *
      * @param aScreenPosition is what GetMousePosition() and GetCursorPosition() go by, until this is called without a
      *                        position, or a menu or dialog opens.
+     * @param aSlack for a drag: the pointer has not gone on, and may be warped, while it is no more pixels away.
      */
-    virtual void SetClickPosition( const std::optional<VECTOR2D>& aScreenPosition ) {}
+    virtual void SetClickPosition( const std::optional<VECTOR2D>& aScreenPosition, int aSlack = 0 ) {}
+
+    /**
+     * @return true if there is such a position and the pointer has gone on from it: it must not be pulled back.
+     */
+    virtual bool IsPointerAhead() const { return false; }
 
     /**
      * @param aTimestamp is that of an event.

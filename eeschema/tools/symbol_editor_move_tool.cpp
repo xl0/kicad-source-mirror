@@ -256,7 +256,7 @@ bool SYMBOL_EDITOR_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COM
 
                     m_anchorPos = m_cursor;
                 }
-                else if( m_frame->GetMoveWarpsCursor() )
+                else if( m_frame->GetMoveWarpsCursor() && !controls->IsPointerAhead() )
                 {
                     // User wants to warp the mouse
                     m_cursor = grid.BestDragOrigin( m_cursor, snapLayer, selection );

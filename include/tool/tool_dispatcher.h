@@ -112,9 +112,18 @@ public:
      */
     static bool IsPastDragThreshold( const VECTOR2D& aOffset, int aDragMinX, int aDragMinY );
 
+    /// @return true if the button is up by now, or the pointer has gone on as in a drag, while the tools know only of the press:
+    ///         KiCad was at work, and the event is still to come.
+    bool IsPressOver( TOOL_MOUSE_BUTTONS aButton ) const;
+
 private:
+    struct BUTTON_STATE;
+
     /// Handles mouse related events (click, motion, dragging).
     bool handleMouseButton( wxEvent& aEvent, int aIndex, bool aMotion );
+
+    /// Tells the tools of a drag up to the last place of the pointer.
+    void sendDrag( BUTTON_STATE* aButton, int aArgs );
 
     /// @return true if the pointer has gone on since a click, KiCad has moved neither it nor the view in between, and
     ///         nothing hangs on the pointer: then the click is meant for where it was made, and that is known.
@@ -156,7 +165,6 @@ private:
     bool     m_afterLateClick = false;   ///< The tools were last told of the place of a late click, not of the pointer's.
 
     /// State of mouse buttons.
-    struct BUTTON_STATE;
     std::vector<BUTTON_STATE*> m_buttons;
 
     /// Key code of the key that was last processed, or 0 when no key is armed. Used together
