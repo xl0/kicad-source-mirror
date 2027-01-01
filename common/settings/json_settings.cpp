@@ -297,7 +297,7 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
                     }
 
                     // The parser rejects an empty file, but there is nothing in it to protect
-                    if( contents.empty() )
+                    if( contents.empty() && m_location != SETTINGS_LOC::NONE )
                         return false;
 
                     aDoc = nlohmann::json::parse( contents, nullptr, ALLOW_EXCEPTIONS, IGNORE_COMMENTS );

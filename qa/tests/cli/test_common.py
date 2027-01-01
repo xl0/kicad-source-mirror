@@ -355,19 +355,21 @@ def test_jobset_run_unknown_job_type(tmp_path):
     assert "Unsupported job type 'special_from_the_future'" in stdout
 
 
-def test_jobset_run_malformed_file_preserved(tmp_path):
+@pytest.mark.parametrize("empty", [False, True])
+def test_jobset_run_malformed_file_preserved(tmp_path, empty):
     source_dir = Path(__file__).resolve().parent.parent.parent / "data" / "pcbnew" / "issue24474"
     work_dir = tmp_path / "issue23141"
     shutil.copytree(source_dir, work_dir)
 
     jobset_path = work_dir / "common.kicad_jobset"
-    bad_text = jobset_path.read_text().replace('"version": 1', '"version": 1,', 1)
+    bad_text = "" if empty else jobset_path.read_text().replace('"version": 1', '"version": 1,', 1)
     jobset_path.write_text(bad_text)
 
     command = [utils.kicad_cli(), "jobset", "run", "--file", str(jobset_path), "issue24474.kicad_pro"]
     stdout, stderr, exitcode = utils.run_and_capture(command, cwd=work_dir)
 
     assert "Failed to load jobset file" in stderr
+    assert "parse error at line" in stderr
     assert exitcode == 3
     assert jobset_path.read_text() == bad_text
 
@@ -422,27 +424,6 @@ def test_jobset_plot_uses_project_hop_over(tmp_path, hop_over_size, hops):
 
     svg = (tmp_path / "out" / "hop.svg").read_text(encoding="utf-8")
     assert len(re.findall(r"<path d=\"M\S+ \S+ A", svg)) == hops
-
-
-def test_jobset_run_malformed_file(tmp_path):
-    """Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23141
-
-    A jobset with a syntax error was deleted, and the run succeeded without doing anything.
-    """
-    project = tmp_path / "test.kicad_pro"
-    project.touch()
-
-    jobset = tmp_path / "test.kicad_jobset"
-    malformed = '{\n  "jobs": [\n    1,\n  ]\n}\n'
-    jobset.write_text(malformed)
-
-    command = [utils.kicad_cli(), "jobset", "run", "--file", str(jobset), str(project)]
-
-    stdout, stderr, exitcode = utils.run_and_capture(command)
-
-    assert exitcode == 3
-    assert "line 4" in stderr
-    assert jobset.read_text() == malformed
 
 
 @pytest.mark.parametrize("has_schematic, revision", [(True, "S1"), (False, "B2")])
