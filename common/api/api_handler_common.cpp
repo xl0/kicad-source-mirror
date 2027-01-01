@@ -1105,7 +1105,10 @@ static wxString openUnattended( KIWAY& aKiway, const EDITOR_WINDOW& aEditor )
 
     if( aEditor.frame == FRAME_SCH )
     {
-        file = aKiway.Prj().GetSchematicFullName();
+        // A project need not name a sheet after itself
+        if( wxString firstSheet = aKiway.Prj().GetProjectFile().FirstExistingTopLevelSheetFile(); !firstSheet.IsEmpty() )
+            file = firstSheet;
+
         legacy = file;
         legacy.SetExt( FILEEXT::LegacySchematicFileExtension );
     }

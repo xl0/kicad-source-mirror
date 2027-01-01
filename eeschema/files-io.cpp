@@ -312,9 +312,13 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     WX_STRING_REPORTER loadReporter;
     LOAD_INFO_REPORTER_SCOPE loadReporterScope( &loadReporter );
 
-    // A revert reloads the open project, whose first top-level sheet need not share its name
-    bool differentProject = !( aCtl & KICTL_REVERT ) && pro.GetFullPath() != Prj().GetProjectFullName()
-                            && !Prj().IsTopLevelSheetFile( fullFileName );
+    // The open project owns a file it lists that has no project file of its own. So does a revert.
+    // Under the project manager the open project owns it in any case.
+    bool ownedByOpenProject = !is_new && ( !pro.Exists() || !Kiface().IsSingle() )
+                              && Prj().GetProjectFile().FindTopLevelSheet( fullFileName );
+
+    bool differentProject =
+            !( aCtl & KICTL_REVERT ) && pro.GetFullPath() != Prj().GetProjectFullName() && !ownedByOpenProject;
 
     // This is for handling standalone mode schematic changes
     if( differentProject )

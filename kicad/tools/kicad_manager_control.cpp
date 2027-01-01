@@ -997,7 +997,13 @@ int KICAD_MANAGER_CONTROL::ShowPlayer( const TOOL_EVENT& aEvent )
 
         if( playerType == FRAME_SCH )
         {
-            filepath = m_frame->Prj().GetSchematicFullName();
+            wxFileName  kicad_schematic( m_frame->SchFileName() );
+            wxFileName  legacy_schematic( m_frame->SchLegacyFileName() );
+
+            if( !legacy_schematic.FileExists() || kicad_schematic.FileExists() )
+                filepath = kicad_schematic.GetFullPath();
+            else
+                filepath = legacy_schematic.GetFullPath();
         }
         else if( playerType == FRAME_PCB_EDITOR )
         {

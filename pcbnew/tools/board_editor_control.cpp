@@ -968,9 +968,12 @@ int BOARD_EDITOR_CONTROL::ShowEeschema( const TOOL_EVENT& aEvent )
     wxFileName      schematic( project.GetProjectPath(), project.GetProjectName(),
                                FILEEXT::KiCadSchematicFileExtension );
 
-    // A separate process finds the project by the name of the schematic file
-    if( !Kiface().IsSingle() || !schematic.FileExists() )
-        schematic = project.GetSchematicFullName();
+    // A project need not name a sheet after itself, so its list says which file to open
+    wxString firstSheet = project.GetProjectFile().FirstExistingTopLevelSheetFile();
+
+    // A separate process finds the project by the name of the file, so there the project's own name goes first
+    if( !firstSheet.IsEmpty() && !( Kiface().IsSingle() && schematic.FileExists() ) )
+        schematic = firstSheet;
 
     if( !schematic.FileExists() )
     {

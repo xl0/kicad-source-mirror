@@ -24,6 +24,8 @@
 #include <kiway.h>
 #include <confirm.h>
 #include <local_history.h>
+#include <project.h>
+#include <project/project_file.h>
 #include <wx/filename.h>
 #include <id.h>
 #include <macros.h>
@@ -84,7 +86,8 @@ bool KIWAY_PLAYER::mayOpenUnattended( const wxString& aFileName, int aCtl )
     else
     {
         // A project's first sheet may be in another directory than the others
-        const wxString dir = Prj().IsTopLevelSheetFile( aFileName ) ? Prj().GetProjectDirectory() : fn.GetPath();
+        const wxString dir = Prj().GetProjectFile().FindTopLevelSheet( aFileName ) ? Prj().GetProjectDirectory()
+                                                                                   : fn.GetPath();
 
         m_openError = Kiway().LocalHistory().UndecidedAutosaves( dir, fn.GetExt() );
     }
