@@ -6,17 +6,6 @@
 	(paper "A4")
 	(lib_symbols)
 	(bus
-		(pts (xy 50.8 35.56) (xy 76.2 35.56))
-		(stroke (width 0) (type default))
-		(uuid "b9431cf7-16e9-5043-802b-b6e33acacb2d")
-	)
-	(hierarchical_label "P{X Y}"
-		(shape bidirectional)
-		(at 50.8 35.56 180)
-		(effects (font (size 1.27 1.27)) (justify right))
-		(uuid "a75f8137-fdb6-52e2-a8cf-e0e798f28e50")
-	)
-	(bus
 		(pts (xy 50.8 45.72) (xy 76.2 45.72))
 		(stroke (width 0) (type default))
 		(uuid "123678d0-3f68-5d33-88a9-4277c1ddffe9")

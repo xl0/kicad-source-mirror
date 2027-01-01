@@ -207,8 +207,7 @@ BOOST_AUTO_TEST_CASE( ERCBusToBusConflictFollowsMemberBinding )
 {
     // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/25634
     //
-    // Each bus joins a label to a sheet pin with another prefix. A{X Y} on P{X Y} connects by member
-    // name and B[0..1] on Q[4..5] by position. C{X Y} on R{Z W} connects nothing.
+    // Label B[0..1] on sheet pin Q[4..5] connects by position. C{X Y} on R{Z W} connects nothing.
     LOCALE_IO locale;
     auto& enabled = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() ).m_ConnectivityEngine;
     SCOPED_SET_RESET restore( enabled, true );

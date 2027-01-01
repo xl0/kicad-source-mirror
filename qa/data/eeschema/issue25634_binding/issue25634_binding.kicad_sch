@@ -13,20 +13,9 @@
 		(uuid "413452c4-d122-5e86-9ec6-9dc873559fa7")
 		(property "Sheetname" "child" (at 76.2 24.13 0) (effects (font (size 1.27 1.27)) (justify left bottom)))
 		(property "Sheetfile" "child.kicad_sch" (at 76.2 78.74 0) (effects (font (size 1.27 1.27)) (justify left top)))
-		(pin "P{X Y}" bidirectional (at 76.2 35.56 180) (effects (font (size 1.27 1.27)) (justify left)) (uuid "c03a4bb4-12dc-5ec2-a894-381ec59d1962"))
 		(pin "Q[4..5]" bidirectional (at 76.2 45.72 180) (effects (font (size 1.27 1.27)) (justify left)) (uuid "072368da-992d-5aa5-8878-5ca78cb63cb0"))
 		(pin "R{Z W}" bidirectional (at 76.2 55.88 180) (effects (font (size 1.27 1.27)) (justify left)) (uuid "8eef2e26-a182-5f4f-948c-5845a6fb0cf6"))
 		(instances (project "issue25634_binding" (path "/8e618c5b-ac8f-5a0a-befb-8a1138a3e184" (page "2"))))
-	)
-	(bus
-		(pts (xy 50.8 35.56) (xy 76.2 35.56))
-		(stroke (width 0) (type default))
-		(uuid "36b1828a-9cf6-517b-8c08-22471e8f839c")
-	)
-	(label "A{X Y}"
-		(at 55.88 35.56 0)
-		(effects (font (size 1.27 1.27)) (justify left bottom))
-		(uuid "cd0c39fc-8cd9-557e-892f-060c181c8c9a")
 	)
 	(bus
 		(pts (xy 50.8 45.72) (xy 76.2 45.72))
