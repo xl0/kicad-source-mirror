@@ -311,7 +311,8 @@ std::vector<KIID> ZONE_FILLER_TOOL::DirtyZones() const
 
     for( const ZONE* zone : board()->Zones() )
     {
-        if( m_dirtyZoneIDs.contains( zone->m_Uuid ) )
+        // A commit marks a new or changed keep-out area along with the zones
+        if( !zone->GetIsRuleArea() && m_dirtyZoneIDs.contains( zone->m_Uuid ) )
             dirty.push_back( zone->m_Uuid );
     }
 
