@@ -835,6 +835,18 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
     enum class AXIS_LOCK { NONE, HORIZONTAL, VERTICAL };
     AXIS_LOCK axisLock = AXIS_LOCK::NONE;
     long      lastArrowKeyAction = 0;
+    VECTOR2I  lastKeyboardPos;
+
+    // Where the items were taken hold of.  They stay there for as long as the cursor does: there may be something to snap to
+    // nearby, such as the wire on another pin, and then they would be moved by the click or key that puts them down at once
+    std::optional<VECTOR2I> heldAt;
+
+    auto isPointerAt =
+            [&]( const VECTOR2D& aPosition )
+            {
+                // It can only be put to a whole pixel
+                return m_view->ToScreen( controls->GetCursorPosition( false ) - aPosition, false ).EuclideanNorm() < 1.5;
+            };
 
     // Main loop: keep receiving events
     do
@@ -886,6 +898,10 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
             {
                 startMoveOperation( selection, aCommit, internalPoints, snapLayer );
                 prevPos = m_cursor;
+
+                if( !selection.Front()->IsNew() )
+                    heldAt = m_cursor;
+
                 refreshTraits();
             }
 
@@ -894,18 +910,21 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
             //
             m_view->ClearPreview();
 
-            // We need to bypass refreshPreview action here because it is triggered by the move, so we were
-            // getting double-key events that toggled the axis locking if you pressed them in a certain order.
-            if( controls->GetSettings().m_lastKeyboardCursorPositionValid && !evt->IsAction( &ACTIONS::refreshPreview ) )
+            if( controls->GetSettings().m_lastKeyboardCursorPositionValid )
             {
                 VECTOR2I keyboardPos( controls->GetSettings().m_lastKeyboardCursorPosition );
                 long action = controls->GetSettings().m_lastKeyboardCursorCommand;
 
+                // An arrow key makes several events, refreshPreview the first.  The step is taken at that one, as the next key may
+                // put the items down before the others come.  The axis lock is for the key, not for each of them
+                const bool newStep = keyboardPos != std::exchange( lastKeyboardPos, keyboardPos );
+
+                heldAt.reset();
                 grid.SetSnap( false );
                 m_cursor = grid.Align( keyboardPos, snapLayer );
 
                 // Update axis lock based on arrow key press
-                if( action == ACTIONS::CURSOR_LEFT || action == ACTIONS::CURSOR_RIGHT )
+                if( newStep && ( action == ACTIONS::CURSOR_LEFT || action == ACTIONS::CURSOR_RIGHT ) )
                 {
                     if( axisLock == AXIS_LOCK::HORIZONTAL )
                     {
@@ -922,7 +941,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
                         axisLock = AXIS_LOCK::HORIZONTAL;
                     }
                 }
-                else if( action == ACTIONS::CURSOR_UP || action == ACTIONS::CURSOR_DOWN )
+                else if( newStep && ( action == ACTIONS::CURSOR_UP || action == ACTIONS::CURSOR_DOWN ) )
                 {
                     if( axisLock == AXIS_LOCK::VERTICAL )
                     {
@@ -941,6 +960,10 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
                 }
 
                 lastArrowKeyAction = action;
+            }
+            else if( heldAt && isPointerAt( *heldAt ) )
+            {
+                m_cursor = *heldAt;
             }
             else
             {

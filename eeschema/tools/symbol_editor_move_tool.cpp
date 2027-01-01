@@ -157,6 +157,7 @@ bool SYMBOL_EDITOR_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COM
     enum class AXIS_LOCK { NONE, HORIZONTAL, VERTICAL };
     AXIS_LOCK axisLock = AXIS_LOCK::NONE;
     long      lastArrowKeyAction = 0;
+    VECTOR2I  lastKeyboardPos;
 
     aCommit->Modify( m_frame->GetCurSymbol(), m_frame->GetScreen() );
 
@@ -279,19 +280,19 @@ bool SYMBOL_EDITOR_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COM
             //------------------------------------------------------------------------
             // Follow the mouse
             //
-            // We need to bypass refreshPreview action here because it is triggered by the move,
-            // so we were getting double-key events that toggled the axis locking if you
-            // pressed them in a certain order.
-            if( controls->GetSettings().m_lastKeyboardCursorPositionValid && !evt->IsAction( &ACTIONS::refreshPreview ) )
+            if( controls->GetSettings().m_lastKeyboardCursorPositionValid )
             {
                 VECTOR2I keyboardPos( controls->GetSettings().m_lastKeyboardCursorPosition );
                 long action = controls->GetSettings().m_lastKeyboardCursorCommand;
+
+                // An arrow key makes several events, see SCH_MOVE_TOOL::doMoveSelection()
+                const bool newStep = keyboardPos != std::exchange( lastKeyboardPos, keyboardPos );
 
                 grid.SetSnap( false );
                 m_cursor = grid.Align( keyboardPos, snapLayer );
 
                 // Update axis lock based on arrow key press
-                if( action == ACTIONS::CURSOR_LEFT || action == ACTIONS::CURSOR_RIGHT )
+                if( newStep && ( action == ACTIONS::CURSOR_LEFT || action == ACTIONS::CURSOR_RIGHT ) )
                 {
                     if( axisLock == AXIS_LOCK::HORIZONTAL )
                     {
@@ -308,7 +309,7 @@ bool SYMBOL_EDITOR_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COM
                         axisLock = AXIS_LOCK::HORIZONTAL;
                     }
                 }
-                else if( action == ACTIONS::CURSOR_UP || action == ACTIONS::CURSOR_DOWN )
+                else if( newStep && ( action == ACTIONS::CURSOR_UP || action == ACTIONS::CURSOR_DOWN ) )
                 {
                     if( axisLock == AXIS_LOCK::VERTICAL )
                     {
