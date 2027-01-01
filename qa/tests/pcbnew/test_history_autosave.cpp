@@ -1673,4 +1673,184 @@ BOOST_AUTO_TEST_CASE( SavingOneDocumentLeavesTheOthersRecoveryAlone )
 }
 
 
+// Every file that was ever in a snapshot stays in the next ones.  One that no sheet uses any more is no unsaved work, but
+// whatever is or may be used is still offered after a crash.
+BOOST_AUTO_TEST_CASE( FileOfRemovedSheetIsNotOfferedForRecovery )
+{
+    LIBGIT2_SCOPE libgit;
+
+    SCOPED_PGM_BACKUP_SETTINGS restorePgmBackup;
+
+    const auto schematic =
+            []( const std::vector<std::string>& aSheets, const std::string& aText )
+            {
+                std::string content = "(kicad_sch\n\t(text \"" + aText + "\")\n";
+
+                for( const std::string& sheet : aSheets )
+                    content += "\t(sheet (property \"Sheetfile\" \"" + sheet + "\"))\n";
+
+                return content + ")\n";
+            };
+
+    using FILES = std::map<wxString, std::string>;
+
+    const wxString pro = wxS( "a.kicad_pro" ), pcb = wxS( "a.kicad_pcb" ), root = wxS( "a.kicad_sch" );
+    const wxString used = wxS( "sub/used.kicad_sch" ), dead = wxS( "dead.kicad_sch" ), deep = wxS( "deep.kicad_sch" );
+
+    // All is on disk as in the newest snapshot, but for the file of the sheet that was removed
+    const FILES saved = { { pro, "{}\n" },
+                          { pcb, "(kicad_pcb (saved))\n" },
+                          { root, schematic( { "sub/used.kicad_sch" }, "a \\\" ) quote" ) },
+                          { used, schematic( { "../deep.kicad_sch" }, "used" ) } };
+
+    // HEAD's files, those on disk, and whether KiCad asks
+    const auto asks =
+            [&]( const FILES& aSnapshot, const FILES& aDisk )
+            {
+                KI_TEST::SCOPED_TEMP_DIR project( wxS( "kicad_qa_removed_sheet" ) );
+                const wxString           path = project.PathStr() + wxFileName::GetPathSeparator();
+                LOCAL_HISTORY            history;
+
+                wxFileName::Mkdir( path + wxS( "sub" ) );
+
+                for( const auto& [name, content] : aDisk )
+                    writeTextFile( path + name, wxString::FromUTF8( content ) );
+
+                // Without a project on disk there is no history
+                if( !aDisk.contains( pro ) )
+                    writeTextFile( path + wxS( "other.kicad_pro" ), wxS( "{}\n" ) );
+
+                history.RegisterSaver( &history,
+                                       [&]( const wxString&, std::vector<HISTORY_FILE_DATA>& aFileData )
+                                       {
+                                           for( const auto& [name, content] : aSnapshot )
+                                               aFileData.push_back( { .relativePath = name, .content = content } );
+                                       } );
+                BOOST_REQUIRE( history.RunRegisteredSaversAndCommit( path, wxS( "Autosave" ), wxEmptyString ) );
+                history.WaitForPendingSave();
+                history.UnregisterSaver( &history );
+                BOOST_CHECK_EQUAL( history.HeadNewerThanLastSave( path ), !history.UnsavedFiles( path ).empty() );
+
+                return history.HeadNewerThanLastSave( path );
+            };
+
+    const auto with =
+            []( FILES aFiles, const FILES& aOthers )
+            {
+                for( const auto& [name, content] : aOthers )
+                    aFiles[name] = content;
+
+                return aFiles;
+            };
+
+    const auto without =
+            []( FILES aFiles, const wxString& aName )
+            {
+                aFiles.erase( aName );
+                return aFiles;
+            };
+
+    FILES plain = with( saved, { { used, schematic( {}, "used" ) } } );
+    FILES snapshot = with( plain, { { dead, schematic( {}, "dead" ) } } );
+
+    BOOST_TEST_CONTEXT( "the removed sheet's file is gone, or still there with other contents" )
+    {
+        BOOST_CHECK( !asks( snapshot, plain ) );
+        BOOST_CHECK( !asks( snapshot, with( plain, { { dead, schematic( {}, "older" ) } } ) ) );
+    }
+
+    BOOST_TEST_CONTEXT( "top-level sheets are those of the project file" )
+    {
+        const FILES top = { { pro, R"({"schematic": {"top_level_sheets": [{"filename": "a.kicad_sch"}, {"filename": "dead.kicad_sch"}]}})" } };
+        BOOST_CHECK( asks( with( snapshot, top ), with( plain, top ) ) );
+    }
+
+    BOOST_TEST_CONTEXT( "a real change beside it" )
+    {
+        BOOST_CHECK( asks( with( snapshot, { { pcb, "(kicad_pcb (unsaved))\n" } } ), plain ) );
+        BOOST_CHECK( asks( with( snapshot, { { used, schematic( {}, "unsaved" ) } } ), plain ) );
+        BOOST_CHECK( asks( with( snapshot, { { pro, "{\"a\": 1}\n" } } ), plain ) );
+    }
+
+    BOOST_TEST_CONTEXT( "a new sheet that was never written" )
+    {
+        BOOST_CHECK( asks( with( plain, { { root, schematic( { "sub/used.kicad_sch", "new.kicad_sch" }, "a" ) },
+                                          { wxS( "new.kicad_sch" ), schematic( {}, "new" ) } } ),
+                           plain ) );
+    }
+
+    BOOST_TEST_CONTEXT( "a file that is gone while its sheet is used" )
+    {
+        BOOST_CHECK( asks( snapshot, without( plain, used ) ) );
+        BOOST_CHECK( asks( snapshot, without( plain, root ) ) );
+        BOOST_CHECK( asks( snapshot, without( plain, pcb ) ) );
+    }
+
+    BOOST_TEST_CONTEXT( "a sheet below another" )
+    {
+        const FILES below = { { used, schematic( { "deep.kicad_sch" }, "used" ) } };
+        BOOST_CHECK( asks( with( with( snapshot, below ), { { deep, schematic( {}, "deep" ) } } ), with( plain, below ) ) );
+    }
+
+    BOOST_TEST_CONTEXT( "what can't be told for sure may use any file" )
+    {
+        // A path that leaves the directory, a variable, a used sheet that the snapshot lacks, damaged files
+        BOOST_CHECK( asks( with( saved, { { dead, schematic( {}, "dead" ) }, { deep, schematic( {}, "deep" ) } } ),
+                           with( saved, { { deep, schematic( {}, "deep" ) } } ) ) );
+
+        for( const std::string& content : { schematic( { "${DIR}/b.kicad_sch" }, "a" ), schematic( { "lacking.kicad_sch" }, "a" ),
+                                            schematic( {}, "a" ) + ")", std::string( "(kicad_sch (text \"a" ),
+                                            std::string( "(kicad_sch (text" ),
+                                            std::string( "(kicad_sch (sheet (property \"File\" \"dead.kicad_sch\")))\n" ), std::string( "<<<<<<< mine\n" ) } )
+        {
+            BOOST_CHECK_MESSAGE( asks( with( snapshot, { { root, content } } ), with( plain, { { root, content } } ) ), content );
+        }
+
+        for( const std::string& content : { "{", "[]", R"({"schematic": {"top_level_sheets": [1]}})",
+                                            R"({"schematic": {"top_level_sheets": "a.kicad_sch"}})" } )
+        {
+            BOOST_CHECK_MESSAGE( asks( with( snapshot, { { pro, content } } ), with( plain, { { pro, content } } ) ), content );
+        }
+
+        BOOST_CHECK( asks( without( snapshot, pro ), plain ) );
+    }
+}
+
+
+// What the question tells of each file
+BOOST_AUTO_TEST_CASE( UnsavedFilesSayByHowMuchTheyDiffer )
+{
+    LIBGIT2_SCOPE libgit;
+
+    SCOPED_PGM_BACKUP_SETTINGS restorePgmBackup;
+
+    KI_TEST::SCOPED_TEMP_DIR project( wxS( "kicad_qa_unsaved_files" ) );
+    const wxString           path = project.PathStr() + wxFileName::GetPathSeparator();
+    LOCAL_HISTORY            history;
+
+    writeTextFile( path + wxS( "a.kicad_pro" ), wxS( "{}\n" ) );
+    writeTextFile( path + wxS( "a.kicad_pcb" ), wxS( "(kicad_pcb\n(old)\n)\n" ) );
+
+    history.RegisterSaver( &history,
+                           []( const wxString&, std::vector<HISTORY_FILE_DATA>& aFileData )
+                           {
+                               aFileData.push_back( { .relativePath = wxS( "a.kicad_pcb" ), .content = "(kicad_pcb\n(new)\n(more)\n)\n" } );
+                               aFileData.push_back( { .relativePath = wxS( "a.kicad_sch" ), .content = "(kicad_sch)\n" } );
+                           } );
+    BOOST_REQUIRE( history.RunRegisteredSaversAndCommit( path, wxS( "Autosave" ), wxEmptyString ) );
+    history.WaitForPendingSave();
+    history.UnregisterSaver( &history );
+
+    const std::vector<LOCAL_HISTORY_UNSAVED_FILE> files = history.UnsavedFiles( path );
+
+    BOOST_REQUIRE_EQUAL( files.size(), 2 );
+    BOOST_CHECK_EQUAL( files[0].relativePath, wxS( "a.kicad_pcb" ) );
+    BOOST_CHECK_EQUAL( files[0].linesMore, 2 );
+    BOOST_CHECK_EQUAL( files[0].linesLess, 1 );
+    BOOST_CHECK( files[0].saved.IsValid() && files[0].taken.IsValid() );
+    BOOST_CHECK_EQUAL( files[1].relativePath, wxS( "a.kicad_sch" ) );
+    BOOST_CHECK( !files[1].saved.IsValid() );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

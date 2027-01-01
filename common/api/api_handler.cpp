@@ -20,6 +20,7 @@
 
 #include <api/api_change_scope.h>
 #include <api/api_handler.h>
+#include <api/api_server.h>
 #include <pgm_base.h>
 #include <wx/evtloop.h>
 #include <wx/wx.h>
@@ -40,7 +41,8 @@ std::optional<ApiResponseStatus> API_HANDLER::CheckForDialog()
 
     ApiResponseStatus e;
     e.set_status( ApiStatusCode::AS_BUSY );
-    e.set_error_message( "KiCad has a dialog open and cannot respond to API requests right now" );
+    const std::string dialog = KICAD_API_SERVER::OpenDialog();
+    e.set_error_message( dialog.empty() ? "KiCad has a dialog open and cannot respond to API requests right now" : dialog );
     return e;
 }
 

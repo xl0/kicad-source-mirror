@@ -77,6 +77,16 @@ struct KICOMMON_API LOCAL_HISTORY_SNAPSHOT_INFO
     wxArrayString changedFiles;
 };
 
+/// A document that is in the newest snapshot with other contents than on disk
+struct KICOMMON_API LOCAL_HISTORY_UNSAVED_FILE
+{
+    wxString   relativePath;
+    wxDateTime taken;         ///< When the snapshot was made
+    wxDateTime saved;         ///< When the file was last written; invalid if there is none
+    size_t     linesMore = 0; ///< Lines of the snapshot that the file lacks
+    size_t     linesLess = 0; ///< Lines of the file that the snapshot lacks
+};
+
 /**
  * Simple local history manager built on libgit2.  Stores history for project files in
  * a hidden .history git repository within the project directory.
@@ -243,6 +253,9 @@ public:
 
     /** Return true if the autosave data is newer than the last manual save. */
     bool HeadNewerThanLastSave( const wxString& aProjectPath );
+
+    /** What HeadNewerThanLastSave() found to be unsaved. */
+    std::vector<LOCAL_HISTORY_UNSAVED_FILE> UnsavedFiles( const wxString& aProjectPath );
 
     /** Return the current head commit hash. */
     wxString GetHeadHash( const wxString& aProjectPath );

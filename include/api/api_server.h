@@ -46,6 +46,7 @@ class API_HANDLER;
 class IDE_SERVER;
 class KINNG_REQUEST_SERVER;
 class wxEvtHandler;
+class wxModalDialogHook;
 
 /// Event carrying an incoming API request from the listener thread to the main thread.
 class KICOMMON_API KICAD_API_REQUEST_EVENT : public wxCommandEvent
@@ -100,12 +101,16 @@ public:
      */
     void ServeQueuedRequests();
 
+    /// The server listens there or, if another process does, not at all
     void SetSocketPath( const wxString& aSocketPath )
     {
         m_socketPathOverride = aSocketPath;
     }
 
     std::string SocketPath() const;
+
+    /// @return title and text of the modal dialog that KiCad has open, as a clause; empty if there is none.  From any thread.
+    static std::string OpenDialog();
 
     /// Identifies the connection of the request being handled.  A client that connects anew has another.
     std::uint32_t CurrentConnection() const;
@@ -193,6 +198,8 @@ private:
     std::string*                          m_waitingRequest = nullptr;   ///< See waitsForHand(); null if none waits
     std::unique_ptr<wxTimer>              m_waitingTimer;
     std::chrono::steady_clock::time_point m_waitUntil;                  ///< At the latest; when it ended if none waits
+
+    std::unique_ptr<wxModalDialogHook> m_dialogWatch;
 
     std::unique_ptr<KINNG_REQUEST_SERVER> m_server;
 

@@ -45,6 +45,7 @@
 #include <git2.h>
 #include <git2/sys/odb_backend.h>
 #include <gestfich.h>
+#include <json_common.h>
 #include <wx/filename.h>
 #include <wx/app.h>
 #include <wx/filefn.h>
@@ -1899,59 +1900,305 @@ bool LOCAL_HISTORY::TagSave( const wxString& aProjectPath, const wxString& aFile
     return tagSaveAtHead( lock.GetRepository(), aFileType );
 }
 
-// True if every schematic, board and project file in the newest snapshot is on disk as it is there
-static bool documentsMatchDisk( const wxString& aHistoryPath, const wxString& aProjectPath )
+static std::string blobContent( git_repository* aRepo, const git_oid& aBlob )
 {
-    git_repository* repo = nullptr;
-    git_object*     tree = nullptr;
+    git_blob*   blob = nullptr;
+    std::string content;
 
-    if( git_repository_open( &repo, aHistoryPath.mb_str().data() ) != 0 )
-        return false;
-
-    struct WALK
+    if( git_blob_lookup( &blob, aRepo, &aBlob ) == 0 )
     {
-        wxString projectPath;
-        bool     same = true;
-    } walk{ aProjectPath };
+        content.assign( static_cast<const char*>( git_blob_rawcontent( blob ) ), git_blob_rawsize( blob ) );
+        git_blob_free( blob );
+    }
 
-    auto compare =
-            []( const char* aRoot, const git_tree_entry* aEntry, void* aPayload ) -> int
+    return content;
+}
+
+
+/// The file names of the sheets in a schematic file, without directories.  Nothing if it can't be told for sure which files are meant
+static std::optional<std::vector<std::string>> sheetsIn( const std::string& aSchematic )
+{
+    std::vector<std::string> names;
+    std::string_view         last;
+    int                      depth = 0;
+    size_t                   sheets = 0;
+
+    if( !aSchematic.starts_with( "(kicad_sch" ) )
+        return std::nullopt;
+
+    for( size_t ii = 0; ii < aSchematic.size(); ++ii )
+    {
+        if( aSchematic[ii] == '(' )
+        {
+            depth++;
+            sheets += aSchematic.compare( ii, 6, "(sheet" ) == 0 && ii + 6 < aSchematic.size()
+                      && std::isspace( static_cast<unsigned char>( aSchematic[ii + 6] ) );
+        }
+        else if( aSchematic[ii] == ')' )
+        {
+            if( --depth < 0 )
+                return std::nullopt;
+        }
+        else if( aSchematic[ii] == '"' )
+        {
+            const size_t start = ii + 1;
+
+            for( ii = start; ii < aSchematic.size() && aSchematic[ii] != '"'; ++ii )
             {
-                WALK*          data = static_cast<WALK*>( aPayload );
-                const wxString name = wxString::FromUTF8( aRoot ) + wxString::FromUTF8( git_tree_entry_name( aEntry ) );
-                const wxString ext = wxFileName( name ).GetExt();
-                git_oid        onDisk;
+                if( aSchematic[ii] == '\\' )
+                    ++ii;
+            }
 
-                if( git_tree_entry_type( aEntry ) != GIT_OBJECT_BLOB
-                    || ( ext != wxS( "kicad_sch" ) && ext != wxS( "kicad_pcb" ) && ext != wxS( "kicad_pro" ) ) )
+            if( ii >= aSchematic.size() )
+                return std::nullopt;
+
+            const std::string_view text( aSchematic.data() + start, ii - start );
+
+            // "Sheet file" is the name in older formats
+            if( last == "Sheetfile" || last == "Sheet file" )
+            {
+                if( !text.ends_with( ".kicad_sch" ) || text.starts_with( '/' ) || text.find( ".." ) != text.npos
+                    || text.find_first_of( "$:\\" ) != text.npos )
                 {
-                    return 0;
+                    return std::nullopt;
                 }
 
-                wxFileName fn( name );
-                fn.MakeAbsolute( data->projectPath );
+                names.emplace_back( text.substr( text.rfind( '/' ) + 1 ) );
+            }
 
-                if( git_odb_hashfile( &onDisk, fn.GetFullPath().utf8_string().c_str(), GIT_OBJECT_BLOB ) != 0
-                    || !git_oid_equal( &onDisk, git_tree_entry_id( aEntry ) ) )
+            last = text;
+        }
+    }
+
+    if( depth != 0 || sheets != names.size() )
+        return std::nullopt;
+
+    return names;
+}
+
+
+/// The file names of a project's top-level sheets, as sheetsIn()
+static std::optional<std::vector<std::string>> topLevelSheets( const std::string& aProject, const std::string& aName )
+{
+    const nlohmann::json     project = nlohmann::json::parse( aProject, nullptr, false );
+    std::vector<std::string> names;
+
+    if( !project.is_object() )
+        return std::nullopt;
+
+    nlohmann::json sheets;
+
+    if( project.contains( "schematic" ) && project["schematic"].is_object() && project["schematic"].contains( "top_level_sheets" ) )
+        sheets = project["schematic"]["top_level_sheets"];
+
+    for( const nlohmann::json& sheet : sheets )
+    {
+        if( !sheet.is_object() || !sheet.contains( "filename" ) || !sheet["filename"].is_string() )
+            return std::nullopt;
+
+        names.push_back( sheet["filename"].get<std::string>() );
+
+        if( !names.back().ends_with( ".kicad_sch" ) || names.back().find_first_of( "/\\$:" ) != std::string::npos )
+            return std::nullopt;
+    }
+
+    if( names.empty() )
+        names.push_back( aName + ".kicad_sch" );
+
+    return names;
+}
+
+
+/**
+ * The paths of the schematic files in a snapshot that the project in it uses.  The others are left from sheets that were
+ * removed, as the index keeps every file that was ever put there.
+ *
+ * @return nothing if that can't be told for sure: then any may be used.
+ */
+static std::optional<std::set<std::string>> usedSheets( git_repository* aRepo, const std::map<std::string, git_oid>& aDocuments )
+{
+    std::set<std::string>    used;
+    std::vector<std::string> next;
+    bool                     hasProject = false;
+
+    for( const auto& [path, blob] : aDocuments )
+    {
+        if( !path.ends_with( ".kicad_pro" ) || path.find( '/' ) != std::string::npos )
+            continue;
+
+        const auto names = topLevelSheets( blobContent( aRepo, blob ), path.substr( 0, path.rfind( '.' ) ) );
+
+        if( !names )
+            return std::nullopt;
+
+        hasProject = true;
+        next.insert( next.end(), names->begin(), names->end() );
+    }
+
+    if( !hasProject )
+        return std::nullopt;
+
+    while( !next.empty() )
+    {
+        const std::string name = std::move( next.back() );
+        bool              found = false;
+
+        next.pop_back();
+
+        // All of one name, as it isn't worked out which directory is meant
+        for( const auto& [path, blob] : aDocuments )
+        {
+            if( path != name && !path.ends_with( "/" + name ) )
+                continue;
+
+            found = true;
+
+            if( !used.insert( path ).second )
+                continue;
+
+            const auto names = sheetsIn( blobContent( aRepo, blob ) );
+
+            if( !names )
+                return std::nullopt;
+
+            next.insert( next.end(), names->begin(), names->end() );
+        }
+
+        if( !found )
+            return std::nullopt;
+    }
+
+    return used;
+}
+
+
+/**
+ * The schematic, board and project files of the newest snapshot that are not on disk as they are there, with their contents
+ * in the snapshot.  A schematic file that no sheet uses any more is none of them.
+ *
+ * @return nothing if the snapshot can't be read.
+ */
+static std::optional<std::map<std::string, git_oid>> differingDocuments( git_repository* aRepo, const wxString& aProjectPath )
+{
+    git_object*                    tree = nullptr;
+    std::map<std::string, git_oid> documents;
+    std::map<std::string, git_oid> differing;
+
+    auto collect =
+            []( const char* aRoot, const git_tree_entry* aEntry, void* aPayload ) -> int
+            {
+                const std::string path = std::string( aRoot ) + git_tree_entry_name( aEntry );
+
+                if( git_tree_entry_type( aEntry ) == GIT_OBJECT_BLOB
+                    && ( path.ends_with( ".kicad_sch" ) || path.ends_with( ".kicad_pcb" ) || path.ends_with( ".kicad_pro" ) ) )
                 {
-                    data->same = false;
-                    return -1;
+                    static_cast<std::map<std::string, git_oid>*>( aPayload )->emplace( path, *git_tree_entry_id( aEntry ) );
                 }
 
                 return 0;
             };
 
-    bool same = false;
+    if( git_revparse_single( &tree, aRepo, "HEAD^{tree}" ) != 0 )
+        return std::nullopt;
 
-    if( git_revparse_single( &tree, repo, "HEAD^{tree}" ) == 0 )
+    const int walked = git_tree_walk( reinterpret_cast<git_tree*>( tree ), GIT_TREEWALK_PRE, collect, &documents );
+    git_object_free( tree );
+
+    if( walked != 0 )
+        return std::nullopt;
+
+    for( const auto& [path, blob] : documents )
     {
-        git_tree_walk( reinterpret_cast<git_tree*>( tree ), GIT_TREEWALK_PRE, compare, &walk );
-        same = walk.same;
-        git_object_free( tree );
+        wxFileName fn( wxString::FromUTF8( path ) );
+        git_oid    onDisk;
+        fn.MakeAbsolute( aProjectPath );
+
+        if( git_odb_hashfile( &onDisk, fn.GetFullPath().utf8_string().c_str(), GIT_OBJECT_BLOB ) != 0
+            || !git_oid_equal( &onDisk, &blob ) )
+        {
+            differing.emplace( path, blob );
+        }
+    }
+
+    if( !differing.empty() )
+    {
+        if( const auto used = usedSheets( aRepo, documents ) )
+        {
+            std::erase_if( differing,
+                           [&]( const auto& aDocument )
+                           {
+                               return aDocument.first.ends_with( ".kicad_sch" ) && !used->contains( aDocument.first );
+                           } );
+        }
+    }
+
+    return differing;
+}
+
+
+// True if every schematic, board and project file in the newest snapshot that counts is on disk as it is there
+static bool documentsMatchDisk( const wxString& aHistoryPath, const wxString& aProjectPath )
+{
+    git_repository* repo = nullptr;
+
+    if( git_repository_open( &repo, aHistoryPath.mb_str().data() ) != 0 )
+        return false;
+
+    const auto differing = differingDocuments( repo, aProjectPath );
+    git_repository_free( repo );
+
+    return differing && differing->empty();
+}
+
+
+std::vector<LOCAL_HISTORY_UNSAVED_FILE> LOCAL_HISTORY::UnsavedFiles( const wxString& aProjectPath )
+{
+    std::vector<LOCAL_HISTORY_UNSAVED_FILE> files;
+    git_repository*                         repo = nullptr;
+
+    if( git_repository_open( &repo, historyPath( aProjectPath ).mb_str().data() ) != 0 )
+        return files;
+
+    const auto differing = differingDocuments( repo, aProjectPath );
+    git_object* head = nullptr;
+    wxDateTime  taken;
+
+    if( git_revparse_single( &head, repo, "HEAD^{commit}" ) == 0 )
+    {
+        taken = wxDateTime( static_cast<time_t>( git_commit_time( reinterpret_cast<git_commit*>( head ) ) ) );
+        git_object_free( head );
+    }
+
+    for( const auto& [path, blob] : differing.value_or( std::map<std::string, git_oid>() ) )
+    {
+        LOCAL_HISTORY_UNSAVED_FILE file;
+        wxFileName                 fn( wxString::FromUTF8( path ) );
+        std::string                onDisk;
+        git_patch*                 patch = nullptr;
+
+        file.relativePath = wxString::FromUTF8( path );
+        file.taken = taken;
+        fn.MakeAbsolute( aProjectPath );
+
+        if( fn.FileExists() && readFileContent( fn.GetFullPath(), onDisk ) )
+        {
+            const std::string inHistory = blobContent( repo, blob );
+
+            file.saved = fn.GetModificationTime();
+
+            if( git_patch_from_buffers( &patch, onDisk.data(), onDisk.size(), nullptr, inHistory.data(), inHistory.size(),
+                                        nullptr, nullptr ) == 0 )
+            {
+                git_patch_line_stats( nullptr, &file.linesMore, &file.linesLess, patch );
+                git_patch_free( patch );
+            }
+        }
+
+        files.push_back( std::move( file ) );
     }
 
     git_repository_free( repo );
-    return same;
+    return files;
 }
 
 

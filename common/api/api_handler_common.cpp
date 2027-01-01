@@ -219,26 +219,6 @@ API_HANDLER_COMMON::handleGetOpenDocuments( const HANDLER_CONTEXT<GetOpenDocumen
 }
 
 
-HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleQuitServer( const HANDLER_CONTEXT<QuitServer>& aCtx )
-{
-    if( !m_quitHandler )
-    {
-        return tl::unexpected( kiapi::common::MakeResponseStatus(
-                ApiStatusCode::AS_UNIMPLEMENTED, "QuitServer is only for servers without a window" ) );
-    }
-
-    if( !aCtx.Request.force() && apiServer()->MayHaveUnsavedChanges() )
-    {
-        return tl::unexpected( kiapi::common::MakeResponseStatus(
-                ApiStatusCode::AS_BAD_REQUEST, "an open document has, or may have, unsaved changes; save or close "
-                                               "it, or set force to discard them" ) );
-    }
-
-    m_quitHandler();
-    return Empty();
-}
-
-
 std::optional<ApiResponseStatus> API_HANDLER_COMMON::checkRequest( const std::string& aTypeName,
                                                                    const ApiRequest&  aRequest )
 {
@@ -1048,8 +1028,10 @@ static HANDLER_RESULT<EDA_BASE_FRAME*> projectManager()
 
     if( !loop || loop != wxTheApp->GetMainLoop() || loop->IsYielding() )
     {
+        const std::string dialog = KICAD_API_SERVER::OpenDialog();
         return tl::unexpected( kiapi::common::MakeResponseStatus(
-                ApiStatusCode::AS_BUSY, "KiCad is busy and cannot respond to API requests right now" ) );
+                ApiStatusCode::AS_BUSY,
+                dialog.empty() ? "KiCad is busy and cannot respond to API requests right now" : dialog ) );
     }
 
     return frame;
@@ -1288,6 +1270,45 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleCloseEditor( const HANDLER_CONTE
     // Closed, the window waits for idle time to be deleted, and holds the lock on its file until then: an
     // OpenEditor coming first would find it locked
     delete player;
+
+    return Empty();
+}
+
+
+HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleQuitServer( const HANDLER_CONTEXT<QuitServer>& aCtx )
+{
+    HANDLER_RESULT<EDA_BASE_FRAME*> manager = nullptr;
+
+    if( !m_quitHandler )
+        manager = projectManager();
+
+    if( !manager )
+        return tl::unexpected( manager.error() );
+
+    if( !aCtx.Request.force() && apiServer()->MayHaveUnsavedChanges() )
+    {
+        return tl::unexpected( kiapi::common::MakeResponseStatus(
+                ApiStatusCode::AS_BAD_REQUEST, "an open document has, or may have, unsaved changes; save or close "
+                                               "it, or set force to discard them" ) );
+    }
+
+    if( m_quitHandler )
+    {
+        m_quitHandler();
+        return Empty();
+    }
+
+    // As the person would.  After the answer: closing takes the server down, and may ask something
+    ( *manager )->CallAfter(
+            [frame = *manager, force = aCtx.Request.force()]()
+            {
+                std::optional<DISCARD_UNSAVED_CHANGES> discard;
+
+                if( force )
+                    discard.emplace();
+
+                frame->Close();
+            } );
 
     return Empty();
 }

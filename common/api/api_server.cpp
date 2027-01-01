@@ -20,12 +20,15 @@
 
 #include <algorithm>
 #include <functional>
+#include <mutex>
 
 #include <fmt/format.h>
 #include <wx/app.h>
 #include <wx/datetime.h>
 #include <wx/event.h>
 #include <wx/evtloop.h>
+#include <wx/modalhook.h>
+#include <wx/msgdlg.h>
 #include <wx/stdpaths.h>
 
 #include <advanced_config.h>
@@ -46,7 +49,12 @@
 #include <api/common/envelope.pb.h>
 
 #ifdef __UNIX__
+#include <cerrno>
+#include <cstring>
 #include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #endif
 
 using kiapi::common::ApiRequest, kiapi::common::ApiResponse, kiapi::common::ApiStatusCode;
@@ -69,6 +77,48 @@ wxString KICAD_API_SERVER::s_logFileName = "api.log";
 wxDEFINE_EVENT( API_REQUEST_EVENT, KICAD_API_REQUEST_EVENT );
 
 
+/// The modal dialogs that are open, the last one on top.  The listener thread reads them while the main thread is in one
+static std::mutex                                      s_dialogsMutex;
+static std::vector<std::pair<wxDialog*, std::string>> s_dialogs;
+
+
+class DIALOG_WATCH : public wxModalDialogHook
+{
+public:
+    DIALOG_WATCH() { Register(); }
+
+protected:
+    int Enter( wxDialog* aDialog ) override
+    {
+        wxString text = wxString::Format( wxS( "the dialog '%s' is open in KiCad and waits for the person" ), aDialog->GetTitle() );
+
+        if( const auto* message = dynamic_cast<const wxMessageDialogBase*>( aDialog ) )
+            text += wxS( ". It says: " ) + message->GetMessage() + wxS( "\n" ) + message->GetExtendedMessage();
+
+        std::lock_guard<std::mutex> lock( s_dialogsMutex );
+        s_dialogs.emplace_back( aDialog, text.Trim().utf8_string() );
+        return wxID_NONE;
+    }
+
+    void Exit( wxDialog* aDialog ) override
+    {
+        std::lock_guard<std::mutex> lock( s_dialogsMutex );
+        std::erase_if( s_dialogs,
+                       [&]( const auto& aOpen )
+                       {
+                           return aOpen.first == aDialog;
+                       } );
+    }
+};
+
+
+std::string KICAD_API_SERVER::OpenDialog()
+{
+    std::lock_guard<std::mutex> lock( s_dialogsMutex );
+    return s_dialogs.empty() ? std::string() : s_dialogs.back().second;
+}
+
+
 KICAD_API_SERVER::KICAD_API_SERVER( bool aAutoStart ) :
         wxEvtHandler(),
         m_token( KIID().AsStdString() ),
@@ -78,6 +128,7 @@ KICAD_API_SERVER::KICAD_API_SERVER( bool aAutoStart ) :
         return;
 
     m_ideServer = std::make_shared<IDE_SERVER>();
+    m_dialogWatch = std::make_unique<DIALOG_WATCH>();
 
     if( !Pgm().GetCommonSettings()->m_Api.enable_server )
     {
@@ -155,12 +206,39 @@ void KICAD_API_SERVER::Start()
 
     if( lockFile >= 0 && flock( lockFile, LOCK_EX | LOCK_NB ) == 0 )
     {
-        if( socket.Exists() )
+        if( socket.Exists() && m_socketPathOverride.IsEmpty() )
         {
             wxLogTrace( traceApi, wxString::Format( "Server: cleaning up stale socket path %s",
                                                     socket.GetFullPath() ) );
             wxRemoveFile( socket.GetFullPath() );
         }
+    }
+#endif
+
+#ifndef __WINDOWS__
+    // Whoever gave the path waits there and nowhere else.  The lock above says nothing of it, as any KiCad holds that.
+    if( !m_socketPathOverride.IsEmpty() && socket.Exists() )
+    {
+        const std::string path = socket.GetFullPath().utf8_string();
+        sockaddr_un       address = {};
+        const int         probe = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+
+        address.sun_family = AF_UNIX;
+        strncpy( address.sun_path, path.c_str(), sizeof( address.sun_path ) - 1 );
+
+        const bool orphaned = probe >= 0 && connect( probe, reinterpret_cast<sockaddr*>( &address ), sizeof( address ) ) != 0
+                              && errno == ECONNREFUSED;
+
+        if( probe >= 0 )
+            close( probe );
+
+        if( !orphaned )
+        {
+            wxLogTrace( traceApi, wxString::Format( "Server: socket path %s is in use", socket.GetFullPath() ) );
+            return;
+        }
+
+        wxRemoveFile( socket.GetFullPath() );
     }
 #endif
 
@@ -363,7 +441,8 @@ void KICAD_API_SERVER::onApiRequest( std::string* aRequest )
     {
         ApiResponse notHandled;
         notHandled.mutable_status()->set_status( ApiStatusCode::AS_NOT_READY );
-        notHandled.mutable_status()->set_error_message( "KiCad is not ready to reply" );
+        const std::string dialog = OpenDialog();
+        notHandled.mutable_status()->set_error_message( "KiCad is not ready to reply" + ( dialog.empty() ? "" : ": " + dialog ) );
         m_server->Reply( notHandled.SerializeAsString() );
         log( "Got incoming request but was not yet ready to reply." );
         return;

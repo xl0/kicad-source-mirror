@@ -1127,6 +1127,44 @@ void KICAD_MANAGER_FRAME::OpenJobsFile( const wxFileName& aFileName, bool aCreat
 }
 
 
+/// Which files a restore would change, by how much, and which of the two versions is the newer one
+static wxString unsavedFilesText( LOCAL_HISTORY& aHistory, const wxString& aProjectPath )
+{
+    static constexpr size_t TOLD = 8;
+
+    const std::vector<LOCAL_HISTORY_UNSAVED_FILE> files = aHistory.UnsavedFiles( aProjectPath );
+
+    if( files.empty() )
+        return wxEmptyString;
+
+    const wxDateTime taken = files.front().taken;
+    wxString         text = wxS( "\n\n" )
+                    + wxString::Format( _( "The unsaved changes are from %s:" ), taken.Format( wxS( "%Y-%m-%d %H:%M:%S" ) ) );
+
+    for( size_t ii = 0; ii < files.size() && ii < TOLD; ++ii )
+    {
+        const LOCAL_HISTORY_UNSAVED_FILE& file = files[ii];
+
+        text += wxS( "\n- " ) + file.relativePath + wxS( ": " );
+
+        if( !file.saved.IsValid() )
+        {
+            text += _( "there is no such file now" );
+            continue;
+        }
+
+        text += wxString::Format( file.saved > taken ? _( "%zu lines more and %zu less than the file, which is newer (%s)" )
+                                                     : _( "%zu lines more and %zu less than the file, which is older (%s)" ),
+                                  file.linesMore, file.linesLess, file.saved.Format( wxS( "%Y-%m-%d %H:%M:%S" ) ) );
+    }
+
+    if( files.size() > TOLD )
+        text += wxS( "\n" ) + wxString::Format( _( "and %zu more files" ), files.size() - TOLD );
+
+    return text;
+}
+
+
 bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
 {
     // The project file should be valid by the time we get here or something has gone wrong.
@@ -1190,7 +1228,8 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
 
         dlg.SetExtendedMessage( _( "This can happen if your previous session ended unexpectedly.\n\n"
                                    "Choose 'Restore' to recover those changes, or 'Discard' to keep the "
-                                   "currently saved files." ) );
+                                   "currently saved files." )
+                                + unsavedFilesText( Kiway().LocalHistory(), Prj().GetProjectPath() ) );
 
         dlg.SetYesNoLabels( _( "Restore" ), _( "Discard" ) );
 
