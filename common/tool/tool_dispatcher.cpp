@@ -352,6 +352,10 @@ bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMoti
             down = true;
     }
 
+    // The moves before a press are merged while KiCad is at work, so that only the press tells where the pointer is
+    if( aMotion && ( down || dblClick ) && !m_toolMgr->GetViewControls()->HasMovedSince( aEvent.GetTimestamp() ) )
+        m_afterLateClick = true;
+
     int mods = decodeModifiers( static_cast<wxMouseEvent*>( &aEvent ) );
     int args = st->button | mods;
 

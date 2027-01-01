@@ -162,7 +162,7 @@ private:
 
     VECTOR2D m_lastMousePos;         ///< The last mouse cursor position (in world coordinates).
     VECTOR2D m_lastMousePosScreen;   ///< The last mouse cursor position (in screen coordinates).
-    bool     m_afterLateClick = false;   ///< The tools were last told of the place of a late click, not of the pointer's.
+    bool     m_afterLateClick = false;   ///< The tools were last told of another place than the pointer's.
 
     /// State of mouse buttons.
     std::vector<BUTTON_STATE*> m_buttons;

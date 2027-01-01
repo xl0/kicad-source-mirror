@@ -448,7 +448,23 @@ BOOST_AUTO_TEST_CASE( CancelledDrag )
 BOOST_AUTO_TEST_CASE( ClickThatWobbles )
 {
     BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true }, { wxEVT_LEFT_UP, 102, false } } ),
-                       "down 100 click 100 " );
+                       "down 100 motion 100 click 100 " );
+}
+
+/**
+ * Of the moves that wait only the first may come. Tools do at a click what they have prepared at the last motion, so
+ * they have to hear of the place before it, if they have not.
+ */
+BOOST_AUTO_TEST_CASE( ClickAfterMergedMoves )
+{
+    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_MOTION, 90, false },
+                                       { wxEVT_LEFT_DOWN, 100, true },
+                                       { wxEVT_LEFT_UP, 100, false } } ),
+                       "motion 90 down 100 motion 100 click 100 " );
+    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_MOTION, 100, false },
+                                       { wxEVT_LEFT_DOWN, 100, true },
+                                       { wxEVT_LEFT_UP, 100, false } } ),
+                       "motion 100 down 100 click 100 " );
 }
 
 /**
@@ -457,7 +473,7 @@ BOOST_AUTO_TEST_CASE( ClickThatWobbles )
 BOOST_AUTO_TEST_CASE( MissedRelease )
 {
     BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true }, { wxEVT_MOTION, 200, false } } ),
-                       "down 100 click 100 " );
+                       "down 100 motion 100 click 100 " );
     BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true },
                                        { wxEVT_MOTION, 150, true },
                                        { wxEVT_MOTION, 200, false } } ),
