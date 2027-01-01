@@ -1369,8 +1369,10 @@ std::vector<LABEL_CONNECTION_ERROR> ENGINE::LabelConnectionErrors() const
         size_t                    pins = 0;
         std::map<INST_ID, size_t> localPins;
         std::map<INST_ID, size_t> hierarchy;
-        std::map<INST_ID, size_t> busMembers; ///< Bus members that signals on the sheet connect to by name.
         bool                      busMember = false;
+
+        /// Bus members joined by name on the sheet.
+        std::map<INST_ID, std::set<std::pair<const SLOT_INPUT*, NAME_ID>>> busMembers;
     };
     std::map<NODE_ID, CONNECTIONS> connections;
     const auto& auxiliary = m_published.Auxiliary();
@@ -1401,7 +1403,7 @@ std::vector<LABEL_CONNECTION_ERROR> ENGINE::LabelConnectionErrors() const
             const auto& component = *m_published.Components().at( id ).content;
             std::set<std::pair<INST_ID, wxString>> ports;
             std::set<std::pair<INST_ID, wxString>> hierLabels;
-            std::set<NAME_KEY, KEY_LESS> claimed( KEY_LESS{ m_keys } );
+            std::map<INST_ID, std::set<NAME_ID>>   names;
             net.busMember = !component.slots.empty();
 
             for( const RECORD_KEY& key : component.records )
@@ -1411,9 +1413,7 @@ std::vector<LABEL_CONNECTION_ERROR> ENGINE::LabelConnectionErrors() const
                 const auto& pins = screenPins( key.inst );
                 net.count += island.atoms.pinCount;
                 net.noConnect |= island.atoms.noConnect.has_value();
-
-                const auto& names = m_records.Records().Entries().at( key )->value.edges;
-                claimed.insert( names.begin(), names.end() );
+                names[key.inst].insert( island.atoms.strongNames.begin(), island.atoms.strongNames.end() );
 
                 for( const KIID& item : island.items )
                 {
@@ -1455,26 +1455,22 @@ std::vector<LABEL_CONNECTION_ERROR> ENGINE::LabelConnectionErrors() const
 
             for( const SLOT_KEY& slot : component.slots )
             {
-                const SLOT_INPUT& member = m_slots.Slots().Entries().at( slot )->value;
-                std::set<INST_ID> sheets;
+                const SLOT_INPUT& input = m_slots.Slots().Entries().at( slot )->value;
 
-                for( const NAME_KEY& edge : member.edges )
+                for( const NAME_KEY& edge : input.edges )
                 {
                     if( edge.scope == SCOPE::SHEET )
                         neighbors.insert( edge );
                 }
 
-                for( const auto* edges : { &member.edges, &member.parentEdges } )
+                for( const auto* edges : { &input.edges, &input.parentEdges } )
                 {
                     for( const NAME_KEY& edge : *edges )
                     {
-                        if( claimed.contains( edge ) )
-                            sheets.insert( edge.inst );
+                        if( names[edge.inst].contains( edge.text ) )
+                            net.busMembers[edge.inst].emplace( &input, edge.text );
                     }
                 }
-
-                for( INST_ID sheet : sheets )
-                    ++net.busMembers[sheet];
             }
 
             for( const NAME_KEY& neighbor : neighbors )
@@ -1513,17 +1509,15 @@ std::vector<LABEL_CONNECTION_ERROR> ENGINE::LabelConnectionErrors() const
             const size_t count = net.count + net.slotCount
                                  - ( localSlots == net.slots.end() ? 0 : localSlots->second );
             const auto hierarchy = net.hierarchy.find( key.inst );
+            const auto busMembers = net.busMembers.find( key.inst );
             const bool busNc = busNoConnect.contains( { row.component, key.inst } );
 
-            const auto busMembers = net.busMembers.find( key.inst );
-
-            // A local label without pins on its sheet may still route hierarchy, join members of different buses
-            // or join a net flagged elsewhere
+            // A local label without pins on its sheet may still route hierarchy or join a net flagged elsewhere
             const bool routesHierarchy = hierarchy != net.hierarchy.end()
                                          && hierarchy->second > ( net.busMember ? 0U : 1U );
-            const bool joinsBusMembers = busMembers != net.busMembers.end() && busMembers->second > 1;
             const bool orphan = label->type == SCH_LABEL_T && !net.localPins.contains( key.inst ) && net.pins > 1
-                                && !net.noConnect && !busNc && !routesHierarchy && !joinsBusMembers;
+                                && !net.noConnect && !busNc && !routesHierarchy
+                                && ( busMembers == net.busMembers.end() || busMembers->second.size() < 2 );
             const bool unconnected = island.value.dangling.at( id ) != 0 || count == 0 || orphan;
             const bool singlePin = count == 1 && !net.noConnect && !busNc;
 
