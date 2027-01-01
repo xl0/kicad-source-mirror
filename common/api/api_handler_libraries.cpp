@@ -126,6 +126,13 @@ API_HANDLER_LIBRARIES::handleGetLibraryItems( const HANDLER_CONTEXT<GetLibraryIt
     }
     else
     {
+        // LoadAllLibraries is for a KiCad without a window
+        if( Pgm().IsGUI() )
+        {
+            adapter->AsyncLoad();
+            adapter->BlockUntilLoaded();
+        }
+
         for( const LIBRARY_TABLE_ROW* row : adapter->Rows() )
             nicknames.emplace_back( row->Nickname() );
     }

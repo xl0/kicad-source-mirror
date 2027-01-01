@@ -285,6 +285,8 @@ FOOTPRINT_IMPORT_RECONCILER::Reconcile( BOARD* aBoard,
                 if( !def )
                     continue;
 
+                m_adapter.LoadEnabledLibrary( nick );
+
                 // one load answers both existence and equivalence, FootprintExists is itself a load
                 std::unique_ptr<FOOTPRINT> candidate( m_adapter.LoadFootprint( nick, aName, true ) );
 

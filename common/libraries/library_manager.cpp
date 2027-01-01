@@ -2268,6 +2268,23 @@ bool LIBRARY_MANAGER_ADAPTER::IsWritable( const wxString& aNickname ) const
         return rowData->plugin->IsLibraryWritable( getUri( rowData->row ) );
     }
 
+    std::optional<LIBRARY_TABLE_ROW*> row = GetRow( aNickname );
+    std::optional<LIB_STATUS>         status = GetLibraryStatus( aNickname );
+
+    // One that nobody has asked for yet is not read for this
+    if( row && ( !status || status->load_status == LOAD_STATUS::INVALID ) )
+    {
+        try
+        {
+            if( LIBRARY_RESULT<IO_BASE*> plugin = const_cast<LIBRARY_MANAGER_ADAPTER*>( this )->createPlugin( *row ) )
+                return std::unique_ptr<IO_BASE>( *plugin )->IsLibraryWritable( getUri( *row ) );
+        }
+        catch( const IO_ERROR& )
+        {
+            // No such library
+        }
+    }
+
     return false;
 }
 

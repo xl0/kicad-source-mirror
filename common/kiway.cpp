@@ -407,9 +407,10 @@ KIWAY_PLAYER* KIWAY::GetPlayerFrame( FRAME_T aFrameType )
 namespace
 {
 
-// The frames that read the libraries a preload loads
-const FRAME_T LIBRARY_FRAMES[] = { FRAME_SCH,        FRAME_SCH_SYMBOL_EDITOR, FRAME_SCH_VIEWER,
-                                   FRAME_PCB_EDITOR, FRAME_FOOTPRINT_EDITOR,  FRAME_FOOTPRINT_VIEWER };
+// The frames that read the libraries a preload loads.  Not the board editor: all footprint libraries take more than a
+// gigabyte, so what it asks for is loaded then, and the chooser loads them all
+const FRAME_T LIBRARY_FRAMES[] = { FRAME_SCH,              FRAME_SCH_SYMBOL_EDITOR, FRAME_SCH_VIEWER,
+                                   FRAME_FOOTPRINT_EDITOR, FRAME_FOOTPRINT_VIEWER };
 
 } // namespace
 

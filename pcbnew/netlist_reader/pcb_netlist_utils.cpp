@@ -20,7 +20,6 @@
 #include <lib_id.h>
 #include <netlist_reader/netlist_reader.h>
 #include <netlist_reader/pcb_netlist.h>
-#include <pgm_base.h>
 #include <project_pcb.h>
 #include <reporter.h>
 
@@ -33,8 +32,20 @@ FOOTPRINT* LoadFootprintFromProject( BOARD* aBoard, const LIB_ID& aFootprintId, 
     {
         FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( nullptr /* ignored */ );
 
+        const wxString nickname = aFootprintId.GetLibNickname();
+
+        // A footprint without a nickname is looked for in all
+        if( nickname.IsEmpty() )
+            adapter->AsyncLoad();
+
+        // A load that was started already must not run beside this one
+        adapter->BlockUntilLoaded();
+
+        if( !nickname.IsEmpty() )
+            adapter->LoadEnabledLibrary( nickname );
+
         // Another program may have changed the library since it was cached
-        adapter->RefreshLibraryIfChanged( aFootprintId.GetLibNickname() );
+        adapter->RefreshLibraryIfChanged( nickname );
         footprint = adapter->LoadFootprintWithOptionalNickname( aFootprintId, aKeepUuid );
     }
     catch( const IO_ERROR& )
@@ -79,9 +90,9 @@ void LoadNetlistFootprints( BOARD* aBoard, NETLIST& aNetlist, REPORTER& aReporte
     for( unsigned ii = 0; ii < aNetlist.GetCount(); ii++ )
         nicknames.insert( aNetlist.GetComponent( ii )->GetFPID().GetUniStringLibNickname() );
 
-    // Make sure the libraries are loaded and current before we start loading the footprints.  With a window all of
-    // them are loaded anyway; a footprint without a nickname is looked for in all.
-    if( Pgm().IsGUI() || nicknames.contains( wxEmptyString ) )
+    // Make sure the libraries are loaded and current before we start loading the footprints.  A footprint without a
+    // nickname is looked for in all.
+    if( nicknames.contains( wxEmptyString ) )
     {
         adapter->AsyncLoad();
         adapter->BlockUntilLoaded();

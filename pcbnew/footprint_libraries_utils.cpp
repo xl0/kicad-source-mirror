@@ -1588,6 +1588,14 @@ void PCB_BASE_FRAME::GetLibraryItemsForListDialog( wxArrayString& aHeaders,
     COMMON_SETTINGS*           cfg = Pgm().GetCommonSettings();
     PROJECT_FILE&              project = Kiway().Prj().GetProjectFile();
     FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &Prj() );
+
+    // Only loaded ones are listed
+    {
+        wxBusyCursor busy;
+        adapter->AsyncLoad();
+        adapter->BlockUntilLoaded();
+    }
+
     std::vector<wxString>      nicknames = adapter->GetLibraryNames();
     std::vector<wxArrayString> unpinned;
 

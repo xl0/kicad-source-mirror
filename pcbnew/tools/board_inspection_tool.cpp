@@ -2469,6 +2469,9 @@ void BOARD_INSPECTION_TOOL::DiffFootprint( FOOTPRINT* aFootprint, wxTopLevelWind
     PROJECT*             project = aFootprint->GetBoard()->GetProject();
     FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( project );
 
+    adapter->BlockUntilLoaded();
+    adapter->LoadEnabledLibrary( libName );
+
     if( !adapter->HasLibrary( libName, false ) )
     {
         r->Report( _( "The library is not included in the current configuration." )

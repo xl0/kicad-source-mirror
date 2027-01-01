@@ -64,6 +64,8 @@ bool DIALOG_FOOTPRINT_ASSOCIATIONS::TransferDataToWindow()
 
     try
     {
+        adapter->BlockUntilLoaded();
+        adapter->LoadEnabledLibrary( libName );
         libFootprint.reset( adapter->LoadFootprint( libName, fpName, true ) );
 
         if( libFootprint )
