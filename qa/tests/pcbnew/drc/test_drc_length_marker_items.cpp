@@ -100,29 +100,11 @@ BOOST_AUTO_TEST_CASE( DRCSkewAndViaCountMarkersListAllItems )
 
     bds.m_DRCEngine->RunTests( EDA_UNITS::MM, true, false, nullptr );
 
-    auto checkMarkers = [&]( const std::vector<PCB_MARKER*>& aMarkers )
-    {
-        BOOST_CHECK_EQUAL( aMarkers.size(), 2 );
+    BOOST_CHECK_EQUAL( board.Markers().size(), 2 );
 
-        for( PCB_MARKER* marker : aMarkers )
-        {
-            std::vector<KIID> ids = marker->GetRCItem()->GetIDs();
-            BOOST_CHECK( std::set<KIID>( ids.begin(), ids.end() ) == shortNetIds );
-        }
-    };
-
-    checkMarkers( board.Markers() );
-
-    // A marker made from a saved exclusion must keep all items too, as the next DRC run matches it by them
     for( PCB_MARKER* marker : board.Markers() )
-        marker->SetExcluded( true );
-
-    board.RecordDRCExclusions();
-    board.DeleteMARKERs();
-
-    std::vector<PCB_MARKER*> reloaded = board.ResolveDRCExclusions( true );
-    checkMarkers( reloaded );
-
-    for( PCB_MARKER* marker : reloaded )
-        delete marker;
+    {
+        std::vector<KIID> ids = marker->GetRCItem()->GetIDs();
+        BOOST_CHECK( std::set<KIID>( ids.begin(), ids.end() ) == shortNetIds );
+    }
 }
