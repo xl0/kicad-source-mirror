@@ -4306,6 +4306,9 @@ HANDLER_RESULT<PlaceFromLibraryResponse> API_HANDLER_SCH::handlePlaceSymbolFromL
 
     try
     {
+        // One that is not loaded yet is not one that is not there
+        adapter->BlockUntilLoaded();
+        adapter->LoadEnabledLibrary( libId.GetLibNickname() );
         libSymbol = adapter->LoadSymbol( libId );
     }
     catch( const IO_ERROR& ioe )
