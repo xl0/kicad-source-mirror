@@ -45,6 +45,7 @@
 #include <core/utf8.h>
 #include <eda_text.h>
 #include <embedded_files.h>
+#include <import_proj_properties.h>
 #include <io/altium/altium_project_variants.h>
 #include <ki_exception.h>
 #include <netinfo.h>
@@ -2486,30 +2487,36 @@ BOOST_AUTO_TEST_CASE( BodyTwoDRotationFollowsBoardSide )
 
 
 // Regression test for https://gitlab.com/kicad/code/kicad/-/issues/26132
-// Footprint paths are built from the Altium unique ids that the schematic importer uses for its uuids
-// (Issue26132_SymbolPathsFollowAltiumIds in the schematic importer's tests)
+// A footprint's path holds the uuids of the sheets below the top-level one, then the component's own
 BOOST_AUTO_TEST_CASE( Issue26132_FootprintPathsFollowSchematic )
 {
-    auto check = [&]( const std::string& aFile, const wxString& aRef, const std::vector<wxString>& aUniqueIds )
-    {
-        std::unique_ptr<BOARD> board =
-                m_altiumPlugin.LoadBoard( KI_TEST::GetPcbnewTestDataDir() + "plugins/altium/" + aFile, nullptr );
-        BOOST_REQUIRE( board );
+    const KIID                         topLevel, channel;
+    const std::map<wxString, wxString> sheets = { { wxT( "mini_backplane" ), topLevel.AsString() },
+                                                  { wxT( "SFP_DP0" ), channel.AsString() } };
 
+    std::map<std::string, UTF8> properties;
+    properties[IMPORT_PROJ_PROPS::SHEET_NAME_MAP] =
+            IMPORT_PROJ_PROPS::JoinTaggedMap( IMPORT_PROJ_PROPS::SHEET_NAME_MAP_TAG, sheets );
+
+    std::unique_ptr<BOARD> board = m_altiumPlugin.LoadBoard(
+            KI_TEST::GetPcbnewTestDataDir() + "plugins/altium/wrs_low_jitter/mini_backplane.PcbDoc", &properties );
+    BOOST_REQUIRE( board );
+
+    auto check = [&]( const wxString& aRef, const KIID_PATH& aExpected )
+    {
         FOOTPRINT* footprint = board->FindFootprintByReference( aRef );
         BOOST_REQUIRE( footprint );
-
-        KIID_PATH expected;
-
-        for( const wxString& uniqueId : aUniqueIds )
-            expected.push_back( AltiumUniqueIdToKiid( uniqueId ) );
-
-        BOOST_CHECK_EQUAL( footprint->GetPath().AsString(), expected.AsString() );
+        BOOST_CHECK_EQUAL( footprint->GetPath().AsString(), aExpected.AsString() );
     };
 
-    // on a top-level sheet, and below a sheet symbol
-    check( "eDP_adapter_dvt1_source/eDP_adapter_dvt1.PcbDoc", wxT( "C13P" ), { wxT( "RKDRJMCU" ) } );
-    check( "wrs_low_jitter/mini_backplane.PcbDoc", wxT( "C73_SFP_DP0" ), { wxT( "PYBCEMXU" ), wxT( "BHYKMQUE" ) } );
+    KIID_PATH onTopLevel;
+    onTopLevel.push_back( AltiumUniqueIdToKiid( wxT( "QLPWFVIB" ) ) );
+    check( wxT( "C48" ), onTopLevel );
+
+    KIID_PATH onChannel;
+    onChannel.push_back( channel );
+    onChannel.push_back( AltiumUniqueIdToKiid( wxT( "BHYKMQUE" ) ) );
+    check( wxT( "C73_SFP_DP0" ), onChannel );
 }
 
 
