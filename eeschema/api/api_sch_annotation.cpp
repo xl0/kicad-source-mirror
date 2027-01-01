@@ -73,7 +73,6 @@ bool GenerateSchematicNetlist( SCHEMATIC& aSchematic, KIWAY* aKiway, std::string
     if( !CheckSchematicReadyForNetlist( aSchematic, aReporter ) )
         return false;
 
-    aSchematic.RebuildConnectivity();
     FormatSchematicNetlist( aSchematic, aKiway, aNetlist );
 
     return true;

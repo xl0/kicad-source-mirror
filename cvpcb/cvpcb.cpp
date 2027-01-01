@@ -97,7 +97,7 @@ void getFootprintPadNumbers( const wxString& aFootprint, PROJECT* aProject, std:
                 adapter->LoadOne( row->Nickname() );
         }
     }
-    else
+    else if( !adapter->HasLibrary( fpID.GetLibNickname() ) )
     {
         adapter->LoadOne( fpID.GetLibNickname() );
     }
@@ -107,6 +107,8 @@ void getFootprintPadNumbers( const wxString& aFootprint, PROJECT* aProject, std:
     // This runs across the kiface boundary, so let nothing escape into the caller's ERC loop.
     try
     {
+        // Asked for each footprint of a netlist: only a library that has changed is read again
+        adapter->RefreshLibraryIfChanged( fpID.GetLibNickname() );
         footprint.reset( adapter->LoadFootprintWithOptionalNickname( fpID, false ) );
     }
     catch( ... )
