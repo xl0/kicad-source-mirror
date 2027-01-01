@@ -1133,11 +1133,23 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
     {
         // Found by address, as the list holds zones of copies, too
         const std::unordered_set<ZONE*> stale( staleZones->begin(), staleZones->end() );
+        std::unordered_set<EDA_ITEM*>   added;
+
+        for( const COMMIT_LINE& entry : m_entries )
+        {
+            if( ( entry.m_type & CHT_TYPE ) == CHT_ADD )
+                added.insert( entry.m_item );
+        }
+
+        staleZones->clear();
 
         for( ZONE* zone : board->Zones() )
         {
-            if( zone->GetIsRuleArea() || !stale.contains( zone ) )
+            // Of teardrops only the new ones wait for a fill: what could change that of another has had it made anew
+            if( zone->IsTeardropArea() ? !added.contains( zone ) : zone->GetIsRuleArea() || !stale.contains( zone ) )
                 continue;
+
+            staleZones->push_back( zone );
 
             if( !( aCommitFlags & SKIP_UNDO ) && !undoList.ContainsItem( zone ) )
             {

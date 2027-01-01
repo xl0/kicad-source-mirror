@@ -697,6 +697,9 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
 
                 if( eda_item->Type() == PCB_ZONE_T && static_cast<ZONE*>( eda_item )->GetIsRuleArea() )
                     dirty_rule_areas.push_back( eda_item->GetBoundingBox() );
+
+                if( ZONE_FILLER_TOOL* filler = m_toolManager->GetTool<ZONE_FILLER_TOOL>(); filler && eda_item->Type() == PCB_ZONE_T )
+                    filler->ZoneRestored( *static_cast<ZONE*>( eda_item ) );
             }
 
             break;

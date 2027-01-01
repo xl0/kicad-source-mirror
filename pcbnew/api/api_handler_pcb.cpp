@@ -45,6 +45,7 @@
 #include <board_connected_item.h>
 #include <board_design_settings.h>
 #include <core/kicad_algo.h>
+#include <document_changes.h>
 #include <footprint.h>
 #include <footprint_library_adapter.h>
 #include <kicad_clipboard.h>
@@ -2487,10 +2488,6 @@ std::optional<bool> API_HANDLER_PCB::pushAndRefillZones( const std::string& aCli
 
     pushCurrentCommit( aClientName, aMessage, aOnlyMark ? CALLER_FILLS_ZONES | MARK_ZONES : CALLER_FILLS_ZONES );
 
-    // The push has made teardrops anew: zones without a fill yet, which belong to the tracks
-    if( aOnlyMark && std::ranges::any_of( board()->Zones(), &ZONE::IsTeardropArea ) )
-        aOnlyMark = false;
-
     // The fill is appended to the last undo command, which now would be another's
     if( !changed || aOnlyMark )
         return !zonesStale();
@@ -2637,7 +2634,32 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
         }
 
         if( frame() )
-            mgr->GetTool<ZONE_FILLER_TOOL>()->FillMarkedZones( given.empty() ? nullptr : &given, aCtx.Request.marks() );
+        {
+            ZONE_FILLER_TOOL::GIVEN_TEARDROPS teardrops;
+
+            for( const auto& [from, to] : { std::pair{ &aCtx.Request.teardrops(), &teardrops.made },
+                                            std::pair{ &aCtx.Request.teardrops_gone(), &teardrops.gone } } )
+            {
+                for( const kiapi::board::types::Zone& teardrop : *from )
+                {
+                    google::protobuf::Any any;
+                    any.PackFrom( teardrop );
+
+                    if( !to->emplace_back( std::make_unique<ZONE>( board() ) )->Deserialize( any ) || !to->back()->IsTeardropArea() )
+                    {
+                        return tl::unexpected( kiapi::common::MakeResponseStatus(
+                                ApiStatusCode::AS_BAD_REQUEST, fmt::format( "{} is no teardrop", teardrop.id().value() ) ) );
+                    }
+                }
+            }
+
+            DOCUMENT_CHANGES*  changes = frame()->GetDocumentChanges();
+            const std::string& since = aCtx.Request.unchanged_since();
+            const bool         isGiven = !aCtx.Request.filled().empty() || !since.empty();
+
+            mgr->GetTool<ZONE_FILLER_TOOL>()->FillMarkedZones( isGiven ? &given : nullptr, aCtx.Request.marks(),
+                                                               !since.empty() && changes && changes->Now() == since ? &teardrops : nullptr );
+        }
         else if( std::optional<ApiResponseStatus> error = refillStaleZones() )
             return tl::unexpected( *error );
     }

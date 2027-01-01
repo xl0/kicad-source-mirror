@@ -255,6 +255,38 @@ void TEARDROP_MANAGER::createAndAddTeardropWithMask( BOARD_COMMIT& aCommit,
                                                      PCB_TRACK* aSourceTrack, const KIID& aUuid )
 {
     ZONE* new_teardrop = createTeardrop( aTeardropVariant, aPoints, aSourceTrack, aUuid );
+
+    // Undo finds items by their UUID, so no other may have this one
+    while( m_board->IsItemIndexedById( new_teardrop->m_Uuid ) )
+    {
+        ZONE* before = dynamic_cast<ZONE*>( m_board->ResolveItem( new_teardrop->m_Uuid, true ) );
+
+        if( before && before->IsTeardropArea() && !alg::contains( m_createdTdList, before )
+            && before->GetFirstLayer() == new_teardrop->GetFirstLayer() && before->GetNetCode() == new_teardrop->GetNetCode()
+            && before->Outline()->BBox().Intersects( new_teardrop->Outline()->BBox() ) )
+        {
+            // The one it takes the place of.  RemoveTeardrops() goes by connections, which a fill that other copper cuts
+            // off from its pad lacks
+            before->SetFlags( STRUCT_DELETED );
+
+            if( ZONE* mask = dynamic_cast<ZONE*>( m_board->ResolveItem( maskUuidFor( before->m_Uuid ), true ) );
+                mask && mask->IsTeardropArea() && !mask->IsOnCopperLayer() )
+            {
+                mask->SetFlags( STRUCT_DELETED );
+            }
+
+            m_board->BulkRemoveStaleTeardrops( aCommit );
+        }
+        else
+        {
+            // The UUIDs of another pair can add up to the same
+            KIID next = new_teardrop->m_Uuid;
+            next.Increment();
+            next.Increment();
+            new_teardrop->SetUuidDirect( next );
+        }
+    }
+
     m_board->Add( new_teardrop, ADD_MODE::BULK_INSERT );
 
     m_createdTdList.push_back( new_teardrop );
@@ -270,7 +302,7 @@ void TEARDROP_MANAGER::createAndAddTeardropWithMask( BOARD_COMMIT& aCommit,
     if( aSourceTrack->HasSolderMask() && IsExternalCopperLayer( aSourceTrack->GetLayer() ) )
     {
         ZONE* new_teardrop_mask = createTeardropMask( aTeardropVariant, aPoints, aSourceTrack,
-                                                      aUuid );
+                                                      new_teardrop->m_Uuid );
         m_board->Add( new_teardrop_mask, ADD_MODE::BULK_INSERT );
         aCommit.Added( new_teardrop_mask );
     }
@@ -795,6 +827,87 @@ void TEARDROP_MANAGER::DeleteTrackToTrackTeardrops( BOARD_COMMIT& aCommit )
     }
 
     m_board->BulkRemoveStaleTeardrops( aCommit );
+}
+
+
+std::vector<std::pair<ZONE*, const ZONE*>>
+TEARDROP_MANAGER::TakeFromCopy( BOARD_COMMIT& aCommit, std::vector<std::unique_ptr<ZONE>>& aNew,
+                                const std::vector<std::unique_ptr<ZONE>>& aGone, bool aMayReplace )
+{
+    auto key =
+            []( const ZONE* aZone )
+            {
+                return std::make_tuple( aZone->GetFirstLayer(), aZone->GetNetCode(), aZone->Outline()->GetHash().ToString() );
+            };
+
+    auto fill =
+            []( ZONE* aZone )
+            {
+                return aZone->GetFilledPolysList( aZone->GetFirstLayer() )->GetHash();
+            };
+
+    std::multimap<decltype( key( nullptr ) ), ZONE*> onBoard;
+    std::vector<std::pair<ZONE*, const ZONE*>>       toFill;
+    std::vector<ZONE*>                               lacking;
+
+    for( ZONE* zone : m_board->Zones() )
+    {
+        if( zone->IsTeardropArea() )
+            onBoard.emplace( key( zone ), zone );
+    }
+
+    if( aMayReplace )
+    {
+        for( const std::unique_ptr<ZONE>& gone : aGone )
+        {
+            if( auto it = onBoard.find( key( gone.get() ) ); it != onBoard.end() )
+            {
+                it->second->SetFlags( STRUCT_DELETED );
+                onBoard.erase( it );
+            }
+        }
+
+        m_board->BulkRemoveStaleTeardrops( aCommit );
+    }
+
+    for( std::unique_ptr<ZONE>& wanted : aNew )
+    {
+        auto [first, last] = onBoard.equal_range( key( wanted.get() ) );
+
+        if( first != last )
+        {
+            // Two tracks to one place have two that are alike
+            auto it = std::find_if( first, last,
+                                    [&]( const auto& aEntry )
+                                    {
+                                        return !( fill( aEntry.second ) == fill( wanted.get() ) );
+                                    } );
+
+            if( it == last )
+                it = first;
+
+            toFill.emplace_back( it->second, wanted.get() );
+            onBoard.erase( it );
+        }
+        else if( aMayReplace )
+        {
+            lacking.push_back( wanted.release() );
+        }
+    }
+
+    for( ZONE* teardrop : lacking )
+    {
+        if( m_board->IsItemIndexedById( teardrop->m_Uuid ) )
+            teardrop->ResetUuid();
+
+        m_board->Add( teardrop, ADD_MODE::BULK_INSERT );
+        aCommit.Added( teardrop );
+        m_createdTdList.push_back( teardrop );
+        toFill.emplace_back( teardrop, teardrop );
+    }
+
+    setTeardropPriorities();
+    return toFill;
 }
 
 

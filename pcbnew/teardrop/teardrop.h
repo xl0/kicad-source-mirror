@@ -144,6 +144,17 @@ public:
 
     void DeleteTrackToTrackTeardrops( BOARD_COMMIT& aCommit );
 
+    /**
+     * Do to the teardrops what a fill of all zones has done to those of a copy of the board.  They are known by layer, net and outline.
+     *
+     * @param aNew are those that it lacked before or that are filled otherwise.  The ones that this board lacks are taken out of here.
+     * @param aGone are those that it had before.  Without aMayReplace they stay, and none is added.
+     * @return the teardrops of this board to fill, each with the one in \a aNew that has its fill: itself if it was taken from there
+     */
+    std::vector<std::pair<ZONE*, const ZONE*>> TakeFromCopy( BOARD_COMMIT& aCommit, std::vector<std::unique_ptr<ZONE>>& aNew,
+                                                             const std::vector<std::unique_ptr<ZONE>>& aGone,
+                                                             bool aMayReplace );
+
     static int GetWidth( BOARD_ITEM* aItem, PCB_LAYER_ID aLayer );
     static bool IsRound( BOARD_ITEM* aItem, PCB_LAYER_ID aLayer );
     static bool IsUniformlyRound( BOARD_ITEM* aItem );

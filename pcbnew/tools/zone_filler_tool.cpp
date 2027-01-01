@@ -327,8 +327,11 @@ int ZONE_FILLER_TOOL::ZoneFillDirty( const TOOL_EVENT& aEvent )
 }
 
 
-void ZONE_FILLER_TOOL::FillMarkedZones( const ZONE_FILLER::GIVEN_FILLS* aGiven, uint64_t aMarks )
+void ZONE_FILLER_TOOL::FillMarkedZones( ZONE_FILLER::GIVEN_FILLS* aGiven, uint64_t aMarks, GIVEN_TEARDROPS* aTeardrops )
 {
+    if( m_fillInProgress )
+        return;
+
     PCB_EDIT_FRAME*    frame = getEditFrame<PCB_EDIT_FRAME>();
     const bool         byClient = std::exchange( m_dirtiedByClient, false ) || API_CHANGE_SCOPE::KeepsWindows();
     std::vector<ZONE*> toFill;
@@ -351,10 +354,34 @@ void ZONE_FILLER_TOOL::FillMarkedZones( const ZONE_FILLER::GIVEN_FILLS* aGiven, 
         }
     }
 
-    if( toFill.empty() )
-        return;
+    BOARD_COMMIT commit( this );
+    // After an undo it is no change of its own, and what can be redone stays
+    const int    undoFlag = frame->GetRedoCommandCount() > 0 ? SKIP_UNDO : APPEND_UNDO;
 
-    if( m_fillInProgress )
+    if( aGiven && aTeardrops )
+    {
+        TEARDROP_MANAGER teardropMgr( board(), m_toolMgr );
+
+        for( const auto& [teardrop, like] : teardropMgr.TakeFromCopy( commit, aTeardrops->made, aTeardrops->gone, undoFlag == APPEND_UNDO ) )
+        {
+            const PCB_LAYER_ID layer = teardrop->GetFirstLayer();
+
+            ( *aGiven )[teardrop->m_Uuid][layer] = { like->GetFilledPolysList( layer )->CloneDropTriangulation(), {} };
+            toFill.push_back( teardrop );
+        }
+
+        // The others are as they are to be
+        for( ZONE* zone : board()->Zones() )
+        {
+            if( zone->IsTeardropArea() )
+            {
+                m_dirtyZoneIDs.erase( zone->m_Uuid );
+                zone->SetNeedRefill( false );
+            }
+        }
+    }
+
+    if( toFill.empty() && commit.Empty() )
         return;
 
     int64_t startTime = GetRunningMicroSecs();
@@ -374,7 +401,6 @@ void ZONE_FILLER_TOOL::FillMarkedZones( const ZONE_FILLER::GIVEN_FILLS* aGiven, 
 
     board()->IncrementTimeStamp();    // Clear caches
 
-    BOARD_COMMIT                       commit( this );
     std::unique_ptr<PROGRESS_REPORTER> reporter;
     int                                pts = 0;
 
@@ -416,8 +442,6 @@ void ZONE_FILLER_TOOL::FillMarkedZones( const ZONE_FILLER::GIVEN_FILLS* aGiven, 
     }
 
     bool                        filled = m_filler->Fill( toFill );
-    // After an undo it is no change of its own, and what can be redone stays
-    const int                   undoFlag = frame->GetRedoCommandCount() > 0 ? SKIP_UNDO : APPEND_UNDO;
     std::vector<PCB_GENERATOR*> regenerated;
 
     if( filled )

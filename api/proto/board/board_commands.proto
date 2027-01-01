@@ -412,6 +412,18 @@ message RefillZones
   // With filled: GetDocumentModifiedStateResponse.zone_marks, asked for before the copy was made
   // Since: 11.0
   uint64 marks = 6;
+
+  // With filled, if all zones of the copy were filled, which also settles which pads have a teardrop and which a zone joins to
+  // their track: the teardrops that are new there or filled otherwise, and those that are gone.  This board then gets the same, in
+  // the same undo step.  They are known by layer, net and outline.  If there is something to redo, none comes or goes.
+  // Since: 11.0
+  repeated kiapi.board.types.Zone teardrops = 7;
+  repeated kiapi.board.types.Zone teardrops_gone = 8;
+
+  // With teardrops: ChangesSinceResponse.now, asked for before the copy was made.  Teardrops are left alone, and marked, if anything
+  // was changed since.
+  // Since: 11.0
+  string unchanged_since = 9;
 }
 
 /*

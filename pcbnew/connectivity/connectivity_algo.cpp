@@ -923,12 +923,16 @@ void CN_VISITOR::checkZoneItemConnection( CN_ZONE_LAYER* aZoneLayer, CN_ITEM* aI
                 aItem->Connect( aZoneLayer );
             };
 
+    // Whether a zone may connect is worked out for pours.  A teardrop lies on the ring that its track gives the pad or via;
+    // not connected to it, it would stay behind when the next one takes its place
+    const bool isTeardrop = static_cast<ZONE*>( aZoneLayer->Parent() )->IsTeardropArea();
+
     // Try quick checks first...
     if( item->Type() == PCB_PAD_T )
     {
         PAD* pad = static_cast<PAD*>( item );
 
-        if( pad->ConditionallyFlashed( layer )
+        if( !isTeardrop && pad->ConditionallyFlashed( layer )
             && pad->GetZoneLayerOverride( layer ) == ZLO_FORCE_NO_ZONE_CONNECTION )
         {
             return;
@@ -942,7 +946,7 @@ void CN_VISITOR::checkZoneItemConnection( CN_ZONE_LAYER* aZoneLayer, CN_ITEM* aI
     {
         PCB_VIA* via = static_cast<PCB_VIA*>( item );
 
-        if( via->ConditionallyFlashed( layer )
+        if( !isTeardrop && via->ConditionallyFlashed( layer )
             && via->GetZoneLayerOverride( layer ) == ZLO_FORCE_NO_ZONE_CONNECTION )
         {
             return;

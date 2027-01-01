@@ -68,13 +68,20 @@ public:
     int ZoneFillAll( const TOOL_EVENT& aEvent );
     int ZoneFillDirty( const TOOL_EVENT& aEvent );
 
+    struct GIVEN_TEARDROPS
+    {
+        std::vector<std::unique_ptr<ZONE>> made;
+        std::vector<std::unique_ptr<ZONE>> gone;
+    };
+
     /**
      * Fill the zones that are marked as in need of it, as a part of the last undo step; if there is something to redo without one.
      *
      * @param aGiven has fills worked out elsewhere, by a copy made when MarkCount() was \a aMarks: zones without one in there, and those
-     * marked again since, are left as they are.
+     * marked again since, are left as they are.  Those of teardrops are added to it.
+     * @param aTeardrops are what became of those of that copy, if it was one of the board as it is now: see TEARDROP_MANAGER::TakeFromCopy()
      */
-    void FillMarkedZones( const ZONE_FILLER::GIVEN_FILLS* aGiven = nullptr, uint64_t aMarks = 0 );
+    void FillMarkedZones( ZONE_FILLER::GIVEN_FILLS* aGiven = nullptr, uint64_t aMarks = 0, GIVEN_TEARDROPS* aTeardrops = nullptr );
     int ZoneUnfill( const TOOL_EVENT& aEvent );
     int ZoneUnfillAll( const TOOL_EVENT& aEvent );
 
