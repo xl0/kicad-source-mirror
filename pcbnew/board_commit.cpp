@@ -1503,6 +1503,24 @@ void BOARD_COMMIT::RevertToCheckpoint( int aCheckpoint )
     {
         for( BOARD_ITEM* item : itemsToDelete )
             connectivity->Remove( item );
+
+        auto isZone =
+                []( const BOARD_ITEM* aItem )
+                {
+                    return aItem->Type() == PCB_ZONE_T;
+                };
+
+        // A fill, even one that was cancelled, has changed it without the commit
+        if( std::ranges::any_of( itemsChanged, isZone ) || std::ranges::any_of( bulkAddedItems, isZone ) )
+        {
+            for( BOARD_CONNECTED_ITEM* item : ZONE_FILLER::UpdateFlashing( board ) )
+            {
+                connectivity->Update( item );
+
+                if( view )
+                    view->Update( item, KIGFX::ALL );
+            }
+        }
     }
 
     for( BOARD_ITEM* item : itemsToDelete )

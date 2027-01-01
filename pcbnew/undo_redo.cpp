@@ -406,6 +406,7 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
 {
     bool not_found = false;
     bool solder_mask_dirty = false;
+    bool zones_restored = false;
     bool current_show_ratsnest = GetPcbNewSettings()->m_Display.m_ShowGlobalRatsnest;
     std::vector<BOX2I> dirty_rule_areas;
 
@@ -569,6 +570,9 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
             break;
 
         case PCB_ZONE_T:
+            zones_restored = true;
+            KI_FALLTHROUGH;
+
         case PCB_TRACE_T:
         case PCB_ARC_T:
         case PCB_PAD_T:
@@ -760,6 +764,15 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
                  || GetPcbNewSettings()->m_ViewersDisplay.m_PadClearance ) )
         {
             view->UpdateCollidingItems( dirty_rule_areas, { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T, PCB_PAD_T } );
+        }
+
+        if( zones_restored )
+        {
+            for( BOARD_CONNECTED_ITEM* item : ZONE_FILLER::UpdateFlashing( GetBoard() ) )
+            {
+                connectivity->Update( item );
+                view->Update( item, KIGFX::ALL );
+            }
         }
 
         connectivityUpdate.Update( *GetBoard() );

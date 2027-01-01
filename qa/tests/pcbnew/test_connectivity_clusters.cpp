@@ -25,7 +25,10 @@
 #include <board.h>
 #include <board_commit.h>
 #include <connectivity/connectivity_algo.h>
+#include <core/kicad_algo.h>
 #include <connectivity/connectivity_data.h>
+#include <footprint.h>
+#include <pad.h>
 #include <pcb_track.h>
 #include <progress_reporter.h>
 #include <ratsnest/ratsnest_data.h>
@@ -471,6 +474,98 @@ BOOST_AUTO_TEST_CASE( ZoneMovedOffViaTakesRemainingZoneNet )
 
     BOOST_CHECK_EQUAL( via->GetNetname(), wxS( "+3V3" ) );
     BOOST_CHECK( std::ranges::find( listener.m_changed, via ) != listener.m_changed.end() );
+}
+
+
+/// Of each via and pad with unused annuli removed: what the zones have to say to them, by layer
+static std::map<KIID, std::vector<ZONE_LAYER_OVERRIDE>> flashing( BOARD* aBoard )
+{
+    std::map<KIID, std::vector<ZONE_LAYER_OVERRIDE>> overrides;
+
+    auto add =
+            [&]( const auto* aItem )
+            {
+                for( PCB_LAYER_ID layer : LSET::AllCuMask( aBoard->GetCopperLayerCount() ) )
+                    overrides[aItem->m_Uuid].push_back( aItem->GetZoneLayerOverride( layer ) );
+            };
+
+    for( PCB_TRACK* track : aBoard->Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T )
+            add( static_cast<PCB_VIA*>( track ) );
+    }
+
+    for( PAD* pad : aBoard->GetPads() )
+        add( pad );
+
+    return overrides;
+}
+
+
+// Which annuli the zones flash is in no undo step and no commit, so it has to come out of the outlines and fills alone
+BOOST_DATA_TEST_CASE( FlashingFollowsFillsPutBack, boost::unit_test::data::make( c_boards ), boardName )
+{
+    KI_TEST::LoadBoard( m_settingsManager, boardName, m_board );
+
+    for( PCB_TRACK* track : m_board->Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T )
+            static_cast<PCB_VIA*>( track )->Padstack().SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::REMOVE_ALL );
+    }
+
+    for( PAD* pad : m_board->GetPads() )
+    {
+        if( pad->GetAttribute() == PAD_ATTRIB::PTH )
+            pad->Padstack().SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::REMOVE_ALL );
+    }
+
+    KI_TEST::FillZones( m_board.get() );
+    const auto filled = flashing( m_board.get() );
+
+    for( PCB_TRACK* track : m_board->Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T )
+            static_cast<PCB_VIA*>( track )->ClearZoneLayerOverrides();
+    }
+
+    for( PAD* pad : m_board->GetPads() )
+        pad->ClearZoneLayerOverrides();
+
+    BOOST_CHECK( flashing( m_board.get() ) != filled );
+    BOOST_CHECK( !ZONE_FILLER::UpdateFlashing( m_board.get() ).empty() );
+    BOOST_CHECK( flashing( m_board.get() ) == filled );
+    BOOST_CHECK( ZONE_FILLER::UpdateFlashing( m_board.get() ).empty() );
+
+    // A cancelled fill, of zones that are elsewhere now
+    TOOL_MANAGER toolMgr;
+    toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, nullptr );
+    toolMgr.RegisterTool( new KI_TEST::DUMMY_TOOL() );
+
+    BOARD_COMMIT       commit( &toolMgr, true, false );
+    std::vector<ZONE*> zones;
+
+    for( ZONE* zone : m_board->Zones() )
+    {
+        commit.Modify( zone );
+        zone->Move( VECTOR2I( pcbIUScale.mmToIU( 200 ), 0 ) );
+        zones.push_back( zone );
+    }
+
+    CANCELLING_REPORTER reporter( true );
+    ZONE_FILLER         filler( m_board.get(), &commit );
+    filler.SetProgressReporter( &reporter );
+
+    // Some boards have no annulus that a zone flashes
+    const bool anyFlashed = std::ranges::any_of( filled,
+                                                 []( const auto& aItem )
+                                                 {
+                                                     return alg::contains( aItem.second, ZLO_FORCE_FLASHED );
+                                                 } );
+
+    BOOST_CHECK( !filler.Fill( zones ) );
+    BOOST_CHECK_EQUAL( flashing( m_board.get() ) != filled, anyFlashed );
+    commit.Revert();
+    BOOST_CHECK( flashing( m_board.get() ) == filled );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

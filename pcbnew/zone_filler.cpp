@@ -775,6 +775,282 @@ bool ZONE_FILLER::RemoveIslands( const std::map<ZONE*, std::map<PCB_LAYER_ID, IS
 }
 
 
+void ZONE_FILLER::setFlashingByOutlines( BOARD* aBoard )
+{
+    LSET boardCuMask = LSET::AllCuMask( aBoard->GetCopperLayerCount() );
+
+    // Pre-build Y-stripe spatial indices for zone outline containment queries.
+    // Amortizes build cost across the thousands of via/pad flash checks below.
+    std::unordered_map<const ZONE*, POLY_YSTRIPES_INDEX> zoneOutlineIndices;
+
+    for( ZONE* zone : aBoard->Zones() )
+    {
+        if( zone->GetNumCorners() <= 2 )
+            continue;
+
+        zoneOutlineIndices[zone].Build( zone->GetBoardOutline() );
+    }
+
+    // Prefer any same-net zone over a higher-priority different-net zone.  A higher-priority
+    // different-net zone only knocks out same-net fill where it actually fills; where it has no
+    // copper (e.g. behind a barrier track) the same-net zone keeps copper around the item, so the
+    // item must still flash.  https://gitlab.com/kicad/code/kicad/-/issues/24175
+    auto findHighestPriorityZone =
+            [&]( const BOX2I& bbox, PCB_LAYER_ID itemLayer, int netcode,
+                 const std::function<bool( const ZONE* )>& testFn ) -> ZONE*
+            {
+                unsigned highestSameNetPriority = 0;
+                ZONE*    highestSameNetZone = nullptr;
+                unsigned highestPriority = 0;
+                ZONE*    highestPriorityZone = nullptr;
+
+                for( ZONE* zone : aBoard->Zones() )
+                {
+                    // Rule areas are not filled
+                    if( zone->GetIsRuleArea() )
+                        continue;
+
+                    if( !zone->IsOnLayer( itemLayer ) )
+                        continue;
+
+                    const unsigned priority = zone->GetAssignedPriority();
+                    const bool     sameNet = zone->GetNetCode() == netcode;
+
+                    // Skip candidates that cannot improve either the same-net or the fall-back best.
+                    if( sameNet )
+                    {
+                        if( highestSameNetZone && priority < highestSameNetPriority )
+                            continue;
+                    }
+                    else if( highestPriorityZone && priority < highestPriority )
+                    {
+                        continue;
+                    }
+
+                    // Degenerate zones will cause trouble; skip them
+                    if( zone->GetNumCorners() <= 2 )
+                        continue;
+
+                    if( !zone->GetBoundingBox().Intersects( bbox ) )
+                        continue;
+
+                    if( !testFn( zone ) )
+                        continue;
+
+                    if( sameNet
+                        && ( !highestSameNetZone || priority > highestSameNetPriority ) )
+                    {
+                        highestSameNetPriority = priority;
+                        highestSameNetZone = zone;
+                    }
+
+                    if( !highestPriorityZone || priority > highestPriority )
+                    {
+                        highestPriority = priority;
+                        highestPriorityZone = zone;
+                    }
+                }
+
+                return highestSameNetZone ? highestSameNetZone : highestPriorityZone;
+            };
+
+    auto isInPourKeepoutArea =
+            [&]( const BOX2I& bbox, PCB_LAYER_ID itemLayer, const VECTOR2I& testPoint ) -> bool
+            {
+                for( ZONE* zone : aBoard->Zones() )
+                {
+                    if( !zone->GetIsRuleArea() )
+                        continue;
+
+                    if( !zone->HasKeepoutParametersSet() )
+                        continue;
+
+                    if( !zone->GetDoNotAllowZoneFills() )
+                        continue;
+
+                    if( !zone->IsOnLayer( itemLayer ) )
+                        continue;
+
+                    // Degenerate zones will cause trouble; skip them
+                    if( zone->GetNumCorners() <= 2 )
+                        continue;
+
+                    if( !zone->GetBoundingBox().Intersects( bbox ) )
+                        continue;
+
+                    auto it = zoneOutlineIndices.find( zone );
+
+                    if( it != zoneOutlineIndices.end() && it->second.Contains( testPoint ) )
+                        return true;
+                }
+
+                return false;
+            };
+
+    // Determine state of conditional via flashing
+    // This is now done completely deterministically prior to filling due to the pathological
+    // case presented in https://gitlab.com/kicad/code/kicad/-/issues/12964.
+    for( PCB_TRACK* track : aBoard->Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T )
+        {
+            PCB_VIA*  via = static_cast<PCB_VIA*>( track );
+            PADSTACK& padstack = via->Padstack();
+
+            via->ClearZoneLayerOverrides();
+
+            if( !via->GetRemoveUnconnected() )
+                continue;
+
+            BOX2I    bbox = via->GetBoundingBox();
+            VECTOR2I center = via->GetPosition();
+            int      holeRadius = via->GetDrillValue() / 2 + 1;
+            int      netcode = via->GetNetCode();
+            LSET     layers = via->GetLayerSet() & boardCuMask;
+
+            // Checking if the via hole touches the zone outline
+            auto viaTestFn =
+                    [&]( const ZONE* aZone ) -> bool
+                    {
+                        return aZone->GetBoardOutline().Contains( center, -1, holeRadius );
+                    };
+
+            for( PCB_LAYER_ID layer : layers )
+            {
+                if( !via->ConditionallyFlashed( layer ) )
+                    continue;
+
+                if( isInPourKeepoutArea( bbox, layer, center ) )
+                {
+                    via->SetZoneLayerOverride( layer, ZLO_FORCE_NO_ZONE_CONNECTION );
+                }
+                else
+                {
+                    ZONE* zone = findHighestPriorityZone( bbox, layer, netcode, viaTestFn );
+
+                    if( zone && zone->GetNetCode() == via->GetNetCode()
+                             && ( padstack.UnconnectedLayerMode() != UNCONNECTED_LAYER_MODE::START_END_ONLY
+                                  || layer == padstack.Drill().start
+                                  || layer == padstack.Drill().end ) )
+                    {
+                        via->SetZoneLayerOverride( layer, ZLO_FORCE_FLASHED );
+                    }
+                    else
+                    {
+                        via->SetZoneLayerOverride( layer, ZLO_FORCE_NO_ZONE_CONNECTION );
+                    }
+                }
+            }
+        }
+    }
+
+    // Determine state of conditional pad flashing
+    for( FOOTPRINT* footprint : aBoard->Footprints() )
+    {
+        for( PAD* pad : footprint->Pads() )
+        {
+            pad->ClearZoneLayerOverrides();
+
+            if( !pad->GetRemoveUnconnected() )
+                continue;
+
+            BOX2I    bbox = pad->GetBoundingBox();
+            VECTOR2I center = pad->GetPosition();
+            int      netcode = pad->GetNetCode();
+            LSET     layers = pad->GetLayerSet() & boardCuMask;
+
+            auto padTestFn =
+                    [&]( const ZONE* aZone ) -> bool
+                    {
+                        auto it = zoneOutlineIndices.find( aZone );
+
+                        if( it != zoneOutlineIndices.end() )
+                            return it->second.Contains( center );
+
+                        return aZone->GetBoardOutline().Contains( center );
+                    };
+
+            for( PCB_LAYER_ID layer : layers )
+            {
+                if( !pad->ConditionallyFlashed( layer ) )
+                    continue;
+
+                if( isInPourKeepoutArea( bbox, layer, center ) )
+                {
+                    pad->SetZoneLayerOverride( layer, ZLO_FORCE_NO_ZONE_CONNECTION );
+                }
+                else
+                {
+                    ZONE* zone = findHighestPriorityZone( bbox, layer, netcode, padTestFn );
+
+                    if( zone && zone->GetNetCode() == pad->GetNetCode() )
+                        pad->SetZoneLayerOverride( layer, ZLO_FORCE_FLASHED );
+                    else
+                        pad->SetZoneLayerOverride( layer, ZLO_FORCE_NO_ZONE_CONNECTION );
+                }
+            }
+        }
+    }
+}
+
+
+std::vector<BOARD_CONNECTED_ITEM*> ZONE_FILLER::UpdateFlashing( BOARD* aBoard )
+{
+    const LSET cuMask = LSET::AllCuMask( aBoard->GetCopperLayerCount() );
+
+    std::vector<std::pair<PCB_VIA*, std::vector<ZONE_LAYER_OVERRIDE>>> vias;
+    std::vector<std::pair<PAD*, std::vector<ZONE_LAYER_OVERRIDE>>>     pads;
+
+    auto overrides =
+            [&]( const auto* aItem )
+            {
+                std::vector<ZONE_LAYER_OVERRIDE> layers;
+
+                for( PCB_LAYER_ID layer : cuMask )
+                    layers.push_back( aItem->GetZoneLayerOverride( layer ) );
+
+                return layers;
+            };
+
+    for( PCB_TRACK* track : aBoard->Tracks() )
+    {
+        if( PCB_VIA* via = dynamic_cast<PCB_VIA*>( track ); via && via->GetRemoveUnconnected() )
+            vias.emplace_back( via, overrides( via ) );
+    }
+
+    for( FOOTPRINT* footprint : aBoard->Footprints() )
+    {
+        for( PAD* pad : footprint->Pads() )
+        {
+            if( pad->GetRemoveUnconnected() )
+                pads.emplace_back( pad, overrides( pad ) );
+        }
+    }
+
+    std::vector<BOARD_CONNECTED_ITEM*> changed;
+
+    if( vias.empty() && pads.empty() )
+        return changed;
+
+    setFlashingByOutlines( aBoard );
+    UnflashUnreachedItems( aBoard );
+
+    for( const auto& [via, before] : vias )
+    {
+        if( overrides( via ) != before )
+            changed.push_back( via );
+    }
+
+    for( const auto& [pad, before] : pads )
+    {
+        if( overrides( pad ) != before )
+            changed.push_back( pad );
+    }
+
+    return changed;
+}
+
+
 void ZONE_FILLER::UnflashUnreachedItems( BOARD* aBoard, const std::set<int>* aNets )
 {
     LSET cuMask = LSET::AllCuMask( aBoard->GetCopperLayerCount() );
@@ -1050,220 +1326,7 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
     if( !m_givenFills )
         buildItemIndexes();
 
-    LSET boardCuMask = LSET::AllCuMask( m_board->GetCopperLayerCount() );
-
-    // Pre-build Y-stripe spatial indices for zone outline containment queries.
-    // Amortizes build cost across the thousands of via/pad flash checks below.
-    std::unordered_map<const ZONE*, POLY_YSTRIPES_INDEX> zoneOutlineIndices;
-
-    for( ZONE* zone : m_board->Zones() )
-    {
-        if( zone->GetNumCorners() <= 2 )
-            continue;
-
-        zoneOutlineIndices[zone].Build( zone->GetBoardOutline() );
-    }
-
-    // Prefer any same-net zone over a higher-priority different-net zone.  A higher-priority
-    // different-net zone only knocks out same-net fill where it actually fills; where it has no
-    // copper (e.g. behind a barrier track) the same-net zone keeps copper around the item, so the
-    // item must still flash.  https://gitlab.com/kicad/code/kicad/-/issues/24175
-    auto findHighestPriorityZone =
-            [&]( const BOX2I& bbox, PCB_LAYER_ID itemLayer, int netcode,
-                 const std::function<bool( const ZONE* )>& testFn ) -> ZONE*
-            {
-                unsigned highestSameNetPriority = 0;
-                ZONE*    highestSameNetZone = nullptr;
-                unsigned highestPriority = 0;
-                ZONE*    highestPriorityZone = nullptr;
-
-                for( ZONE* zone : m_board->Zones() )
-                {
-                    // Rule areas are not filled
-                    if( zone->GetIsRuleArea() )
-                        continue;
-
-                    if( !zone->IsOnLayer( itemLayer ) )
-                        continue;
-
-                    const unsigned priority = zone->GetAssignedPriority();
-                    const bool     sameNet = zone->GetNetCode() == netcode;
-
-                    // Skip candidates that cannot improve either the same-net or the fall-back best.
-                    if( sameNet )
-                    {
-                        if( highestSameNetZone && priority < highestSameNetPriority )
-                            continue;
-                    }
-                    else if( highestPriorityZone && priority < highestPriority )
-                    {
-                        continue;
-                    }
-
-                    // Degenerate zones will cause trouble; skip them
-                    if( zone->GetNumCorners() <= 2 )
-                        continue;
-
-                    if( !zone->GetBoundingBox().Intersects( bbox ) )
-                        continue;
-
-                    if( !testFn( zone ) )
-                        continue;
-
-                    if( sameNet
-                        && ( !highestSameNetZone || priority > highestSameNetPriority ) )
-                    {
-                        highestSameNetPriority = priority;
-                        highestSameNetZone = zone;
-                    }
-
-                    if( !highestPriorityZone || priority > highestPriority )
-                    {
-                        highestPriority = priority;
-                        highestPriorityZone = zone;
-                    }
-                }
-
-                return highestSameNetZone ? highestSameNetZone : highestPriorityZone;
-            };
-
-    auto isInPourKeepoutArea =
-            [&]( const BOX2I& bbox, PCB_LAYER_ID itemLayer, const VECTOR2I& testPoint ) -> bool
-            {
-                for( ZONE* zone : m_board->Zones() )
-                {
-                    if( !zone->GetIsRuleArea() )
-                        continue;
-
-                    if( !zone->HasKeepoutParametersSet() )
-                        continue;
-
-                    if( !zone->GetDoNotAllowZoneFills() )
-                        continue;
-
-                    if( !zone->IsOnLayer( itemLayer ) )
-                        continue;
-
-                    // Degenerate zones will cause trouble; skip them
-                    if( zone->GetNumCorners() <= 2 )
-                        continue;
-
-                    if( !zone->GetBoundingBox().Intersects( bbox ) )
-                        continue;
-
-                    auto it = zoneOutlineIndices.find( zone );
-
-                    if( it != zoneOutlineIndices.end() && it->second.Contains( testPoint ) )
-                        return true;
-                }
-
-                return false;
-            };
-
-    // Determine state of conditional via flashing
-    // This is now done completely deterministically prior to filling due to the pathological
-    // case presented in https://gitlab.com/kicad/code/kicad/-/issues/12964.
-    for( PCB_TRACK* track : m_board->Tracks() )
-    {
-        if( track->Type() == PCB_VIA_T )
-        {
-            PCB_VIA*  via = static_cast<PCB_VIA*>( track );
-            PADSTACK& padstack = via->Padstack();
-
-            via->ClearZoneLayerOverrides();
-
-            if( !via->GetRemoveUnconnected() )
-                continue;
-
-            BOX2I    bbox = via->GetBoundingBox();
-            VECTOR2I center = via->GetPosition();
-            int      holeRadius = via->GetDrillValue() / 2 + 1;
-            int      netcode = via->GetNetCode();
-            LSET     layers = via->GetLayerSet() & boardCuMask;
-
-            // Checking if the via hole touches the zone outline
-            auto viaTestFn =
-                    [&]( const ZONE* aZone ) -> bool
-                    {
-                        return aZone->GetBoardOutline().Contains( center, -1, holeRadius );
-                    };
-
-            for( PCB_LAYER_ID layer : layers )
-            {
-                if( !via->ConditionallyFlashed( layer ) )
-                    continue;
-
-                if( isInPourKeepoutArea( bbox, layer, center ) )
-                {
-                    via->SetZoneLayerOverride( layer, ZLO_FORCE_NO_ZONE_CONNECTION );
-                }
-                else
-                {
-                    ZONE* zone = findHighestPriorityZone( bbox, layer, netcode, viaTestFn );
-
-                    if( zone && zone->GetNetCode() == via->GetNetCode()
-                             && ( padstack.UnconnectedLayerMode() != UNCONNECTED_LAYER_MODE::START_END_ONLY
-                                  || layer == padstack.Drill().start
-                                  || layer == padstack.Drill().end ) )
-                    {
-                        via->SetZoneLayerOverride( layer, ZLO_FORCE_FLASHED );
-                    }
-                    else
-                    {
-                        via->SetZoneLayerOverride( layer, ZLO_FORCE_NO_ZONE_CONNECTION );
-                    }
-                }
-            }
-        }
-    }
-
-    // Determine state of conditional pad flashing
-    for( FOOTPRINT* footprint : m_board->Footprints() )
-    {
-        for( PAD* pad : footprint->Pads() )
-        {
-            pad->ClearZoneLayerOverrides();
-
-            if( !pad->GetRemoveUnconnected() )
-                continue;
-
-            BOX2I    bbox = pad->GetBoundingBox();
-            VECTOR2I center = pad->GetPosition();
-            int      netcode = pad->GetNetCode();
-            LSET     layers = pad->GetLayerSet() & boardCuMask;
-
-            auto padTestFn =
-                    [&]( const ZONE* aZone ) -> bool
-                    {
-                        auto it = zoneOutlineIndices.find( aZone );
-
-                        if( it != zoneOutlineIndices.end() )
-                            return it->second.Contains( center );
-
-                        return aZone->GetBoardOutline().Contains( center );
-                    };
-
-            for( PCB_LAYER_ID layer : layers )
-            {
-                if( !pad->ConditionallyFlashed( layer ) )
-                    continue;
-
-                if( isInPourKeepoutArea( bbox, layer, center ) )
-                {
-                    pad->SetZoneLayerOverride( layer, ZLO_FORCE_NO_ZONE_CONNECTION );
-                }
-                else
-                {
-                    ZONE* zone = findHighestPriorityZone( bbox, layer, netcode, padTestFn );
-
-                    if( zone && zone->GetNetCode() == pad->GetNetCode() )
-                        pad->SetZoneLayerOverride( layer, ZLO_FORCE_FLASHED );
-                    else
-                        pad->SetZoneLayerOverride( layer, ZLO_FORCE_NO_ZONE_CONNECTION );
-                }
-            }
-        }
-    }
+    setFlashingByOutlines( m_board );
 
     for( ZONE* zone : aZones )
     {

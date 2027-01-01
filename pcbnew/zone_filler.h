@@ -98,7 +98,17 @@ public:
      */
     static void UnflashUnreachedItems( BOARD* aBoard, const std::set<int>* aNets = nullptr );
 
+    /**
+     * Work out again which via and pad annuli are flashed for a zone, as a fill does, from the outlines and fills that are
+     * there.  For when those were put back: no undo step has the flashing.
+     *
+     * @return the vias and pads for which it is another now; their connections and view are for the caller to update.
+     */
+    static std::vector<BOARD_CONNECTED_ITEM*> UpdateFlashing( BOARD* aBoard );
+
 private:
+    /// Flash the annuli of vias and pads that could be removed wherever they are in the outline of a zone of their net
+    static void setFlashingByOutlines( BOARD* aBoard );
 
     /**
      * Delete the isolated outlines of a zone layer or flag them as islands, as the zone's island
