@@ -192,6 +192,9 @@ PANEL_COMMON_SETTINGS::PANEL_COMMON_SETTINGS( wxWindow* aParent ) :
     filesSizer->Add( m_cbFileAutoReload, 0, wxBOTTOM, 5 );
     filesSizer->Add( autosaveSizer, 0, wxBOTTOM, 5 );
 
+    // The local history is not trimmed
+    m_staticText16->SetLabel( _( "Maximum total size (zip archives):" ) );
+
     // Below the backup options, whose last row is 3
     static_cast<wxGridBagSizer*>( m_cbBackupEnabled->GetContainingSizer() )
             ->Add( filesSizer, wxGBPosition( 4, 0 ), wxGBSpan( 1, 3 ), wxTOP, 5 );

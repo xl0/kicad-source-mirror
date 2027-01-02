@@ -40,7 +40,6 @@
 #include <dialogs/panel_jobset.h>
 #include <dialogs/dialog_edit_cfg.h>
 #include <local_history.h>
-#include <widgets/wx_progress_reporters.h>
 #include <wx/msgdlg.h>
 #include <eda_base_frame.h>
 #include <executable_names.h>

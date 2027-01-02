@@ -2415,20 +2415,6 @@ static bool writePack( git_packbuilder* aPb, const wxString& aPackDir, PROGRESS_
     {
         PROGRESS_REPORTER*       reporter;
         const std::atomic<bool>* cancel;
-
-        /// @return what libgit2 is to be told: -1 to stop
-        int Note( size_t aCurrent, size_t aTotal )
-        {
-            if( reporter )
-            {
-                if( aTotal > 0 )
-                    reporter->SetCurrentProgress( (double) aCurrent / aTotal );
-
-                reporter->KeepRefreshing();
-            }
-
-            return ( cancel && cancel->load() ) || ( reporter && reporter->IsCancelled() ) ? -1 : 0;
-        }
     } state{ aReporter, aCancel };
 
     // Leave libgit2 single threaded.  Its threads split the one long delta chain a KiCad history
@@ -2439,8 +2425,17 @@ static bool writePack( git_packbuilder* aPb, const wxString& aPackDir, PROGRESS_
                 aPb,
                 []( int aStage, uint32_t aCurrent, uint32_t aTotal, void* aPayload )
                 {
-                    // libgit2 1.7 goes on whatever it is told here
-                    return static_cast<PROGRESS_STATE*>( aPayload )->Note( aCurrent, aTotal );
+                    auto* progress = static_cast<PROGRESS_STATE*>( aPayload );
+
+                    if( progress->reporter )
+                    {
+                        if( aTotal > 0 )
+                            progress->reporter->SetCurrentProgress( (double) aCurrent / aTotal );
+
+                        progress->reporter->KeepRefreshing();
+                    }
+
+                    return progress->cancel && progress->cancel->load() ? -1 : 0;
                 },
                 &state );
     }
@@ -2450,11 +2445,10 @@ static bool writePack( git_packbuilder* aPb, const wxString& aPackDir, PROGRESS_
     // It checks the pack that it has written, which takes longer than to write it if there are many versions of a file
     return git_packbuilder_write(
                    aPb, aPackDir.IsEmpty() ? nullptr : packDir.c_str(), 0644, // a read-only one can't be flushed
-                   []( const git_indexer_progress* aStats, void* aPayload )
+                   []( const git_indexer_progress*, void* aPayload )
                    {
-                       return static_cast<PROGRESS_STATE*>( aPayload )
-                               ->Note( aStats->received_objects + aStats->indexed_deltas,
-                                       aStats->total_objects + aStats->total_deltas );
+                       auto* progress = static_cast<PROGRESS_STATE*>( aPayload );
+                       return progress->cancel && progress->cancel->load() ? -1 : 0;
                    },
                    &state )
            == 0;
@@ -2721,13 +2715,7 @@ bool LOCAL_HISTORY::EnforceSizeLimit( const wxString& aProjectPath, size_t aMaxB
     while( IsCompacting() )
     {
         if( aReporter )
-        {
             aReporter->KeepRefreshing();
-
-            // Left for the next time
-            if( aReporter->IsCancelled() )
-                return false;
-        }
 
         m_compactFuture.wait_for( std::chrono::milliseconds( 50 ) );
     }
@@ -2751,28 +2739,9 @@ bool LOCAL_HISTORY::EnforceSizeLimit( const wxString& aProjectPath, size_t aMaxB
     if( current <= aMaxBytes )
         return true;
 
-    // What is loose first, which is soon done and mostly enough
-    wxString         objPath = wxString::FromUTF8( git_repository_path( repo ) ) + wxS( "objects" );
-    const OBJECT_IDS loose = looseObjects( objPath ).first;
-    const time_t     walkStart = wxDateTime::Now().GetTicks();
-
-    if( wxString stem = buildPack( repo, wxEmptyString, aReporter, nullptr, &loose ); !stem.IsEmpty() )
-    {
-        wxString sep = wxFileName::GetPathSeparator();
-        pruneLooseObjects( objPath, objPath + sep + wxS( "pack" ) + sep + stem + wxS( ".idx" ), walkStart );
-        current = dirSizeRecursive( hist );
-    }
-
-    if( current <= aMaxBytes || ( aReporter && aReporter->IsCancelled() ) )
-        return true;
-
-    // Can bring size within limit without a full rebuild.
+    // Pack loose objects first. Can bring size within limit without a full rebuild.
     std::vector<wxString> supersededPacks;
-    const bool            compacted = compactRepository( repo, aReporter, &supersededPacks );
-
-    // Left for the next time, and not trimmed either: that would give up states that packing might have made room for
-    if( !compacted && aReporter && aReporter->IsCancelled() )
-        return false;
+    compactRepository( repo, aReporter, &supersededPacks );
 
     // libgit2 holds the packs open, so release the repository before deleting them
     lock.ReleaseRepository();
