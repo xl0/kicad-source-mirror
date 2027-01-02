@@ -203,9 +203,10 @@ class Sch:
     def overlaps(self, *ids, sheet=None):
         return list(self._ids(se.GetTextOverlaps, sheet, ids).overlaps)
 
-    def nets(self, *ids, sheet=None):
-        """[ItemNet], on all sheets without a sheet"""
-        return list(self._ids(se.GetItemNets, sheet, ids).items)
+    def nets(self, sheet):
+        """{item id: net} of what is on a sheet"""
+        here = '/'.join(p.value for p in sheet.path)
+        return {item: net for (path, item), net in self.netlist().items() if path == here}
 
     def netlist(self, *nets):
         """{(sheet path, item id): net}"""

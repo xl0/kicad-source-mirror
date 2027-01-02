@@ -33,7 +33,6 @@
 #include <api/api_sch_autoplace.h>
 #include <api/api_sch_utils.h>
 #include <api/api_utils.h>
-#include <connectivity/conn_facade.h>
 #include <core/kicad_algo.h>
 #include <geometry/shape_compound.h>
 #include <ki_exception.h>
@@ -79,12 +78,9 @@ using kiapi::schematic::commands::AutoplaceFieldsResponse;
 using kiapi::schematic::commands::ConnectPins;
 using kiapi::schematic::commands::ConnectPinsResponse;
 using kiapi::schematic::commands::GetItemBounds;
-using kiapi::schematic::commands::GetItemNets;
 using kiapi::schematic::commands::GetTextOverlaps;
 using kiapi::schematic::commands::ItemBounds;
 using kiapi::schematic::commands::ItemBoundsResponse;
-using kiapi::schematic::commands::ItemNet;
-using kiapi::schematic::commands::ItemNetsResponse;
 using kiapi::schematic::commands::MoveItems;
 using kiapi::schematic::commands::MoveItemsResponse;
 using kiapi::schematic::commands::NetChange;
@@ -110,7 +106,6 @@ void API_HANDLER_SCH::registerEditHandlers()
     registerHandler<GetBoundingBox, GetBoundingBoxResponse>( &API_HANDLER_SCH::handleGetBoundingBox );
     registerHandler<GetItemBounds, ItemBoundsResponse>( &API_HANDLER_SCH::handleGetItemBounds );
     registerHandler<GetTextOverlaps, TextOverlapsResponse>( &API_HANDLER_SCH::handleGetTextOverlaps );
-    registerHandler<GetItemNets, ItemNetsResponse>( &API_HANDLER_SCH::handleGetItemNets );
 }
 
 
@@ -2460,108 +2455,6 @@ API_HANDLER_SCH::handleGetTextOverlaps( const HANDLER_CONTEXT<GetTextOverlaps>& 
 
             if( !own && ( isRequested( text.item ) || isRequested( other ) ) && crossedBy( other ) )
                 addOverlap( text, other );
-        }
-    }
-
-    return response;
-}
-
-
-HANDLER_RESULT<ItemNetsResponse> API_HANDLER_SCH::handleGetItemNets( const HANDLER_CONTEXT<GetItemNets>& aCtx )
-{
-    const DocumentSpecifier& document = aCtx.Request.header().document();
-
-    if( HANDLER_RESULT<bool> valid = validateDocument( document ); !valid )
-        return tl::unexpected( valid.error() );
-
-    if( std::optional<ApiResponseStatus> error = prepareToReadNets() )
-        return tl::unexpected( *error );
-
-    std::set<KIID> ids;
-    std::set<KIID> found;
-
-    for( const types::KIID& id : aCtx.Request.items() )
-        ids.insert( KIID( id.value() ) );
-
-    const bool       engine = ADVANCED_CFG::GetCfg().m_ConnectivityEngine;
-    ItemNetsResponse response;
-
-    auto add =
-            [&]( const SCH_ITEM* aItem, const SCH_SHEET_PATH& aPath, const KIID_PATH& aKiidPath )
-            {
-                ItemNet* net = response.add_items();
-                PackSheetPath( *net->mutable_path(), aPath );
-                net->mutable_item()->set_value( aItem->m_Uuid.AsStdString() );
-
-                auto pack =
-                        [&]( const auto& aConnection )
-                        {
-                            net->set_net( aConnection->Name().utf8_string() );
-                            net->set_short_name( aConnection->Name( true ).utf8_string() );
-                            net->set_is_bus( aConnection->IsBus() );
-                        };
-
-                if( engine )
-                {
-                    if( const auto connection = schematic()->Connectivity().Connection( aItem->m_Uuid, aKiidPath ) )
-                        pack( connection );
-                }
-                else if( const SCH_CONNECTION* connection = aItem->Connection( &aPath ) )
-                {
-                    pack( connection );
-                }
-            };
-
-    for( const SCH_SHEET_PATH& path : schematic()->Hierarchy() )
-    {
-        const KIID_PATH kiidPath = path.Path();
-
-        if( document.has_sheet_path() && kiidPath != UnpackSheetPath( document.sheet_path() ) )
-            continue;
-
-        auto isRequested =
-                [&]( const SCH_ITEM* aItem )
-                {
-                    if( !ids.contains( aItem->m_Uuid ) )
-                        return ids.empty();
-
-                    found.insert( aItem->m_Uuid );
-                    return true;
-                };
-
-        for( SCH_ITEM* item : path.LastScreen()->Items() )
-        {
-            const bool requested = isRequested( item );
-
-            if( item->Type() == SCH_SYMBOL_T )
-            {
-                for( const SCH_PIN* pin : static_cast<SCH_SYMBOL*>( item )->GetPins( &path ) )
-                {
-                    if( isRequested( pin ) || requested )
-                        add( pin, path, kiidPath );
-                }
-            }
-            else if( item->Type() == SCH_SHEET_T )
-            {
-                for( const SCH_SHEET_PIN* pin : static_cast<SCH_SHEET*>( item )->GetPins() )
-                {
-                    if( isRequested( pin ) || requested )
-                        add( pin, path, kiidPath );
-                }
-            }
-            else if( requested && item->IsConnectable() )
-            {
-                add( item, path, kiidPath );
-            }
-        }
-    }
-
-    for( const KIID& id : ids )
-    {
-        if( !found.contains( id ) )
-        {
-            return tl::unexpected( MakeResponseStatus( ApiStatusCode::AS_BAD_REQUEST,
-                                                       fmt::format( "item {} does not exist", id.AsStdString() ) ) );
         }
     }
 

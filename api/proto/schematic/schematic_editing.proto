@@ -314,40 +314,6 @@ message TextOverlapsResponse
   repeated TextOverlap overlaps = 1;
 }
 
-// The nets that wires, labels, pins, sheet pins, junctions and bus entries belong to.  Returns ItemNetsResponse
-//
-// For the reverse, the items of given nets, see GetSchematicNetlist.
-// Fails with AS_BAD_REQUEST if an item does not exist.
-message GetItemNets
-{
-  // If the document has no sheet path, the answer is for all sheets
-  kiapi.common.types.ItemHeader header = 1;
-
-  // Symbols and sheets stand for all their pins.  If empty, all items that can be connected
-  repeated kiapi.common.types.KIID items = 2;
-}
-
-message ItemNet
-{
-  // A sheet used more than once has its items in different nets
-  kiapi.common.types.SheetPath path = 1;
-
-  kiapi.common.types.KIID item = 2;
-
-  // As in the netlist, such as "/power/VIN".  Empty if the item is in no net, as a wire that no pin or label is connected to
-  string net = 3;
-
-  // Without the sheet, such as "VIN"
-  string short_name = 4;
-
-  bool is_bus = 5;
-}
-
-message ItemNetsResponse
-{
-  repeated ItemNet items = 1;
-}
-
 // What an update takes from the library beside the drawing and the pins.  As in the dialog Update Symbols from Library, but for
 // the texts of fields: without options a field follows the library only as long as nobody has changed it in the schematic, that is
 // while its text is the one of the library symbol's copy there.

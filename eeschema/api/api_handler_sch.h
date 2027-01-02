@@ -290,9 +290,6 @@ private:
     HANDLER_RESULT<kiapi::schematic::commands::TextOverlapsResponse>
     handleGetTextOverlaps( const HANDLER_CONTEXT<kiapi::schematic::commands::GetTextOverlaps>& aCtx );
 
-    HANDLER_RESULT<kiapi::schematic::commands::ItemNetsResponse>
-    handleGetItemNets( const HANDLER_CONTEXT<kiapi::schematic::commands::GetItemNets>& aCtx );
-
     HANDLER_RESULT<kiapi::schematic::commands::UpdateSymbolsFromLibraryResponse>
     handleUpdateSymbolsFromLibrary( const HANDLER_CONTEXT<kiapi::schematic::commands::UpdateSymbolsFromLibrary>& aCtx );
 

@@ -69,8 +69,8 @@ def main():
             pins = [b.pins[0] for b in s.bounds(sheet=sheet).values() if b.pins]
             mine = s.bounds(src.id.value, sheet=sheet)[src.id.value].pins[0]
             own = {p.id.value for p in s.bounds(src.id.value, sheet=sheet)[src.id.value].pins}
-            net = {n.item.value: n.net for n in s.nets(sheet=sheet)}
-            other = next(p for p in pins if net[p.id.value] != net[mine.id.value] and p.id.value not in own)
+            net = s.nets(sheet)
+            other = next(p for p in pins if net.get(p.id.value) != net.get(mine.id.value) and p.id.value not in own)
             r = s.move([src.id.value], at(other.position)[0] - at(mine.position)[0],
                        at(other.position)[1] - at(mine.position)[1], sheet=sheet)
             assert r.status == se.MS_NETS_WOULD_CHANGE, r

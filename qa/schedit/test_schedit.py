@@ -274,7 +274,7 @@ def refuse(s, sheet, symbol):
     """A drag onto a pin of another net: tried and taken back."""
     before = s.content(sheet)
     bounds = s.bounds(sheet=sheet)
-    nets = {n.item.value: n.net for n in s.nets(sheet=sheet)}
+    nets = s.nets(sheet)
     own = [(p.id.value, at(p.position)) for p in bounds[symbol].pins]
     others = [(p.id.value, at(p.position)) for i, b in bounds.items() if i != symbol for p in b.pins]
     for pin, (x, y) in own:
@@ -292,9 +292,9 @@ def connections(s):
     kinds = LINE, JUNCTION, enums.KOT_SCH_BUS_WIRE_ENTRY, enums.KOT_SCH_BUS_BUS_ENTRY
     drawn = {i.id.value for sheet in s.sheets() for k in kinds for i in s.items(sheet.path, k)}
     nets = {}
-    for n in s.nets():
-        if n.net and n.item.value not in drawn:
-            nets.setdefault(n.net, set()).add(('/'.join(p.value for p in n.path.path), n.item.value))
+    for key, net in s.netlist().items():
+        if net and key[1] not in drawn:
+            nets.setdefault(net, set()).add(key)
     return {frozenset(i) for i in nets.values()}
 
 
@@ -532,7 +532,7 @@ def test_connect(s):
     assert drawn[0] == drawn[1] == drawn[2], drawn
 
     r = s.connect(*pairs, sheet=sheet)
-    nets = {n.item.value: n.net for n in s.nets(sheet=sheet)}
+    nets = s.nets(sheet)
     for i, j in pairs:
         assert nets[i] == nets[j], (i, j)
     assert len({nets[i] for i, _ in pairs}) == len(pairs), 'pairs joined'
@@ -638,11 +638,9 @@ def test_drag_in_commit(s):
 def test_move(s):
     """Alone: its wires stay."""
     sheet = s.sheets()[-1].path
-    nets = {}
-    for n in s.nets(sheet=sheet):
-        nets.setdefault(n.net, set()).add(n.item.value)
-    wires = {w.id.value for w in s.items(sheet, LINE)}
-    sym = next(x for x in s.symbols(sheet) if any(nets.get(n.net, set()) & wires for n in s.nets(x.id.value, sheet=sheet)))
+    nets, bounds = s.nets(sheet), s.bounds(sheet=sheet)
+    wired = {nets.get(w.id.value) for w in s.items(sheet, LINE)} - {None}
+    sym = next(x for x in s.symbols(sheet) if any(nets.get(p.id.value) in wired for p in bounds[x.id.value].pins))
     x, y = free_corner(s, sheet)
     dx, dy = x + 50.8 - at(sym.position)[0], 0
     dx = round(dx / 1.27) * 1.27
@@ -715,23 +713,9 @@ def test_overlaps(s):
 
 def test_nets(s):
     listed = s.netlist()
-    got = {('/'.join(p.value for p in n.path.path), n.item.value): n for n in s.nets()}
-    for key, net in listed.items():
-        if key in got:
-            assert got[key].net == net, (key, net, got[key])
-    unlisted = {k: n.net for k, n in got.items() if k not in listed and n.net and not n.is_bus}
-    assert not unlisted, list(unlisted.items())[:5]
-    pins = {k for k in listed if k in got}
-    assert len(pins) > len(listed) / 2
-    # The reverse
     name = max(set(listed.values()), key=list(listed.values()).count)
     assert s.netlist(name) == {k: v for k, v in listed.items() if v == name}
     assert s.netlist('no such net') == {}
-    # A symbol stands for its pins, on every sheet that has it
-    sheet = s.sheets()[-1].path
-    sym = s.symbols(sheet)[0]
-    some = s.nets(sym.id.value)
-    assert some and {n.path.path[-1].value for n in s.nets(sym.id.value, sheet=sheet)} == {sheet.path[-1].value}
 
 
 TURN = {0: lambda x, y: (x, y), 90: lambda x, y: (y, -x), 180: lambda x, y: (-x, -y), 270: lambda x, y: (-y, x)}
