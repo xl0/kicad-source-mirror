@@ -41,6 +41,7 @@
 #include <search_stack.h>
 #include <settings/environment.h>
 #include <wx/filename.h>
+#include <wx/time.h>
 
 class wxApp;
 class wxEvent;
@@ -466,6 +467,9 @@ public:
      */
     int FilterAppEvent( wxEvent& aEvent );
 
+    /// Seconds since the user last clicked, scrolled or pressed a key in any window of this process, or since its start.
+    int64_t SecondsSinceInput() const { return ( ( wxGetUTCTimeMillis() - m_lastInput ) / 1000 ).GetValue(); }
+
     /**
      * Return true while the operating system is closing the application because the user
      * session is ending, so close handlers can tell it apart from a close the user asked for.
@@ -531,6 +535,7 @@ protected:
 
     wxString        m_text_editor;
     bool            m_sessionEnding;          ///< Set while wx handles a session-end event.
+    wxLongLong      m_lastInput = wxGetUTCTimeMillis(); ///< See SecondsSinceInput()
 
     KICAD_SINGLETON m_singleton;
 

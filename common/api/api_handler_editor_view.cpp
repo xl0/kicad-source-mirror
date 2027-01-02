@@ -26,6 +26,7 @@
 #include <fmt/format.h>
 #include <gal/graphics_abstraction_layer.h>
 #include <kiway.h>
+#include <pgm_base.h>
 #include <tool/action_manager.h>
 #include <tool/tool_action.h>
 #include <tool/tool_manager.h>
@@ -135,6 +136,7 @@ API_HANDLER_EDITOR::handleGetEditorView( const HANDLER_CONTEXT<GetEditorView>& a
     response.set_zoom( zoom );
     response.set_active_tool( editor->CurrentToolName() );
     response.set_window_active( editor->IsActive() );
+    response.set_seconds_since_input( Pgm().SecondsSinceInput() );
 
     std::string details = describeView( response );
 

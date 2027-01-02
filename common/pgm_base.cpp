@@ -1327,6 +1327,15 @@ int PGM_BASE::FilterAppEvent( wxEvent& aEvent )
     if( aEvent.GetEventType() == wxEVT_SYS_COLOUR_CHANGED )
         GetBitmapStore()->ThemeChanged();
 
+    // Clicks, keys and the wheel: a pointer moves, and a window gets the focus, with nobody there.  The hook comes before
+    // KEY_DOWN, which is not sent for a key that the hook's handler takes
+    if( const wxEventType type = aEvent.GetEventType();
+        type == wxEVT_CHAR_HOOK || type == wxEVT_KEY_DOWN || type == wxEVT_LEFT_DOWN || type == wxEVT_MIDDLE_DOWN
+        || type == wxEVT_RIGHT_DOWN || type == wxEVT_MOUSEWHEEL || type == wxEVT_MAGNIFY )
+    {
+        m_lastInput = wxGetUTCTimeMillis();
+    }
+
     if( aEvent.GetEventType() == wxEVT_SHOW )
     {
         wxShowEvent& event = static_cast<wxShowEvent&>( aEvent );
