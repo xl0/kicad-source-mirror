@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RouteConnection and DragItems in an open editor: one undo step each, and the editor's own router works on afterwards.
+"""RouteConnection in an open editor: one undo step, and the editor's own router works on afterwards.
 For KiCad's demo pic_programmer, as the clicks are where its parts are in a new window of 1920 x 1080.
 
     KICAD_AGENT_PREFIX=<install> PYTHONPATH=<kipy with this tree's protocol>:<agent-loop, for bed.py> \\
@@ -13,7 +13,6 @@ import time
 from bed import Bed, stop
 from kipy import KiCad
 from kipy.errors import ApiError
-from kipy.geometry import Vector2
 from kipy.proto.board import board_routing_pb2 as pb
 
 import routing
@@ -75,23 +74,6 @@ try:
     assert before != after
     undo_redo('a route', before, after)
     bed.shot(f'{out}/route.png', 'PCB Editor')
-
-    # A footprint whose tracks can follow
-    for footprint in board.get_footprints():
-        if footprint.locked:
-            continue
-        before = state()
-        answer = routing.drag(board, [footprint], Vector2.from_xy_mm(0.1, 0.05))
-        moved = [i for i in routing.items_of([*answer.created_items, *answer.updated_items]) if hasattr(i, 'width')]
-        print('drag', footprint.reference_field.text.value, pb.RouteStatus.Name(answer.status), answer.message, len(moved))
-        if answer.status == pb.RTS_OK and moved:
-            break
-        assert answer.status == pb.RTS_OK or state() == before, 'a refused drag changed something'
-    else:
-        raise SystemExit('no footprint with tracks could be dragged')
-    after = state()
-    undo_redo(f'a drag of {footprint.reference_field.text.value}, {len(moved)} tracks after it', before, after)
-    bed.shot(f'{out}/drag.png', 'PCB Editor')
 
     # A whole commit of several routes is one step too
     edges = patient(lambda: routing.get_ratsnest(board, [net]))

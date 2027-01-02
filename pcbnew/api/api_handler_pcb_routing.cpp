@@ -326,8 +326,6 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
         connection.viaDrill = UnpackDistance( request.via_drill() );
 
     connection.vias = !request.no_vias();
-    connection.ripUp = request.rip_up();
-
     connection.maxSeconds = maxSeconds( request, error );
 
     if( !error.empty() )
@@ -364,21 +362,6 @@ HANDLER_RESULT<RouteConnectionResponse> API_HANDLER_PCB::handleRouteConnection(
 
     for( const KIID& id : result->obstacles )
         response.add_obstacles()->set_value( id.AsStdString() );
-
-    for( const API_ROUTER::RIPPED& ripped : result->ripped )
-    {
-        // Empty for what was laid by this very request
-        if( ripped.items.empty() )
-            continue;
-
-        RippedConnection& output = *response.add_ripped_up();
-
-        output.mutable_net()->set_name( ripped.net->GetNetname().ToUTF8() );
-        output.mutable_net()->mutable_code()->set_value( ripped.net->GetNetCode() );
-
-        for( const KIID& id : ripped.items )
-            output.add_items()->set_value( id.AsStdString() );
-    }
 
     if( result->status == RTS_OK )
     {
@@ -553,93 +536,6 @@ HANDLER_RESULT<RouteDiffPairResponse> API_HANDLER_PCB::handleRouteDiffPair( cons
 
     if( !m_activeClients.count( aCtx.ClientName ) )
         pushCurrentCommit( aCtx.ClientName, _( "Routed a differential pair via API" ) );
-
-    return response;
-}
-
-
-HANDLER_RESULT<ShortenTracksResponse> API_HANDLER_PCB::handleShortenTracks( const HANDLER_CONTEXT<ShortenTracks>& aCtx )
-{
-    if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() ); !documentValidation )
-        return tl::unexpected( documentValidation.error() );
-
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
-        return tl::unexpected( *busy );
-
-    if( std::optional<ApiResponseStatus> busy = bringRulesUpToDate() )
-        return tl::unexpected( *busy );
-
-    tl::expected<PNS::PNS_MODE, ApiResponseStatus> mode = routerMode( aCtx.Request.mode() );
-
-    if( !mode )
-        return tl::unexpected( mode.error() );
-
-    if( *mode == PNS::RM_MarkObstacles )
-        return tl::unexpected( badRequest( "tracks can't be shortened regardless of collisions" ) );
-
-    std::vector<NETINFO_ITEM*> nets;
-    std::string                error;
-    LSET                       layers;
-
-    for( const board::types::Net& net : aCtx.Request.nets() )
-    {
-        nets.push_back( board()->FindNet( wxString::FromUTF8( net.name() ) ) );
-
-        if( !nets.back() )
-            error = fmt::format( "there is no net '{}'", net.name() );
-    }
-
-    if( nets.empty() )
-    {
-        for( NETINFO_ITEM* net : board()->GetNetInfo() )
-        {
-            if( net->GetNetCode() > 0 )
-                nets.push_back( net );
-        }
-    }
-
-    for( int input : aCtx.Request.layers() )
-    {
-        if( const PCB_LAYER_ID layer = copperLayer( *board(), static_cast<BoardLayer>( input ), error ); layer >= 0 )
-            layers.set( layer );
-        else
-            error = "UNDEFINED is not a layer to route on";
-    }
-
-    if( aCtx.Request.layers().empty() )
-        layers = LSET( { F_Cu, B_Cu } );
-
-    const double seconds = maxSeconds( aCtx.Request, error );
-
-    if( !error.empty() )
-        return tl::unexpected( badRequest( error ) );
-
-    BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
-
-    API_ROUTER                                 router( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode );
-    tl::expected<API_ROUTER::RESULT, wxString> result = router.Shorten( nets, layers, seconds );
-
-    if( !result )
-        return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
-
-    ShortenTracksResponse response;
-
-    for( const std::vector<BOARD_ITEM*>* items : { &result->created, &result->updated } )
-    {
-        for( BOARD_ITEM* item : *items )
-            SerializeApiItem( *item, *response.add_items(), aCtx.ActiveCapabilities );
-    }
-
-    for( const KIID& id : result->removed )
-        response.add_removed_items()->set_value( id.AsStdString() );
-
-    response.mutable_length()->set_value_nm( KiROUND( result->length ) );
-    response.set_via_count( result->vias );
-    response.set_message( result->message.ToUTF8() );
-    response.set_judging_seconds( router.SecondsJudging() );
-
-    if( !m_activeClients.count( aCtx.ClientName ) )
-        pushCurrentCommit( aCtx.ClientName, _( "Shortened tracks via API" ) );
 
     return response;
 }
@@ -837,91 +733,6 @@ HANDLER_RESULT<MatchLengthsResponse> API_HANDLER_PCB::handleMatchLengths( const 
 
     if( !m_activeClients.count( aCtx.ClientName ) )
         pushCurrentCommit( aCtx.ClientName, _( "Matched lengths via API" ) );
-
-    return response;
-}
-
-
-HANDLER_RESULT<DragItemsResponse> API_HANDLER_PCB::handleDragItems( const HANDLER_CONTEXT<DragItems>& aCtx )
-{
-    if( auto container = validateItemHeaderDocument( aCtx.Request.header() ); !container )
-        return tl::unexpected( container.error() );
-
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
-        return tl::unexpected( *busy );
-
-    if( std::optional<ApiResponseStatus> busy = bringRulesUpToDate() )
-        return tl::unexpected( *busy );
-
-    tl::expected<PNS::PNS_MODE, ApiResponseStatus> mode = routerMode( aCtx.Request.mode() );
-
-    if( !mode )
-        return tl::unexpected( mode.error() );
-
-    BOARD_COMMIT*            commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
-    std::vector<BOARD_ITEM*> items;
-
-    for( const types::KIID& input : aCtx.Request.items() )
-    {
-        const KIID  id( input.value() );
-        BOARD_ITEM* item = itemInCommit( commit, id, getItemById( id, commit ) );
-
-        if( !item )
-        {
-            return tl::unexpected( badRequest( fmt::format( "an item with UUID {} does not exist", input.value() ) ) );
-        }
-
-        if( !item->IsType( { PCB_FOOTPRINT_T, PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T } ) )
-        {
-            return tl::unexpected( badRequest( fmt::format( "item {} is not a footprint, track, arc or via",
-                                                            input.value() ) ) );
-        }
-
-        if( item->IsLocked() )
-            return tl::unexpected( badRequest( fmt::format( "item {} is locked", input.value() ) ) );
-
-        if( std::find( items.begin(), items.end(), item ) == items.end() )
-            items.push_back( item );
-    }
-
-    if( items.empty() )
-        return tl::unexpected( badRequest( "there are no items to drag" ) );
-
-    if( UnpackVector2( aCtx.Request.offset() ).EuclideanNorm() > pcbIUScale.mmToIU( 1000 ) )
-        return tl::unexpected( badRequest( "the offset is more than a meter" ) );
-
-    std::string  error;
-    const double seconds = maxSeconds( aCtx.Request, error );
-
-    if( !error.empty() )
-        return tl::unexpected( badRequest( error ) );
-
-    const VECTOR2I                             offset = UnpackVector2( aCtx.Request.offset() );
-    API_ROUTER                                 router( board(), commit, commitsOfOthers( aCtx.ClientName ), *mode );
-    tl::expected<API_ROUTER::RESULT, wxString> result = router.Drag( items, offset, seconds );
-
-    if( !result )
-        return tl::unexpected( badRequest( result.error().ToStdString( wxConvUTF8 ) ) );
-
-    DragItemsResponse response;
-    response.set_status( result->status );
-    response.set_message( result->message.ToUTF8() );
-    response.set_judging_seconds( router.SecondsJudging() );
-
-    for( BOARD_ITEM* item : result->updated )
-        SerializeApiItem( *item, *response.add_updated_items(), aCtx.ActiveCapabilities );
-
-    for( BOARD_ITEM* item : result->created )
-        SerializeApiItem( *item, *response.add_created_items(), aCtx.ActiveCapabilities );
-
-    for( const KIID& id : result->removed )
-        response.add_removed_items()->set_value( id.AsStdString() );
-
-    for( const KIID& id : result->obstacles )
-        response.add_obstacles()->set_value( id.AsStdString() );
-
-    if( !m_activeClients.count( aCtx.ClientName ) )
-        pushCurrentCommit( aCtx.ClientName, _( "Dragged items via API" ) );
 
     return response;
 }

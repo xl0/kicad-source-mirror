@@ -49,9 +49,6 @@ public:
     {
     }
 
-    /// Whether what the world has locked and the board has not gets a lock on the board
-    void KeepLocks( bool aKeep ) { m_keepLocks = aKeep; }
-
     void EraseView() override {}
     bool IsAnyLayerVisible( const PNS_LAYER_RANGE& aLayer ) const override { return true; }
     bool IsItemVisible( const PNS::ITEM* aItem ) const override { return true; }
@@ -98,16 +95,6 @@ public:
 
         forgetUpdate( *aItem );
         m_removed.push_back( copyOf( *aItem ) );
-    }
-
-    /// aCopy takes the place of an item of the router's world, which will be freed: its address may then be another's.
-    void Replaced( const PNS::ITEM* aOriginal, const PNS::ITEM* aCopy )
-    {
-        for( ADDED& added : m_added )
-        {
-            if( added.original == aOriginal )
-                added.original = aCopy;
-        }
     }
 
     void Commit() override {}
@@ -174,8 +161,6 @@ public:
                 aResult.created.push_back( item->Parent() );
         }
 
-        std::set<BOARD_ITEM*> moved;
-
         for( const std::unique_ptr<PNS::ITEM>& item : m_updated )
         {
             PNS_KICAD_IFACE::UpdateItem( item.get() );
@@ -183,11 +168,6 @@ public:
             if( !item->OfKind( PNS::ITEM::SOLID_T ) )
                 aResult.updated.push_back( item->Parent() );
         }
-
-        for( const auto& [pad, offset] : m_fpOffsets )
-            moved.insert( pad->GetParentFootprint() );
-
-        aResult.updated.insert( aResult.updated.end(), moved.begin(), moved.end() );
 
         stageMovesAndGroups( nullptr );
 
@@ -309,7 +289,7 @@ protected:
 private:
     struct ADDED
     {
-        const PNS::ITEM*           original;    ///< in the router's world, or taken out of it for a while
+        const PNS::ITEM*           original;    ///< in the router's world
         std::unique_ptr<PNS::ITEM> item;
     };
 
@@ -329,14 +309,13 @@ private:
 
         if( source && source->IsLocked() )
             copy->Mark( copy->Marker() | PNS::MK_LOCKED );
-        else if( !m_keepLocks )
+        else
             copy->Unmark( PNS::MK_LOCKED );
 
         return copy;
     }
 
     std::vector<const BOARD_COMMIT*> m_staged;
-    bool                             m_keepLocks = false;
 
     // Copies, as the router frees its own
     std::vector<std::unique_ptr<PNS::ITEM>> m_removed;

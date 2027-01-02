@@ -5,7 +5,7 @@ They want a kipy that has this tree's protocol: `PYTHONPATH=<it>`. Each file tel
 
 | | |
 |---|---|
-| `routing.py` | The requests as Python functions, until kipy has them: ratsnest, route, pair, drag, shorten, lengths |
+| `routing.py` | The requests as Python functions, until kipy has them: ratsnest, route, pair, lengths |
 | `bench.py` | Strips the tracks off a routed board, routes it again, compares length, vias, DRC |
 | `pairs.py` | The same for differential pairs, one by one: coupled share, skew, vias, time, DRC |
 | `planes.py` | Whether routes leave the filled zones in one piece |

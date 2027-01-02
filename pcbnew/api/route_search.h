@@ -64,10 +64,6 @@ public:
         PNS_LAYER_RANGE    viaLayers;
         PNS::PNS_MODE      mode = PNS::RM_Shove; ///< movable items are in the way (walk around), or cost extra (shove)
 
-        /// If set, the path may lead right through a track or via that this gives a cost for: what taking it up is worth,
-        /// in mm of track.  0: it stays.
-        std::function<double( const PNS::ITEM* )> ripCost;
-
         std::map<int, std::vector<SHAPE_POLY_SET>> noTracks;    ///< by layer, areas where the rules allow no such track
         std::vector<SHAPE_POLY_SET>                noVias;
     };
@@ -138,13 +134,13 @@ public:
         for( const LAYER& layer : m_layers )
         {
             if( layer.id == aLayer )
-                return layer.track.cells[aNode] == FREE;
+                return layer.track[aNode] == FREE;
         }
 
         return false;
     }
 
-    bool IsViaOpen( int aNode ) const { return m_via.cells[aNode] == FREE; }
+    bool IsViaOpen( int aNode ) const { return m_via[aNode] == FREE; }
 
     /// What Avoid() adds to the cost of a way through a node, as a multiple of its length
     float ExtraCost( int aNode, int aLayer ) const
@@ -163,27 +159,21 @@ private:
     {
         FREE,
         PUSH,       ///< something that can be shoved is too close
-        RIP,        ///< something that can be taken up is in the way
         BLOCKED
     };
 
     /// Where a track, or a via, can be, by node
-    struct MAP
-    {
-        std::vector<CELL>  cells;
-        std::vector<float> rip;       ///< what a step onto a RIP cell costs; empty if nothing may be taken up
-    };
+    typedef std::vector<CELL> MAP;
 
     struct LAYER
     {
-        int                 id;
-        MAP                 track;
-        std::vector<float>  extra;    ///< by node, multiple of the length
+        int                id;
+        MAP                track;
+        std::vector<float> extra;    ///< by node, multiple of the length
     };
 
     void addObstacle( const PNS::ITEM* aItem, PNS::ITEM* aHead, int aHeadRadius, int aLayer, MAP& aMap );
     void mark( const SHAPE* aShape, int aDistance, CELL aValue, MAP& aMap );
-    void markRip( const SHAPE* aShape, int aDistance, double aCost, MAP& aMap );
     void markFill( const SHAPE_LINE_CHAIN& aOutline, std::vector<uint8_t>& aNodes ) const;
 
     template <typename FUNC>

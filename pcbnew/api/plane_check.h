@@ -64,13 +64,6 @@ public:
         bool IsNone() const { return parted.empty() && starved.empty() && !unknown; }
     };
 
-    /// Footprints on their way.  Their pads may be in the router's branch already, the rest of them is not.
-    struct MOVE
-    {
-        std::vector<const FOOTPRINT*> footprints;
-        VECTOR2I                      offset;
-    };
-
     /// @param aCommit is the client's, to skip zones it removes.
     PLANE_CHECK( BOARD* aBoard, BOARD_COMMIT* aCommit, const API_ROUTER_IFACE* aIface );
 
@@ -84,7 +77,7 @@ public:
      * @param aWorld is the board to compare with: the same in all calls.
      * @param aEnd is when it has to be done: a fill that can't be is not started, one that isn't is broken off.
      */
-    HARM Judge( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove, TIME aEnd );
+    HARM Judge( PNS::NODE* aWorld, PNS::NODE* aNode, TIME aEnd );
 
     /// How long filling this board's zones should take: as the last time, but no more than a cautious guess by their
     /// size, as the machine may have been busy then; 0 without zones
@@ -92,9 +85,6 @@ public:
 
     /// What the client is told: how long the last fill took, the least it takes if that was broken off
     double SecondsLastFill() const;
-
-    /// Whether Judge() has filled the board to compare with, which it does but once
-    bool KnowsBefore() const { return m_before.has_value(); }
 
     /// How long all of Judge() took so far
     double SecondsSpent() const { return m_secondsSpent; }
@@ -138,7 +128,7 @@ private:
 
     /// Fill the zones of a copy of the board that has the tracks of a branch.  None if that didn't end in time.
     std::optional<FILLED> fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode, const PNS::NODE::ITEM_VECTOR& aRemoved,
-                                    const PNS::NODE::ITEM_VECTOR& aAdded, const MOVE& aMove, TIME aEnd );
+                                    const PNS::NODE::ITEM_VECTOR& aAdded, TIME aEnd );
 
     /// The pads of a filled board that the DRC finds starved
     static std::set<THERMAL> starvedOf( BOARD& aBoard );

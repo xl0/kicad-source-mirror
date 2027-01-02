@@ -68,8 +68,8 @@ try:
             print(f'{name}: {pb.RouteStatus.Name(answer.status)} {answer.message}')
         return answer
 
-    def route_a(**options):
-        return routing.route(a, pads['A1'], pads['A2'], layers=[routing.F], vias=False, **options)
+    def route_a():
+        return routing.route(a, pads['A1'], pads['A2'], layers=[routing.F], vias=False)
 
     def lay(net, start, end):
         track = Track()
@@ -77,15 +77,13 @@ try:
         track.start, track.end = MM(*start), MM(*end)
         return track
 
-    # 1. What another client has not pushed yet is in the way, but not to be ripped up
+    # 1. What another client has not pushed yet is in the way
     before = tracks()
     commit = b.begin_commit()
     b.create_items(lay('W', (25, 1), (25, 29)))
-    answer = attempt('rip up what another client added', lambda: route_a(rip_up=True))
-    assert not answer.ripped_up, 'ripped up what is not on the board'
+    answer = attempt('a route across what another client added', route_a)
+    assert answer.status != pb.RTS_OK
     b.drop_commit(commit)
-    undo()
-    undo()
     assert tracks() == before, 'something was left'
 
     # 2. A track that a client has moved in its open commit goes: by the person's hand, or another client's
@@ -95,8 +93,8 @@ try:
         commit = a.begin_commit()
         first = attempt('the first route of a commit', route_a)
         assert first.status == pb.RTS_OK
-        moved = attempt('a drag in it', lambda: routing.drag(a, [t], MM(0, 0.5)))
-        assert moved.status == pb.RTS_OK
+        t.start, t.end = MM(5, 15.5), MM(35, 15.5)
+        a.update_items([t])
 
         if who == 'the person':
             bed.key('Escape', 'PCB Editor')

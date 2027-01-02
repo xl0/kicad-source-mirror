@@ -64,8 +64,7 @@ ROUTE_SEARCH::ROUTE_SEARCH( PNS::ROUTER& aRouter, const SPEC& aSpec, const BOX2I
     {
         LAYER& layer = m_layers.emplace_back();
         layer.id = id;
-        layer.track.cells.assign( nodes, FREE );
-        layer.track.rip.assign( aSpec.ripCost ? nodes : 0, 0.0f );
+        layer.track.assign( nodes, FREE );
         layer.extra.assign( nodes, 0.0f );
 
         PNS::SEGMENT head( SEG( m_origin, m_origin ), aSpec.net );
@@ -85,8 +84,7 @@ ROUTE_SEARCH::ROUTE_SEARCH( PNS::ROUTER& aRouter, const SPEC& aSpec, const BOX2I
         }
     }
 
-    m_via.cells.assign( nodes, aSpec.vias ? FREE : BLOCKED );
-    m_via.rip.assign( aSpec.ripCost ? nodes : 0, 0.0f );
+    m_via.assign( nodes, aSpec.vias ? FREE : BLOCKED );
 
     if( !aSpec.vias )
         return;
@@ -165,16 +163,10 @@ void ROUTE_SEARCH::addObstacle( const PNS::ITEM* aItem, PNS::ITEM* aHead, int aH
     const int        distance = clearance + aHeadRadius - 1;
     const PNS::ITEM* owner = aItem->ParentPadVia() ? aItem->ParentPadVia() : aItem;
 
-    const bool   track = owner->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T );
-    const double rip = track && m_spec.ripCost ? m_spec.ripCost( owner ) : 0;
-
-    if( m_spec.mode != PNS::RM_Shove || owner->IsLocked() || !track )
+    if( m_spec.mode != PNS::RM_Shove || owner->IsLocked()
+        || !owner->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T ) )
     {
-        if( rip > 0 )
-            markRip( shape, distance, rip, aMap );
-        else
-            mark( shape, distance, BLOCKED, aMap );
-
+        mark( shape, distance, BLOCKED, aMap );
         return;
     }
 
@@ -183,31 +175,22 @@ void ROUTE_SEARCH::addObstacle( const PNS::ITEM* aItem, PNS::ITEM* aHead, int aH
     // It can be pushed aside but not passed through
     const int wall = m_step * 3 / 4;
 
-    auto markSpine =
-            [&]( const SHAPE& aSpine )
-            {
-                if( rip > 0 )
-                    markRip( &aSpine, wall, rip, aMap );
-                else
-                    mark( &aSpine, wall, BLOCKED, aMap );
-            };
-
     if( owner->OfKind( PNS::ITEM::SEGMENT_T ) )
     {
         const SHAPE_SEGMENT spine( static_cast<const PNS::SEGMENT*>( owner )->Seg(), 0 );
-        markSpine( spine );
+        mark( &spine, wall, BLOCKED, aMap );
     }
     else if( owner->OfKind( PNS::ITEM::ARC_T ) )
     {
         SHAPE_ARC spine( static_cast<const PNS::ARC*>( owner )->CArc() );
         spine.SetWidth( 0 );
-        markSpine( spine );
+        mark( &spine, wall, BLOCKED, aMap );
     }
     else
     {
         const VECTOR2I      center = static_cast<const PNS::VIA*>( owner )->Pos();
         const SHAPE_SEGMENT spine( center, center, 0 );
-        markSpine( spine );
+        mark( &spine, wall, BLOCKED, aMap );
     }
 }
 
@@ -236,27 +219,8 @@ void ROUTE_SEARCH::mark( const SHAPE* aShape, int aDistance, CELL aValue, MAP& a
     forNodesIn( aShape->BBox( aDistance ),
                 [&]( int aNode )
                 {
-                    if( aMap.cells[aNode] < aValue && aShape->Collide( nodePos( aNode ), aDistance ) )
-                        aMap.cells[aNode] = aValue;
-                } );
-}
-
-
-void ROUTE_SEARCH::markRip( const SHAPE* aShape, int aDistance, double aCost, MAP& aMap )
-{
-    // Spread over the nodes it takes to cross
-    const BOX2I  box = aShape->BBox( aDistance );
-    const int    across = std::max<int>( 1, std::min<int64_t>( { box.GetWidth(), box.GetHeight(), 2 * aDistance } ) / m_step );
-    const double cost = aCost * pcbIUScale.mmToIU( 1.0 ) / m_step / across;
-
-    forNodesIn( box,
-                [&]( int aNode )
-                {
-                    if( aMap.cells[aNode] < BLOCKED && aShape->Collide( nodePos( aNode ), aDistance ) )
-                    {
-                        aMap.cells[aNode] = RIP;
-                        aMap.rip[aNode] = std::max<float>( aMap.rip[aNode], cost );
-                    }
+                    if( aMap[aNode] < aValue && aShape->Collide( nodePos( aNode ), aDistance ) )
+                        aMap[aNode] = aValue;
                 } );
 }
 
@@ -513,7 +477,7 @@ ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const std::vector<POINT>& aStarts, cons
             const int next = l * nodes + ny * m_nx + nx;
 
             // The grid may miss the exact spot of a pad between others; the router will tell
-            const CELL cell = m_layers[l].track.cells[next % nodes];
+            const CELL cell = m_layers[l].track[next % nodes];
 
             if( cell >= wall && targetAt[next] < 0 )
                 continue;
@@ -523,8 +487,6 @@ ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const std::vector<POINT>& aStarts, cons
 
             if( cell == PUSH )
                 step *= PUSH_FACTOR;
-            else if( cell == RIP )
-                step += m_layers[l].track.rip[next % nodes];
 
             if( dir[state] < NO_DIR )
             {
@@ -545,18 +507,14 @@ ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const std::vector<POINT>& aStarts, cons
             }
         }
 
-        if( m_via.cells[node] >= wall || dir[state] == VIA_DIR )
+        if( m_via[node] >= wall || dir[state] == VIA_DIR )
             continue;
 
         auto viaCost =
                 [&]( double aBase )
                 {
                     const float here = cost[state] + m_layers[l].extra[node] * mm;
-
-                    if( m_via.cells[node] == RIP )
-                        return here + m_via.rip[node] + aBase * mm;
-
-                    return here + aBase * mm * ( m_via.cells[node] == PUSH ? PUSHING_VIA : 1 );
+                    return here + aBase * mm * ( m_via[node] == PUSH ? PUSHING_VIA : 1 );
                 };
 
         if( !viaFill.empty() && viaFill[node] && viaCost( PLANE_VIA_COST ) < viaEndCost )
@@ -577,7 +535,7 @@ ROUTE_SEARCH::RESULT ROUTE_SEARCH::Find( const std::vector<POINT>& aStarts, cons
             const int next = other * nodes + node;
 
             if( (int) other == l || !m_spec.viaLayers.Overlaps( m_layers[other].id )
-                || m_layers[other].track.cells[node] >= wall )
+                || m_layers[other].track[node] >= wall )
             {
                 continue;
             }

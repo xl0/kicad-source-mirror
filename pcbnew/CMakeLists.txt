@@ -520,7 +520,6 @@ set( PCBNEW_CLASS_SRCS
     api/api_router.cpp
     api/api_router_length.cpp
     api/api_router_pair.cpp
-    api/api_router_rip.cpp
     api/net_copper.cpp
     api/pair_search.cpp
     api/plane_check.cpp

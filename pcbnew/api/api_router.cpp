@@ -42,7 +42,6 @@
 #include <pcb_shape.h>
 #include <pcb_track.h>
 #include <router/pns_arc.h>
-#include <router/pns_drag_algo.h>
 #include <router/pns_joint.h>
 #include <router/pns_line.h>
 #include <router/pns_placement_algo.h>
@@ -80,8 +79,7 @@ API_ROUTER::API_ROUTER( BOARD* aBoard, BOARD_COMMIT* aCommit, const std::vector<
         m_settings( std::make_unique<PNS::ROUTING_SETTINGS>( nullptr, "" ) ),
         m_singleton( std::make_unique<SINGLETON>() ),
         m_router( std::make_unique<PNS::ROUTER>() ),
-        m_planes( std::make_shared<PLANE_CHECK>( aBoard, aCommit, m_iface.get() ) ),
-        m_others( aOthers )
+        m_planes( std::make_unique<PLANE_CHECK>( aBoard, aCommit, m_iface.get() ) )
 {
     m_iface->SetBoard( aBoard );
 
@@ -196,26 +194,7 @@ API_ROUTER::HANDS_OFF API_ROUTER::handsOff( const PNS::ITEM* aItem )
     if( item && item->GetParentGroup() )
         return HANDS_OFF::GROUPED;
 
-    if( aItem->OfKind( PNS::ITEM::VIA_T ) && static_cast<const PNS::VIA*>( aItem )->ViaType() != VIATYPE::THROUGH )
-        return HANDS_OFF::BLIND;
-
-    if( !aItem->Net() )
-        return HANDS_OFF::NO;
-
-    auto [it, isNew] = m_netsHandsOff.try_emplace( aItem->Net(), HANDS_OFF::NO );
-
-    if( isNew )
-    {
-        PNS::RULE_RESOLVER* rules = m_iface->GetRuleResolver();
-        PNS::CONSTRAINT     length;
-
-        if( rules->DpCoupledNet( aItem->Net() ) )
-            it->second = HANDS_OFF::PAIR;
-        else if( rules->QueryConstraint( PNS::CONSTRAINT_TYPE::CT_LENGTH, aItem, nullptr, aItem->Layers().Start(), &length ) )
-            it->second = HANDS_OFF::TUNED;
-    }
-
-    return it->second;
+    return HANDS_OFF::NO;
 }
 
 
@@ -418,49 +397,6 @@ void API_ROUTER::addForbidden( ROUTE_SEARCH::SPEC& aSpec, CLOSED* aToPair ) cons
 }
 
 
-bool API_ROUTER::keepLocks( PNS::NODE* aNode ) const
-{
-    constexpr int TRACK = PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T;
-
-    PNS::NODE::ITEM_VECTOR removed;
-    PNS::NODE::ITEM_VECTOR added;
-    bool                   any = false;
-
-    aNode->GetUpdatedItems( removed, added );
-
-    for( PNS::ITEM* old : removed )
-    {
-        // One that was only moved keeps its parent, and the lock with it
-        if( !old->OfKind( TRACK ) || !old->Parent() || !old->Parent()->IsLocked()
-            || std::ranges::any_of( added, [&]( PNS::ITEM* aItem ) { return aItem->Parent() == old->Parent(); } ) )
-        {
-            continue;
-        }
-
-        const PNS::LINE line = m_router->GetWorld()->AssembleLine( static_cast<PNS::LINKED_ITEM*>( old ) );
-
-        for( PNS::ITEM* item : added )
-        {
-            if( !item->OfKind( TRACK ) || item->Net() != old->Net() || !item->Layers().Overlaps( old->Layers() ) )
-                continue;
-
-            const PNS::LINE now = aNode->AssembleLine( static_cast<PNS::LINKED_ITEM*>( item ) );
-            const auto      ends = { line.CPoint( 0 ), line.CLastPoint() };
-
-            // The far end stays where it is
-            if( std::ranges::find( ends, now.CPoint( 0 ) ) != ends.end()
-                || std::ranges::find( ends, now.CLastPoint() ) != ends.end() )
-            {
-                item->Mark( item->Marker() | PNS::MK_LOCKED );
-                any = true;
-            }
-        }
-    }
-
-    return any;
-}
-
-
 void API_ROUTER::addRemark( const wxString& aRemark, RESULT& aResult )
 {
     if( !aRemark.IsEmpty() )
@@ -482,9 +418,9 @@ double API_ROUTER::secondsLeft() const
 }
 
 
-std::optional<wxString> API_ROUTER::tooSlowToJudge( int aFills ) const
+std::optional<wxString> API_ROUTER::tooSlowToJudge() const
 {
-    const double least = aFills * m_planes->SecondsPerFill();
+    const double least = m_planes->SecondsPerFill();
 
     if( least == 0 || least <= secondsLeft() )
         return std::nullopt;
@@ -524,53 +460,6 @@ wxString API_ROUTER::timeRemark() const
         return wxString();
 
     return _( "A time limit was reached on the way; with less load on the machine the result may differ." );
-}
-
-
-wxString API_ROUTER::remarksOn( const std::vector<BOARD_ITEM*>& aMoved ) const
-{
-    SHAPE_POLY_SET board;
-    const bool     hasOutline = m_board->GetBoardPolygonOutlines( board, false );
-    wxString       remarks;
-
-    auto add = [&]( const wxString& aRemark ) { remarks += ( remarks.IsEmpty() ? wxS( "" ) : wxS( "  " ) ) + aRemark; };
-
-    for( BOARD_ITEM* item : aMoved )
-    {
-        if( item->Type() != PCB_FOOTPRINT_T )
-            continue;
-
-        FOOTPRINT* footprint = static_cast<FOOTPRINT*>( item );
-
-        if( hasOutline
-            && ( !board.Contains( footprint->GetPosition() )
-                 || std::ranges::any_of( footprint->Pads(),
-                                         [&]( PAD* aPad ) { return !board.Contains( aPad->GetPosition() ); } ) ) )
-        {
-            add( wxString::Format( _( "%s is off the board." ), footprint->GetReference() ) );
-        }
-
-        for( FOOTPRINT* other : m_board->Footprints() )
-        {
-            if( other == footprint )
-                continue;
-
-            for( PCB_LAYER_ID layer : { F_CrtYd, B_CrtYd } )
-            {
-                const SHAPE_POLY_SET& own = footprint->GetCourtyard( layer );
-                const SHAPE_POLY_SET& others = other->GetCourtyard( layer );
-
-                if( own.OutlineCount() && others.OutlineCount() && own.BBox().Intersects( others.BBox() )
-                    && own.Collide( &others, 0 ) )
-                {
-                    add( wxString::Format( _( "The courtyards of %s and %s overlap." ), footprint->GetReference(),
-                                           other->GetReference() ) );
-                }
-            }
-        }
-    }
-
-    return remarks;
 }
 
 
@@ -918,7 +807,7 @@ bool API_ROUTER::addGoal( PLAN& aPlan, const NET_COPPER& aCopper, int aMember, c
     // One that is to stay as it is, is joined at its ends: elsewhere it would be cut up, and what hangs over then taken off
     const PNS::SEGMENT* segment = dyn_cast<const PNS::SEGMENT*>( item );
 
-    if( segment && ( aPosition || handsOff( item ) > HANDS_OFF::GROUPED ) )
+    if( segment && ( aPosition || handsOff( item ) == HANDS_OFF::NO ) )
     {
         SEG where = segment->Seg();
 
@@ -1233,14 +1122,10 @@ API_ROUTER::CHANGES API_ROUTER::changesOf( PNS::NODE* aNode )
                 if( aItem->IsVirtual() )
                     return;
 
-                if( aItem->OfKind( PNS::ITEM::VIA_T ) )
-                    changes.cost += aSign * VIA_WORTH;
-                else if( aItem->OfKind( PNS::ITEM::SEGMENT_T ) )
+                if( aItem->OfKind( PNS::ITEM::SEGMENT_T ) )
                     length = static_cast<const PNS::SEGMENT*>( aItem )->Seg().Length();
                 else if( aItem->OfKind( PNS::ITEM::ARC_T ) )
                     length = static_cast<const PNS::ARC*>( aItem )->CArc().GetLength();
-
-                changes.cost += aSign * length;
 
                 if( aItem->Net() == m_net )
                     changes.length += aSign * length;
@@ -1260,10 +1145,8 @@ API_ROUTER::CHANGES API_ROUTER::changesOf( PNS::NODE* aNode )
         if( const std::optional<wxString> violation = violationOf( *item ) )
             knownViolations.emplace( item->Net(), *violation );
 
-        const HANDS_OFF hands = handsOff( item );
-
-        // The client may join a route to a locked or grouped track and so cut it up; to lay another anew is no reason to
-        if( hands == HANDS_OFF::HELD || ( m_relaying && item->Net() == m_net && hands <= HANDS_OFF::GROUPED ) )
+        // The client may join a route to a locked or grouped track and so cut it up
+        if( handsOff( item ) == HANDS_OFF::HELD )
             changes.offLimits = true;
 
         PNS::NODE::OBSTACLES obstacles;
@@ -1722,8 +1605,7 @@ API_ROUTER::AREAS API_ROUTER::searchAreas( const PLAN& aPlan, const std::vector<
 }
 
 
-API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOINT>& aWaypoints, bool aVias,
-                                    double aLimit )
+API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOINT>& aWaypoints, bool aVias )
 {
     const ROUTE_SEARCH::SPEC spec = searchSpec( aVias );
     const AREAS              areas = searchAreas( aPlan, aWaypoints );
@@ -1814,9 +1696,6 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
             for( size_t i = 1; i < found.path.size(); ++i )
                 planned += ( found.path[i].pos - found.path[i - 1].pos ).EuclideanNorm();
 
-            if( planned > aLimit )
-                return result;
-
             std::optional<LEAD> best;
             double              bestLength = 0;
             bool                laid = false;
@@ -1880,30 +1759,13 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
                 }
             }
 
-            // The rest may take its time, too much for a mere improvement
-            if( laid && ( changes.cost > aLimit || ( aLimit != std::numeric_limits<double>::max() && isLate() ) ) )
-            {
-                m_router->StopRouting();
-                return result;
-            }
-
             PLANE_CHECK::HARM harm;
 
             if( laid )
             {
-                if( !m_judgeLater )
-                {
-                    harm = harmDone( m_router->Placer()->CurrentNode( true ) );
-                    trials--;
-                    m_wasLate |= harm.unknown;      // other ways would have to be judged, too
-                }
-
-                // Not worth another try for a mere improvement
-                if( !harm.IsNone() && aLimit != std::numeric_limits<double>::max() )
-                {
-                    m_router->StopRouting();
-                    return result;
-                }
+                harm = harmDone( m_router->Placer()->CurrentNode( true ) );
+                trials--;
+                m_wasLate |= harm.unknown;      // other ways would have to be judged, too
 
                 if( isForbidden( harm ) )
                 {
@@ -1985,14 +1847,172 @@ API_ROUTER::RESULT API_ROUTER::lay( const PLAN& aPlan, const std::vector<WAYPOIN
 }
 
 
-PLANE_CHECK::HARM API_ROUTER::harmDone( PNS::NODE* aNode, const PLANE_CHECK::MOVE& aMove )
+void API_ROUTER::addTo( PNS::NODE* aNode, std::unique_ptr<PNS::ITEM> aItem )
+{
+    switch( aItem->Kind() )
+    {
+    case PNS::ITEM::SOLID_T:
+        aNode->Add( std::unique_ptr<PNS::SOLID>( static_cast<PNS::SOLID*>( aItem.release() ) ) );
+        break;
+
+    case PNS::ITEM::SEGMENT_T:
+        aNode->Add( std::unique_ptr<PNS::SEGMENT>( static_cast<PNS::SEGMENT*>( aItem.release() ) ), true );
+        break;
+
+    case PNS::ITEM::ARC_T:
+        aNode->Add( std::unique_ptr<PNS::ARC>( static_cast<PNS::ARC*>( aItem.release() ) ), true );
+        break;
+
+    case PNS::ITEM::VIA_T:
+        aNode->Add( std::unique_ptr<PNS::VIA>( static_cast<PNS::VIA*>( aItem.release() ) ) );
+        break;
+
+    default:
+        break;
+    }
+}
+
+
+std::unique_ptr<PNS::NODE> API_ROUTER::sinceStart( PNS::NODE* aNode ) const
+{
+    typedef std::tuple<decltype( API_ROUTER_IFACE::PlaceOf( std::declval<PNS::ITEM>() ) ), int, int, int, int> SELF;
+
+    auto selfOf =
+            []( const PNS::ITEM* aItem ) -> SELF
+            {
+                const auto place = API_ROUTER_IFACE::PlaceOf( *aItem );
+
+                if( const PNS::VIA* via = dyn_cast<const PNS::VIA*>( aItem ) )
+                    return { place, via->Diameter( 0 ), via->Drill(), via->Layers().End(), 0 };
+
+                if( const PNS::ARC* arc = dyn_cast<const PNS::ARC*>( aItem ) )
+                    return { place, arc->Width(), 0, arc->CArc().GetArcMid().x, arc->CArc().GetArcMid().y };
+
+                return { place, static_cast<const PNS::SEGMENT*>( aItem )->Width(), 0, 0, 0 };
+            };
+
+    auto isTrack =
+            []( const PNS::ITEM* aItem )
+            {
+                return !aItem->IsVirtual()
+                       && aItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T );
+            };
+
+    std::map<SELF, std::vector<PNS::ITEM*>> before;
+    std::map<SELF, const PNS::ITEM*>        now;
+    PNS::NODE::ITEM_VECTOR                  removed;
+    PNS::NODE::ITEM_VECTOR                  added;
+
+    aNode->GetUpdatedItems( removed, added );
+
+    const std::set<PNS::ITEM*> gone( removed.begin(), removed.end() );
+
+    for( PNS::ITEM* item : m_start->AllItems() )
+    {
+        if( isTrack( item ) )
+            before[selfOf( item )].push_back( item );
+    }
+
+    for( PNS::ITEM* item : m_router->GetWorld()->AllItems() )
+    {
+        if( isTrack( item ) && !gone.count( item ) )
+            now.try_emplace( selfOf( item ), item );
+    }
+
+    for( PNS::ITEM* item : added )
+    {
+        if( isTrack( item ) )
+            now.try_emplace( selfOf( item ), item );
+    }
+
+    std::unique_ptr<PNS::NODE> branch( m_start->Branch() );
+
+    for( const auto& [self, items] : before )
+    {
+        for( PNS::ITEM* item : items )
+        {
+            if( !now.count( self ) )
+                branch->Remove( item );
+        }
+    }
+
+    for( const auto& [self, item] : now )
+    {
+        if( !before.count( self ) )
+            addTo( branch.get(), std::unique_ptr<PNS::ITEM>( item->Clone() ) );
+    }
+
+    return branch;
+}
+
+
+void API_ROUTER::rememberStart()
+{
+    const PNS::NODE* world = m_router->GetWorld();
+
+    m_start = std::make_unique<PNS::NODE>();
+    m_start->SetRuleResolver( m_iface->GetRuleResolver() );
+    m_start->SetMaxClearance( world->GetMaxClearance() );
+
+    for( const PNS::ITEM* item : world->AllItems() )
+    {
+        if( !item->IsVirtual() )
+            addTo( m_start.get(), std::unique_ptr<PNS::ITEM>( item->Clone() ) );
+    }
+
+    m_start->FixupVirtualVias();
+}
+
+
+API_ROUTER::PROMISE API_ROUTER::promiseOf( const NET_COPPER& aCopper )
+{
+    std::map<int, std::vector<NET_COPPER::KEY>> groups;
+
+    for( int i = 0; i < aCopper.Size(); ++i )
+    {
+        if( const std::optional<NET_COPPER::KEY> key = aCopper.Key( i ) )
+            groups[aCopper.Group( i )].push_back( *key );
+    }
+
+    PROMISE promise;
+
+    for( auto& [group, members] : groups )
+        promise.push_back( std::move( members ) );
+
+    return promise;
+}
+
+
+int API_ROUTER::broken( const PROMISE& aPromise, const NET_COPPER& aCopper )
+{
+    std::map<NET_COPPER::KEY, int> groupOf;
+    int                            count = 0;
+
+    for( int i = 0; i < aCopper.Size(); ++i )
+    {
+        if( const std::optional<NET_COPPER::KEY> key = aCopper.Key( i ) )
+            groupOf[*key] = aCopper.Group( i );
+    }
+
+    for( const std::vector<NET_COPPER::KEY>& members : aPromise )
+    {
+        std::set<int> parts;
+
+        for( const NET_COPPER::KEY& member : members )
+            parts.insert( groupOf.at( member ) );
+
+        count += (int) parts.size() - 1;
+    }
+
+    return count;
+}
+
+
+PLANE_CHECK::HARM API_ROUTER::harmDone( PNS::NODE* aNode )
 {
     const std::unique_ptr<PNS::NODE> since( m_start ? sinceStart( aNode ) : nullptr );
-    PLANE_CHECK::HARM                harm = m_planes->Judge( m_start ? m_start.get() : m_router->GetWorld(),
-                                                            since ? since.get() : aNode, aMove, m_end );
 
-    std::erase_if( harm.parted, [&]( NETINFO_ITEM* aNet ) { return m_debts.count( aNet ); } );
-    return harm;
+    return m_planes->Judge( m_start ? m_start.get() : m_router->GetWorld(), since ? since.get() : aNode, m_end );
 }
 
 
@@ -2050,51 +2070,20 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
 
     RESULT result = lay( *plan, aConnection.waypoints, aConnection.vias );
 
-    auto refuse =
-            [&]( RESULT aResult )
-            {
-                if( m_wasLate )
-                {
-                    addRemark( wxString::Format( _( "Given up as max_seconds was %g." ), aConnection.maxSeconds ),
-                               aResult );
-                }
-
-                addRemark( timeRemark(), aResult );
-                return aResult;
-            };
-
-    if( result.status != RTS_OK && aConnection.ripUp )
-    {
-        RESULT refused = result;
-
-        m_layers = aConnection.layers;
-
-        while( result.status != RTS_OK && makeRoom( *plan, aConnection.waypoints, aConnection.vias ) )
-            result = lay( *plan, aConnection.waypoints, aConnection.vias );
-
-        if( result.status != RTS_OK || !layRipped() )
-            return refuse( refused );
-
-        if( const PLANE_CHECK::HARM harm = harmDone( m_router->GetWorld() ); isForbidden( harm ) )
-        {
-            if( harm.unknown )
-                addRemark( harmMessage( harm ), refused );
-            else
-                refused.message = harmMessage( harm );
-
-            return refuse( refused );
-        }
-    }
-
     if( result.status != RTS_OK )
-        return refuse( result );
+    {
+        if( m_wasLate )
+            addRemark( wxString::Format( _( "Given up as max_seconds was %g." ), aConnection.maxSeconds ), result );
+
+        addRemark( timeRemark(), result );
+        return result;
+    }
 
     const NET_COPPER after( m_router->GetWorld(), net );
 
     result.net = net;
     result.length = after.Length() - length;
     result.vias = after.ViaCount() - vias;
-    result.ripped = std::move( m_ripped );
 
     if( const PNS::NET_HANDLE other = m_iface->GetRuleResolver()->DpCoupledNet( net ) )
     {
@@ -2105,279 +2094,5 @@ tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Route( const CONNECTION& 
     addRemark( timeRemark(), result );
 
     m_iface->Stage( *m_commit, result );
-    return result;
-}
-
-
-tl::expected<API_ROUTER::RESULT, wxString> API_ROUTER::Drag( const std::vector<BOARD_ITEM*>& aItems,
-                                                             const VECTOR2I& aOffset, double aMaxSeconds )
-{
-    startClock( aMaxSeconds );
-
-    if( std::optional<wxString> error = syncWorld() )
-        return tl::unexpected( *error );
-
-    PNS::NODE*              world = m_router->GetWorld();
-    PNS::ITEM_SET           dragged;
-    std::vector<FOOTPRINT*> carried;    // without pads, unknown to the router
-    PLANE_CHECK::MOVE       move = { {}, aOffset };
-    bool                    onlyFootprints = true;
-    const bool              force = m_settings->Mode() == PNS::RM_MarkObstacles;
-    RESULT                  result;
-
-    auto addItemsOf =
-            [&]( const BOARD_ITEM* aItem )
-            {
-                for( PNS::ITEM* item : world->FindItemsByParent( aItem ) )
-                {
-                    if( !item->OfKind( PNS::ITEM::HOLE_T ) )
-                        dragged.Add( item );
-                }
-            };
-
-    // As in ROUTER_TOOL::InlineDrag()
-    for( BOARD_ITEM* item : aItems )
-    {
-        if( isHeld( item ) )
-            return tl::unexpected( _( "Another client is editing one of these items." ) );
-
-        FOOTPRINT* footprint = dynamic_cast<FOOTPRINT*>( item );
-
-        if( !footprint )
-        {
-            addItemsOf( item );
-            onlyFootprints = false;
-            continue;
-        }
-
-        const int before = dragged.Size();
-
-        move.footprints.push_back( footprint );
-
-        for( PAD* pad : footprint->Pads() )
-            addItemsOf( pad );
-
-        if( dragged.Size() == before )
-        {
-            carried.push_back( footprint );
-            continue;
-        }
-
-        for( ZONE* zone : footprint->Zones() )
-            addItemsOf( zone );
-
-        for( BOARD_ITEM* shape : footprint->GraphicalItems() )
-        {
-            if( shape->GetLayer() == Edge_Cuts || shape->GetLayer() == Margin || IsCopperLayer( shape->GetLayer() ) )
-                addItemsOf( shape );
-        }
-    }
-
-    if( std::optional<wxString> error = force ? std::nullopt : tooSlowToJudge() )
-        return tl::unexpected( *error );
-
-    result.status = RTS_OK;
-
-    // The router moves footprints by their pads.  It knows the copper, edges and areas of those without, but as obstacles.
-    auto collidesCarried =
-            [&]( PNS::NODE* aNode )
-            {
-                std::vector<PNS::ITEM*> own;
-
-                for( const FOOTPRINT* footprint : carried )
-                {
-                    for( const ZONE* zone : footprint->Zones() )
-                        std::ranges::copy( world->FindItemsByParent( zone ), std::back_inserter( own ) );
-
-                    for( const BOARD_ITEM* shape : footprint->GraphicalItems() )
-                        std::ranges::copy( world->FindItemsByParent( shape ), std::back_inserter( own ) );
-                }
-
-                for( const PNS::ITEM* item : own )
-                {
-                    if( !item->OfKind( PNS::ITEM::SOLID_T ) )
-                        continue;
-
-                    std::unique_ptr<PNS::SOLID> moved( static_cast<PNS::SOLID*>( item->Clone() ) );
-                    PNS::NODE::OBSTACLES        before;
-                    PNS::NODE::OBSTACLES        after;
-
-                    world->QueryColliding( item, before );
-                    moved->SetPos( moved->Pos() + aOffset );
-                    aNode->QueryColliding( moved.get(), after );
-
-                    for( const PNS::OBSTACLE& obstacle : after )
-                    {
-                        const bool known = std::ranges::any_of( before, [&]( const PNS::OBSTACLE& aOther )
-                                                                        { return aOther.m_item == obstacle.m_item; } );
-
-                        if( !known && std::ranges::find( own, obstacle.m_item ) == own.end() )
-                            addObstacle( obstacle.m_item, result );
-                    }
-                }
-
-                return !result.obstacles.empty();
-            };
-
-    if( dragged.Empty() )
-    {
-        if( collidesCarried( world ) && !force )
-        {
-            result.status = RTS_COLLISION;
-            result.message = _( "There is no room for this move." );
-            return result;
-        }
-
-        if( !force )
-        {
-            const PLANE_CHECK::HARM harm = harmDone( world, move );
-
-            if( isForbidden( harm ) )
-                return refusal( harm );
-
-            addRemark( harmMessage( harm ), result );
-        }
-    }
-
-    if( !dragged.Empty() )
-    {
-        VECTOR2I start = dragged[0]->Anchor( 0 );
-        int      mode = PNS::DM_ANY;
-
-        if( !onlyFootprints )
-        {
-            // The dragger of a lone arc changes its radius, which is not what an offset means
-            if( aItems.size() > 1 || dragged[0]->OfKind( PNS::ITEM::ARC_T ) )
-                mode |= PNS::DM_BLOCK;
-            else if( const PNS::SEGMENT* segment = dyn_cast<const PNS::SEGMENT*>( dragged[0] ) )
-                start = segment->Seg().Center();
-        }
-
-        if( !m_router->StartDragging( start, dragged, mode ) )
-            return tl::unexpected( _( "Nothing in this selection can be dragged." ) );
-
-        // The first move primes the collision detection
-        m_router->Move( start, nullptr );
-
-        const bool moved = m_router->Move( start + aOffset, nullptr );
-        PNS::NODE* node = m_router->GetDragger()->CurrentNode();
-        CHANGES    changes = changesOf( node );
-
-        const PNS::ITEM_SET  traces = m_router->GetDragger()->Traces();
-        PNS::NODE::OBSTACLES obstacles;
-
-        for( const PNS::ITEM* item : traces.CItems() )
-            node->QueryColliding( item, obstacles );
-
-        for( const PNS::OBSTACLE& obstacle : obstacles )
-            addObstacle( obstacle.m_item, result );
-
-        for( const PNS::ITEM* item : changes.collisions )
-            addObstacle( item, result );
-
-        // A lone via or track that found no room stays at the last place that had some
-        bool arrived = moved;
-
-        if( !( mode & PNS::DM_BLOCK ) && dragged[0]->OfKind( PNS::ITEM::VIA_T ) )
-        {
-            const PNS_LAYER_RANGE layers = dragged[0]->Layers();
-            const PNS::JOINT*     joint = node->FindJoint( start + aOffset, layers.Start(), dragged[0]->Net() );
-
-            arrived &= joint && joint->LinkCount( PNS::ITEM::VIA_T ) > 0;
-        }
-        else if( const PNS::SEGMENT* segment = dyn_cast<const PNS::SEGMENT*>( dragged[0] );
-                 segment && !( mode & PNS::DM_BLOCK ) )
-        {
-            // It is to lie on the line it was sent to
-            const SEG wanted( segment->Seg().A + aOffset, segment->Seg().B + aOffset );
-            bool      there = false;
-
-            for( const PNS::ITEM* item : traces.CItems() )
-            {
-                if( const PNS::LINE* line = dyn_cast<const PNS::LINE*>( item ) )
-                {
-                    for( int i = 0; i < line->SegmentCount(); ++i )
-                    {
-                        const SEG now = line->CSegment( i );
-                        there |= now.Length() > 0 && now.ApproxCollinear( wanted, pcbIUScale.mmToIU( 0.001 ) );
-                    }
-                }
-            }
-
-            arrived &= there;
-        }
-
-        if( changes.offLimits )
-        {
-            m_router->StopRouting();
-            result.status = RTS_BLOCKED;
-            result.message = _( "This would change what another client is editing." );
-            return result;
-        }
-
-        if( !changes.parted.empty() )
-        {
-            m_router->StopRouting();
-            result.status = RTS_BLOCKED;
-            result.message = partedMessage( changes );
-            return result;
-        }
-
-        if( !changes.violation.IsEmpty() && !force )
-        {
-            m_router->StopRouting();
-            result.status = RTS_COLLISION;
-            result.message = wxString::Format( _( "The tracks that follow would violate %s." ), changes.violation );
-            return result;
-        }
-
-        if( !carried.empty() && collidesCarried( node ) )
-            arrived = false;
-
-        if( keepLocks( node ) )
-            result.message = _( "Locked tracks followed; they are locked in their new shape too." );
-
-        m_iface->KeepLocks( true );
-
-        if( !force && arrived && changes.collisions.empty() )
-        {
-            const PLANE_CHECK::HARM harm = harmDone( node, move );
-
-            if( isForbidden( harm ) )
-            {
-                m_router->StopRouting();
-                return refusal( harm );
-            }
-
-            addRemark( harmMessage( harm ), result );
-        }
-
-        if( ( !force && ( !arrived || !changes.collisions.empty() ) )
-            || !m_router->FixRoute( start + aOffset, nullptr, false, force ) )
-        {
-            m_router->StopRouting();
-            result.status = RTS_COLLISION;
-            result.message = _( "There is no room for this move." );
-            addRemark( timeRemark(), result );
-            return result;
-        }
-
-        m_router->StopRouting();
-        m_iface->Stage( *m_commit, result );
-
-        if( !force )
-            result.obstacles.clear();
-    }
-
-    for( FOOTPRINT* footprint : carried )
-    {
-        m_commit->Modify( footprint );
-        footprint->Move( aOffset );
-        result.updated.push_back( footprint );
-    }
-
-    addRemark( remarksOn( result.updated ), result );
-    addRemark( timeRemark(), result );
-
     return result;
 }

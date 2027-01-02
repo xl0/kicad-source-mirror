@@ -309,7 +309,7 @@ double PLANE_CHECK::SecondsLastFill() const
 }
 
 
-PLANE_CHECK::HARM PLANE_CHECK::Judge( PNS::NODE* aWorld, PNS::NODE* aNode, const MOVE& aMove, TIME aEnd )
+PLANE_CHECK::HARM PLANE_CHECK::Judge( PNS::NODE* aWorld, PNS::NODE* aNode, TIME aEnd )
 {
     PNS::NODE::ITEM_VECTOR  removed;
     PNS::NODE::ITEM_VECTOR  added;
@@ -317,19 +317,19 @@ PLANE_CHECK::HARM PLANE_CHECK::Judge( PNS::NODE* aWorld, PNS::NODE* aNode, const
     HARM                    harm;
 
     auto fill =
-            [&]( PNS::NODE* aBranch, const MOVE& aStep ) -> std::optional<FILLED>
+            [&]( PNS::NODE* aBranch ) -> std::optional<FILLED>
             {
                 const double needed = SecondsPerFill();
                 const auto   now = std::chrono::steady_clock::now();
 
                 // Next to nothing to do
                 if( needed == 0 )
-                    return fillCopy( aWorld, aBranch, removed, added, aStep, TIME::max() );
+                    return fillCopy( aWorld, aBranch, removed, added, TIME::max() );
 
                 if( needed > std::chrono::duration<double>( aEnd - now ).count() )
                     return std::nullopt;
 
-                return fillCopy( aWorld, aBranch, removed, added, aStep, aEnd );
+                return fillCopy( aWorld, aBranch, removed, added, aEnd );
             };
 
     aNode->GetUpdatedItems( removed, added );
@@ -343,7 +343,7 @@ PLANE_CHECK::HARM PLANE_CHECK::Judge( PNS::NODE* aWorld, PNS::NODE* aNode, const
         }
     }
 
-    const std::optional<FILLED> after = fill( aNode, aMove );
+    const std::optional<FILLED> after = fill( aNode );
 
     if( !after )
     {
@@ -384,7 +384,7 @@ PLANE_CHECK::HARM PLANE_CHECK::Judge( PNS::NODE* aWorld, PNS::NODE* aNode, const
     {
         removed.clear();
         added.clear();
-        m_before = fill( aWorld, {} );
+        m_before = fill( aWorld );
     }
 
     if( !m_before )
@@ -442,8 +442,7 @@ std::set<PLANE_CHECK::THERMAL> PLANE_CHECK::starvedOf( BOARD& aBoard )
 
 std::optional<PLANE_CHECK::FILLED> PLANE_CHECK::fillCopy( PNS::NODE* aWorld, PNS::NODE* aNode,
                                                           const PNS::NODE::ITEM_VECTOR& aRemoved,
-                                                          const PNS::NODE::ITEM_VECTOR& aAdded, const MOVE& aMove,
-                                                          TIME aEnd )
+                                                          const PNS::NODE::ITEM_VECTOR& aAdded, TIME aEnd )
 {
     const auto started = std::chrono::steady_clock::now();
 
@@ -543,15 +542,6 @@ std::optional<PLANE_CHECK::FILLED> PLANE_CHECK::fillCopy( PNS::NODE* aWorld, PNS
         default:
             add( static_cast<BOARD_ITEM*>( item ) );
             break;
-        }
-    }
-
-    for( FOOTPRINT* footprint : copy.Footprints() )
-    {
-        if( std::ranges::any_of( aMove.footprints,
-                                 [&]( const FOOTPRINT* aMoved ) { return aMoved->m_Uuid == footprint->m_Uuid; } ) )
-        {
-            footprint->Move( aMove.offset );
         }
     }
 

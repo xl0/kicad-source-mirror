@@ -145,16 +145,12 @@ private:
 
     HANDLER_RESULT<RouteDiffPairResponse> handleRouteDiffPair( const HANDLER_CONTEXT<RouteDiffPair>& aCtx );
 
-    HANDLER_RESULT<ShortenTracksResponse> handleShortenTracks( const HANDLER_CONTEXT<ShortenTracks>& aCtx );
-
     HANDLER_RESULT<NetLengthsResponse> handleGetNetLengths( const HANDLER_CONTEXT<GetNetLengths>& aCtx );
 
     HANDLER_RESULT<MatchLengthsResponse> handleMatchLengths( const HANDLER_CONTEXT<MatchLengths>& aCtx );
 
     /// The open commits of all other clients
     std::vector<const BOARD_COMMIT*> commitsOfOthers( const std::string& aClientName ) const;
-
-    HANDLER_RESULT<DragItemsResponse> handleDragItems( const HANDLER_CONTEXT<DragItems>& aCtx );
 
     /// In api_handler_pcb_routing_rules.cpp
     HANDLER_RESULT<RoutingRules> handleGetRoutingRules( const HANDLER_CONTEXT<GetRoutingRules>& aCtx );
