@@ -1719,7 +1719,7 @@ void SCH_MOVE_TOOL::startMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT* a
     }
     else
     {
-        if( m_frame->GetMoveWarpsCursor() && !controls->IsPointerAhead() )
+        if( m_frame->GetMoveWarpsCursor() )
         {
             // User wants to warp the mouse
             m_cursor = grid.BestDragOrigin( m_cursor, aSnapLayer, aSelection );

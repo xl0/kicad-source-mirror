@@ -53,7 +53,6 @@ struct TOOL_DISPATCHER::BUTTON_STATE
     BUTTON_STATE( TOOL_MOUSE_BUTTONS aButton, const wxEventType& aDownEvent,
                  const wxEventType& aUpEvent, const wxEventType& aDblClickEvent ) :
         dragging( false ),
-        cancelled( false ),
         pressed( false ),
         button( aButton ),
         downEvent( aDownEvent ),
@@ -63,13 +62,6 @@ struct TOOL_DISPATCHER::BUTTON_STATE
 
     /// Flag indicating that dragging is active for the given button.
     bool dragging;
-
-    /// Escape came after the press: until the next one nothing is dragged, and the release is no click.
-    bool cancelled;
-
-    /// Up to where the tools have followed the drag, if their cursor was there as well, and the tool that was on then.
-    std::optional<VECTOR2D> followedTo;
-    std::string             dragTool;
 
     /// Flag indicating that the given button is pressed.
     bool pressed;
@@ -108,25 +100,27 @@ struct TOOL_DISPATCHER::BUTTON_STATE
         pressed = false;
     }
 
-    /// Checks the state of the button, now or at a mouse event, which holds it too.
-    bool GetState( const wxMouseState& aState = wxGetMouseState() ) const
+    /// Checks the current state of the button.
+    bool GetState() const
     {
+        wxMouseState mouseState = wxGetMouseState();
+
         switch( button )
         {
         case BUT_LEFT:
-            return aState.LeftIsDown();
+            return mouseState.LeftIsDown();
 
         case BUT_MIDDLE:
-            return aState.MiddleIsDown();
+            return mouseState.MiddleIsDown();
 
         case BUT_RIGHT:
-            return aState.RightIsDown();
+            return mouseState.RightIsDown();
 
         case BUT_AUX1:
-            return aState.Aux1IsDown();
+            return mouseState.Aux1IsDown();
 
         case BUT_AUX2:
-            return aState.Aux2IsDown();
+            return mouseState.Aux2IsDown();
 
         default:
             wxFAIL_MSG( wxT( "unknown button" ) );
@@ -246,81 +240,18 @@ bool TOOL_DISPATCHER::isLateClick( const VECTOR2D& aPosition, long aTimestamp ) 
 }
 
 
-bool TOOL_DISPATCHER::IsPressOver( TOOL_MOUSE_BUTTONS aButton ) const
-{
-    const KIGFX::VIEW_CONTROLS* controls = m_toolMgr->GetViewControls();
-
-    return std::ranges::any_of( m_buttons,
-                                [&]( const BUTTON_STATE* st )
-                                {
-                                    return st->button == aButton && st->pressed && controls
-                                           && ( !st->GetState()
-                                                || IsPastDragThreshold( controls->GetMousePosition( false ) - st->dragOriginScreen,
-                                                                        m_sysDragMinX, m_sysDragMinY ) );
-                                } );
-}
-
-
-static bool isMouseClick( wxEventType type )
-{
-    return type == wxEVT_LEFT_DOWN || type == wxEVT_LEFT_UP || type == wxEVT_LEFT_DCLICK
-           || type == wxEVT_MIDDLE_DOWN || type == wxEVT_MIDDLE_UP || type == wxEVT_MIDDLE_DCLICK
-           || type == wxEVT_RIGHT_DOWN || type == wxEVT_RIGHT_UP || type == wxEVT_RIGHT_DCLICK
-           || type == wxEVT_AUX1_DOWN || type == wxEVT_AUX1_UP || type == wxEVT_AUX1_DCLICK
-           || type == wxEVT_AUX2_DOWN || type == wxEVT_AUX2_UP || type == wxEVT_AUX2_DCLICK;
-}
-
-
-void TOOL_DISPATCHER::sendDrag( BUTTON_STATE* aButton, int aArgs )
-{
-    KIGFX::VIEW_CONTROLS* controls = m_toolMgr->GetViewControls();
-    const TOOLS_HOLDER*   holder = m_toolMgr->GetToolHolder();
-    TOOL_EVENT            evt( TC_MOUSE, TA_MOUSE_DRAG, aArgs );
-
-    evt.setMouseDragOrigin( aButton->dragOrigin );
-    evt.setMouseDelta( m_lastMousePos - aButton->dragOrigin );
-    evt.SetMousePosition( m_lastMousePos );
-
-    // Tools take hold where the pointer is: where the button went down, however far it has come since
-    const bool fromPress = !aButton->dragging && controls && !controls->HasMovedSince( aButton->downEventTime );
-
-    // With the first one they only begin, and after a warp the cursor lags behind the pointer
-    aButton->followedTo.reset();
-
-    if( aButton->dragging && controls && controls->GetRawCursorPosition( false ) == m_lastMousePos )
-        aButton->followedTo = m_lastMousePos;
-
-    aButton->dragging = true;
-
-    if( fromPress )
-        controls->SetClickPosition( aButton->dragOriginScreen, 3 * std::max( m_sysDragMinX, m_sysDragMinY ) );
-
-    m_toolMgr->ProcessEvent( evt );
-
-    if( fromPress )
-        controls->SetClickPosition( std::nullopt );
-
-    if( holder )
-        aButton->dragTool = holder->CurrentToolName();
-}
-
-
 bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMotion )
 {
     BUTTON_STATE* st = m_buttons[aIndex];
     wxEventType type = aEvent.GetEventType();
     std::optional<TOOL_EVENT> evt;
     bool isClick = false;
-    bool dragEnd = false;
 
 //    bool up = type == st->upEvent;
 //    bool down = type == st->downEvent;
     bool up = false, down = false;
     bool dblClick = type == st->dblClickEvent;
-
-    // As it was at the event: by now the button may be up, with the end of the drag still to come
-    bool state = type == wxEVT_MOTION || isMouseClick( type ) ? st->GetState( static_cast<wxMouseEvent&>( aEvent ) )
-                                                             : st->pressed;
+    bool state = st->GetState();
 
     if( dblClick )
     {
@@ -370,45 +301,15 @@ bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMoti
             st->dragOriginScreen = m_lastMousePosScreen;
         }
 
-        st->cancelled = false;
         st->downPosition = m_lastMousePos;
         st->pressed = true;
         evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_DOWN, args );
     }
     else if( up )   // Handle mouse button release
     {
-        KIGFX::VIEW_CONTROLS* controls = m_toolMgr->GetViewControls();
-
-        const bool            ends = type == st->upEvent && !st->cancelled && controls;
-
-        // While KiCad was at work, moves were merged into few or none
-        if( ends && !st->dragging && !controls->HasMovedSince( st->downEventTime )
-            && IsPastDragThreshold( m_lastMousePosScreen - st->dragOriginScreen, m_sysDragMinX, m_sysDragMinY ) )
-        {
-            sendDrag( st, args );
-        }
-
-        // The drag ends where the button came up. Not if arrow keys moved last
-        if( ends && st->dragging && !controls->GetSettings().m_lastKeyboardCursorPositionValid )
-        {
-            dragEnd = true;
-
-            if( controls->HasMovedSince( aEvent.GetTimestamp() ) )
-                controls->SetClickPosition( std::nullopt );
-            else
-                controls->SetClickPosition( m_lastMousePosScreen, std::max( m_sysDragMinX, m_sysDragMinY ) );
-
-            // The tools get the way up to there first, if they lack any of it. Not if a key has ended the tool in between: the
-            // next one would begin anew with what was dragged
-            const TOOLS_HOLDER* holder = m_toolMgr->GetToolHolder();
-
-            if( st->followedTo != m_lastMousePos && ( !holder || holder->CurrentToolName() == st->dragTool ) )
-                sendDrag( st, args );
-        }
-
         st->pressed = false;
 
-        if( st->dragging || st->cancelled )
+        if( st->dragging )
             evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_UP, args );
         else
             isClick = true;
@@ -423,23 +324,26 @@ bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMoti
         evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_DBLCLICK, args );
     }
 
-    if( st->pressed && aMotion && !st->cancelled )
+    if( st->pressed && aMotion )
     {
-        bool drags = st->dragging || IsPastDragThreshold( m_lastMousePosScreen - st->dragOriginScreen, m_sysDragMinX,
-                                                          m_sysDragMinY );
-
-#ifdef __WXMAC__
-        drags |= wxGetLocalTimeMillis() - st->downTimestamp > DragTimeThreshold;
-#endif
-
-        // KiCad's own warp during a click that is over by now is no drag
-        if( !st->dragging && m_toolMgr->GetViewControls()->HasMovedSince( st->downEventTime ) && !st->GetState() )
-            drags = false;
-
-        if( drags )
+        if( !st->dragging )
         {
-            sendDrag( st, args );
-            return true;
+#ifdef __WXMAC__
+            if( wxGetLocalTimeMillis() - st->downTimestamp > DragTimeThreshold )
+                st->dragging = true;
+#endif
+            VECTOR2D offset = m_lastMousePosScreen - st->dragOriginScreen;
+
+            if( IsPastDragThreshold( offset, m_sysDragMinX, m_sysDragMinY ) )
+                st->dragging = true;
+
+        }
+
+        if( st->dragging )
+        {
+            evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_DRAG, args );
+            evt->setMouseDragOrigin( st->dragOrigin );
+            evt->setMouseDelta( m_lastMousePos - st->dragOrigin );
         }
     }
 
@@ -467,10 +371,8 @@ bool TOOL_DISPATCHER::handleMouseButton( wxEvent& aEvent, int aIndex, bool aMoti
 
         m_toolMgr->ProcessEvent( *evt );
 
-        if( late || dragEnd )
+        if( late )
             m_toolMgr->GetViewControls()->SetClickPosition( std::nullopt );
-
-        m_afterLateClick |= dragEnd;
 
         return true;
     }
@@ -525,6 +427,16 @@ static bool isKeyModifierOnly( int aKeyCode )
     };
 
     return alg::contains( special_keys, aKeyCode );
+}
+
+
+static bool isMouseClick( wxEventType type )
+{
+    return type == wxEVT_LEFT_DOWN || type == wxEVT_LEFT_UP || type == wxEVT_LEFT_DCLICK
+           || type == wxEVT_MIDDLE_DOWN || type == wxEVT_MIDDLE_UP || type == wxEVT_MIDDLE_DCLICK
+           || type == wxEVT_RIGHT_DOWN || type == wxEVT_RIGHT_UP || type == wxEVT_RIGHT_DCLICK
+           || type == wxEVT_AUX1_DOWN || type == wxEVT_AUX1_UP || type == wxEVT_AUX1_DCLICK
+           || type == wxEVT_AUX2_DOWN || type == wxEVT_AUX2_UP || type == wxEVT_AUX2_DCLICK;
 }
 
 
@@ -681,7 +593,7 @@ void TOOL_DISPATCHER::DispatchWxEvent( wxEvent& aEvent )
                                                             return aButton->pressed;
                                                         } );
 
-        if( canvas && canvas->HandleClicksBeforeKey( buttonDown ) )
+        if( canvas && canvas->HandleClicksBeforeKey( buttonDown, m_sysDragMinX ) )
             return;
     }
 
@@ -837,12 +749,6 @@ void TOOL_DISPATCHER::DispatchWxEvent( wxEvent& aEvent )
         }
 
         evt = GetToolEvent( ke, &keyIsSpecial );
-
-        if( evt && evt->IsCancel() )
-        {
-            for( BUTTON_STATE* st : m_buttons )
-                st->cancelled = true;
-        }
 
         // Drop backlogged OS key auto-repeat events that arrive after the key was released so a
         // slow hotkey action (e.g. Rotate on a large selection) stops when the key is let go

@@ -86,10 +86,7 @@ public:
     void PinCursorInsideNonAutoscrollArea( bool aWarpMouseCursor ) override;
 
     /// @copydoc VIEW_CONTROLS::SetClickPosition()
-    void SetClickPosition( const std::optional<VECTOR2D>& aScreenPosition, int aSlack = 0 ) override;
-
-    /// @copydoc VIEW_CONTROLS::IsPointerAhead()
-    bool IsPointerAhead() const override;
+    void SetClickPosition( const std::optional<VECTOR2D>& aScreenPosition ) override;
 
     /// @copydoc VIEW_CONTROLS::HasMovedSince()
     bool HasMovedSince( long aTimestamp ) const override;
@@ -234,7 +231,6 @@ private:
 
     /// See SetClickPosition()
     std::optional<wxPoint> m_clickPos;
-    int                    m_clickSlack = 0;
 
     /// When the pointer was last warped.
     std::chrono::steady_clock::time_point m_timeOfWarp;

@@ -24,13 +24,7 @@
 #include <tool/tool_manager.h>
 #include <tool/tool_interactive.h>
 #include <tool/action_menu.h>
-#include <tool/tools_holder.h>
-#include <gal/gal_display_options.h>
-#include <gal/graphics_abstraction_layer.h>
-#include <view/view.h>
-#include <view/view_controls.h>
 
-#include <fmt/format.h>
 #include <wx/display.h>
 #include <wx/evtloop.h>
 
@@ -123,23 +117,6 @@ const TOOL_EVENT& armMenuEvent()
 }
 
 
-/// The state of the keys and the system's metrics are only known with a display, and wxInitialize() opens none.
-/// Closed again at the end, as other tests check for it.
-class TEST_DISPLAY
-{
-#ifdef __WXGTK__
-public:
-    TEST_DISPLAY() :
-            m_display( KI_TEST::CanDoDisplayTests() ? nullptr : gdk_display_open( nullptr ), &gdk_display_close )
-    {
-    }
-
-private:
-    std::unique_ptr<GdkDisplay, decltype( &gdk_display_close )> m_display;
-#endif
-};
-
-
 class YIELDING_EVENT_LOOP : public wxEventLoop
 {
 public:
@@ -215,7 +192,14 @@ BOOST_AUTO_TEST_SUITE( ToolDispatcherKeys )
  */
 BOOST_AUTO_TEST_CASE( QuickLatin1KeysAllRun )
 {
-    TEST_DISPLAY display;
+#ifdef __WXGTK__
+    // The state of the keys is only known with a display, and wxInitialize() opens none.  Close it
+    // again at the end, as other tests check for it.
+    std::unique_ptr<GdkDisplay, decltype( &gdk_display_close )> display( nullptr, &gdk_display_close );
+
+    if( !KI_TEST::CanDoDisplayTests() )
+        display.reset( gdk_display_open( nullptr ) );
+#endif
 
     if( !KI_TEST::CanDoDisplayTests() )
     {
@@ -245,239 +229,6 @@ BOOST_AUTO_TEST_CASE( QuickLatin1KeysAllRun )
     }
 
     BOOST_CHECK( tool->m_keys == keys );
-}
-
-BOOST_AUTO_TEST_SUITE_END()
-
-
-namespace
-{
-class STILL_VIEW_CONTROLS : public KIGFX::VIEW_CONTROLS
-{
-public:
-    using VIEW_CONTROLS::VIEW_CONTROLS;
-
-    void     PinCursorInsideNonAutoscrollArea( bool ) override {}
-    VECTOR2D GetMousePosition( bool aWorld ) const override { return aWorld ? m_cursor : m_view->ToScreen( m_cursor ); }
-    VECTOR2D GetRawCursorPosition( bool ) const override { return m_cursor; }
-    VECTOR2D GetCursorPosition( bool ) const override { return VECTOR2D(); }
-    void     SetCursorPosition( const VECTOR2D&, bool, bool, long ) override {}
-    void     SetCrossHairCursorPosition( const VECTOR2D&, bool ) override {}
-    void     WarpMouseCursor( const VECTOR2D&, bool, bool ) override {}
-    void     CenterOnCursor() override {}
-    bool     HasMovedSince( long ) const override { return m_moved; }
-
-    bool     m_moved = false;
-    VECTOR2D m_cursor;
-};
-
-
-class TEST_HOLDER : public TOOLS_HOLDER
-{
-public:
-    wxWindow* GetToolCanvas() const override { return nullptr; }
-
-    void SetTool( const std::string& aName ) { m_toolStack = { aName }; }
-};
-
-
-class MOUSE_EVENTS_TOOL : public TOOL_INTERACTIVE
-{
-public:
-    MOUSE_EVENTS_TOOL( KIGFX::VIEW& aView ) :
-            TOOL_INTERACTIVE( "test.mouseEvents" ),
-            m_view( aView )
-    {
-    }
-
-    void Reset( RESET_REASON aReason ) override {}
-
-    int Record( const TOOL_EVENT& aEvent )
-    {
-        std::string what = aEvent.IsMouseDown() ? "down" : aEvent.IsMouseUp() ? "up" : aEvent.IsClick() ? "click"
-                           : aEvent.IsDrag() ? "drag" : "motion";
-        m_events += fmt::format( "{} {} ", what, KiROUND( m_view.ToScreen( aEvent.Position() ).x ) );
-
-        return 0;
-    }
-
-    std::string m_events;
-
-private:
-    void setTransitions() override { Go( &MOUSE_EVENTS_TOOL::Record, TOOL_EVENT( TC_MOUSE, TA_ANY ) ); }
-
-    KIGFX::VIEW& m_view;
-};
-
-
-boost::test_tools::assertion_result hasDisplay( boost::unit_test::test_unit_id )
-{
-    TEST_DISPLAY display;
-
-    return KI_TEST::CanDoDisplayTests();
-}
-
-
-/// Among the events: a key has ended the tool
-const wxEventType TOOL_ENDS = wxEVT_NULL;
-
-
-/// What the tools are told of mouse events that wait until the button has long been up
-std::string eventsAtOnce( const std::vector<std::tuple<wxEventType, int, bool>>& aEvents, bool aPointerWarped = false )
-{
-    KIGFX::GAL_DISPLAY_OPTIONS options;
-    KIGFX::GAL                 gal( options );
-    KIGFX::VIEW                view;
-    STILL_VIEW_CONTROLS        controls( &view );
-    TEST_HOLDER                holder;
-    TOOL_MANAGER               mgr;
-    MOUSE_EVENTS_TOOL*         tool = new MOUSE_EVENTS_TOOL( view );
-
-    controls.m_moved = aPointerWarped;
-    view.SetGAL( &gal );
-    holder.SetTool( "test.move" );
-    mgr.SetEnvironment( nullptr, &view, &controls, nullptr, &holder );
-    mgr.RegisterTool( tool );
-    mgr.ResetTools( TOOL_BASE::RUN );
-
-    TOOL_DISPATCHER dispatcher( &mgr );
-
-    for( const auto& [type, x, leftDown] : aEvents )
-    {
-        if( type == TOOL_ENDS )
-        {
-            holder.SetTool( "test.select" );
-            continue;
-        }
-
-        if( type == wxEVT_CHAR_HOOK )
-        {
-            wxKeyEvent escape( type );
-            escape.m_keyCode = WXK_ESCAPE;
-            dispatcher.DispatchWxEvent( escape );
-            continue;
-        }
-
-        wxMouseEvent event( type );
-        event.SetPosition( wxPoint( x, 100 ) );
-        event.SetLeftDown( leftDown );
-        controls.m_cursor = view.ToWorld( VECTOR2D( x, 100 ) );
-        dispatcher.DispatchWxEvent( event );
-    }
-
-    return tool->m_events;
-}
-} // namespace
-
-
-BOOST_FIXTURE_TEST_SUITE( ToolDispatcherDrags, TEST_DISPLAY,
-                          *boost::unit_test::precondition( hasDisplay ) )
-
-/**
- * By the time KiCad gets to a drag, the button may be up again: that says nothing about its beginning.
- */
-BOOST_AUTO_TEST_CASE( DragHandledAfterRelease )
-{
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true },
-                                       { wxEVT_MOTION, 102, true },
-                                       { wxEVT_MOTION, 150, true },
-                                       { wxEVT_LEFT_UP, 200, false } } ),
-                       "down 100 motion 102 drag 150 drag 200 up 200 " );
-}
-
-/**
- * The windowing system merges moves that wait, in the end into none.
- */
-BOOST_AUTO_TEST_CASE( DragWithoutMotion )
-{
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true }, { wxEVT_LEFT_UP, 200, false } } ),
-                       "down 100 drag 200 drag 200 up 200 " );
-}
-
-/**
- * The release adds nothing to what the tools have followed.
- */
-BOOST_AUTO_TEST_CASE( DragFollowed )
-{
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true },
-                                       { wxEVT_MOTION, 150, true },
-                                       { wxEVT_MOTION, 200, true },
-                                       { wxEVT_LEFT_UP, 200, false } } ),
-                       "down 100 drag 150 drag 200 up 200 " );
-}
-
-/**
- * The next tool does not begin anew with what was dragged.
- */
-BOOST_AUTO_TEST_CASE( DragEndedByKey )
-{
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true },
-                                       { wxEVT_MOTION, 150, true },
-                                       { TOOL_ENDS, 0, true },
-                                       { wxEVT_LEFT_UP, 200, false } } ),
-                       "down 100 drag 150 up 200 " );
-}
-
-/**
- * Zooming warps the pointer: that is no way that a hand has made.
- */
-BOOST_AUTO_TEST_CASE( ClickAcrossWarp )
-{
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true }, { wxEVT_LEFT_UP, 200, false } }, true ),
-                       "down 100 click 100 " );
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true },
-                                       { wxEVT_MOTION, 200, true },
-                                       { wxEVT_LEFT_UP, 200, false } },
-                                     true ),
-                       "down 100 motion 200 click 100 " );
-}
-
-/**
- * What Escape has cancelled does not begin again with a move or the release.
- */
-BOOST_AUTO_TEST_CASE( CancelledDrag )
-{
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true },
-                                       { wxEVT_MOTION, 150, true },
-                                       { wxEVT_CHAR_HOOK, 0, true },
-                                       { wxEVT_MOTION, 170, true },
-                                       { wxEVT_LEFT_UP, 200, false } } ),
-                       "down 100 drag 150 motion 170 up 200 " );
-}
-
-BOOST_AUTO_TEST_CASE( ClickThatWobbles )
-{
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true }, { wxEVT_LEFT_UP, 102, false } } ),
-                       "down 100 motion 100 click 100 " );
-}
-
-/**
- * Of the moves that wait only the first may come. Tools do at a click what they have prepared at the last motion, so
- * they have to hear of the place before it, if they have not.
- */
-BOOST_AUTO_TEST_CASE( ClickAfterMergedMoves )
-{
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_MOTION, 90, false },
-                                       { wxEVT_LEFT_DOWN, 100, true },
-                                       { wxEVT_LEFT_UP, 100, false } } ),
-                       "motion 90 down 100 motion 100 click 100 " );
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_MOTION, 100, false },
-                                       { wxEVT_LEFT_DOWN, 100, true },
-                                       { wxEVT_LEFT_UP, 100, false } } ),
-                       "motion 100 down 100 click 100 " );
-}
-
-/**
- * A move without the button tells that its release was missed, during a drag or not.
- */
-BOOST_AUTO_TEST_CASE( MissedRelease )
-{
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true }, { wxEVT_MOTION, 200, false } } ),
-                       "down 100 motion 100 click 100 " );
-    BOOST_CHECK_EQUAL( eventsAtOnce( { { wxEVT_LEFT_DOWN, 100, true },
-                                       { wxEVT_MOTION, 150, true },
-                                       { wxEVT_MOTION, 200, false } } ),
-                       "down 100 drag 150 up 200 " );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

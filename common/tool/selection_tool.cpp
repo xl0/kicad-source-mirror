@@ -17,14 +17,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <advanced_config.h>
 #include <bitmaps.h>
 #include <widgets/ui_common.h>
 #include <collector.h>
 #include <tool/tool_manager.h>
 #include <tool/actions.h>
 #include <tool/selection_tool.h>
-#include <tool/tool_dispatcher.h>
 #include <view/view.h>
 #include <eda_draw_frame.h>
 #include <settings/app_settings.h>
@@ -247,14 +245,6 @@ void SELECTION_TOOL::UnbrightenItem( EDA_ITEM* aItem )
 
 void SELECTION_TOOL::onDisambiguationExpire( wxTimerEvent& aEvent )
 {
-    // KiCad was at work, and what ends the press waits: a click counts only while this runs, a drag stops it
-    if( TOOL_DISPATCHER* dispatcher = getEditFrame<EDA_DRAW_FRAME>()->GetToolDispatcher();
-        dispatcher && dispatcher->IsPressOver( BUT_LEFT ) )
-    {
-        m_disambiguateTimer.StartOnce( ADVANCED_CFG::GetCfg().m_DisambiguationMenuDelay );
-        return;
-    }
-
     // If there is a multiple selection then it's more likely that we're seeing a paused drag
     // than a long-click.
     if( selection().GetSize() >= 2 && !hasModifier() )

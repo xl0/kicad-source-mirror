@@ -1846,16 +1846,17 @@ void EDA_DRAW_PANEL_GAL::NoteInput()
 }
 
 
-bool EDA_DRAW_PANEL_GAL::HandleClicksBeforeKey( bool aButtonDown )
+bool EDA_DRAW_PANEL_GAL::HandleClicksBeforeKey( bool aButtonDown, int aDragDistance )
 {
     // A yield puts them off
     if( wxEventLoopBase* loop = wxEventLoopBase::GetActive(); loop && loop->IsYielding() )
         return false;
 
-    size_t count = 0;   // Up to the last with the button, or its release
+    size_t count = 0;   // Up to the last release
 
     {
         wxCriticalSectionLocker lock( m_pendingEventsLock );
+        std::optional<wxPoint>  down;
         size_t                  ii = 0;
 
         if( !m_pendingEvents )
@@ -1875,17 +1876,27 @@ bool EDA_DRAW_PANEL_GAL::HandleClicksBeforeKey( bool aButtonDown )
                 return false;
 
             if( event->ButtonDown() || event->ButtonDClick() )
+            {
                 aButtonDown = true;
+                down = event->GetPosition();
+            }
 
-            if( aButtonDown || event->ButtonUp() )
-                count = ii;
+            if( const wxPoint way = down ? event->GetPosition() - *down : wxPoint();
+                aButtonDown && ( std::abs( way.x ) > aDragDistance || std::abs( way.y ) > aDragDistance ) )
+            {
+                return false;
+            }
 
             if( event->ButtonUp() )
+            {
                 aButtonDown = false;
+                down.reset();
+                count = ii;
+            }
         }
     }
 
-    if( count == 0 )
+    if( aButtonDown || count == 0 )
         return false;
 
     // Runs only if one of them waits in an event loop of its own

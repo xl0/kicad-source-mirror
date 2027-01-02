@@ -1661,7 +1661,7 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
 
                         grid.SetAuxAxes( true, dragOrigin );
 
-                        if( !editFrame->GetMoveWarpsCursor() || controls->IsPointerAhead() )
+                        if( !editFrame->GetMoveWarpsCursor() )
                             m_cursor = originalCursorPos;
                         else
                             m_cursor = dragOrigin;

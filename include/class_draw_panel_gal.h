@@ -362,13 +362,14 @@ public:
     void OnEvent( wxEvent& aEvent );
 
     /**
-     * Handle the left clicks and drags that came before a key.  The GAL hands mouse events on through a queue, which keys pass by:
-     * an Escape would come before the drag that it is to cancel.
+     * Handle the left clicks that came before a key.  The GAL hands mouse events on through a queue, which keys pass by.  Only if
+     * none of them begins a drag: that is not to begin just for the key.
      *
      * @param aButtonDown is true if a button is down for the tools.
+     * @param aDragDistance is how far the pointer moves in a click at most.
      * @return true if one of them has opened a menu or dialog: the key is not for the canvas any more.
      */
-    bool HandleClicksBeforeKey( bool aButtonDown );
+    bool HandleClicksBeforeKey( bool aButtonDown, int aDragDistance );
 
     /**
      * Count an input so the frame that answers it is never held back by the display-rate limit.
