@@ -1033,18 +1033,8 @@ bool KICAD_MANAGER_FRAME::CloseProject( bool aSave )
         // and must survive so the dialog can offer it again on the next open.
 
         m_active_project = false;
-        // Enforce local history size limit (if enabled) once all pending saves/backups are done.
-        if( Pgm().GetCommonSettings()
-                && Pgm().GetCommonSettings()->AutosaveUsesLocalHistory() )
-        {
-            unsigned long long int limit = Pgm().GetCommonSettings()->m_Backup.limit_total_size;
 
-            if( limit > 0 )
-            {
-                WX_PROGRESS_REPORTER reporter( this, _( "Local History" ), 3, PR_CAN_ABORT );
-                Kiway().LocalHistory().EnforceSizeLimit( Prj().GetProjectPath(), (size_t) limit, &reporter );
-            }
-        }
+        // The local history is not trimmed to its limit here, which takes minutes for a large board, nor anywhere else
 
         // Unregister the project saver before unloading the project to prevent
         // dangling references

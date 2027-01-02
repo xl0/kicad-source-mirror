@@ -103,8 +103,9 @@ static wxString joinHistoryDestination( const wxString& aHistoryRoot,
 }
 
 
-// Loose bytes that trigger a background compaction when the history has no size limit
-static const size_t UNLIMITED_HISTORY_LOOSE_BYTES = 25 * 1024 * 1024;
+// Loose bytes that trigger a background compaction.  Each pack holds one version of every file whole, so few large packs
+// take far less room than many small ones: a board of 15 MB some 30 MB for a day of edits, with 25 MB here it was 170
+static const size_t PACKED_LOOSE_BYTES = 200 * 1024 * 1024;
 
 
 static bool readFileContent( const wxString& aPath, std::string& aContent )
@@ -643,9 +644,7 @@ bool LOCAL_HISTORY::RunRegisteredSaversAndCommit( const wxString& aProjectPath, 
     if( !aTagFileType.IsEmpty() )
         WaitForPendingSave();
 
-    // Pack long before the close-time size check would, so closing rarely has anything to do
-    unsigned long long limit = Pgm().GetCommonSettings()->m_Backup.limit_total_size;
-    scheduleCompaction( aProjectPath, limit > 0 ? (size_t) ( limit / 4 ) : UNLIMITED_HISTORY_LOOSE_BYTES );
+    scheduleCompaction( aProjectPath, PACKED_LOOSE_BYTES );
 
     return aTagFileType.IsEmpty() || !m_lastCommitFailed;
 }
@@ -740,8 +739,7 @@ void LOCAL_HISTORY::CommitSavedContents( const wxString& aProjectPath, std::vect
                 return result == SNAPSHOT_COMMIT_RESULT::Committed;
             } );
 
-    unsigned long long limit = Pgm().GetCommonSettings()->m_Backup.limit_total_size;
-    scheduleCompaction( aProjectPath, limit > 0 ? (size_t) ( limit / 4 ) : UNLIMITED_HISTORY_LOOSE_BYTES );
+    scheduleCompaction( aProjectPath, PACKED_LOOSE_BYTES );
 }
 
 
@@ -2451,7 +2449,7 @@ static bool writePack( git_packbuilder* aPb, const wxString& aPackDir, PROGRESS_
 
     // It checks the pack that it has written, which takes longer than to write it if there are many versions of a file
     return git_packbuilder_write(
-                   aPb, aPackDir.IsEmpty() ? nullptr : packDir.c_str(), 0,
+                   aPb, aPackDir.IsEmpty() ? nullptr : packDir.c_str(), 0644, // a read-only one can't be flushed
                    []( const git_indexer_progress* aStats, void* aPayload )
                    {
                        return static_cast<PROGRESS_STATE*>( aPayload )
@@ -3317,6 +3315,18 @@ void LOCAL_HISTORY::scheduleCompaction( const wxString& aProjectPath, size_t aLo
                     wxString staged = stageDir + sep + stem;
                     wxString target = packDir + sep + stem;
 
+                    // On the disk before the loose objects go, else a power cut may leave neither
+                    bool flushed = true;
+
+                    for( const wxString& ext : { wxString( wxS( ".pack" ) ), wxString( wxS( ".idx" ) ) } )
+                    {
+                        FILE* file = wxFopen( staged + ext, wxS( "rb+" ) );
+                        flushed &= file && KIPLATFORM::IO::FlushToDisk( file );
+
+                        if( file )
+                            fclose( file );
+                    }
+
                     // The index goes last since its presence is what makes a pack visible.  Either file
                     // may already be in place from an identical earlier pack or a half-finished install.
                     // If another KiCad's trim put a new history in place, the staged ones went with the old one
@@ -3327,6 +3337,9 @@ void LOCAL_HISTORY::scheduleCompaction( const wxString& aProjectPath, size_t aLo
                                           || wxRenameFile( staged + wxS( ".idx" ), target + wxS( ".idx" ), false ) );
 
                     if( installed )
+                        KIPLATFORM::IO::FlushDirectory( packDir );
+
+                    if( installed && flushed )
                         pruneLooseObjects( objPath, target + wxS( ".idx" ), refsMoved ? 0 : walkStart );
                     else
                         wxLogTrace( traceAutoSave, wxS( "[history] could not install %s" ), target );
