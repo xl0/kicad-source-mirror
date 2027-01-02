@@ -31,6 +31,23 @@
 
 static constexpr int DEFAULT_SIDE = 1400;
 
+/// Claude's models scale down what has a longer side, those before 4.7 to this, the others to 2576: more would not
+/// reach all of them, and costs up to three times the tokens
+static constexpr int MAX_SIDE = 1568;
+
+
+IDE_SNAPSHOT IDE_SNAPSHOT::Shrunk() const
+{
+    const int side = image.IsOk() ? std::max( image.GetWidth(), image.GetHeight() ) : 0;
+
+    if( side <= MAX_SIDE )
+        return *this;
+
+    return { image.Scale( std::max( 1, image.GetWidth() * MAX_SIDE / side ),
+                          std::max( 1, image.GetHeight() * MAX_SIDE / side ), wxIMAGE_QUALITY_BOX_AVERAGE ),
+             area };
+}
+
 
 std::string IDE_SNAPSHOT::EncodePng() const
 {

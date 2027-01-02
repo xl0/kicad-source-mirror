@@ -1604,6 +1604,23 @@ void CAIRO_GAL::EndDrawing()
 }
 
 
+bool CAIRO_GAL::GetScreenshot( wxImage& aDstImage )
+{
+    // Since a change of size nothing has been drawn
+    if( !m_validCompositor )
+        return false;
+
+    wxBitmap   bmp( wxImage( m_wxBufferWidth, m_screenSize.y, m_wxOutput, true ) );
+    wxMemoryDC mdc( bmp );
+
+    blitCursor( mdc );
+    mdc.SelectObject( wxNullBitmap );
+
+    aDstImage = bmp.ConvertToImage();
+    return aDstImage.IsOk();
+}
+
+
 void CAIRO_GAL::PostPaint( wxPaintEvent& aEvent )
 {
     // posts an event to m_paint_listener to ask for redraw the canvas.

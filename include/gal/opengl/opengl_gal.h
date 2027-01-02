@@ -336,7 +336,11 @@ public:
     /// @copydoc GAL::EndDrawing()
     void EndDrawing() override;
 
-    bool GetScreenshot( wxImage& aDstImage );
+    /**
+     * @param aAsShown gives the last frame as the window has it, with overlay and crosshair.  It is composed anew
+     *                 in a framebuffer of its own: a covered window's may hold anything.
+     */
+    bool GetScreenshot( wxImage& aDstImage, bool aAsShown = false );
 
     /// Parameters passed to the GLU tesselator
     struct TessParams
@@ -608,6 +612,9 @@ private:
      * @param aEvent is the cursor event to plac the cursor into.
      */
     void onSetNativeCursor( wxSetCursorEvent& aEvent );
+
+    /// Put the finished buffers together on the screen.
+    void composeFrame();
 
     /**
      * Blit cursor into the current screen.

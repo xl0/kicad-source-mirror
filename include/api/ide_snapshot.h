@@ -43,6 +43,9 @@ struct IDE_SNAPSHOT
     wxImage image; ///< Not IsOk() when it could not be made
     BOX2I   area;  ///< What it shows, in internal units
 
+    /// The same with no more pixels than all vision models take in
+    IDE_SNAPSHOT Shrunk() const;
+
     std::string EncodePng() const;
 };
 

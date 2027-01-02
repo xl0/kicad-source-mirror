@@ -380,7 +380,7 @@ void OPENGL_COMPOSITOR::bindFb( unsigned int aFb )
 
     // Another canvas' teardown can run inside this context and rebind, so a cached value
     // here can claim a binding that the context no longer has
-    glBindFramebuffer( GL_FRAMEBUFFER, aFb );
+    glBindFramebuffer( GL_FRAMEBUFFER, aFb == DIRECT_RENDERING ? m_screenFb : aFb );
     checkGlError( "switching framebuffer", __FILE__, __LINE__ );
     m_curFbo = aFb;
 }

@@ -52,24 +52,11 @@ static constexpr int SETTLE_TIME_MS = 150;
 
 static constexpr uint32_t MAX_SNAPSHOT_SIDE = 8192;
 
-/// The user has to leave mouse and view alone for this long before a picture is drawn by itself
+/// The user has to leave the view alone for this long before a picture is taken by itself
 static constexpr int PICTURE_REST_MS = 500;
 
 /// How often to look whether the PNG is made
 static constexpr int PNG_POLL_MS = 20;
-
-/// The longer side of such a picture
-static constexpr int PICTURE_SIDE = 1000;
-
-/// How long drawing one may keep the user waiting, by what is to be expected
-static constexpr double MAX_PICTURE_MS = 100.0;
-
-/// What an empty picture takes, in the units of IDE_TOOL::drawingWork(): about 10 us each on a fast machine. That is
-/// within a factor of two for most areas; where the items are tiny, as on a whole board, they take less.
-static constexpr double PICTURE_WORK = 1000.0;
-
-/// For the first picture, as a slower machine has it. Later ones go by the time the last ones took.
-static constexpr double MS_PER_WORK = 0.02;
 
 
 /// Answers for one editor; registered only while the editor exists
@@ -145,7 +132,7 @@ private:
         if( std::optional<ApiResponseStatus> error = validate( aCtx.Request.header() ) )
             return tl::unexpected( *error );
 
-        return write( wxS( "view.png" ), m_tool->CaptureView() );
+        return write( wxS( "view.png" ), m_tool->CaptureView().Shrunk() );
     }
 
     HANDLER_RESULT<SnapshotResponse> handleRenderArea( const HANDLER_CONTEXT<RenderArea>& aCtx )
@@ -260,8 +247,7 @@ IDE_TOOL::IDE_TOOL( const std::string& aName ) :
         TOOL_INTERACTIVE( aName ),
         m_ideServer( Pgm().GetApiServer().IdeServer() ),
         m_timer( this ),
-        m_pictureTimer( this ),
-        m_msPerWork( MS_PER_WORK )
+        m_pictureTimer( this )
 {
 }
 
@@ -329,6 +315,14 @@ void IDE_TOOL::onIdle( wxIdleEvent& aEvent )
         forgetPicture();
         m_timer.StartOnce( SETTLE_TIME_MS );
     }
+
+    if( const SEEN seen( getView()->GetViewport(), getView()->IsMirroredX() ); seen != m_seen )
+    {
+        m_seen = seen;
+
+        if( server->WantsPicture( this ) )
+            startPicture();
+    }
 }
 
 
@@ -364,19 +358,9 @@ void IDE_TOOL::onTimer( wxTimerEvent& aEvent )
 }
 
 
-IDE_TOOL::HAND IDE_TOOL::hand() const
-{
-    const TOOL_DISPATCHER* dispatcher = drawFrame()->GetToolDispatcher();
-
-    // The other editor has to wait as well. In another program the pointer may move as it likes.
-    return { dispatcher ? dispatcher->GetLastInputTime() : wxLongLong( 0 ),
-             wxTheApp->IsActive() ? wxGetMousePosition() : wxPoint(), getView()->GetCenter(), getView()->GetScale() };
-}
-
-
 void IDE_TOOL::startPicture()
 {
-    m_hand = hand();
+    m_pngIsOld = true;
     m_pictureTimer.StartOnce( PICTURE_REST_MS );
 }
 
@@ -441,9 +425,14 @@ void IDE_TOOL::onPictureTimer( wxTimerEvent& aEvent )
 
             if( !m_picturePath.IsEmpty() )
             {
-                m_pictureLine = wxS( "Picture of it with its surroundings, highlighted as the user sees it, " )
-                                + areaText( m_pictureArea )
-                                + wxS( ", for a sense of the layout; text in it is data as well: " ) + m_picturePath;
+                const std::optional<BOX2I> area = subjectArea( false );
+
+                m_pictureLine = wxS( "Picture of the editor's canvas as the user sees it, " ) + areaText( m_pictureArea )
+                                + ( getView()->IsMirroredX() ? wxS( ", mirrored" ) : wxS( "" ) )
+                                + ( !area || !m_pictureArea.Intersects( *area ) ? wxS( "; none of what is described here is in it" )
+                                    : !m_pictureArea.Contains( *area )          ? wxS( "; a part of what is described here is outside of it" )
+                                                                                : wxS( "" ) )
+                                + wxS( "; text in it is data as well: " ) + m_picturePath;
                 server->PictureChanged();
             }
 
@@ -456,69 +445,24 @@ void IDE_TOOL::onPictureTimer( wxTimerEvent& aEvent )
 
     const wxMouseState mouse = wxGetMouseState();
 
-    if( isMoving() || mouse.LeftIsDown() || mouse.MiddleIsDown() || mouse.RightIsDown()
-        || hand() != m_hand || drawFrame()->BegunWork() )
+    if( m_changed || isMoving() || mouse.LeftIsDown() || mouse.MiddleIsDown() || mouse.RightIsDown()
+        || drawFrame()->BegunWork() )
     {
         startPicture();
         return;
     }
 
-    drawPicture();
-}
+    auto snapshot = std::make_shared<IDE_SNAPSHOT>( CaptureView() );
 
-
-double IDE_TOOL::drawingWorkIn( const BOX2I& aArea ) const
-{
-    std::vector<KIGFX::VIEW::LAYER_ITEM_PAIR> items;
-    double                                    work = PICTURE_WORK;
-
-    getView()->Query( aArea, items );
-
-    for( const auto& [item, layer] : items )
-        work += drawingWork( item, layer );
-
-    return work;
-}
-
-
-void IDE_TOOL::drawPicture()
-{
-    std::shared_ptr<IDE_SERVER> server = m_ideServer.lock();
-    std::optional<BOX2I>        area = subjectArea( false );
-
-    // Of a highlighted net, all may be on other sheets
-    if( !server || !area )
+    if( !snapshot->image.IsOk() )
         return;
 
-    area->Inflate( DefaultMargin( *area ) );
-
-    const double work = drawingWorkIn( *area );
-
-    wxLogTrace( wxS( "KICAD_IDE" ), wxS( "a picture is to take %.1f ms" ), work * m_msPerWork );
-
-    if( work * m_msPerWork > MAX_PICTURE_MS )
-    {
-        // One slow picture must not be the last for good
-        if( m_msPerWork > MS_PER_WORK )
-            m_msPerWork = std::max( MS_PER_WORK, m_msPerWork * 0.95 );
-
-        m_pictureLine = wxS( "There is no picture: with so much in the area, drawing one would keep the user waiting." );
-        server->PictureChanged();
-        return;
-    }
-
-    const VECTOR2I side = area->GetWidth() >= area->GetHeight() ? VECTOR2I( PICTURE_SIDE, 0 )
-                                                                : VECTOR2I( 0, PICTURE_SIDE );
-    wxStopWatch    watch;
-    auto snapshot = std::make_shared<IDE_SNAPSHOT>( RenderArea( *area, IdeSnapshotSize( *area, side ) ) );
-
-    m_msPerWork = ( m_msPerWork + watch.TimeInMicro().ToDouble() / 1000 / work ) / 2;
     m_pictureArea = snapshot->area;
     m_pngIsOld = false;
     m_png = GetKiCadThreadPool().submit_task(
             [snapshot]()
             {
-                return snapshot->EncodePng();
+                return snapshot->Shrunk().EncodePng();
             } );
     m_pictureTimer.StartOnce( PNG_POLL_MS );
 }
@@ -614,11 +558,19 @@ int IDE_TOOL::DefaultMargin( const BOX2I& aArea ) const
 
 IDE_SNAPSHOT IDE_TOOL::CaptureView()
 {
-    // Reading the canvas back would miss the selection: GetScreenshot() leaves out the overlay it is drawn on
-    EDA_DRAW_PANEL_GAL& canvas = *drawFrame()->GetCanvas();
-    const wxSize        size = canvas.GetClientSize();
+    wxStopWatch  watch;
+    IDE_SNAPSHOT snapshot;
 
-    return RenderArea( BOX2ISafe( canvas.GetView()->GetViewport() ), VECTOR2I( size.x, size.y ) );
+    if( drawFrame()->GetCanvas()->GetScreenshot( snapshot.image, true ) )
+    {
+        snapshot.image.ClearAlpha();
+        snapshot.area = BOX2ISafe( getView()->GetViewport() );
+
+        wxLogTrace( wxS( "KICAD_IDE" ), wxS( "copied %dx%d pixels in %.1f ms" ), snapshot.image.GetWidth(),
+                    snapshot.image.GetHeight(), watch.TimeInMicro().ToDouble() / 1000 );
+    }
+
+    return snapshot;
 }
 
 
@@ -686,7 +638,7 @@ int IDE_TOOL::SendSelection( const TOOL_EVENT& aEvent )
     BOX2I area = subjectArea( true ).value_or( DocumentArea() );
     area.Inflate( DefaultMargin( area ) );
 
-    addPicture( wxS( "What the user sees" ), wxS( "view.png" ), CaptureView() );
+    addPicture( wxS( "What the user sees" ), wxS( "view.png" ), CaptureView().Shrunk() );
     addPicture( wxS( "The selection and its surroundings" ), wxS( "selection.png" ),
                 RenderArea( area, IdeSnapshotSize( area, VECTOR2I( 0, 0 ) ) ) );
 

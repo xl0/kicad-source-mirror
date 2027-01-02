@@ -436,7 +436,7 @@ bool RENDER_THREAD::runFenced( std::function<void()> aWork, std::chrono::millise
 }
 
 
-bool RENDER_THREAD::ReadbackWindowPixels( RHI_WINDOW_ID aWindowId, wxImage& aImage )
+bool RENDER_THREAD::ReadbackWindowPixels( RHI_WINDOW_ID aWindowId, wxImage& aImage, bool aAsShown )
 {
     struct READBACK
     {
@@ -450,7 +450,7 @@ bool RENDER_THREAD::ReadbackWindowPixels( RHI_WINDOW_ID aWindowId, wxImage& aIma
     // Shared so the render thread can still write it after this call has timed out
     auto out = std::make_shared<READBACK>();
 
-    auto readback = [this, aWindowId, out]()
+    auto readback = [this, aWindowId, aAsShown, out]()
     {
         auto it = m_windows.find( aWindowId );
 
@@ -479,15 +479,20 @@ bool RENDER_THREAD::ReadbackWindowPixels( RHI_WINDOW_ID aWindowId, wxImage& aIma
         pictureDesc.height = rh;
         pictureDesc.colorFormats.push_back( RHI_TEXTURE_FORMAT::RGBA8 );
 
-        const RHI_FramebufferHandle picture = m_compositor && m_compositor->IsInitialized()
+        const RHI_FramebufferHandle picture = !aAsShown && m_compositor && m_compositor->IsInitialized()
                                                       ? m_device->CreateFramebuffer( pictureDesc )
                                                       : RHI_FramebufferHandle();
 
         std::vector<uint8_t> renderPixels( static_cast<size_t>( rw ) * rh * 4 );
 
-        const bool read = picture
-                          && m_compositor->Composite( picture, rw, rh, layers, ws.drawDesc.backgroundColor )
-                          && m_device->ReadbackFramebufferPixels( picture, 0, renderPixels.data(),
+        // What was last presented is still there
+        const RHI_FramebufferHandle source =
+                aAsShown  ? ws.accumulationFBO
+                : picture ? m_compositor->Composite( picture, rw, rh, layers, ws.drawDesc.backgroundColor )
+                          : RHI_FramebufferHandle();
+
+        const bool read = source
+                          && m_device->ReadbackFramebufferPixels( source, 0, renderPixels.data(),
                                                                   renderPixels.size() );
 
         if( picture )

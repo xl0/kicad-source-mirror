@@ -128,10 +128,10 @@ public:
     RHI_TextureHandle ReserveTextureHandle();
 
     /**
-     * Read back a window's picture at backing resolution without the overlay and cursor. Blocks the
-     * calling thread until the render thread has read it.
+     * Read back a window's picture at backing resolution without the overlay and cursor, or with them
+     * as the last frame has it. Blocks the calling thread until the render thread has read it.
      */
-    bool ReadbackWindowPixels( RHI_WINDOW_ID aWindowId, wxImage& aImage );
+    bool ReadbackWindowPixels( RHI_WINDOW_ID aWindowId, wxImage& aImage, bool aAsShown = false );
 
     /**
      * @return the render loop's phase, for diagnosing stalls. 0 idle, 1 control drain, 2 upload

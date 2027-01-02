@@ -230,10 +230,12 @@ public:
     /**
      * Capture the current canvas contents into aDstImage.
      *
+     * @param aAsShown gives what the user sees, with selection and crosshair, on every backend.  The last frame is
+     *                 copied; only one that is out of date is drawn anew.
      * @return true on success, false if the backend can't be captured this way (the caller
      *         should fall back to a DC blit).
      */
-    bool GetScreenshot( wxImage& aDstImage );
+    bool GetScreenshot( wxImage& aDstImage, bool aAsShown = false );
 
     /**
      * @copydoc wxWindow::Refresh()

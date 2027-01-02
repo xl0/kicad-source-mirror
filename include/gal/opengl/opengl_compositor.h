@@ -92,6 +92,9 @@ public:
     // Constant used by glBindFramebuffer to turn off rendering to framebuffers
     static const unsigned int DIRECT_RENDERING = 0;
 
+    /// Have #DIRECT_RENDERING go to another framebuffer, of the size of the screen; 0 is the window's.
+    void SetScreenFb( GLuint aFb ) { m_screenFb = aFb; }
+
     VECTOR2I GetScreenSize() const;
     GLenum   GetBufferTexture( unsigned int aBufferHandle );
     void     DrawBuffer( unsigned int aSourceHandle, unsigned int aDestHandle );
@@ -148,6 +151,8 @@ protected:
 
     /// Store the used FBO name in case there was more than one compositor used
     GLuint          m_curFbo;
+
+    GLuint          m_screenFb = 0;           ///< See SetScreenFb()
 
     GAL_ANTIALIASING_MODE m_currentAntialiasingMode;
     std::unique_ptr<OPENGL_PRESENTOR> m_antialiasing;

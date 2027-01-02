@@ -861,20 +861,9 @@ void OPENGL_GAL::EndDrawing()
     m_overlayManager->EndDrawing();
     cntEndOverlay.Stop();
 
-    cntComposite.Start();
-
-    // Be sure that the framebuffer is not colorized (happens on specific GPU&drivers combinations)
-    glColor4d( 1.0, 1.0, 1.0, 1.0 );
-
     // Draw the remaining contents, blit the rendering targets to the screen, swap the buffers
-    m_compositor->DrawBuffer( m_mainBuffer );
-
-    if( m_overlayBuffer )
-        m_compositor->DrawBuffer( m_overlayBuffer );
-
-    m_compositor->Present();
-    blitCursor();
-
+    cntComposite.Start();
+    composeFrame();
     cntComposite.Stop();
 
     cntSwap.Start();
@@ -891,7 +880,22 @@ void OPENGL_GAL::EndDrawing()
 }
 
 
-bool OPENGL_GAL::GetScreenshot( wxImage& aDstImage )
+void OPENGL_GAL::composeFrame()
+{
+    // Be sure that the framebuffer is not colorized (happens on specific GPU&drivers combinations)
+    glColor4d( 1.0, 1.0, 1.0, 1.0 );
+
+    m_compositor->DrawBuffer( m_mainBuffer );
+
+    if( m_overlayBuffer )
+        m_compositor->DrawBuffer( m_overlayBuffer );
+
+    m_compositor->Present();
+    blitCursor();
+}
+
+
+bool OPENGL_GAL::GetScreenshot( wxImage& aDstImage, bool aAsShown )
 {
     // A canvas that has never drawn has no compositor buffers to read
     if( !IsInitialized() || !m_isInitialized || !m_compositor )
@@ -899,10 +903,52 @@ bool OPENGL_GAL::GetScreenshot( wxImage& aDstImage )
 
     GAL_CONTEXT_LOCKER locker( this );
 
-    if( !m_isContextValid )
+    if( !m_isContextValid || !m_isFramebufferInitialized )
         return false;
 
-    m_compositor->SetBuffer( m_mainBuffer );
+    GLuint frame = 0;
+    GLuint pixels = 0;
+
+    auto freeFrame = [&]()
+    {
+        m_compositor->SetScreenFb( 0 );
+        glDeleteFramebuffers( 1, &frame );
+        glDeleteRenderbuffers( 1, &pixels );
+    };
+
+    if( aAsShown )
+    {
+        const VECTOR2I size = m_compositor->GetScreenSize();
+
+        glGenFramebuffers( 1, &frame );
+        glGenRenderbuffers( 1, &pixels );
+        glBindRenderbuffer( GL_RENDERBUFFER, pixels );
+        glRenderbufferStorage( GL_RENDERBUFFER, GL_RGBA8, size.x, size.y );
+        glBindFramebuffer( GL_FRAMEBUFFER, frame );
+        glFramebufferRenderbuffer( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, pixels );
+        m_compositor->SetScreenFb( frame );
+
+        try
+        {
+            // As BeginDrawing() leaves it
+            m_compositor->Begin();
+            ClearScreen();
+            glActiveTexture( GL_TEXTURE0 );
+            glEnable( GL_BLEND );
+
+            composeFrame();
+        }
+        catch( const std::runtime_error& err )
+        {
+            wxLogTrace( traceGalContext, wxS( "no screenshot: %s" ), err.what() );
+            freeFrame();
+            return false;
+        }
+    }
+    else
+    {
+        m_compositor->SetBuffer( m_mainBuffer );
+    }
 
     GLint viewport[4];
     glGetIntegerv( GL_VIEWPORT, viewport );
@@ -928,21 +974,28 @@ bool OPENGL_GAL::GetScreenshot( wxImage& aDstImage )
         unsigned char* rgb = (unsigned char*) malloc( (size_t) w * h * 3 );
         unsigned char* alpha = (unsigned char*) malloc( (size_t) w * h );
 
-        for( int i = 0; i < w * h; ++i )
+        // OpenGL has the last line first
+        for( int y = 0; y < h; ++y )
         {
-            rgb[i * 3 + 0] = rgba[i * 4 + 0];
-            rgb[i * 3 + 1] = rgba[i * 4 + 1];
-            rgb[i * 3 + 2] = rgba[i * 4 + 2];
-            alpha[i] = rgba[i * 4 + 3];
+            const unsigned char* src = &rgba[(size_t) ( h - 1 - y ) * w * 4];
+            unsigned char*       dst = rgb + (size_t) y * w * 3;
+            unsigned char*       dstAlpha = alpha + (size_t) y * w;
+
+            for( int x = 0; x < w; ++x, src += 4, dst += 3 )
+            {
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+                dstAlpha[x] = src[3];
+            }
         }
 
         aDstImage.SetData( rgb, w, h, false );
         aDstImage.SetAlpha( alpha, false );
-
-        aDstImage = aDstImage.Mirror( false );
         ok = true;
     }
 
+    freeFrame();
     m_compositor->SetBuffer( OPENGL_COMPOSITOR::DIRECT_RENDERING );
 
     return ok;

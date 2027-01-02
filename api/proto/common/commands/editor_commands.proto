@@ -851,8 +851,8 @@ message HighlightedNetsResponse
   string net_chain = 2;
 }
 
-// Writes a PNG of the canvas as the user sees it: their viewport, visible layers, selection and
-// highlighting.  Shows the document as it is, saved or not.
+// Writes a PNG of the canvas as the user sees it: a copy of what is on the screen, with selection,
+// highlighting and crosshair, scaled down if it is larger than 1568 pixels.
 // Returns SnapshotResponse.  Available only in interactive mode.
 message CaptureView
 {

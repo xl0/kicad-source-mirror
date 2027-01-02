@@ -22,7 +22,7 @@
 #include <future>
 #include <memory>
 #include <string>
-#include <tuple>
+#include <utility>
 
 #include <wx/timer.h>
 
@@ -59,8 +59,9 @@ class TOOL_ACTION;
  * the ways to highlight a net tell nobody. Nothing is described before the state has been stable for a moment,
  * nor while no agent is connected.
  *
- * A picture of the selection follows once the user has let go of mouse and view for half a second, unless it would
- * keep them waiting. It is drawn on the main thread, made a PNG on another one, and named with this selection only.
+ * A picture of the canvas as the user sees it follows once the view has rested for half a second, and another one
+ * when they have moved it. The frame is copied on the main thread, made a PNG on another one, and named with this
+ * selection only.
  */
 class IDE_TOOL : public TOOL_INTERACTIVE, public IDE_SOURCE, public wxEvtHandler
 {
@@ -96,7 +97,7 @@ public:
     /// The whole board or sheet
     virtual BOX2I DocumentArea() = 0;
 
-    /// The canvas, whatever it takes to get it
+    /// A copy of what the canvas shows, nothing while it is hidden
     IDE_SNAPSHOT CaptureView();
 
     IDE_SNAPSHOT RenderArea( const BOX2I& aArea, const VECTOR2I& aSize );
@@ -128,9 +129,6 @@ protected:
     /// A painter with the settings of the editor's
     virtual std::unique_ptr<KIGFX::PAINTER> createPainter( KIGFX::GAL* aGal ) = 0;
 
-    /// How long it takes to draw an item on a layer of the view, compared to a track on a board
-    virtual double drawingWork( const KIGFX::VIEW_ITEM* aItem, int aLayer ) const { return 1.0; }
-
     /// True while the user moves the selected items
     virtual bool isMoving() = 0;
 
@@ -151,15 +149,10 @@ private:
     void onPictureTimer( wxTimerEvent& aEvent );
 
     void startPicture();
-    void drawPicture();
     void forgetPicture();
 
-    /// What changes while the user moves the pointer or the view
-    using HAND = std::tuple<wxLongLong, wxPoint, VECTOR2D, double>;
-    HAND hand() const;
-
-    /// The sum of drawingWork() for what is seen of an area, and something for the picture itself
-    double drawingWorkIn( const BOX2I& aArea ) const;
+    /// The part of the document in view, and whether from behind
+    using SEEN = std::pair<BOX2D, bool>;
 
     std::weak_ptr<IDE_SERVER>        m_ideServer; ///< Gone when the editor is destroyed late in shutdown
     std::unique_ptr<IDE_API_HANDLER> m_apiHandler;
@@ -168,13 +161,12 @@ private:
     bool                             m_changed = false; ///< What the timer runs for: a change or a mere refresh
 
     wxTimer                  m_pictureTimer;
-    HAND                     m_hand;             ///< When the timer was started
+    SEEN                     m_seen;
     std::future<std::string> m_png;              ///< The picture while it is made a PNG
-    bool                     m_pngIsOld = false; ///< The selection has changed since that was drawn
+    bool                     m_pngIsOld = false; ///< Selection or view have changed since
     BOX2I                    m_pictureArea;
     wxString                 m_picturePath; ///< Empty while there is none
     wxString                 m_pictureLine; ///< See IdePicture()
-    double                   m_msPerWork;   ///< As the last pictures had it
 };
 
 #endif // KICAD_IDE_TOOL_H

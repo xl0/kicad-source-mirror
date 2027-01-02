@@ -1407,32 +1407,21 @@ void EDA_DRAW_PANEL_GAL::onIdleAwaitShow( wxIdleEvent& aEvent )
 }
 
 
-bool EDA_DRAW_PANEL_GAL::GetScreenshot( wxImage& aDstImage )
+bool EDA_DRAW_PANEL_GAL::GetScreenshot( wxImage& aDstImage, bool aAsShown )
 {
-    if( !m_gal )
+    // Without a repaint what is there may be old, as while the canvas is hidden
+    if( !m_gal || ( !DoRePaint( aAsShown ) && aAsShown ) )
         return false;
 
-    if( m_backend == GAL_TYPE_OPENGL )
-    {
-        DoRePaint( false );
-
-        // The repaint may have replaced a GAL lost to a GPU reset
-        if( m_backend != GAL_TYPE_OPENGL || !m_gal )
-            return false;
-
-        return static_cast<KIGFX::OPENGL_GAL*>( m_gal )->GetScreenshot( aDstImage );
-    }
+    // The repaint may have replaced a GAL lost to a GPU reset, or torn down the render thread
+    if( m_backend == GAL_TYPE_OPENGL && m_gal )
+        return static_cast<KIGFX::OPENGL_GAL*>( m_gal )->GetScreenshot( aDstImage, aAsShown );
 
     if( m_backend == GAL_TYPE_MODERN && m_renderThread )
-    {
-        DoRePaint( false );
+        return m_renderThread->ReadbackWindowPixels( m_windowId, aDstImage, aAsShown );
 
-        // The repaint may have torn down the render thread while recovering from an error
-        if( m_backend != GAL_TYPE_MODERN || !m_renderThread )
-            return false;
-
-        return m_renderThread->ReadbackWindowPixels( m_windowId, aDstImage );
-    }
+    if( m_backend == GAL_TYPE_CAIRO && m_gal && aAsShown )
+        return static_cast<KIGFX::CAIRO_GAL*>( m_gal )->GetScreenshot( aDstImage );
 
     // The caller falls back to a wxClientDC capture
     return false;

@@ -50,8 +50,6 @@ protected:
     bool                 isMoving() override;
     std::optional<BOX2I> subjectArea( bool aWithHighlights ) override;
 
-    double drawingWork( const KIGFX::VIEW_ITEM* aItem, int aLayer ) const override;
-
     std::unique_ptr<KIGFX::PAINTER> createPainter( KIGFX::GAL* aGal ) override;
 
 private:

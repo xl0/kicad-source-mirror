@@ -424,6 +424,9 @@ public:
 
     void ResizeScreen( int aWidth, int aHeight ) override;
 
+    /// The last frame, with overlay and crosshair.
+    bool GetScreenshot( wxImage& aDstImage );
+
     /**
      * Set areas, in canvas coordinates, that the frame blit must leave alone.
      *

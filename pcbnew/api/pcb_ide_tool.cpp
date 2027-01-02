@@ -1091,22 +1091,6 @@ BOX2I PCB_IDE_TOOL::DocumentArea()
 }
 
 
-double PCB_IDE_TOOL::drawingWork( const KIGFX::VIEW_ITEM* aItem, int aLayer ) const
-{
-    if( !IsZoneFillLayer( aLayer ) )
-        return 1.0;
-
-    // Drawn whole, however little of it is seen
-    const ZONE* zone = dynamic_cast<const ZONE*>( aItem );
-    const auto  layer = static_cast<PCB_LAYER_ID>( aLayer - LAYER_ZONE_START );
-
-    if( !zone || !zone->HasFilledPolysForLayer( layer ) )
-        return 1.0;
-
-    return 1.0 + 0.004 * zone->GetFilledPolysList( layer )->TotalVertices();
-}
-
-
 std::unique_ptr<KIGFX::PAINTER> PCB_IDE_TOOL::createPainter( KIGFX::GAL* aGal )
 {
     auto painter = std::make_unique<KIGFX::PCB_PAINTER>( aGal, FRAME_PCB_EDITOR );
